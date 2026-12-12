@@ -1,0 +1,358 @@
+package dashboard
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+type contractObject = map[string]any
+
+func contractAt(t *testing.T, root contractObject, path ...string) contractObject {
+	t.Helper()
+	node := root
+	for _, key := range path {
+		var ok bool
+		if node, ok = node[key].(contractObject); !ok {
+			t.Fatalf("missing contract object %s", strings.Join(path, "/"))
+		}
+	}
+	return node
+}
+
+func loadClientContract(t *testing.T) contractObject {
+	t.Helper()
+	data, err := os.ReadFile("../../docs/api/local-client.openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc contractObject
+	if json.Unmarshal(data, &doc) != nil || doc["openapi"] != "3.1.1" {
+		t.Fatal("invalid client contract")
+	}
+	return doc
+}
+
+func TestClientContract(t *testing.T) {
+	doc := loadClientContract(t)
+	paths := contractAt(t, doc, "paths")
+	scopes := map[string][]any{
+		"claim": {}, "identity": {"read", "send", "listen"},
+		"inbox": {"read"}, "read": {"read"}, "send": {"send"},
+	}
+	if len(paths) != len(scopes) {
+		t.Fatal("unexpected client route count")
+	}
+	ids := map[string]bool{}
+	for route, allowed := range scopes {
+		path := contractAt(t, paths, "/api/client/"+route)
+		op := contractAt(t, path, "post")
+		id, _ := op["operationId"].(string)
+		if len(path) != 1 || id == "" || ids[id] {
+			t.Fatalf("%s needs a unique POST operation", route)
+		}
+		ids[id] = true
+		security := []any{}
+		if route != "claim" {
+			security = append(security, contractObject{"clientKey": []any{}})
+		}
+		if !reflect.DeepEqual(op["security"], security) || !reflect.DeepEqual(op["x-scopes"], allowed) {
+			t.Fatalf("wrong client permissions for %s", route)
+		}
+	}
+}
+
+func contractRef(t *testing.T, doc, ref contractObject, section string) contractObject {
+	t.Helper()
+	path, _ := ref["$ref"].(string)
+	name, ok := strings.CutPrefix(path, "#/components/"+section+"/")
+	if !ok || name == "" {
+		t.Fatalf("expected local reference to %s", section)
+	}
+	return contractAt(t, doc, "components", section, name)
+}
+
+func checkContractRefs(t *testing.T, doc contractObject, value any) {
+	switch v := value.(type) {
+	case contractObject:
+		if _, ok := v["$ref"]; ok {
+			path, _ := v["$ref"].(string)
+			parts := strings.Split(path, "/")
+			if len(parts) != 4 || parts[0] != "#" || parts[1] != "components" {
+				t.Fatal("expected local component reference")
+			}
+			contractAt(t, doc, parts[1:]...)
+		}
+		for _, child := range v {
+			checkContractRefs(t, doc, child)
+		}
+	case []any:
+		for _, child := range v {
+			checkContractRefs(t, doc, child)
+		}
+	}
+}
+
+func clientContractSchema(t *testing.T, doc, message contractObject) contractObject {
+	t.Helper()
+	content := contractAt(t, message, "content")
+	if len(content) != 1 {
+		t.Fatal("expected JSON only")
+	}
+	return contractRef(t, doc, contractAt(t, content, "application/json", "schema"), "schemas")
+}
+
+func TestClientContractHTTP(t *testing.T) {
+	doc := loadClientContract(t)
+	checkContractRefs(t, doc, doc)
+	servers, _ := doc["servers"].([]any)
+	if len(servers) != 1 {
+		t.Fatal("expected one local server")
+	}
+	server, _ := servers[0].(contractObject)
+	if server["url"] != "http://localhost:{port}" || contractAt(t, server, "variables", "port")["default"] != "7373" {
+		t.Fatal("incorrect local authority")
+	}
+	scheme := contractAt(t, doc, "components", "securitySchemes", "clientKey")
+	if scheme["type"] != "http" || scheme["scheme"] != "bearer" {
+		t.Fatal("expected HTTP bearer")
+	}
+	marker := contractAt(t, doc, "components", "parameters", "ClientMarker")
+	schema := contractAt(t, marker, "schema")
+	if marker["name"] != "X-Agent-Client" || marker["in"] != "header" || marker["required"] != true || schema["type"] != "string" || schema["const"] != "1" {
+		t.Fatal("incorrect client marker")
+	}
+	for path := range contractAt(t, doc, "paths") {
+		op := contractAt(t, doc, "paths", path, "post")
+		if !reflect.DeepEqual(op["parameters"], []any{contractObject{"$ref": "#/components/parameters/ClientMarker"}}) {
+			t.Fatal("expected client marker on every request")
+		}
+		req := contractAt(t, op, "requestBody")
+		if req["required"] != true || req["x-maxBytes"] != float64(4096) {
+			t.Fatal("expected required request with raw byte limit")
+		}
+		clientContractSchema(t, doc, req)
+		responses := contractAt(t, op, "responses")
+		codes := []string{"200", "400", "403", "404", "405", "500"}
+		if path != "/api/client/claim" {
+			codes = append(codes, "401")
+		}
+		if len(responses) != len(codes) {
+			t.Fatal("unexpected client response count")
+		}
+		for _, code := range codes {
+			response := contractAt(t, responses, code)
+			if code == "200" {
+				clientContractSchema(t, doc, response)
+			} else {
+				response = contractRef(t, doc, response, "responses")
+				if _, ok := response["content"]; ok {
+					t.Fatal("client errors must be bodyless")
+				}
+			}
+			cache := contractRef(t, doc, contractAt(t, response, "headers", "Cache-Control"), "headers")
+			if cache["required"] != true || contractAt(t, cache, "schema")["const"] != "no-store" {
+				t.Fatal("expected no-store")
+			}
+			if code == "405" {
+				allow := contractAt(t, response, "headers", "Allow")
+				if allow["required"] != true || contractAt(t, allow, "schema")["const"] != "POST" {
+					t.Fatal("wrong Allow header")
+				}
+			}
+		}
+	}
+}
+
+// Compare the fields actually exchanged with the closed shapes in the document.
+// The only optional member in the protocol is replyTo on send.
+func checkContractFields(t *testing.T, doc, schema, data contractObject, send bool) {
+	t.Helper()
+	props := contractAt(t, schema, "properties")
+	required, _ := schema["required"].([]any)
+	if schema["type"] != "object" || schema["additionalProperties"] != false || data == nil {
+		t.Fatal("expected a closed JSON object")
+	}
+	wantRequired := len(props)
+	if send {
+		if props["replyTo"] == nil {
+			t.Fatal("missing optional send target")
+		}
+		wantRequired--
+	}
+	if len(required) != wantRequired {
+		t.Fatal("unexpected required field count")
+	}
+	for name, value := range data {
+		field := contractAt(t, props, name)
+		if _, ok := field["$ref"]; ok {
+			field = contractRef(t, doc, field, "schemas")
+		}
+		switch {
+		case name == "items":
+			items, ok := value.([]any)
+			if !ok || field["type"] != "array" {
+				t.Fatal("expected inbox array")
+			}
+			metadata := contractRef(t, doc, contractAt(t, field, "items"), "schemas")
+			for _, item := range items {
+				entry, _ := item.(contractObject)
+				checkContractFields(t, doc, metadata, entry, false)
+				if _, ok := entry["body"]; ok {
+					t.Fatal("message text in metadata")
+				}
+			}
+		case name == "replyTo" && !send:
+			choices := []any{contractObject{"const": ""}, contractObject{"$ref": "#/components/schemas/RecordId"}}
+			if !reflect.DeepEqual(field["oneOf"], choices) || value != "" {
+				t.Fatal("original incoming message must have an explicit empty replyTo")
+			}
+		default:
+			text, ok := value.(string)
+			if !ok || text == "" || field["type"] != "string" {
+				t.Fatal("expected nonempty string field")
+			}
+			if name == "body" {
+				if field["x-maxUtf8Bytes"] != float64(512) || len(text) > 512 {
+					t.Fatal("incorrect UTF-8 byte limit")
+				}
+			} else if options, ok := field["enum"].([]any); ok {
+				if !slices.Contains(options, value) {
+					t.Fatal("undocumented field value")
+				}
+			} else {
+				pattern, _ := field["pattern"].(string)
+				if match, err := regexp.MatchString(pattern, text); pattern == "" || err != nil || !match {
+					t.Fatal("field outside documented format")
+				}
+			}
+		}
+	}
+	for name := range props {
+		mandatory := !send || name != "replyTo"
+		if slices.Contains(required, any(name)) != mandatory || mandatory && data[name] == nil {
+			t.Fatal("required fields differ from exchange")
+		}
+	}
+}
+
+func TestClientContractExchange(t *testing.T) {
+	doc := loadClientContract(t)
+	h, _ := accountHandler(t)
+	post := func(r *http.Request) contractObject {
+		t.Helper()
+		op := contractAt(t, doc, "paths", r.URL.Path, "post")
+		raw, err := io.ReadAll(r.Body)
+		var input, output contractObject
+		if err != nil || json.Unmarshal(raw, &input) != nil {
+			t.Fatal("bad request fixture")
+		}
+		requestSchema := clientContractSchema(t, doc, contractAt(t, op, "requestBody"))
+		checkContractFields(t, doc, requestSchema, input, r.URL.Path == "/api/client/send")
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		w := checkResponse(t, h, r, 200)
+		if w.Header().Get("Content-Type") != "application/json" || json.Unmarshal(w.Body.Bytes(), &output) != nil {
+			t.Fatal("expected JSON result")
+		}
+		responseSchema := clientContractSchema(t, doc, contractAt(t, op, "responses", "200"))
+		checkContractFields(t, doc, responseSchema, output, false)
+		return output
+	}
+
+	s, ctx, c := h.service, t.Context(), clientFixture()
+	invitation, err := s.registry.Invite(ctx, s.tokens["alex"], "nova")
+	if err != nil {
+		t.Fatal("invitation failed")
+	}
+	claim := post(c.claim("@alex/nova", invitation))
+	id, _ := claim["id"].(string)
+	if s.registry.Approve(ctx, s.tokens["alex"], id) != nil {
+		t.Fatal("approval failed")
+	}
+	for scope, key := range map[string]string{"read": c.read, "listen": c.listen, "send": c.send} {
+		r := clientRequest("identity", key, fmt.Sprintf(`{"scope":%q}`, scope))
+		r.Header.Set("Content-Type", "application/json; charset=UTF-8")
+		if !reflect.DeepEqual(post(r), claim) {
+			t.Fatal("identity mismatch")
+		}
+	}
+	inbox := func() []any { return post(clientRequest("inbox", c.read, "{}"))["items"].([]any) }
+	thread, err := s.registry.RequestPair(ctx, s.tokens["sam"], s.muses["sam"].sendKey, id, noteKey, "fixture")
+	if err != nil || len(inbox()) != 0 || s.registry.DecidePair(ctx, s.tokens["alex"], thread, "accept") != nil {
+		t.Fatal("unexpected consent state")
+	}
+	items := inbox()
+	if len(items) != 1 {
+		t.Fatal("missing incoming metadata")
+	}
+	item := items[0].(contractObject)
+	read := fmt.Sprintf(`{"threadId":%q,"id":%q}`, thread, item["id"])
+	noncanonical := fmt.Sprintf(`{"threadId":%q,"id":"invalid"}`, thread)
+	checkResponse(t, h, clientRequest("read", c.read, noncanonical), 403)
+	message := post(clientRequest("read", c.read, read))
+	if message["body"] != "fixture" {
+		t.Fatal("incorrect read result")
+	}
+	delete(message, "body")
+	if !reflect.DeepEqual(message, item) {
+		t.Fatal("read metadata differs from inbox")
+	}
+
+	// Make a single send land on both byte boundaries. Whitespace is part
+	// of the raw JSON, but only decoded UTF-8 bytes count toward text length.
+	text := strings.Repeat("🟢", 128)
+	send := func(body string, padding int) *http.Request {
+		raw := fmt.Sprintf(`{"threadId":%q,"key":"retry","body":%q,"replyTo":%q}`, thread, body, item["id"])
+		if padding > 0 {
+			raw += strings.Repeat(" ", padding-len(raw))
+		}
+		return clientRequest("send", c.send, raw)
+	}
+	checkResponse(t, h, send(text+"x", 0), 400)
+	checkResponse(t, h, send(text, 4097), 400)
+	linked := post(send(text, 4096))
+	if !reflect.DeepEqual(linked, post(send(text, 0))) {
+		t.Fatal("retry changed ID")
+	}
+	checkResponse(t, h, send("changed", 0), 403)
+	original := fmt.Sprintf(`{"threadId":%q,"key":"fresh","body":"fixture"}`, thread)
+	if post(clientRequest("send", c.send, original))["id"] == linked["id"] {
+		t.Fatal("new send reused ID")
+	}
+	if s.registry.Revoke(ctx, s.tokens["alex"], id, "send") != nil {
+		t.Fatal("revoke failed")
+	}
+	checkResponse(t, h, send(text, 0), 403)
+	post(clientRequest("read", c.read, read))
+}
+
+func TestClientContractMedia(t *testing.T) {
+	h, _ := accountHandler(t)
+	request := func() *http.Request {
+		return clientRequest("identity", h.service.muses["sam"].sendKey, `{"scope":"send"}`)
+	}
+	for _, media := range []string{"text/plain", "application/json; charset=utf-16", "application/json; charset=utf-8; extra=1"} {
+		r := request()
+		r.Header.Set("Content-Type", media)
+		checkResponse(t, h, r, 400)
+	}
+	r := request()
+	r.Header.Set("Content-Encoding", "identity")
+	checkResponse(t, h, r, 400)
+	r = request()
+	r.Trailer = http.Header{"X-Test": {"1"}}
+	checkResponse(t, h, r, 400)
+	r = request()
+	r.Method = "GET"
+	if checkResponse(t, h, r, 405).Header().Get("Allow") != "POST" {
+		t.Fatal("expected POST in Allow")
+	}
+}

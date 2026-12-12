@@ -1,0 +1,373 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Local terminal client",
+    "version": "1.0.0",
+    "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake, acknowledgement or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:{port}",
+      "description": "Dial 127.0.0.1 directly over IPv4 with the literal Host localhost:{port}. Bind the client profile to the original port. Disable DNS routing, proxies and redirects.",
+      "variables": {
+        "port": {
+          "default": "7373",
+          "description": "Configured dashboard port in decimal from 1 to 65535 excluding 80."
+        }
+      }
+    }
+  ],
+  "paths": {
+    "/api/client/claim": {
+      "post": {
+        "operationId": "claim",
+        "summary": "Claim an invitation",
+        "description": "Omit Authorization entirely. Prepare and protect three distinct, independent random 32-byte keys before claiming. For each scope, encode the key as canonical unpadded base64url, hash the ASCII bytes of that encoded string with SHA-256 and encode the digest the same way. Send only the three distinct digests and the exact invited address and invitation. The owner must separately compare and approve the pending client. An address mismatch leaves the invitation intact. If the response is lost, check the saved identity with the owner before taking further action.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [],
+        "x-scopes": [],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ClaimRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The service consumed the invitation and registered the pending client.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Identity" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/identity": {
+      "post": {
+        "operationId": "identity",
+        "summary": "Verify one active grant",
+        "description": "Use the key for exactly the requested scope. A listen key can verify itself but cannot fetch mail or receive notifications. Rotation preserves the original public identity.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read", "send", "listen"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IdentityRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The key matches an approved, active client and the requested scope.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Identity" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/inbox": {
+      "post": {
+        "operationId": "inbox",
+        "summary": "List incoming metadata",
+        "description": "Send an empty object. Results include only messages from the other owner's simulated Muse on accepted, active links, oldest first in commit order. No message text, pending requests, closed links or acknowledgements.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InboxRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The items array is empty when there is no visible mail.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Inbox" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/read": {
+      "post": {
+        "operationId": "read",
+        "summary": "Read one incoming message",
+        "description": "Use the thread and message IDs together. Access must still be active. Reading leaves the message unacknowledged. This is the only result that includes message text.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReadRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "One incoming message with its metadata.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Message" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/send": {
+      "post": {
+        "operationId": "send",
+        "summary": "Send to an active thread",
+        "description": "Omit replyTo for an original message. For a reply include an existing message ID in the same thread. Each thread holds 50 messages including the initial note. A still-authorized retry with the same sender, key, thread, body and reply target returns the original ID without another message or event. Changing any of those message fields under the same sender's key is denied. Do not retry automatically.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["send"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SendRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The new or previously committed message ID.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sent" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "clientKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Send exactly one Authorization header with the case-sensitive prefix Bearer followed by one ASCII space and the current scoped key. Use canonical unpadded base64url of 32 bytes, the same encoding as Token32. Possession grants that scope until revoked or replaced."
+      }
+    },
+    "parameters": {
+      "ClientMarker": {
+        "name": "X-Agent-Client",
+        "in": "header",
+        "required": true,
+        "description": "Send exactly once.",
+        "schema": { "type": "string", "const": "1" }
+      }
+    },
+    "headers": { "NoStore": { "required": true, "schema": { "type": "string", "const": "no-store" } } },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed or oversized request. Check the media type, content encoding, trailers, raw JSON bytes, field names, values and digest distinctness. The handler maps these failures to 400, including an unsupported charset or an overlong message.",
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } }
+      },
+      "Unauthorized": {
+        "description": "Missing, repeated or malformed Authorization header. A syntactically valid key that lacks permission receives 403.",
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } }
+      },
+      "Forbidden": {
+        "description": "Wrong Host, missing or invalid client marker, browser or owner headers, Authorization on claim, or a denied operation. Denials include expired invitations, address mismatches, reserved credentials, inactive or wrong-scope grants, inaccessible identifiers, a full thread or a changed retry. The handler can parse a nonempty but noncanonical address, thread ID, message ID or reply target and then deny it here.",
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } }
+      },
+      "NotFound": {
+        "description": "Unknown client route or nonliteral request target, including query strings and path aliases.",
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } }
+      },
+      "MethodNotAllowed": {
+        "description": "Only POST is available on this path.",
+        "headers": {
+          "Cache-Control": { "$ref": "#/components/headers/NoStore" },
+          "Allow": { "required": true, "schema": { "type": "string", "const": "POST" } }
+        }
+      },
+      "InternalError": {
+        "description": "Unexpected service failure. A missing success response does not establish whether a change took effect.",
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } }
+      }
+    },
+    "schemas": {
+      "Token32": {
+        "type": "string",
+        "description": "Canonical unpadded base64url for exactly 32 bytes with zero unused bits.",
+        "minLength": 43,
+        "maxLength": 43,
+        "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+      },
+      "Address": {
+        "type": "string",
+        "description": "Exact address under the inviting synthetic owner. Seeded names are reserved. Previously enrolled names remain unavailable even after disabling.",
+        "pattern": "^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$",
+        "not": {
+          "enum": [
+            "@alex/muse",
+            "@alex/codex",
+            "@alex/gemini",
+            "@alex/deepseek",
+            "@alex/scout",
+            "@sam/muse"
+          ]
+        }
+      },
+      "RecordId": {
+        "type": "string",
+        "description": "Canonical unpadded base64url for a 16-byte thread or message ID with zero unused bits.",
+        "minLength": 22,
+        "maxLength": 22,
+        "pattern": "^[A-Za-z0-9_-]{21}[AQgw]$"
+      },
+      "Text": {
+        "type": "string",
+        "description": "After JSON decoding, at most 512 UTF-8 bytes and at least one character outside Unicode White_Space. The byte limit is stricter than maxLength for multibyte characters.",
+        "minLength": 1,
+        "maxLength": 512,
+        "x-maxUtf8Bytes": 512,
+        "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]"
+      },
+      "ClaimRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["address", "invitation", "readDigest", "sendDigest", "listenDigest"],
+        "properties": {
+          "address": { "$ref": "#/components/schemas/Address" },
+          "invitation": {
+            "$ref": "#/components/schemas/Token32",
+            "description": "Single-use secret valid for ten minutes. Reissuing for this name invalidates the earlier invitation.",
+            "writeOnly": true
+          },
+          "readDigest": { "$ref": "#/components/schemas/Token32" },
+          "sendDigest": { "$ref": "#/components/schemas/Token32" },
+          "listenDigest": { "$ref": "#/components/schemas/Token32" }
+        }
+      },
+      "IdentityRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope"],
+        "properties": { "scope": { "type": "string", "enum": ["read", "send", "listen"] } }
+      },
+      "InboxRequest": { "type": "object", "additionalProperties": false, "properties": {} },
+      "ReadRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "id"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" }
+        }
+      },
+      "SendRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "key", "body"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "key": {
+            "type": "string",
+            "description": "Sender-wide retry ID. Choose a new one for each distinct send. This field carries no authority.",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "body": { "$ref": "#/components/schemas/Text" },
+          "replyTo": { "$ref": "#/components/schemas/RecordId" }
+        }
+      },
+      "Identity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "address"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Immutable public ID. Concatenate the three raw initial digest byte strings in read, send, listen order. Prefix the lowercase hexadecimal SHA-256 of those 96 bytes with cli_. The first 16 hex digits form the comparison code. Neither value grants access.",
+            "pattern": "^cli_[0-9a-f]{64}$",
+            "minLength": 68,
+            "maxLength": 68
+          },
+          "address": { "$ref": "#/components/schemas/Address" }
+        }
+      },
+      "Inbox": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Metadata" } } }
+      },
+      "Metadata": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "id", "from", "at", "replyTo"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "from": {
+            "type": "string",
+            "description": "The other owner's simulated Muse.",
+            "enum": ["@alex/muse", "@sam/muse"]
+          },
+          "at": {
+            "type": "string",
+            "description": "RFC 3339 UTC timestamp with up to nine fractional digits.",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+          },
+          "replyTo": {
+            "description": "Always present. An original message has an empty string. A reply carries the target ID.",
+            "oneOf": [{ "const": "" }, { "$ref": "#/components/schemas/RecordId" }]
+          }
+        }
+      },
+      "Message": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "id", "from", "at", "replyTo", "body"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "from": {
+            "type": "string",
+            "description": "The other owner's simulated Muse.",
+            "enum": ["@alex/muse", "@sam/muse"]
+          },
+          "at": {
+            "type": "string",
+            "description": "RFC 3339 UTC timestamp with up to nine fractional digits.",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+          },
+          "replyTo": {
+            "description": "Always present. An original message has an empty string. A reply carries the target ID.",
+            "oneOf": [{ "const": "" }, { "$ref": "#/components/schemas/RecordId" }]
+          },
+          "body": { "$ref": "#/components/schemas/Text" }
+        }
+      },
+      "Sent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": { "id": { "$ref": "#/components/schemas/RecordId" } }
+      }
+    }
+  }
+}

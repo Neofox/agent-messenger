@@ -122,6 +122,12 @@ bin/agent -profile "$profile" -port 7373 send THREAD RETRY_ID MESSAGE
 
 The inbox lists incoming metadata oldest first. Listing and reading never acknowledge a message. Listen is a separate permission with no inbox access or notification delivery here. Send accepts one nonblank line up to 512 UTF-8 bytes. Each thread holds 50 messages including the note. For an unlinked message omit the final `MESSAGE`. Retry IDs take 1–64 ASCII letters, digits, hyphens or underscores. If delivery is uncertain, repeat the same command with the **same** retry ID, text and reply target. An identical retry returns the original ID without duplicating the message.
 
+#### Local client HTTP contract
+
+The [OpenAPI 3.1.1 file](docs/api/local-client.openapi.json) covers five POST operations on the persistent localhost dashboard. Use `claim` to enroll, `identity` to verify one grant, `inbox` to poll, `read` for one incoming message and `send` for an active thread. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. Neither `status` nor `install` is an HTTP route.
+
+Only synthetic clients have been checked. Live adapters remain unverified. The service has no wake or acknowledgement call. The [design](docs/superpowers/specs/2026-12-13-client-api-design.md) and [plan](docs/superpowers/plans/2026-12-13-client-api.md) cover the local scope and handler tests.
+
 #### Recover access
 
 - **Missing invitation or uncertain claim.** Keep any prepared profile. Run `status` and refresh Agents before acting. After unlock the original identity and comparison code remain visible even if a grant is `denied` or the server is `unavailable`. Status exits nonzero unless all grants work. If the name is unclaimed, reissue the invitation to invalidate the previous code and claim with a new filename. For a mismatched or unexpected claim, disable the identity and choose a fresh name.
