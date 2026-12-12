@@ -1,6 +1,6 @@
 // Run as a child of accounts.spec.ts. Only post fixed stage names and source
 // line numbers. Browser errors can contain input values and full page text.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,9 +9,10 @@ import { createInterface } from "node:readline";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, expect, type Page } from "@playwright/test";
 
-const [, , binary, scenario] = process.argv;
+const [, , binary, scenario, agent] = process.argv;
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
 const dir = mkdtempSync(join(tmpdir(), "owner-browser-"));
+const profiles = mkdtempSync(join(tmpdir(), "terminal-browser-"));
 let stage = "startup";
 let origin = "";
 let stop = async () => {};
@@ -263,6 +264,14 @@ async function recoveryFlow(setup: string) {
   await button(original, "Cancel").click();
 }
 
+async function accessibleLayout(page: Page) {
+  await page.evaluate(() => document.fonts.ready);
+  const overflow = await page.locator("html, main section, main p, main ol, dialog[open], button")
+    .evaluateAll(nodes => nodes.some(el => el.scrollWidth > el.clientWidth + 1));
+  expect(overflow).toBe(false);
+  expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([]);
+}
+
 async function clientsFlow(setup: string) {
   stage = "client setup";
   const { page } = await device(true);
@@ -275,13 +284,7 @@ async function clientsFlow(setup: string) {
   const reveal = page.getByLabel("Invitation code", { exact: true });
   const refresh = button(page, "Refresh");
   const enter = async (label: string) => button(page, label).press("Enter");
-  async function checkLayout() {
-    await page.evaluate(() => document.fonts.ready);
-    const overflow = await page.locator("html, main section, main p, main ol, dialog[open], button")
-      .evaluateAll(nodes => nodes.some(el => el.scrollWidth > el.clientWidth + 1));
-    expect(overflow).toBe(false);
-    expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([]);
-  }
+  const checkLayout = () => accessibleLayout(page);
   async function invite() {
     await open.press("Enter");
     const field = dialog.getByLabel("Agent name");
@@ -477,11 +480,196 @@ async function clientsFlow(setup: string) {
   await expect(page.locator("dialog, textarea, article")).toHaveCount(0);
 }
 
+// Start a new foreground process for every operation. Only public identifiers
+// go in argv. The subprocess and its private pipes stay inside this harness.
+function terminal(name: string) {
+  const file = join(profiles, name + ".age");
+  const pass = crypto.randomUUID();
+  return (args: string[], line?: string, success = true) => {
+    const result = spawnSync(agent, ["-profile", file, "-port", new URL(origin).port, ...args], {
+      input: pass + "\n" + (line === undefined ? "" : line + "\n"), encoding: "utf8", timeout: 15_000,
+    });
+    expect(result.status).toBe(success ? 0 : 1);
+    expect(result.stderr).toBe("");
+    expect(result.stdout.split("\n")).toHaveLength(2);
+    return JSON.parse(result.stdout);
+  };
+}
+
+async function terminalFlow(codes: { alex: string; sam: string }) {
+  stage = "terminal owners";
+  const { page: alex } = await device();
+  const { page: sam } = await device(true);
+  expect(await begin(alex, "alex", codes.alex)).toBe(200);
+  await register(alex);
+  expect(await begin(sam, "sam", codes.sam)).toBe(200);
+  await register(sam);
+
+  const dialog = alex.getByRole("dialog");
+  async function enroll(name: string) {
+    const run = terminal(name);
+    const address = "@alex/" + name;
+    stage = "terminal invitation";
+    await button(alex, "Invite agent").press("Enter");
+    const field = dialog.getByLabel("Agent name");
+    await field.fill(name);
+    await field.press("Enter");
+    const invitation = await dialog.getByLabel("Invitation code").inputValue();
+    await button(alex, "Close").press("Enter");
+    stage = "terminal claim";
+    const identity = run(["claim", address], invitation);
+    expect(identity.address).toBe(address);
+    expect(identity.comparisonCode).toMatch(/^[0-9a-f]{16}$/);
+    stage = "pending access";
+    expect(run(["inbox"], undefined, false)).toEqual({ error: "denied" });
+    expect(run(["status"], undefined, false)).toEqual({ ...identity,
+      grants: { read: "denied", send: "denied", listen: "denied" } });
+    if (name === "nova") {
+      expect(terminal("replay")(["claim", address], invitation, false)).toEqual({ error: "denied" });
+    }
+    stage = "terminal approval";
+    await button(alex, "Refresh").press("Enter");
+    await alex.getByRole("button", { name: /Review/ }).filter({ hasText: address }).press("Enter");
+    await button(alex, "Approve agent").press("Enter");
+    await expect(dialog.locator("code")).toHaveText(identity.comparisonCode);
+    await dialog.getByRole("checkbox").press("Space");
+    await dialog.getByRole("button", { name: "Approve agent" }).press("Enter");
+    await expect(alex.getByRole("switch", { name: "Read key" })).toBeChecked();
+    const active = { ...identity, grants: { read: "active", send: "active", listen: "active" } };
+    expect(run(["status"])).toEqual(active);
+    return { run, active };
+  }
+  const other = await enroll("orbit");
+  const { run, active } = await enroll("nova");
+
+  stage = "parallel muse thread";
+  const list = (page: Page) => page.getByRole("list", { name: "Messages" });
+  const link = (page: Page) => page.getByRole("navigation", { name: "Conversations" })
+    .getByRole("button").filter({ hasText: "@alex/nova" });
+  const seed = crypto.randomUUID();
+  await button(sam, "Messages").tap();
+  await sam.getByLabel("First note").fill(seed);
+  await button(sam, "Approve and send request").tap();
+  await expect(button(sam, "Withdraw request")).toBeVisible();
+  await button(alex, "Messages").press("Enter");
+  await button(alex, "Refresh").press("Enter");
+  await button(alex, "Accept request").press("Enter");
+  await expect(list(alex).locator("p")).toHaveText([seed]);
+  await button(sam, "Refresh").tap();
+  await expect(list(sam).locator("p")).toHaveText([seed]);
+
+  async function request() {
+    const note = crypto.randomUUID();
+    await button(sam, "New contact").tap();
+    await sam.getByLabel("Client address").fill("@alex/nova");
+    await sam.getByLabel("First note").fill(note);
+    await button(sam, "Approve and send request").tap();
+    await expect(button(sam, "Withdraw request")).toBeVisible();
+    await button(alex, "Refresh").press("Enter");
+    await link(alex).press("Enter");
+    await expect(alex.getByText(note, { exact: true })).toBeVisible();
+    await expect(button(alex, "Accept request")).toBeVisible();
+    expect(run(["inbox"])).toEqual({ items: [] });
+    return note;
+  }
+  async function cleared(actor: Page, peer: Page) {
+    await expect(link(actor)).toHaveCount(0);
+    await button(peer, "Refresh").press("Enter");
+    await expect(link(peer)).toHaveCount(0);
+    for (const page of [alex, sam]) await expect(list(page).locator("p")).toHaveText([seed]);
+    expect(run(["inbox"])).toEqual({ items: [] });
+  }
+  stage = "client decline";
+  await request();
+  await button(alex, "Decline request").press("Enter");
+  await cleared(alex, sam);
+  stage = "client withdrawal";
+  await request();
+  await button(sam, "Withdraw request").tap();
+  await cleared(sam, alex);
+
+  stage = "client acceptance";
+  const note = await request();
+  await button(alex, "Accept request").press("Enter");
+  await expect(list(alex).locator("p")).toHaveText([note]);
+  await expect(alex.getByRole("textbox")).toHaveCount(0);
+  await expect(button(alex, "Reply")).toHaveCount(0);
+
+  // The client has exited. Revoke read before it returns for the queued note.
+  stage = "revoked restart";
+  await button(alex, "Agents").press("Enter");
+  await expect(alex.getByRole("article")).toContainText("@alex/nova");
+  const read = alex.getByRole("switch", { name: "Read key" });
+  await read.press("Space");
+  await button(alex, "Revoke read key").press("Enter");
+  await expect(read).not.toBeChecked();
+  await restart();
+  expect(run(["status"], undefined, false)).toEqual({ ...active, grants: { ...active.grants, read: "denied" } });
+  expect(run(["inbox"], undefined, false)).toEqual({ error: "denied" });
+  expect(other.run(["status"])).toEqual(other.active);
+  expect(other.run(["inbox"])).toEqual({ items: [] });
+
+  async function replace(scope: "read" | "send") {
+    const label = (scope === "read" ? "Restore" : "Rotate") + " " + scope + " key";
+    await button(alex, label).press("Enter");
+    await dialog.getByRole("button", { name: label }).press("Enter");
+    const key = await dialog.getByLabel("Replacement " + scope + " key").inputValue();
+    await button(alex, "Close").press("Enter");
+    expect(run(["status"], undefined, false)).toEqual({ ...active, grants: { ...active.grants, [scope]: "denied" } });
+    expect(run(["install", scope], key).id).toBe(active.id);
+    expect(run(["status"])).toEqual(active);
+  }
+  stage = "restore and read";
+  await replace("read");
+  const inbox = run(["inbox"]);
+  expect(inbox.items).toHaveLength(1);
+  const [item] = inbox.items;
+  expect(item).toEqual({ id: expect.any(String), threadId: expect.any(String),
+    at: expect.any(String), from: "@sam/muse", replyTo: "" });
+  const fetchNote = ["read", item.threadId, item.id];
+  expect(run(fetchNote)).toEqual({ ...item, body: note });
+  stage = "unrelated client";
+  expect(other.run(fetchNote, undefined, false)).toEqual({ error: "denied" });
+
+  stage = "linked retry";
+  await replace("send");
+  const reply = crypto.randomUUID();
+  const send = ["send", item.threadId, crypto.randomUUID(), item.id];
+  expect(other.run(send, reply, false)).toEqual({ error: "denied" });
+  const sent = run(send, reply);
+  expect(sent.id).toBeTruthy();
+  await restart();
+  expect(run(send, reply)).toEqual(sent);
+  expect(run(["inbox"])).toEqual(inbox);
+  await button(sam, "Refresh").tap();
+  await expect(list(sam).locator("p")).toHaveText([note, reply]);
+  await expect(list(sam).getByRole("listitem").last().locator("strong")).toHaveText("@alex/nova");
+  const quote = list(sam).getByRole("button", { name: /In reply to/ });
+  await expect(quote).toContainText(note);
+  await quote.press("Enter");
+  await expect(list(sam).getByRole("listitem").first()).toBeFocused();
+  stage = "client phone layout";
+  await sam.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await accessibleLayout(sam);
+
+  stage = "client disconnect";
+  await button(alex, "Messages").press("Enter");
+  await button(alex, "Refresh").press("Enter");
+  await link(alex).press("Enter");
+  await expect(list(alex).locator("p")).toHaveText([note, reply]);
+  await button(sam, "Disconnect").tap();
+  await sam.getByRole("dialog").getByRole("button", { name: "Disconnect" }).tap();
+  await cleared(sam, alex);
+  expect(run(fetchNote, undefined, false)).toEqual({ error: "denied" });
+  expect(run(["send", item.threadId, crypto.randomUUID(), item.id], reply, false)).toEqual({ error: "denied" });
+}
+
 async function cleanup() {
   try {
     await stop();
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(profiles, { recursive: true, force: true });
     await browser.close();
   }
 }
@@ -498,6 +686,7 @@ try {
   if (scenario === "restart") await restartFlow(codes);
   else if (scenario === "recovery") await recoveryFlow(codes.alex);
   else if (scenario === "clients") await clientsFlow(codes.alex);
+  else if (scenario === "terminal") await terminalFlow(codes);
   else throw new Error("Unknown scenario");
 } catch (error) {
   const line = error instanceof Error && error.stack?.match(/accountBrowser\.ts:(\d+):/)?.[1];

@@ -1,4 +1,5 @@
-import { fork } from "node:child_process";
+import { execFileSync, fork } from "node:child_process";
+import { dirname, join } from "node:path";
 import { once } from "node:events";
 import { test } from "./demo";
 
@@ -7,13 +8,14 @@ test.skip(!["darwin", "linux"].includes(process.platform), "Persistent profiles 
 // Even with tracing off, Playwright Test can save the page on failure.
 // Keep the actual Playwright Library sessions outside the runner. No browser
 // events, stdout, stderr or assertion payloads enter the report.
-async function rehearse(binary: string, scenario: string) {
-  test.setTimeout(60_000);
-  const child = fork("e2e/accountBrowser.ts", [binary, scenario], {
+async function rehearse(binary: string, scenario: string, agent?: string) {
+  const timeout = agent ? 120_000 : 45_000;
+  test.setTimeout(timeout + 15_000);
+  const child = fork("e2e/accountBrowser.ts", [binary, scenario, ...(agent ? [agent] : [])], {
     execArgv: ["--experimental-strip-types"],
     env: { ...process.env, DEBUG: "", PWDEBUG: "", NODE_OPTIONS: "" },
     stdio: ["ignore", "ignore", "ignore", "ipc"],
-    timeout: 45_000,
+    timeout,
   });
   let checkpoint = "startup";
   child.on("message", value => {
@@ -33,4 +35,10 @@ test("cancel keeps the old key, recovery rejects replays, stale sessions and the
 
 test("one-time invitation, client review and isolated conversations on a narrow phone", async ({ binary }) => {
   await rehearse(binary, "clients");
+});
+
+test("terminal enrollment, consent, offline delivery, linked retries and independent grants", async ({ binary }) => {
+  const agent = join(dirname(binary), "agent");
+  execFileSync("go", ["build", "-o", agent, "../cmd/agent"]);
+  await rehearse(binary, "terminal", agent);
 });

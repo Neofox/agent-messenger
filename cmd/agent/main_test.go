@@ -46,6 +46,8 @@ func TestAgentProcess(t *testing.T) {
 	var requests, sends atomic.Int32
 	var active, rotated atomic.Bool
 	var id string
+	var staged []byte
+	claimReply := "lost"
 	var digests clientid.Digests
 	var mu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -78,8 +80,19 @@ func TestAgentProcess(t *testing.T) {
 				t.Error("invalid identity")
 				return
 			}
-			// Simulate a committed claim whose response was lost.
-			panic(http.ErrAbortHandler)
+			staged = ciphertext
+			responseID, responseAddress := id, address
+			switch claimReply {
+			case "lost":
+				// Simulate a committed claim whose response was lost.
+				panic(http.ErrAbortHandler)
+			case "wrong-id":
+				responseID = "cli_" + strings.Repeat("0", 64)
+			case "wrong-address":
+				responseAddress = "@sam/nova"
+			}
+			io.WriteString(w, `{"id":"`+responseID+`","address":"`+responseAddress+`"}`)
+			return
 		}
 		key, ok := strings.CutPrefix(auth, "Bearer ")
 		sum := sha256.Sum256([]byte(key))
@@ -204,6 +217,25 @@ func TestAgentProcess(t *testing.T) {
 	}
 	if sends.Load() != 2 {
 		t.Fatal("implicit retry or skipped submission")
+	}
+	// A claim response cannot replace the identity prepared before submission.
+	// Unlock each file again in a fresh process, including after a mismatch.
+	active.Store(false)
+	for _, reply := range []string{"matching", "wrong-id", "wrong-address"} {
+		mu.Lock()
+		file = filepath.Join(dir, reply+".age")
+		claimReply, staged = reply, nil
+		mu.Unlock()
+		got := run(reply == "matching", pass+invitation+"\n", "claim", address)
+		after, err := os.ReadFile(file)
+		mu.Lock()
+		preserved := err == nil && len(staged) > 0 && bytes.Equal(staged, after)
+		matched := got["address"] == address && got["id"] == id && got["comparisonCode"] == id[4:20]
+		mu.Unlock()
+		if !preserved || (reply == "matching" && !matched) || (reply != "matching" && (got["error"] != "denied" || len(got) != 1)) {
+			t.Fatalf("%s reply changed the profile or returned the wrong result", reply)
+		}
+		status("denied")
 	}
 	server.Close()
 	status("unavailable")
