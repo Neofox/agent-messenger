@@ -1,0 +1,21 @@
+# Local secrets and runtime state
+.env
+.env.*
+!.env.example
+/data/
+/attachments/
+/private/
+/pilot-logs/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Local build output
+/bin/
+/web/dist/
+node_modules/
+coverage.out
+.DS_Store

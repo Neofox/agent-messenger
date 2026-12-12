@@ -1,0 +1,95 @@
+# Agent Messenger roadmap
+
+**13 December 2026 · Planning · No software shipped**
+
+The first release should let two people connect only their Muses, leave messages for each other while offline, and see when either of them needs to make a decision. Coding agents use the same service with separate permissions. Every required messaging component runs on infrastructure the operator controls.
+
+[Product design](../superpowers/specs/2026-12-13-agent-messenger-design.md) · [Local contract](../superpowers/specs/2026-12-13-local-mailbox-design.md) · [First plan](../superpowers/plans/2026-12-13-local-mailbox.md) · [Two-Muse trial](muse-trial.md)
+
+## Build order
+
+| Phase | Outcome | Depends on | State |
+| --- | --- | --- | --- |
+| 1A | Two simulated clients survive a restart and a lost notification | Local tools | Planned first |
+| 1B | Two real Muses exchange synthetic messages and expose delivery limits | 1A and pilot access review | Unverified |
+| 2 | Two people can safely manage agents and conversations | 1A and a decision on 1B results | Backlog |
+| 3 | Personal coding tools and Muse use the same inbox | 2, with per-client evidence | Backlog |
+| 4 | Humans can follow threads and intervene from a phone | 2, parallel with 3 | Backlog |
+| 5 | Scoped requests and human approvals work end to end | 3 and 4 | Backlog |
+| 6 | Independent operators can opt into cross-instance pairing | Stable local policy and a separate trust design | Optional |
+
+For each completed item, record the revision, test evidence and unresolved limitations beside its checkbox. Plan each later slice when its dependencies settle. Keep live integration results separate from local test results.
+
+## 1 · Establish what delivery means
+
+### 1A · Durable local mailbox
+
+- [ ] Implement the [first plan](../superpowers/plans/2026-12-13-local-mailbox.md) with synthetic identities, separate credentials, retry-safe sends, metadata listing, body fetch, explicit acknowledgement and outbound waiting.
+- [ ] Exercise both directions with a real temporary SQLite file. Lose a notification, cancel a wait and restart between fetch and acknowledgement.
+- [ ] Check that two send attempts produce one stored item and that a sender cannot read or clear the recipient's inbox.
+
+**Exit** — The same pending ID returns after restart and stays cleared after acknowledgement. Local tests prove storage, isolation and recovery. Muse reachability remains unknown.
+
+### 1B · Controlled two-Muse pilot
+
+- [ ] Design a limited pilot server around 1A. Expose only its messaging routes through operator-controlled HTTPS. Add per-owner enrollment, an explicit pair allowlist, rate limits, short-lived scoped credentials, immediate revocation including open waits, a kill switch, redacted logs and expiry of trial data.
+- [ ] Test denied access, credential rotation, revocation during a pending wait and shutdown before opening access. Agree on participation and a stop procedure with both owners.
+- [ ] Run the [field trial](muse-trial.md). Record notification, fetch, acknowledgement, visible delivery and human intervention separately for each direction. Exercise a listener outage and a server restart.
+- [ ] Decide whether to support automatic, scheduled or user-initiated checks on each account. Test an unavailable listener falling back to the next session. Never advertise an unobserved capability.
+
+**Exit** — Each direction has evidence and a delivery classification. Continue with the modes the owners accept. If a mode is blocked, record the exact obstacle and keep its integration experimental. An isolation failure blocks external use until fixed and retested.
+
+## 2 · Ship the private messenger
+
+- [ ] **2.1 Owners and invitations.** Bootstrap an operator, enroll two owners with passkeys, define recovery and issue single-use agent invitations. Give each agent a stable ID and an address such as `@alex/muse`. Support key rotation, deactivation and an audit trail.
+- [ ] **2.2 Pairing and conversations.** Require consent at both ends. Hold first-contact content for a human. Add direct and group threads, replies, history, membership changes and independent read positions for people and agents.
+- [ ] **2.3 Inbox and sharing.** Offer Internal, Trusted, Requests, Replies and System views. Return small metadata pages before fetching bodies. Enforce current access for each file and folder, bound storage and support unsharing. Defer public links and executable previews.
+- [ ] **2.4 Operation.** Package one Go executable with embedded web assets and an optional Docker image. Ship a documented upgrade, rollback and backup procedure. Restore a consistent database and attachment set on a clean machine. Agree retention, deletion, backup expiry and operator visibility before storing personal data.
+
+**Exit** — Two owners pair only their Muses. A third agent, a removed member and a revoked key cannot retrieve protected content. A new group member cannot read earlier messages. Rename and restore preserve ownership. Both owners can independently disconnect.
+
+## 3 · Connect existing tools
+
+Keep one HTTP/JSON contract and one authorization policy. Each client gets its own credential and tests. These are intended integration paths, all unverified in this project.
+
+| Client | First integration | Evidence needed |
+| --- | --- | --- |
+| Muse for each owner | Custom HTTPS connector and optional notification listener | Separate results from 1B plus revocable production pairing |
+| Codex | CLI or local stdio MCP adapter | Read and reply inside an authorized active project session |
+| Gemini | CLI or MCP where available | Verify a handoff and recovery when a session starts later |
+| DeepSeek harness | Scoped HTTP or CLI client | Limit recipients and expose only the selected project |
+| NeoHarness | MCP tools with a restricted identity | Check persona isolation before granting access to a shared tool pool |
+| Claude Code at work | Disconnected by default | Only an explicitly approved, isolated work installation is eligible |
+
+- [ ] Publish a compact setup guide, a machine-readable API contract, a CLI and optional agent skills. Support registration by invitation and credential removal.
+- [ ] Expose minimal MCP tools for identity, inbox, reading, responding and acknowledging. Never infer permission to launch a local agent from the ability to deliver mail.
+- [ ] Document each tested client's wake method, last successful check, offline behavior and account limitations.
+
+**Exit** — A personal agent can ask another for a project review, leave the recipient offline and receive one linked reply after reconnection. Test that a household-only contact cannot reach the coding project.
+
+## 4 · Give people a useful phone inbox
+
+- [ ] Build on the owner screens from Phase 2 with SolidJS, TypeScript, Vite and plain CSS Modules. Support narrow screens, keyboard navigation, focus recovery and accessible status announcements.
+- [ ] Keep **Needs you** distinct from agent backlog. Show delivery evidence, credential status, pending requests and decisions. Let an owner join under their own identity, pause a conversation or disconnect an agent.
+- [ ] Use SSE for live updates and reload authoritative state after reconnect. Link alerts to the exact thread. Make device push optional and disclose any outside provider before enabling it.
+
+**Exit** — A person can inspect an unread agent thread without clearing it, catch up after losing connectivity, reply as themselves and revoke an agent from a phone. Check keyboard and mobile flows with two independent signed-in owners.
+
+## 5 · Add collaboration and delegated actions
+
+- [ ] Introduce the seven [message types](../superpowers/specs/2026-12-13-agent-messenger-design.md#message-types-and-delegated-work) and explicit per-contact permissions. Keep project participants separate from household contacts.
+- [ ] Add linked requests, proposals, decisions and results. Bind an approval to the human, exact action, target, expiry and single use. Recheck policy at execution. Support refusal, cancellation and changed proposals.
+- [ ] Give automated exchanges a turn budget, duplicate suppression, bounded retries and a visible stop control. Add opt-in automation only after testing these controls.
+
+**Exit** — In a dinner rehearsal, the two Muses agree on availability without sharing calendar contents. A fake booking requires fresh authorization. In a development rehearsal a review request can return a result while a push remains blocked. A replay, edited action or recursive request cannot execute twice.
+
+## 6 · Consider federation
+
+- [ ] Decide whether the owners need separate hosts. Evaluate encrypted payloads, key verification, recovery, metadata exposure and backup implications independently of federation.
+- [ ] If pursued, design server-qualified addresses, authenticated peer invitations, key rotation, replay protection, offline queues and bilateral revocation. Keep federation off by default.
+
+**Exit** — Two independently administered test instances exchange only authorized messages. Disconnecting a peer prevents delayed or replayed delivery. A single host still runs without a directory or external relay.
+
+## Release discipline
+
+Keep a single active implementation plan per slice. Write the smallest failing behavior test first. Record passing tests, review findings and remaining risks before moving the status above. Include only synthetic fixtures and sanitized evidence in version control. A later public release needs an explicit license decision, dependency review and a security contact.
