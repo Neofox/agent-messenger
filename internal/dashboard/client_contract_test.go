@@ -196,6 +196,16 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, send bo
 		if _, ok := field["$ref"]; ok {
 			field = contractRef(t, doc, field, "schemas")
 		}
+		if name == "replyTo" && !send {
+			choices := []any{contractObject{"const": ""}, contractObject{"$ref": "#/components/schemas/RecordId"}}
+			if !reflect.DeepEqual(field["oneOf"], choices) {
+				t.Fatal("unexpected incoming replyTo schema")
+			}
+			if value == "" {
+				continue
+			}
+			field = contractAt(t, doc, "components", "schemas", "RecordId")
+		}
 		switch {
 		case name == "items":
 			items, ok := value.([]any)
@@ -209,11 +219,6 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, send bo
 				if _, ok := entry["body"]; ok {
 					t.Fatal("message text in metadata")
 				}
-			}
-		case name == "replyTo" && !send:
-			choices := []any{contractObject{"const": ""}, contractObject{"$ref": "#/components/schemas/RecordId"}}
-			if !reflect.DeepEqual(field["oneOf"], choices) || value != "" {
-				t.Fatal("original incoming message must have an explicit empty replyTo")
 			}
 		default:
 			text, ok := value.(string)
@@ -294,6 +299,9 @@ func TestClientContractExchange(t *testing.T) {
 		t.Fatal("missing incoming metadata")
 	}
 	item := items[0].(contractObject)
+	if item["replyTo"] != "" {
+		t.Fatal("original incoming message must have an explicit empty replyTo")
+	}
 	read := fmt.Sprintf(`{"threadId":%q,"id":%q}`, thread, item["id"])
 	noncanonical := fmt.Sprintf(`{"threadId":%q,"id":"invalid"}`, thread)
 	checkResponse(t, h, clientRequest("read", c.read, noncanonical), 403)
@@ -323,6 +331,24 @@ func TestClientContractExchange(t *testing.T) {
 		t.Fatal("retry changed ID")
 	}
 	checkResponse(t, h, send("changed", 0), 403)
+	target := linked["id"].(string)
+	replyID, err := s.registry.SendDirect(ctx, s.muses["sam"].sendKey, thread, "reply", "fixture", target)
+	if err != nil {
+		t.Fatal("incoming reply failed")
+	}
+	items = inbox()
+	if len(items) != 2 || !reflect.DeepEqual(items[0], item) {
+		t.Fatal("unexpected inbox after reply")
+	}
+	reply := items[1].(contractObject)
+	if reply["id"] != replyID || reply["replyTo"] != target {
+		t.Fatal("incorrect inbox reply target")
+	}
+	readReply := fmt.Sprintf(`{"threadId":%q,"id":%q}`, thread, replyID)
+	result := post(clientRequest("read", c.read, readReply))
+	if result["id"] != replyID || result["replyTo"] != target {
+		t.Fatal("incorrect read reply target")
+	}
 	original := fmt.Sprintf(`{"threadId":%q,"key":"fresh","body":"fixture"}`, thread)
 	if post(clientRequest("send", c.send, original))["id"] == linked["id"] {
 		t.Fatal("new send reused ID")
