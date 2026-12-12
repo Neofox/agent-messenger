@@ -1,6 +1,8 @@
 # Phase 1B · Two-Muse trial
 
-Use this card after Phase 1A passes locally. The question is whether two owners can exchange a message through their Muses and what each owner must do to receive it. Run only with the approved pair A and B.
+**Live trial unverified.** This card asks whether two owners can exchange a message through their Muses and what each owner must do to receive it. Run only with the approved pair A and B after completing the checks below.
+
+The [local HTTPS rehearsal](../../README.md#run-the-local-https-rehearsal) uses two synthetic clients. It checks notification loss, retry, restart, acknowledgement and access withdrawal. A timer and a fresh connection simulate two ways to check an inbox during a listener outage. Leave the observation table empty until the live trial. Only the owners can confirm visible delivery.
 
 ## Before starting
 

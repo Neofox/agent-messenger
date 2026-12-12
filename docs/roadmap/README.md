@@ -1,6 +1,6 @@
 # Agent Messenger roadmap
 
-**13 December 2026 · Phase 1A verified locally**
+**13 December 2026 · Phase 1A and the local HTTPS rehearsal verified**
 
 The first release should let two people connect only their Muses, leave messages for each other while offline, and see when either of them needs to make a decision. Coding agents use the same service with separate permissions. Every required messaging component runs on infrastructure the operator controls.
 
@@ -11,7 +11,7 @@ The first release should let two people connect only their Muses, leave messages
 | Phase | Outcome | Depends on | State |
 | --- | --- | --- | --- |
 | 1A | Two simulated clients survive a restart and a lost notification | Local tools | Verified locally |
-| 1B | Two real Muses exchange synthetic messages and expose delivery limits | 1A and pilot access review | Unverified |
+| 1B | Two real Muses exchange synthetic messages and expose delivery limits | 1A and pilot access review | Rehearsed locally, live trial unverified |
 | 2 | Two people can safely manage agents and conversations | 1A and a decision on 1B results | Backlog |
 | 3 | Personal coding tools and Muse use the same inbox | 2, with per-client evidence | Backlog |
 | 4 | Humans can follow threads and intervene from a phone | 2, parallel with 3 | Backlog |
@@ -34,8 +34,18 @@ For each completed item, record the revision, test evidence and unresolved limit
 
 ### 1B · Controlled two-Muse pilot
 
-- [ ] Design a limited pilot server around 1A. Expose only its messaging routes through operator-controlled HTTPS. Add per-owner enrollment, an explicit pair allowlist, rate limits, short-lived scoped credentials, immediate revocation including open waits, a kill switch, redacted logs and expiry of trial data.
-- [ ] Test denied access, credential rotation, revocation during a pending wait and shutdown before opening access. Agree on participation and a stop procedure with both owners.
+#### Local rehearsal
+
+- [x] Implement the [HTTPS design](../superpowers/specs/2026-12-13-muse-pilot-design.md) and [plan](../superpowers/plans/2026-12-13-muse-pilot.md). Limit access to two synthetic owners, separate mailbox and notification permissions, bound request rates and interrupt waits when access ends.
+- [x] Run the five messaging routes over disposable loopback HTTPS. Preserve pending mail and the original access deadline across orderly restarts. Stop the service and remove the private mailbox on expiry or shutdown.
+- [x] [Rehearse the exchange](../../README.md#run-the-local-https-rehearsal) in both directions. Drop a notification, retry a send, simulate a scheduled check and a session check, rotate and revoke credentials, deny an overlapping poll and withdraw with queued mail.
+
+**Local evidence** — `TestRehearsal` checks every step and limits output to UTC timing, fixed labels, status and result. `TestRehearsalEarlyFailure` interrupts reporting after startup and checks shutdown and directory removal. Vet and the full suite passed, including three shuffled runs with the race detector. These checks cover one process on one host. They establish no real account capability.
+
+#### Live pilot · Unverified
+
+- [ ] Obtain both owners' agreement and a stop procedure. Review the proposed host and external exposure, including HTTPS, recipient isolation, rate limits, access revocation, log retention and data expiry. Keep external access closed until approved.
+- [ ] Verify real enrollment, pairing and short-lived credentials for each owner. Test rotation, denial, interruption of open waits and complete shutdown on the approved pilot system.
 - [ ] Run the [field trial](muse-trial.md). Record notification, fetch, acknowledgement, visible delivery and human intervention separately for each direction. Exercise a listener outage and a server restart.
 - [ ] Decide whether to support automatic, scheduled or user-initiated checks on each account. Test an unavailable listener falling back to the next session. Never advertise an unobserved capability.
 
