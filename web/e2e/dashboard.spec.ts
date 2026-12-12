@@ -216,6 +216,63 @@ async function switchOwner(page: Page, owner: string) {
   await expect(page.getByRole("article")).toContainText("@" + owner.toLowerCase() + "/muse");
 }
 
+test("switching owners from index.html survives reload", async ({ page, demo }) => {
+  await page.goto(demo + "/index.html");
+  await switchOwner(page, "Sam");
+  expect((await page.reload())?.status()).toBe(200);
+  await expect(row(page, "@sam/muse")).toBeVisible();
+});
+
+test("an unclaimed invitation shows the address without linking to a missing agent", async ({ page }) => {
+  await page.route("**/api/owners/sam", async route => {
+    const response = await route.fetch();
+    const snapshot = await response.json();
+    snapshot.events.push({
+      kind: "invited", name: "nova", agentId: "", scope: "",
+      sequence: ++snapshot.version, at: new Date().toISOString(),
+    });
+    await route.fulfill({ response, json: snapshot });
+  });
+  await switchOwner(page, "Sam");
+  await button(page, "Activity").click();
+  const latest = page.getByRole("listitem").first();
+  await expect(latest).toContainText("Invitation created");
+  await expect(latest).toContainText("@sam/nova");
+  await expect(latest.getByRole("button")).toHaveCount(0);
+});
+
+test("a refresh from an earlier visit cannot clear the new visit’s status", async ({ page }) => {
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/owners/alex", async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  const pending = page.waitForRequest("**/api/owners/alex");
+  await button(page, "Refresh").click();
+  await pending;
+  await switchOwner(page, "Sam");
+  await switchOwner(page, "Alex");
+  await button(page, "Refresh").click();
+  const status = page.getByRole("status");
+  await expect(status).toContainText("refreshed");
+  const finished = page.waitForEvent("requestfinished", req => req.url().endsWith("/alex"));
+  release.resolve();
+  await finished;
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+  expect(await status.textContent()).toContain("refreshed");
+});
+
+test("pixel avatars distinguish names with the same initial and survive reload", async ({ page }) => {
+  const avatar = page.getByRole("article").locator('header span[aria-hidden="true"]');
+  await invite(page, "nova");
+  const nova = await avatar.screenshot();
+  await invite(page, "nora");
+  expect(nova.equals(await avatar.screenshot())).toBe(false);
+  await page.reload();
+  await row(page, "@alex/nova").click();
+  expect(nova.equals(await avatar.screenshot())).toBe(true);
+});
+
 test("a late Alex response cannot replace Sam’s profile, controls, focus or activity", async ({ page }) => {
   const release = Promise.withResolvers<void>();
   const committed = Promise.withResolvers<void>();

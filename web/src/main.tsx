@@ -48,7 +48,7 @@ function App() {
 
   function switchTo(owner: Owner) {
     if (owner === app.owner()) return;
-    window.history.replaceState(null, "", "?owner=" + owner);
+    window.history.replaceState(null, "", "/?owner=" + owner);
     setDialog(undefined);
     setSelected("");
     navigate(false);
@@ -72,8 +72,10 @@ function App() {
 
   async function refresh(manual = false) {
     if (app.busy() || document.hidden) return;
+    const visit = app.visit();
     const before = app.snapshot();
     const result = await app.refresh();
+    if (visit !== app.visit()) return;
     const pending = dialog();
     if (pending && pending.before !== app.snapshot()) {
       setDialog(undefined);

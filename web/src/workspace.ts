@@ -89,7 +89,7 @@ export function createWorkspace(initial: Owner) {
     return load({ ...action, version: before.version });
   }
 
-  return { owner, snapshot, busy, error, refresh: () => load(), switchOwner, submit };
+  return { owner, snapshot, busy, error, visit: () => generation, refresh: () => load(), switchOwner, submit };
 }
 
 export function createStatus() {

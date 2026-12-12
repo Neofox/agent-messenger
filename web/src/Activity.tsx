@@ -62,9 +62,14 @@ export function Activity(props: {
       <For each={activity(props.snapshot.events, selected())} fallback={<li class={s.empty}>No activity yet.</li>}>
         {event => {
           const agent = agents().find(a => event.agentId ? a.id === event.agentId : a.name === event.name);
+          const Icon = events[event.kind][1];
           return <li>
             <Show when={agent} fallback={
-              <div class={s.record}><UserPlus />{describe(event)}<Timestamp event={event} /></div>
+              <div class={s.record}>
+                <Icon />
+                <span>{describe(event)}{event.name && <small>@{props.snapshot.owner}/{event.name}</small>}</span>
+                <Timestamp event={event} />
+              </div>
             }>{target =>
               <button class={s.record} onClick={() => props.select(target())}>
                 <Avatar name={target().name} />

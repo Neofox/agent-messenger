@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,11 +56,17 @@ func exchange(t *testing.T, req *http.Request, want int) []byte {
 		h.Get("Cross-Origin-Resource-Policy") != "same-origin" || h.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal("missing response protection or CORS enabled")
 	}
-	csp := h.Get("Content-Security-Policy")
-	for _, directive := range []string{"default-src 'none'", "frame-ancestors 'none'", "script-src 'self'", "connect-src 'self'", "img-src 'self'", "font-src 'self'", "style-src 'self'"} {
-		if !strings.Contains(csp, directive) {
-			t.Fatalf("missing CSP directive %q", directive)
-		}
+	wantCSP := []string{
+		"base-uri 'none'", "connect-src 'self'", "default-src 'none'", "font-src 'self'", "form-action 'none'",
+		"frame-ancestors 'none'", "img-src 'self'", "script-src 'self'", "style-src 'self'",
+	}
+	directives := strings.Split(h.Get("Content-Security-Policy"), ";")
+	for i, directive := range directives {
+		directives[i] = strings.TrimSpace(directive)
+	}
+	slices.Sort(directives)
+	if !slices.Equal(directives, wantCSP) {
+		t.Fatalf("unexpected CSP directives %q", directives)
 	}
 	if want == 200 && strings.HasPrefix(req.URL.Path, "/api/") && h.Get("Content-Type") != "application/json" {
 		t.Fatal("snapshot not served as JSON")
