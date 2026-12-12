@@ -1,11 +1,12 @@
-import { batch, createEffect, createMemo, createSignal, For, Match, onMount, Show, Switch } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { render } from "solid-js/web";
 import { ArrowLeft, Bot, Check, ChevronDown, History, LogOut, MessageCircle, Plus, RefreshCw } from "lucide-solid";
 import { Account, SessionCheck } from "./Account";
 import { createSession, createStatus, createWorkspace, initialOwner, watchSession, type SessionBinding } from "./workspace";
-import type { Action, Agent, Owner, Snapshot } from "./api";
+import type { Action, Agent, Handoff, Owner, Snapshot } from "./api";
 import { Disclosure, display } from "./Identity";
 import { Profile, Roster } from "./Agents";
+import { HandoffDialog } from "./HandoffDialog";
 import { Messages } from "./Messages";
 import { Activity } from "./Activity";
 import { DecisionDialog, type Decision } from "./Decision";
@@ -42,7 +43,24 @@ function Dashboard(props: {
   const [drill, setDrill] = createSignal(false);
   const [dialog, setDialog] = createSignal<{ before: Snapshot; decision: Decision }>();
   const [message, setMessage] = createStatus();
-  let navigation = 0;
+  const [handoff, setHandoff] = createSignal<Handoff>();
+  onCleanup(() => setHandoff(undefined));
+
+  function leaveView() {
+    app.leaveView();
+    setMessage("");
+    setDialog(undefined);
+    setHandoff(undefined);
+  }
+
+  function closeHandoff(expired = false) {
+    const value = handoff();
+    if (!value) return;
+    setHandoff(undefined);
+    if (expired) setMessage("Invitation expired. Invite the same unclaimed name to get a new code.");
+    focus(value.kind === "invite" ? "#invite" : "#profile-name");
+  }
+
   const agent = createMemo(() => {
     const agents = app.snapshot()?.agents ?? [];
     return agents.find(agent => agent.id === selected()) ??
@@ -63,7 +81,7 @@ function Dashboard(props: {
   });
 
   function navigate(next: Page, id = "") {
-    navigation++;
+    leaveView();
     batch(() => {
       setDrill(false);
       setPage(next);
@@ -85,7 +103,7 @@ function Dashboard(props: {
   }
 
   function select(target: Agent) {
-    navigation++;
+    leaveView();
     if (page() !== "Agents") navigate("Agents");
     setSelected(target.id);
     setDrill(true);
@@ -95,7 +113,7 @@ function Dashboard(props: {
   }
 
   function back() {
-    navigation++;
+    leaveView();
     setDrill(false);
     const row = document.querySelector<HTMLElement>("aside [aria-current]");
     (row ?? document.querySelector("aside input"))?.focus();
@@ -107,6 +125,11 @@ function Dashboard(props: {
     const before = app.snapshot();
     const result = await app.refresh();
     if (visit !== app.visit()) return;
+    if (handoff() && before !== app.snapshot()) {
+      closeHandoff();
+      setMessage("Account changed. Review the latest details.");
+      return;
+    }
     const pending = dialog();
     if (pending && pending.before !== app.snapshot()) {
       setDialog(undefined);
@@ -144,15 +167,16 @@ function Dashboard(props: {
 
   async function submit(before: Snapshot, action: Action) {
     setMessage("");
-    const view = navigation;
+    const view = app.view();
     const previousFocus = document.activeElement;
-    const result = await app.submit(before, action);
-    if (!result || result !== app.snapshot()) return;
+    const result = await app.submit(before, action, value => setHandoff(value));
+    if (!result || result !== app.snapshot() || handoff()) return;
     // The snapshot must update even if the user has moved on during the request.
     // In that case keep their current view, search and keyboard focus intact.
     const focusMoved = document.activeElement !== document.body && document.activeElement !== previousFocus;
     const saved = !app.error();
-    if (view !== navigation || focusMoved) return saved;
+    if (view !== app.view()) return;
+    if (focusMoved) return saved;
     if (app.error()) {
       focus('[role="alert"]');
       return;
@@ -162,7 +186,7 @@ function Dashboard(props: {
         setMessage("Message added.");
         focus(document.querySelector("textarea") ? "textarea" : "#conversation-title");
       } else {
-        if (action.kind === "disconnect") setMessage("Muses disconnected.");
+        if (action.kind === "disconnect") setMessage(before.thread.id === action.threadId ? "Muses disconnected." : "Conversation disconnected.");
         if (action.kind === "decline") setMessage("Request declined.");
         if (action.kind === "withdraw") setMessage("Request withdrawn.");
         focus("#conversation-title");
@@ -234,7 +258,7 @@ function Dashboard(props: {
         <button class={s.iconButton} aria-label="Refresh" title="Refresh" aria-disabled={app.busy()}
           onClick={() => void refresh(true)}><RefreshCw size={17} /></button>
         <Show when={page() === "Agents"}>
-          <button class={s.primary} aria-haspopup="dialog" disabled={!app.snapshot() || app.busy()} onClick={() => decide({ kind: "invite" })}>
+          <button id="invite" class={s.primary} aria-haspopup="dialog" disabled={!app.snapshot() || app.busy()} onClick={() => decide({ kind: "invite" })}>
             <Plus size={18} />Invite agent
           </button>
         </Show>
@@ -253,7 +277,7 @@ function Dashboard(props: {
       <Show when={app.snapshot()} fallback={app.busy() && <p class={s.empty}>Loading…</p>}>
         {snapshot => <Switch>
           <Match when={page() === "Messages"}>
-            <Messages demo={!account} snapshot={snapshot()} busy={app.busy()} saving={app.saving()} submit={submit} decide={decide} />
+            <Messages demo={!account} snapshot={snapshot()} busy={app.busy()} saving={app.saving()} submit={submit} decide={decide} leaveView={leaveView} />
           </Match>
           <Match when={page() === "Activity"}>
             <Activity snapshot={snapshot()} filter={filter()} setFilter={setFilter} select={select} />
@@ -261,7 +285,7 @@ function Dashboard(props: {
           <Match when={page() === "Agents"}>
             <div class={s.workspace}>
               <Roster agents={snapshot().agents} selected={agent()} query={query()}
-                search={value => { navigation++; setQuery(value); }} select={select} />
+                search={value => { leaveView(); setQuery(value); }} select={select} />
               <Show when={agent()}>{target =>
                 <Profile agent={target()} snapshot={snapshot()} busy={app.busy()} decide={decide}
                   history={() => navigate("Activity", target().id)} />
@@ -271,8 +295,11 @@ function Dashboard(props: {
         </Switch>}
       </Show>
       <Show when={dialog()} keyed>{pending =>
-        <DecisionDialog snapshot={pending.before} decision={pending.decision} busy={app.busy()}
+        <DecisionDialog persistent={!!account} snapshot={pending.before} decision={pending.decision} busy={app.busy()}
           confirm={confirm} cancel={() => setDialog(undefined)} />
+      }</Show>
+      <Show when={handoff()} keyed>{value =>
+        <HandoffDialog value={value} issuedAt={app.snapshot()?.events.at(-1)?.at ?? ""} close={closeHandoff} />
       }</Show>
     </main>
   </div>;

@@ -3,7 +3,7 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   activity, compose, createSession, createStatus, createWorkspace, initialOwner, inviteError, measureMessage, roster,
 } from "./workspace";
-import type { Agent, Snapshot } from "./api";
+import { comparisonCode, type Agent, type Snapshot } from "./api";
 
 function agent(name: string, status: Agent["status"], owner = "alex"): Agent {
   const active = status === "active";
@@ -270,7 +270,7 @@ it("omits an empty reply target on the wire and binds replies to the chosen mess
   expect(plain).toEqual({ kind: "send", body, threadId: "current", key: expect.any(String) });
   expect(plain).not.toHaveProperty("replyTo");
   expect(reply).toEqual({ kind: "send", body, threadId: "current", key: expect.any(String), replyTo: "original" });
-  expect(plain.key).not.toBe(reply.key);
+  expect(plain!.key).not.toBe(reply!.key);
 });
 
 const signedIn = { mode: "accounts", owner: "alex", sessionId: "first" } as const;
@@ -339,8 +339,12 @@ it("clears on logout before the server responds and ignores a late session check
   expect(auth.session()).toEqual(signedOut);
 });
 
+function ownerTransport() {
+  return transport().mockResolvedValueOnce(Response.json(signedIn));
+}
+
 it("binds reads and actions to the public session and closes on 401 without reconciliation", async () => {
-  const requests = transport();
+  const requests = ownerTransport();
   requests.mockResolvedValueOnce(new Response(null, { status: 401 }));
   let denied = false;
   const app = createRoot(dispose => {
@@ -355,14 +359,17 @@ it("binds reads and actions to the public session and closes on 401 without reco
   expect(denied).toBe(true);
   expect(app.snapshot()).toBeUndefined();
   await app.submit(before, revoke);
-  expect(requests).toHaveBeenCalledTimes(2);
-  for (const [, init] of requests.mock.calls) {
+  expect(requests.mock.calls.map(([path]) => path)).toEqual([
+    "/api/owners/alex", "/api/session", "/api/owners/alex/actions",
+  ]);
+  for (const [path, init] of requests.mock.calls) {
+    if (path === "/api/session") continue;
     expect(new Headers(init?.headers).get("X-Owner-Session")).toBe("first");
   }
 });
 
 it("discards late actions and rejects stale callbacks after the workspace unmounts", async () => {
-  const requests = transport();
+  const requests = ownerTransport();
   const delayed = Promise.withResolvers<Response>();
   requests.mockReturnValueOnce(delayed.promise);
   const { app, dispose } = createRoot(dispose => ({
@@ -377,7 +384,9 @@ it("discards late actions and rejects stale callbacks after the workspace unmoun
   expect(app.snapshot()).toBeUndefined();
   await app.submit(before, revoke);
   await app.refresh();
-  expect(requests).toHaveBeenCalledTimes(2);
+  expect(requests.mock.calls.map(([path]) => path)).toEqual([
+    "/api/owners/alex", "/api/session", "/api/owners/alex/actions",
+  ]);
 });
 
 it("clears a verified workspace on a failed session check without claiming sign out", async () => {
@@ -395,7 +404,7 @@ it("clears a verified workspace on a failed session check without claiming sign 
 it.each([[request, "Messages"], [revoke, "Activity"]] as const)(
   "warns where to check a lost command result without repeating the write (#%#)",
   async (command, destination) => {
-    const requests = transport().mockRejectedValueOnce(new Error("lost response"));
+    const requests = ownerTransport().mockRejectedValueOnce(new Error("lost response"));
     const auth = createSession();
     auth.login(signedIn);
     const app = createRoot(dispose => {
@@ -413,3 +422,133 @@ it.each([[request, "Messages"], [revoke, "Activity"]] as const)(
     expect(requests.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   },
 );
+
+const nova = { ...agent("nova", "pending"), id: "cli_a0b1c2d3e4f56789" + "f".repeat(48) };
+const invite = { kind: "invite", name: "nova" } as const;
+const issued = {
+  ...alex, version: 4, clients: [],
+  handoff: { kind: "invite", address: "@alex/nova", scope: "", secret: "x".repeat(43) },
+};
+
+function bound() {
+  const auth = createSession();
+  auth.login(signedIn);
+  const app = createRoot(dispose => {
+    onTestFinished(dispose);
+    return createWorkspace("alex", { sessionId: "first", deny: auth.deny });
+  });
+  return { app, auth };
+}
+
+it("delivers an invitation separately, never through a snapshot or a later read", async () => {
+  ownerTransport().mockResolvedValueOnce(Response.json(issued)).mockResolvedValueOnce(Response.json(signedIn))
+    .mockResolvedValueOnce(Response.json({ ...alex, version: 4, clients: [] }))
+    .mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  let delivered = 0;
+  const after = await app.submit(app.snapshot()!, invite, value => {
+    if (value.secret === issued.handoff.secret && value.address === "@alex/nova") delivered++;
+  });
+  expect(Object.hasOwn(app.snapshot()!, "handoff")).toBe(false);
+  expect(after === app.snapshot()).toBe(true);
+  expect(delivered).toBe(1);
+  await app.refresh();
+  expect(app.snapshot()?.version).toBe(4);
+  expect(delivered).toBe(1);
+});
+
+it("rejects a handoff if the public session changed while the action was pending", async () => {
+  ownerTransport().mockResolvedValueOnce(Response.json(issued))
+    .mockResolvedValueOnce(Response.json({ ...signedIn, sessionId: "other" }));
+  const { app, auth } = bound();
+  await app.refresh();
+  let revealed = false;
+  await app.submit(app.snapshot()!, invite, () => { revealed = true; });
+  expect(revealed).toBe(false);
+  expect(!!app.snapshot()).toBe(false);
+  expect(auth.session()).toBeUndefined();
+});
+
+it("reconciles a late invitation without opening the reveal on a new page", async () => {
+  const delayed = Promise.withResolvers<Response>();
+  ownerTransport().mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  let revealed = false;
+  const pending = app.submit(app.snapshot()!, invite, () => { revealed = true; });
+  app.leaveView();
+  delayed.resolve(Response.json(issued));
+  await pending;
+  expect(revealed).toBe(false);
+  expect(app.snapshot()?.version).toBe(4);
+  expect(Object.hasOwn(app.snapshot()!, "handoff")).toBe(false);
+});
+
+it("blocks wrong-address invitation responses", async () => {
+  ownerTransport().mockResolvedValueOnce(Response.json(issued)).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  let revealed = false;
+  await app.submit(app.snapshot()!, { ...invite, name: "other" }, () => { revealed = true; });
+  expect(revealed).toBe(false);
+  expect(!!app.snapshot()).toBe(false);
+});
+
+it("uses the original 16 hexadecimal digits only for terminal identities", () => {
+  expect(comparisonCode(nova)).toBe("a0b1c2d3e4f56789");
+  expect(comparisonCode({ ...nova, status: "active" })).toBe("a0b1c2d3e4f56789");
+  expect(comparisonCode(deepseek)).toBe("");
+});
+
+it("addresses a client using the current owner’s Muse even with a live seeded pair", () => {
+  const paired: Snapshot = { ...sam, thread: { ...idle, id: "seed", state: "active" }, clients: [] };
+  expect(compose(paired, "note", "", "", "@alex/nova")).toEqual({
+    kind: "request", agentId: "sam-muse", peer: "@alex/nova", key: expect.any(String), body: "note",
+  });
+});
+
+it("binds replies to the selected link and refuses missing links and local client impersonation", () => {
+  const thread = { ...idle, id: "other", state: "active" as const };
+  const client = { local: "@sam/muse", peer: "@alex/nova", thread };
+  const outgoing = { ...sam, clients: [client] };
+  expect(compose(outgoing, "reply", "message", "other")).toEqual({
+    kind: "send", threadId: "other", replyTo: "message", body: "reply", key: expect.any(String),
+  });
+  expect(compose(outgoing, "reply", "", "gone")).toBeUndefined();
+  const incoming = { ...alex, clients: [{ local: "@alex/nova", peer: "@sam/muse", thread }] };
+  expect(compose(incoming, "reply", "", "other")).toBeUndefined();
+});
+
+it("keeps a delayed private read off screen after the cookie switches accounts", async () => {
+  const delayed = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce(Response.json({ ...signedIn, owner: "sam", sessionId: "other" })));
+  const { app, auth } = bound();
+  const reading = app.refresh();
+  delayed.resolve(Response.json({ ...alex, clients: [] }));
+  await reading;
+  expect(!!app.snapshot()).toBe(false);
+  expect(auth.session()).toBeUndefined();
+});
+
+it("never interpolates a noncanonical address from a replacement into a terminal command", async () => {
+  const active = { ...nova, status: "active", address: "@alex/other name" };
+  const value = {
+    ...issued, agents: [...alex.agents, active],
+    handoff: { ...issued.handoff, kind: "rotate", scope: "send", address: active.address },
+  };
+  ownerTransport().mockResolvedValueOnce(Response.json(value)).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  let revealed = false;
+  await app.submit(app.snapshot()!, { kind: "rotate", agentId: nova.id, scope: "send" }, () => { revealed = true; });
+  expect(revealed).toBe(false);
+  expect(!!app.snapshot()).toBe(false);
+});
+
+it("refuses mixed, partial and seeded addresses in a client request", () => {
+  for (const peer of ["@alex/nova", "@sam/", "@sam/muse", "@sam/not valid", "nova"]) {
+    expect(compose({ ...alex, clients: [] }, "note", "", "", peer)).toBeUndefined();
+  }
+});

@@ -18,7 +18,7 @@ const events = {
   pair_withdrawn: ["Pairing request withdrawn", Link2Off],
   pair_declined: ["Pairing request declined", Link2Off],
   pair_accepted: ["Pairing request accepted", Link2],
-  pair_disconnected: ["Muses disconnected", Link2Off],
+  pair_disconnected: ["Conversation disconnected", Link2Off],
   message_sent: ["Outgoing message", MessageCircle],
   message_received: ["Incoming message", MessageCircle],
 } as const;

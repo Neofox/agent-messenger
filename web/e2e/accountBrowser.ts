@@ -263,6 +263,185 @@ async function recoveryFlow(setup: string) {
   await button(original, "Cancel").click();
 }
 
+async function clientsFlow(setup: string) {
+  stage = "client setup";
+  const { page } = await device(true);
+  expect(await begin(page, "alex", setup)).toBe(200);
+  await register(page);
+  const open = button(page, "Invite agent");
+  const name = "w".repeat(32);
+  const address = "@alex/" + name;
+  const dialog = page.getByRole("dialog");
+  const reveal = page.getByLabel("Invitation code", { exact: true });
+  const refresh = button(page, "Refresh");
+  const enter = async (label: string) => button(page, label).press("Enter");
+  async function checkLayout() {
+    await page.evaluate(() => document.fonts.ready);
+    const overflow = await page.locator("html, main section, main p, main ol, dialog[open], button")
+      .evaluateAll(nodes => nodes.some(el => el.scrollWidth > el.clientWidth + 1));
+    expect(overflow).toBe(false);
+    expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([]);
+  }
+  async function invite() {
+    await open.press("Enter");
+    const field = dialog.getByLabel("Agent name");
+    await field.fill(name);
+    await field.press("Enter");
+    await expect(reveal).toBeVisible();
+    await expect(dialog.getByRole("heading")).toBeFocused();
+    await expect(dialog.getByRole("heading")).toBeInViewport();
+    expect((await reveal.inputValue()).length).toBe(43);
+    await expect(dialog.locator("code")).toContainText("-port " + new URL(origin).port + " claim " + address);
+  }
+  stage = "invitation";
+  await invite();
+  await checkLayout();
+  await page.keyboard.press("Escape");
+  await expect(reveal).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await page.emulateMedia({ colorScheme: "light" });
+  await invite();
+  stage = "enlarged invitation";
+  await checkLayout();
+  await enter("Close");
+  await expect(open).toBeFocused();
+
+  // Use inert client fixtures here. A separate binary rehearsal covers real
+  // claims. Hold the API version steady until a simulated external change.
+  const snapshot = await page.evaluate(async () => {
+    const { sessionId } = await (await fetch("/api/session")).json();
+    return (await fetch("/api/owners/alex", { headers: { "X-Owner-Session": sessionId } })).json();
+  });
+  const client = { id: "cli_" + "0123456789abcdef".repeat(4), name, address, status: "pending",
+    read: false, send: false, listen: false };
+  snapshot.agents.push(client);
+  snapshot.version++;
+  await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));
+  stage = "pending review";
+  await refresh.press("Enter");
+  await page.getByRole("button", { name: /Review/ }).filter({ hasText: address }).press("Enter");
+  await expect(page.getByRole("article")).toContainText("0123456789abcdef");
+  await checkLayout();
+  await enter("Approve agent");
+  const approve = dialog.getByRole("button", { name: "Approve agent" });
+  await expect(approve).toBeDisabled();
+  await dialog.getByRole("checkbox").press("Space");
+  await expect(approve).toBeEnabled();
+  await checkLayout();
+  stage = "expired approval";
+  snapshot.version++;
+  Object.assign(client, { status: "active", read: true, send: true, listen: true });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: new RegExp("^" + name + "$", "i") })).toBeFocused();
+  await expect(page.getByRole("status")).toContainText("changed");
+  stage = "replacement";
+  await page.route("**/api/owners/alex/actions", route => {
+    const action = route.request().postDataJSON();
+    if (action.kind !== "rotate" || action.scope !== "send" || action.agentId !== client.id) return route.abort();
+    snapshot.version++;
+    return route.fulfill({ json: { ...snapshot, handoff: { kind: "rotate", scope: "send", address, secret: "x".repeat(43) } } });
+  });
+  await enter("Rotate send key");
+  await dialog.getByRole("button", { name: "Rotate send key" }).press("Enter");
+  await expect(dialog.getByLabel("Replacement send key")).toBeVisible();
+  await expect(dialog.locator("code")).toContainText("install send");
+  await checkLayout();
+  await enter("Close");
+  await page.unroute("**/api/owners/alex/actions");
+
+  stage = "client conversations";
+  const peer = "@sam/muse";
+  const remote = "@sam/" + name;
+  const body = crypto.randomUUID();
+  const msg = { id: "a", from: peer, body, replyTo: "", at: new Date().toISOString() };
+  const active = { id: "seed", state: "active", note: "", messages: [msg] };
+  snapshot.thread = active;
+  snapshot.clients = [
+    { local: address, peer, thread: { id: "local", state: "incoming", messages: [], note: crypto.randomUUID() } },
+    { local: "@alex/muse", peer: remote, thread: { ...active, id: "remote", messages: [{ ...msg, from: remote }] } },
+  ];
+  snapshot.version++;
+  await refresh.press("Enter");
+  await enter("Messages");
+  await enter("Reply");
+  const editor = page.getByLabel("Message", { exact: true });
+  await editor.fill(crypto.randomUUID());
+  const pick = async (target: string) => page.getByRole("navigation", { name: "Conversations" })
+    .getByRole("button").filter({ hasText: target }).press("Enter");
+  await pick(remote);
+  await expect(editor).toHaveValue("");
+  await expect(button(page, "Cancel reply")).toHaveCount(0);
+  await checkLayout();
+  await pick(address);
+  await expect(button(page, "Accept request")).toBeVisible();
+  await checkLayout();
+  snapshot.clients[0].thread = { ...active, id: "local" };
+  snapshot.version++;
+  await refresh.press("Enter");
+  await expect(button(page, "Disconnect")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(button(page, "Reply")).toHaveCount(0);
+  await enter("Disconnect");
+  await expect(dialog).toContainText(address);
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Disconnect")).toBeFocused();
+
+  stage = "new contact";
+  await enter("New contact");
+  const field = page.getByLabel("Client address");
+  await expect(field).toBeFocused();
+  await field.fill("@sam/other");
+  await page.getByLabel("First note").fill(crypto.randomUUID());
+  await checkLayout();
+  await field.fill("@sam/");
+  const first = page.getByLabel("First note");
+  await expect(first).toHaveValue("");
+  await first.fill(crypto.randomUUID());
+  await enter("Approve and send request");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await field.fill("@sam/missing");
+  await first.fill(crypto.randomUUID());
+  await page.route("**/api/owners/alex/actions", route => route.fulfill({ status: 403 }), { times: 1 });
+  await enter("Approve and send request");
+  await expect(page.getByRole("alert")).toBeFocused();
+  await field.fill("@sam/other");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(first).toHaveValue("");
+  const note = crypto.randomUUID();
+  await first.fill(note);
+  await page.route("**/api/owners/alex/actions", route => {
+    const action = route.request().postDataJSON();
+    const muse = snapshot.agents.find((agent: { name: string }) => agent.name === "muse");
+    if (action.kind !== "request" || action.peer !== "@sam/other" || action.agentId !== muse.id ||
+        action.body !== note || !action.key || action.version !== snapshot.version) return route.abort();
+    snapshot.version++;
+    snapshot.clients.push({ local: "@alex/muse", peer: "@sam/other",
+      thread: { id: "pending", state: "outgoing", note, messages: [] } });
+    return route.fulfill({ json: snapshot });
+  });
+  await enter("Approve and send request");
+  await expect(button(page, "Withdraw request")).toBeVisible();
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  stage = "expired request";
+  snapshot.clients.pop();
+  snapshot.version++;
+  await refresh.press("Enter");
+  await expect(button(page, "Withdraw request")).toHaveCount(0);
+  await expect(page.getByText(note, { exact: true })).toHaveCount(0);
+  await expect(editor).toHaveValue("");
+  await page.unroute("**/api/owners/alex/actions");
+  await page.unroute("**/api/owners/alex");
+  await page.reload();
+  await invite();
+  stage = "session loss";
+  await page.context().clearCookies();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByLabel("Owner name")).toBeFocused();
+  await expect(page.locator("dialog, textarea, article")).toHaveCount(0);
+}
+
 async function cleanup() {
   try {
     await stop();
@@ -283,6 +462,7 @@ try {
   if (!codes) throw new Error("Missing first launch");
   if (scenario === "restart") await restartFlow(codes);
   else if (scenario === "recovery") await recoveryFlow(codes.alex);
+  else if (scenario === "clients") await clientsFlow(codes.alex);
   else throw new Error("Unknown scenario");
 } catch (error) {
   const line = error instanceof Error && error.stack?.match(/accountBrowser\.ts:(\d+):/)?.[1];

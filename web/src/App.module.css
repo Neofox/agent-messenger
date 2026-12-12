@@ -400,3 +400,36 @@ div.record { padding-right: 53px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
+
+/* Terminal handoffs and verification share the palette of the agent profile. */
+.modal, .notice { overflow-wrap: anywhere; }
+.modal footer button { max-width: 100%; }
+.handoff { width: min(32rem, 93%); }
+.handoff h1 { margin-bottom: 4px; }
+.handoff p { margin-block: 12px; }
+.handoff textarea, .command {
+  width: 100%;
+  background: var(--subtle);
+  border-radius: 10px;
+  padding: 12px;
+  color: inherit;
+}
+.command strong { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.command code, .comparison { font-family: ui-monospace, monospace; font-size: .875rem; }
+.command code { display: block; user-select: all; }
+.handoff textarea {
+  display: block;
+  margin-top: 6px;
+  color: var(--violet);
+  background: var(--soft);
+  border: 1px solid var(--field);
+  resize: vertical;
+  font: 1rem/1.5 ui-monospace, monospace;
+}
+.comparison { display: block; margin-top: 6px; font-weight: 650; }
+.confirm { display: flex; align-items: start; gap: 10px; margin-top: 12px; }
+.modal .confirm input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
+.confirm label { cursor: pointer; }
+@container (max-width: 30rem) {
+  .notice { flex-wrap: wrap; }
+}

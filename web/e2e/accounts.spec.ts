@@ -30,3 +30,7 @@ test("owner isolation, pending and active messages and revoked grants survive re
 test("cancel keeps the old key, recovery rejects replays, stale sessions and the old key", async ({ binary }) => {
   await rehearse(binary, "recovery");
 });
+
+test("one-time invitation, client review and isolated conversations on a narrow phone", async ({ binary }) => {
+  await rehearse(binary, "clients");
+});

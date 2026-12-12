@@ -1,5 +1,5 @@
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
-import { json, parseSession, request, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot } from "./api";
+import { clientPattern, namePattern, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -19,8 +19,6 @@ export function activity(events: AuditEvent[], agent?: Agent) {
     (event.agentId ? event.agentId === agent.id : event.name === agent.name)).reverse();
 }
 
-// HTML pattern uses Unicode sets, where a literal hyphen must be escaped.
-export const namePattern = String.raw`[a-z][a-z0-9_\-]{0,31}`;
 export const nameHint = "Use 1–32 lowercase letters, numbers, hyphens or underscores. Start with a letter.";
 const validName = new RegExp(`^${namePattern}$`);
 
@@ -37,13 +35,20 @@ export function muse(snapshot: Snapshot) {
   return snapshot.agents.find(agent => agent.name === "muse")!;
 }
 
-export function compose(snapshot: Snapshot, body: string, replyTo: string) {
+export function compose(snapshot: Snapshot, body: string, replyTo: string, clientThreadId = "", peer = "") {
+  const local = muse(snapshot);
+  if (!local.send) return;
+  if (peer && (clientThreadId || !snapshot.clients || !new RegExp("^" + clientPattern(snapshot.owner) + "$").test(peer))) return;
+  const client = snapshot.clients?.find(item => item.thread.id === clientThreadId);
+  if (clientThreadId && client?.local !== local.address) return;
+  const thread = client?.thread ?? snapshot.thread;
   const key = crypto.randomUUID();
-  if (snapshot.thread.state === "idle") {
-    return { kind: "request", agentId: muse(snapshot).id, key, body } as const;
+  if (peer || thread.state === "idle") {
+    return { kind: "request", agentId: local.id, key, body, ...(peer && { peer }) } as const;
   }
+  if (thread.state !== "active") return;
   // The strict HTTP decoder rejects present but empty optional strings.
-  return { kind: "send", threadId: snapshot.thread.id, key, body, ...(replyTo && { replyTo }) } as const;
+  return { kind: "send", threadId: thread.id, key, body, ...(replyTo && { replyTo }) } as const;
 }
 
 const encoder = new TextEncoder();
@@ -169,6 +174,12 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
   const [error, setError] = createSignal("");
   let generation = 0;
 
+  let view = 0;
+  function leaveView() {
+    view++;
+    if (snapshot()) setError("");
+  }
+
   let disposed = false;
   if (binding) onCleanup(() => {
     disposed = true;
@@ -178,29 +189,40 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
 
   // Serialize requests within a visit. A switch always starts a fresh visit,
   // even if the user returns to the same owner before an old response arrives.
-  async function load(action?: Action & { version: number }) {
+  async function load(action?: Action & { version: number }, reveal?: (value: Handoff) => void) {
     if (disposed || busy()) return;
     const visit = generation;
     const target = owner();
+    const origin = view;
     setRequestKind(action ? "save" : "load");
     setError("");
     try {
       let next: Snapshot;
+      let handoff: Handoff | undefined;
       try {
-        next = await request(target, action, binding?.sessionId);
+        ({ snapshot: next, handoff } = await request(target, action, binding?.sessionId));
       } catch (failure) {
-        if (visit !== generation || !action || (binding && failure !== 409)) throw failure;
+        const unavailable = failure === 403 && action?.kind === "request" && action.peer;
+        if (visit !== generation || !action || (binding && failure !== 409 && !unavailable)) throw failure;
         // A failed command can still have committed. Never repeat the POST.
-        next = await request(target, undefined, binding?.sessionId);
+        next = (await request(target, undefined, binding?.sessionId)).snapshot;
         if (visit !== generation) return;
         const destination = action.kind === "send" || action.kind === "request"
           ? "Messages"
           : "the latest activity";
-        setError(failure === 409
+        if (origin === view) setError(unavailable
+          ? "Request unavailable. Check the exact client address and your existing conversations."
+          : failure === 409
           ? "Another tab changed this account. Review the latest details before deciding again."
           : `We couldn’t confirm that change. Check ${destination} before trying again.`);
       }
       if (visit !== generation) return;
+      // An owner response can finish after a different tab changed the browser cookie.
+      if (binding) {
+        const session = parseSession(await json("/api/session"));
+        if (visit !== generation) return;
+        if (session.mode !== "accounts" || session.sessionId !== binding.sessionId || session.owner !== target) throw 401;
+      }
       // A restarted demo may have the same event count but different identities.
       const current = snapshot();
       // Disabling an idle peer changes availability without a local audit event.
@@ -209,6 +231,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
           next.agents.some((agent, i) => agent.id !== current.agents[i].id)) {
         setSnapshot(next);
       }
+      if (handoff && origin === view) reveal?.(handoff);
       return next;
     } catch (failure) {
       if (visit !== generation) return;
@@ -231,13 +254,13 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     return load();
   }
 
-  function submit(before: Snapshot, action: Action) {
+  function submit(before: Snapshot, action: Action, reveal?: (value: Handoff) => void) {
     // Bind the decision to the exact snapshot shown at confirmation time.
     if (!before || before !== snapshot()) return;
-    return load({ ...action, version: before.version });
+    return load({ ...action, version: before.version }, reveal);
   }
 
-  return { owner, snapshot, busy, saving, error, visit: () => generation, refresh: () => load(), switchOwner, submit };
+  return { owner, snapshot, busy, saving, error, leaveView, view: () => view, visit: () => generation, refresh: () => load(), switchOwner, submit };
 }
 
 export function createStatus() {

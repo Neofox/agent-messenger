@@ -3,7 +3,7 @@ import {
   ArrowRight, Bell, ChevronRight, Ellipsis, Inbox, LockKeyhole, RotateCw,
   Search, Send, ShieldBan, X,
 } from "lucide-solid";
-import type { Agent, Snapshot } from "./api";
+import { comparisonCode, type Agent, type Snapshot } from "./api";
 import { groups, roster } from "./workspace";
 import type { Decision } from "./Decision";
 import { Avatar, Disclosure, display } from "./Identity";
@@ -86,6 +86,10 @@ export function Profile(props: {
             <span class={s.badge} data-status={status()}>{pending() ? "Pending" : labels[status()]}</span>
           </div>
           <div class={s.address}>{props.agent.address}</div>
+          <Show when={comparisonCode(props.agent)}>
+            <small>Terminal client · Comparison code</small>
+            <code class={s.comparison}>{comparisonCode(props.agent)}</code>
+          </Show>
         </div>
         <Show when={status() !== "disabled"}>
           <Disclosure label="Agent actions" disabled={props.busy} trigger={<Ellipsis size={21} />}>
@@ -100,7 +104,9 @@ export function Profile(props: {
         <div class={s.notice} data-status={status()}>
           <div>
             <strong>{pending() ? "Ready for review" : "Permanently disabled"}</strong>
-            <p>{pending() ? "This agent claimed its invitation. All keys stay off until you approve."
+            <p>{pending() && comparisonCode(props.agent)
+              ? "Compare all 16 digits with the claiming terminal. If they differ or the claim is unexpected, disable this agent and use a new name."
+              : pending() ? "This agent claimed its invitation. All keys stay off until you approve."
               : "All keys are blocked. This address stays reserved."}</p>
           </div>
           <Show when={pending()}>
