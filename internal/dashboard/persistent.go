@@ -1,0 +1,252 @@
+package dashboard
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"agent-messenger/internal/identity"
+)
+
+var errProfile = errors.New("dashboard profile unavailable")
+
+// StartPersistent serves the two synthetic accounts from a dedicated private
+// directory. Only the operator should see the returned one-time setup codes.
+func StartPersistent(assets fs.FS, dir string, port int) (*Server, map[string]string, error) {
+	if err := validateAssets(assets); err != nil {
+		return nil, nil, err
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		return nil, nil, errors.New("dashboard listen failed")
+	}
+	host := "localhost:" + strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	s := &Server{served: make(chan error, 1), done: make(chan struct{}), profile: &profile{}}
+	service, err := s.loadProfile(dir)
+	if err != nil {
+		listener.Close()
+		return nil, nil, errors.Join(errProfile, s.Close())
+	}
+	a, codes, err := newAccounts(s.registry, host)
+	if err != nil {
+		listener.Close()
+		return nil, nil, errors.Join(errProfile, s.Close())
+	}
+	s.serve(listener, handler{host: host, assets: assets, service: service, accounts: a})
+	return s, codes, nil
+}
+
+// Cooperative locks cover directory inspection and initialization, and the
+// database inode itself even if renamed. Release only after SQLite closes.
+type profile struct {
+	dir, db *os.File
+	marker  string
+}
+
+func (p *profile) close() error {
+	var err error
+	if p.db != nil {
+		err = p.db.Close()
+	}
+	if p.dir != nil {
+		err = errors.Join(err, p.dir.Close())
+	}
+	return err
+}
+
+func lockFile(f *os.File, mode fs.FileMode) error {
+	var err error
+	if runtime.GOOS == "darwin" && mode.IsRegular() {
+		// Darwin flock conflicts with SQLite's POSIX locks. Lock just
+		// byte zero (outside SQLite's lock range) for this descriptor.
+		const ofdSetLK = 90 // F_OFD_SETLK in Darwin sys/fcntl.h
+		err = syscall.FcntlFlock(f.Fd(), ofdSetLK, &syscall.Flock_t{Type: syscall.F_WRLCK, Len: 1})
+	} else {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	}
+	if err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err != nil || !private(info, mode) {
+		return errProfile
+	}
+	pathInfo, err := os.Lstat(f.Name())
+	if err != nil || !os.SameFile(info, pathInfo) {
+		return errProfile
+	}
+	return nil
+}
+
+func private(info fs.FileInfo, mode fs.FileMode) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(stat.Uid) == os.Geteuid() && info.Mode() == mode && (info.IsDir() || stat.Nlink == 1)
+}
+
+func profilePath(dir string) (string, error) {
+	if dir == "" {
+		return "", errProfile
+	}
+	for _, part := range strings.Split(dir, "/") {
+		if part == ".." {
+			return "", errProfile
+		}
+	}
+	path, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	// Darwin's standard temporary roots are system aliases of /private.
+	if runtime.GOOS == "darwin" && (strings.HasPrefix(path, "/var/") || strings.HasPrefix(path, "/tmp/")) {
+		path = "/private" + path
+	}
+	parent := filepath.Dir(path)
+	resolved, err := filepath.EvalSymlinks(parent)
+	if err != nil || resolved != parent {
+		return "", errProfile
+	}
+	return path, nil
+}
+
+const profileVersion = "owner-dashboard-v1\x00"
+
+// Inspect known files before SQLite can create, replay or remove a journal.
+// A crash can leave an empty WAL or an existing WAL and its shared index.
+func (p *profile) inspect(path string, e fs.DirEntry) error {
+	info, err := e.Info()
+	if err != nil || !private(info, 0600) {
+		return errProfile
+	}
+	switch e.Name() {
+	case "profile":
+		if info.Size() != int64(len(profileVersion)+sha256.Size) {
+			return errProfile
+		}
+		data, err := os.ReadFile(filepath.Join(path, e.Name()))
+		if err != nil || !strings.HasPrefix(string(data), profileVersion) {
+			return errProfile
+		}
+		p.marker = string(data)
+	case "registry.db":
+		// Check the header through the locked descriptor below.
+	case "registry.db-shm":
+		if info.Size()%(32<<10) != 0 {
+			return errProfile
+		}
+	case "registry.db-wal":
+		if info.Size() == 0 {
+			return nil
+		}
+		f, err := os.OpenFile(filepath.Join(path, e.Name()), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		var header [32]byte
+		if _, err := io.ReadFull(f, header[:]); err != nil || binary.BigEndian.Uint32(header[:4])&^1 != 0x377f0682 {
+			return errProfile
+		}
+	default:
+		return errProfile
+	}
+	return nil
+}
+
+func (p *profile) lock(path string) (bool, error) {
+	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return false, err
+	}
+	var err error
+	p.dir, err = os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+	if err != nil || lockFile(p.dir, fs.ModeDir|0700) != nil {
+		return false, errProfile
+	}
+	entries, err := p.dir.ReadDir(-1)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range entries {
+		if err := p.inspect(path, e); err != nil {
+			return false, err
+		}
+	}
+	fresh := len(entries) == 0
+	flags := os.O_RDWR | syscall.O_NOFOLLOW
+	if fresh {
+		flags |= os.O_CREATE | os.O_EXCL
+	} else if p.marker == "" {
+		return false, errProfile
+	}
+	p.db, err = os.OpenFile(filepath.Join(path, "registry.db"), flags, 0600)
+	if err != nil || lockFile(p.db, 0600) != nil {
+		return false, errProfile
+	}
+	if !fresh {
+		var header [16]byte
+		if _, err := p.db.ReadAt(header[:], 0); err != nil || string(header[:]) != "SQLite format 3\x00" {
+			return false, errProfile
+		}
+	}
+	return fresh, nil
+}
+
+func (s *Server) loadProfile(dir string) (*Service, error) {
+	path, err := profilePath(dir)
+	if err != nil {
+		return nil, err
+	}
+	fresh, err := s.profile.lock(path)
+	if err != nil {
+		return nil, err
+	}
+	ctx := context.Background()
+	var service *Service
+	if fresh {
+		s.registry, err = identity.Open(s.profile.db.Name())
+		if err != nil {
+			return nil, err
+		}
+		service, err = NewService(ctx, s.registry)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.registry.InitializeProfile(ctx); err != nil {
+			return nil, err
+		}
+	} else {
+		s.registry, err = identity.OpenExisting(s.profile.db.Name())
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Tie the directory to this specific registry. An absent database or
+	// a different, otherwise valid one must never trigger setup or rebind.
+	digest, err := s.registry.ProfileDigest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	marker := profileVersion + string(digest[:])
+	name := filepath.Join(path, "profile")
+	if fresh {
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return nil, err
+		}
+		_, err = f.WriteString(marker)
+		return service, errors.Join(err, f.Close())
+	}
+	if s.profile.marker != marker {
+		return nil, errProfile
+	}
+	return resumeService(ctx, s.registry)
+}

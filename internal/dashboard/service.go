@@ -1,4 +1,4 @@
-// Package dashboard runs a disposable demonstration of local owner management.
+// Package dashboard runs local synthetic owner management.
 package dashboard
 
 import (
@@ -91,7 +91,7 @@ type Service struct {
 	muses    map[string]*muse
 }
 
-// NewService seeds a fresh registry. The caller closes it after the demo.
+// NewService seeds a fresh registry. The caller closes it after use.
 func NewService(ctx context.Context, registry *identity.Registry) (*Service, error) {
 	owners, err := registry.Bootstrap(ctx, "alex", "sam")
 	if err != nil {
@@ -129,6 +129,19 @@ func NewService(ctx context.Context, registry *identity.Registry) (*Service, err
 				return nil, err
 			}
 		}
+	}
+	return s, nil
+}
+
+func resumeService(ctx context.Context, registry *identity.Registry) (*Service, error) {
+	owners, err := registry.ResumeProfile(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{registry: registry, tokens: make(map[string]string), muses: make(map[string]*muse)}
+	for _, o := range owners {
+		s.tokens[o.Handle] = o.Token
+		s.muses[o.Handle] = &muse{id: o.MuseID, address: "@" + o.Handle + "/muse", sendKey: o.SendKey}
 	}
 	return s, nil
 }

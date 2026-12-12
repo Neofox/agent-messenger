@@ -16,10 +16,11 @@ import (
 	"agent-messenger/internal/identity"
 )
 
-// Server owns a fresh registry and loopback listener for one simulation.
+// Server owns a loopback listener and either disposable or persistent storage.
 type Server struct {
 	url         string
-	dir         string
+	dir         string // only disposable directories may be removed
+	profile     *profile
 	registry    *identity.Registry
 	http        *http.Server
 	cancel      context.CancelFunc
@@ -35,11 +36,8 @@ func Start(assets fs.FS) (*Server, error) {
 }
 
 func start(assets fs.FS, listen func(string, string) (net.Listener, error)) (*Server, error) {
-	if assets == nil {
-		return nil, errors.New("missing dashboard assets")
-	}
-	if entry, err := fs.Stat(assets, "index.html"); err != nil || !entry.Mode().IsRegular() {
-		return nil, errors.New("missing dashboard entry point")
+	if err := validateAssets(assets); err != nil {
+		return nil, err
 	}
 	dir, err := os.MkdirTemp("", "owner-dashboard-")
 	if err != nil {
@@ -58,12 +56,26 @@ func start(assets fs.FS, listen func(string, string) (net.Listener, error)) (*Se
 	if err != nil {
 		return nil, errors.Join(errors.New("dashboard listen failed"), s.Close())
 	}
-	host := listener.Addr().String()
-	s.url = "http://" + host
+	s.serve(listener, handler{host: listener.Addr().String(), assets: assets, service: service})
+	return s, nil
+}
+
+func validateAssets(assets fs.FS) error {
+	if assets == nil {
+		return errors.New("missing dashboard assets")
+	}
+	if entry, err := fs.Stat(assets, "index.html"); err != nil || !entry.Mode().IsRegular() {
+		return errors.New("missing dashboard entry point")
+	}
+	return nil
+}
+
+func (s *Server) serve(listener net.Listener, h handler) {
+	s.url = "http://" + h.host
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.http = &http.Server{
-		Handler:                      handler{host: host, assets: assets, service: service},
+		Handler:                      h,
 		DisableGeneralOptionsHandler: true,
 		ErrorLog:                     log.New(io.Discard, "", 0),
 		ReadHeaderTimeout:            3 * time.Second,
@@ -89,7 +101,6 @@ func start(assets fs.FS, listen func(string, string) (net.Listener, error)) (*Se
 		}
 		s.served <- nil
 	}()
-	return s, nil
 }
 
 func (s *Server) URL() string { return s.url }
@@ -97,7 +108,7 @@ func (s *Server) URL() string { return s.url }
 // Done closes after cleanup, including on unexpected listener failure.
 func (s *Server) Done() <-chan struct{} { return s.done }
 
-// Close stops the demo and returns the same result on repeated calls.
+// Close stops the server and returns the same result on repeated calls.
 func (s *Server) Close() error {
 	s.once.Do(func() {
 		defer close(s.done)
@@ -114,7 +125,10 @@ func (s *Server) Close() error {
 		if s.registry != nil && s.registry.Close() != nil {
 			s.err = errors.Join(s.err, errors.New("dashboard storage close failed"))
 		}
-		if os.RemoveAll(s.dir) != nil {
+		if s.profile != nil && s.profile.close() != nil {
+			s.err = errors.Join(s.err, errors.New("dashboard profile close failed"))
+		}
+		if s.dir != "" && os.RemoveAll(s.dir) != nil {
 			s.err = errors.Join(s.err, errors.New("dashboard directory removal failed"))
 		}
 	})

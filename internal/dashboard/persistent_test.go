@@ -1,0 +1,291 @@
+package dashboard
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+
+	"agent-messenger/internal/identity"
+)
+
+func openPersistent(t *testing.T, dir string) (*Server, map[string]string) {
+	t.Helper()
+	s, codes, err := StartPersistent(demoAssets(), dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return s, codes
+}
+
+func rejectPersistent(t *testing.T, dir string, port int) {
+	t.Helper()
+	s, codes, err := StartPersistent(demoAssets(), dir, port)
+	if s != nil {
+		s.Close()
+	}
+	if s != nil || codes != nil || err == nil || dir != "" && strings.Contains(err.Error(), dir) {
+		t.Fatal("unsafe startup or unsanitized failure")
+	}
+}
+
+func TestPersistentRestart(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "profile ?#%")
+	s, codes := openPersistent(t, dir)
+	if len(codes) != 2 || len(codes["alex"]) != 43 || len(codes["sam"]) != 43 || codes["alex"] == codes["sam"] {
+		t.Fatal("missing independent setup codes")
+	}
+	if !strings.HasPrefix(s.URL(), "http://localhost:") {
+		t.Fatal("invalid account origin")
+	}
+	exchange(t, request(t, s, "GET", alexPath, ""), 401)
+	r := request(t, s, "GET", sessionPath, "")
+	r.Host = "127.0.0.1:" + r.URL.Port()
+	exchange(t, r, 403)
+
+	digest := sha256.Sum256([]byte("synthetic"))
+	session, err := s.registry.CommitPasskey(t.Context(), identity.PasskeyUpdate{
+		Handle: "alex", Kind: "setup", CredentialID: []byte("test"), CredentialJSON: []byte("{}"), NextRecoveryDigest: digest[:],
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := s.http.Handler.(handler).service
+	alex := findAgent(t, readOwner(t, service, "alex"), "muse").ID
+	sam := findAgent(t, readOwner(t, service, "sam"), "muse").ID
+	held := applyOwner(t, service, "alex", Action{Kind: "request", AgentID: alex, Key: noteKey, Body: "synthetic"}, nil)
+	restart := func() {
+		t.Helper()
+		before := []Snapshot{readOwner(t, service, "alex"), readOwner(t, service, "sam")}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		old := codes["sam"]
+		s, codes = openPersistent(t, dir)
+		if len(codes) != 1 || codes["sam"] == "" || codes["sam"] == old {
+			t.Fatal("wrong setup grants on restart")
+		}
+		service = s.http.Handler.(handler).service
+		for _, snap := range before {
+			if !reflect.DeepEqual(snap, readOwner(t, service, snap.Owner)) {
+				t.Fatal("restart changed owner state")
+			}
+		}
+		r := request(t, s, "GET", alexPath, "")
+		r.AddCookie(&http.Cookie{Name: "__Host-session-" + r.URL.Port(), Value: session.Token})
+		r.Header.Set("X-Owner-Session", session.ID)
+		if !reflect.DeepEqual(before[0], snapshotHTTP(t, s, r)) {
+			t.Fatal("session lost or changed on restart")
+		}
+	}
+	restart()
+	applyOwner(t, service, "sam", Action{Kind: "accept", ThreadID: held.Thread.ID}, nil)
+	send := Action{Kind: "send", ThreadID: held.Thread.ID, Key: replyKey, Body: "reply"}
+	applyOwner(t, service, "sam", send, nil)
+	applyOwner(t, service, "alex", Action{Kind: "revoke", AgentID: alex, Scope: "send"}, nil)
+	restart()
+	send.Key = "aad1030f-cb0c-4720-8c47-a2f8ad4bfbed"
+	applyOwner(t, service, "alex", send, identity.ErrDenied)
+	applyOwner(t, service, "sam", send, nil)
+	applyOwner(t, service, "sam", Action{Kind: "disable", AgentID: sam}, nil)
+	restart()
+	if service.muses["alex"].sendKey != "" || service.muses["sam"].sendKey != "" {
+		t.Fatal("restart restored send access")
+	}
+}
+
+func TestPersistentLock(t *testing.T) {
+	if dir := os.Getenv("DASHBOARD_TEST_CHILD_DIR"); dir != "" {
+		rejectPersistent(t, dir, 0)
+		return
+	}
+	dir := filepath.Join(t.TempDir(), "profile")
+	s, _ := openPersistent(t, dir)
+	rejectPersistent(t, dir, 0)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPersistentLock$")
+	cmd.Env = append(os.Environ(), "DASHBOARD_TEST_CHILD_DIR="+dir)
+	if err := cmd.Run(); err != nil {
+		t.Fatal("second process was not excluded", err)
+	}
+	f, err := os.Open(filepath.Join(dir, "registry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatal("registry itself is not locked", err)
+	}
+	readOwner(t, s.http.Handler.(handler).service, "alex")
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	rejectPersistent(t, dir, 0)
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	openPersistent(t, dir)
+}
+
+func TestPersistentFailedBind(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "profile")
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	rejectPersistent(t, dir, ln.Addr().(*net.TCPAddr).Port)
+	rejectPersistent(t, dir, -1)
+	rejectPersistent(t, dir, 65536)
+	if s, codes, err := StartPersistent(nil, dir, 0); err == nil || s != nil || codes != nil {
+		t.Fatal("started without assets")
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed startup created a profile")
+	}
+}
+
+func TestPersistentPrivateDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "profile")
+	s, _ := openPersistent(t, dir)
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		info, err := file.Info()
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+			t.Fatal("unsafe profile file", file.Name())
+		}
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0700 {
+		t.Fatal("unsafe profile directory")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "registry.db")); err != nil {
+		t.Fatal("persistent registry removed")
+	}
+}
+
+func TestPersistentRejectsUnsafePaths(t *testing.T) {
+	must := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"unrelated", "public", "directory-link", "parent-link", "database-link", "database-hardlink", "public-database", "wal-link", "missing-db", "missing-marker", "damaged-marker", "damaged-db", "different-db", "different-muse", "garbage-wal", "garbage-shm"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "profile")
+			db := filepath.Join(dir, "registry.db")
+			marker := filepath.Join(dir, "profile")
+			target := filepath.Join(root, "other")
+			must(t, os.WriteFile(target, []byte("untouched"), 0600))
+			s, _ := openPersistent(t, dir)
+			must(t, s.Close())
+			switch name {
+			case "unrelated":
+				must(t, os.WriteFile(filepath.Join(dir, "extra"), nil, 0600))
+			case "public":
+				must(t, os.Chmod(dir, 0755))
+			case "directory-link":
+				link := filepath.Join(root, "link")
+				must(t, os.Symlink(dir, link))
+				dir = link
+			case "parent-link":
+				link := filepath.Join(root, "link")
+				must(t, os.Symlink(root, link))
+				dir = filepath.Join(link, "profile")
+			case "database-link", "database-hardlink":
+				must(t, os.Rename(db, filepath.Join(root, "real")))
+				if name == "database-link" {
+					must(t, os.Symlink(filepath.Join(root, "real"), db))
+				} else {
+					must(t, os.Link(filepath.Join(root, "real"), db))
+				}
+			case "public-database":
+				must(t, os.Chmod(db, 0644))
+			case "wal-link":
+				must(t, os.Symlink(target, db+"-wal"))
+			case "missing-db":
+				must(t, os.Remove(db))
+			case "missing-marker":
+				must(t, os.Remove(marker))
+			case "damaged-marker":
+				must(t, os.WriteFile(marker, []byte("broken"), 0600))
+			case "damaged-db":
+				must(t, os.WriteFile(db, []byte("broken"), 0600))
+			case "garbage-wal", "garbage-shm":
+				target = db + "-" + strings.TrimPrefix(name, "garbage-")
+				must(t, os.WriteFile(target, []byte("untouched"), 0600))
+			case "different-muse":
+				conn, err := sql.Open("sqlite", db)
+				must(t, err)
+				_, err = conn.Exec(`UPDATE agents SET name='former' WHERE id=(SELECT muse_id FROM owner_accounts WHERE handle='alex');
+					UPDATE agents SET name='muse' WHERE name='codex';
+					UPDATE owner_accounts SET muse_id=(SELECT id FROM agents WHERE name='muse' AND owner_id=owner_accounts.owner_id) WHERE handle='alex';`)
+				must(t, err)
+				must(t, conn.Close())
+			case "different-db":
+				other := filepath.Join(root, "second")
+				second, _ := openPersistent(t, other)
+				must(t, second.Close())
+				must(t, os.Rename(filepath.Join(other, "registry.db"), db))
+			}
+			before, err := os.ReadFile(db)
+			rejectPersistent(t, dir, 0)
+			if after, afterErr := os.ReadFile(db); !bytes.Equal(after, before) || (err == nil) != (afterErr == nil) {
+				t.Fatal("failed start modified database")
+			}
+			if after, err := os.ReadFile(target); err != nil || string(after) != "untouched" {
+				t.Fatal("modified symlink target")
+			}
+		})
+	}
+}
+
+// The helper exits without Close to leave SQLite's actual WAL on disk.
+func TestPersistentAfterInterruption(t *testing.T) {
+	if dir := os.Getenv("DASHBOARD_INTERRUPTION_TEST_DIR"); dir != "" {
+		s, _, err := StartPersistent(demoAssets(), dir, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := s.http.Handler.(handler).service
+		applyOwner(t, service, "alex", Action{Kind: "revoke", AgentID: service.muses["alex"].id, Scope: "send"}, nil)
+		return
+	}
+	dir := filepath.Join(t.TempDir(), "profile")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPersistentAfterInterruption$")
+	cmd.Env = append(os.Environ(), "DASHBOARD_INTERRUPTION_TEST_DIR="+dir)
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "registry.db-wal")); err != nil || info.Size() == 0 {
+		t.Fatal("expected WAL after interruption")
+	}
+	s, _ := openPersistent(t, dir)
+	service := s.http.Handler.(handler).service
+	if findAgent(t, readOwner(t, service, "alex"), "muse").Send || service.muses["alex"].sendKey != "" {
+		t.Fatal("interrupted shutdown lost revocation")
+	}
+}

@@ -49,13 +49,28 @@ type Registry struct {
 
 // Open opens or creates the registry file in the caller's private directory.
 func Open(path string) (*Registry, error) {
+	return openRegistry(path, true)
+}
+
+// OpenExisting requires an intact WAL registry. It neither creates the file
+// nor installs a missing part of the schema.
+func OpenExisting(path string) (*Registry, error) {
+	return openRegistry(path, false)
+}
+
+func openRegistry(path string, create bool) (*Registry, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, errStore
 	}
+	mode := "rw"
+	if create {
+		mode = "rwc"
+	}
 	dsn := url.URL{
 		Scheme: "file", Path: abs,
 		RawQuery: url.Values{
+			"mode":    {mode},
 			"_pragma": {"busy_timeout(5000)", "foreign_keys(ON)"},
 			"_txlock": {"immediate"},
 		}.Encode(),
@@ -64,16 +79,62 @@ func Open(path string) (*Registry, error) {
 	if err != nil {
 		return nil, errStore
 	}
-	var mode string
-	if err := db.QueryRow("PRAGMA journal_mode=WAL").Scan(&mode); err != nil || mode != "wal" {
+	journal := "PRAGMA journal_mode"
+	if create {
+		journal += "=WAL"
+	}
+	var journalMode string
+	if err := db.QueryRow(journal).Scan(&journalMode); err != nil || journalMode != "wal" {
 		db.Close()
 		return nil, errStore
 	}
-	if _, err := db.Exec(schema); err != nil {
+	if create {
+		_, err = db.Exec(schema)
+	} else {
+		err = validateRegistry(db)
+	}
+	if err != nil {
 		db.Close()
 		return nil, errStore
 	}
 	return &Registry{db: db, queries: dbgen.New(db), now: time.Now}, nil
+}
+
+// Compare SQLite's normalized definitions against a clean installation of
+// the embedded schema, including indexes, constraints and any extra triggers.
+func validateRegistry(db *sql.DB) error {
+	reference, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return errStore
+	}
+	defer reference.Close()
+	if _, err := reference.Exec(schema); err != nil {
+		return errStore
+	}
+	const definitions = "SELECT group_concat(sql, char(0) ORDER BY name) FROM sqlite_schema"
+	var want, got, check string
+	var violations int
+	if reference.QueryRow(definitions).Scan(&want) != nil ||
+		db.QueryRow(definitions).Scan(&got) != nil || got != want ||
+		db.QueryRow("PRAGMA quick_check").Scan(&check) != nil || check != "ok" ||
+		db.QueryRow("SELECT COUNT(*) FROM pragma_foreign_key_check").Scan(&violations) != nil || violations != 0 {
+		return errStore
+	}
+	return nil
+}
+
+// ProfileDigest binds the directory marker to both pinned owners and Muses.
+// ProfileOwners orders by handle and joins the original identities.
+func (r *Registry) ProfileDigest(ctx context.Context) ([sha256.Size]byte, error) {
+	rows, err := r.queries.ProfileOwners(ctx)
+	if err != nil || len(rows) != 2 || rows[0].Handle != "alex" || rows[1].Handle != "sam" {
+		return [sha256.Size]byte{}, ErrDenied
+	}
+	h := sha256.New()
+	for _, row := range rows {
+		h.Write([]byte(row.OwnerID + "\x00" + row.MuseID + "\x00"))
+	}
+	return [sha256.Size]byte(h.Sum(nil)), nil
 }
 
 // Close releases database connections and preserves the registry file.

@@ -1,11 +1,14 @@
 //go:build dashboard
 
-// Command dashboard runs one disposable synthetic owner demonstration.
+// Command dashboard runs a disposable demo or persistent local owner dashboard.
 package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -14,36 +17,70 @@ import (
 	"agent-messenger/web"
 )
 
+var errUsage = errors.New("Usage: dashboard [-data DIR [-port PORT]]")
+
 func main() {
-	if len(os.Args) != 1 {
-		fmt.Fprintln(os.Stderr, "Usage: dashboard")
-		os.Exit(1)
-	}
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "Dashboard failed.")
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	signal.Ignore(syscall.SIGPIPE)
+	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
+		if errors.Is(err, errUsage) {
+			fmt.Fprintln(os.Stderr, errUsage)
+		} else {
+			fmt.Fprintln(os.Stderr, "Dashboard failed.")
+		}
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	signal.Ignore(syscall.SIGPIPE)
+func run(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("dashboard", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	dir := flags.String("data", "", "private owner directory")
+	port := flags.Int("port", 7373, "localhost port (0 selects an available port)")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || len(args) > 0 && *dir == "" {
+		return errUsage
+	}
 	assets, err := web.Assets()
 	if err != nil {
 		return err
 	}
-	server, err := dashboard.Start(assets)
+	var server *dashboard.Server
+	var codes map[string]string
+	if *dir == "" {
+		server, err = dashboard.Start(assets)
+	} else {
+		server, codes, err = dashboard.StartPersistent(assets, *dir, *port)
+	}
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Printf("%s — Local demo resets on exit. Press Ctrl+C to stop.\n", server.URL()); err != nil {
+	if err := announce(out, server.URL(), codes); err != nil {
 		server.Close()
 		return err
 	}
+	clear(codes)
 	select {
 	case <-ctx.Done():
 	case <-server.Done():
 	}
 	return server.Close()
+}
+
+func announce(out io.Writer, url string, codes map[string]string) error {
+	if codes == nil {
+		_, err := fmt.Fprintf(out, "%s — Local demo resets on exit. Press Ctrl+C to stop.\n", url)
+		return err
+	}
+	if _, err := fmt.Fprintln(out, url); err != nil {
+		return err
+	}
+	for _, owner := range []string{"alex", "sam"} {
+		if code, ok := codes[owner]; ok {
+			if _, err := fmt.Fprintln(out, "Setup", owner, code); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

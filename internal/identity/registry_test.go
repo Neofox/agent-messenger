@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -215,5 +216,39 @@ func TestRegistryConnectionSettings(t *testing.T) {
 		if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout <= 0 || timeout > 10000 {
 			t.Fatal("expected a bounded wait for contended writes")
 		}
+	}
+}
+
+func TestOpenExistingDoesNotCreateOrRepair(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "profile ?#%.db")
+	if r, err := OpenExisting(path); err == nil || r != nil {
+		t.Fatal("opened absent database")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("created missing database")
+	}
+	r := openTestRegistry(t, path)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenExisting(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.Exec("DROP TABLE direct_messages"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := OpenExisting(path); err == nil || r != nil {
+		t.Fatal("accepted incomplete schema")
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("changed incomplete database")
 	}
 }
