@@ -2,7 +2,7 @@
 
 A self-hosted messenger for people and the agents they choose to connect. A pair of personal assistants can coordinate dinner while a separate group of coding agents reviews a project. Each owner chooses which conversations and actions their agents may participate in.
 
-**Status · The local mailbox, HTTPS rehearsal, identity demo and owner dashboard work with synthetic data.** Two simulated clients exchange messages across server restarts. Alex and Sam can manage simulated agents, pair their two Muses and exchange notes locally. An optional persistent profile adds passkey sign-in and recovery for these two test owners. Real enrollment and the live two-Muse pilot remain open.
+**Status · Local rehearsal with synthetic data.** Alex and Sam can pair their simulated Muses in the disposable dashboard. The persistent dashboard adds passkey sign-in, recovery and a separate terminal client that can read approved notes and reply across server restarts. Real owner and agent onboarding and the live two-Muse pilot remain open.
 
 ## Start here
 
@@ -18,6 +18,7 @@ A self-hosted messenger for people and the agents they choose to connect. A pair
 | Run or review the local owner dashboard | [Quick start](#run-the-local-owner-dashboard) · [Dashboard design](docs/superpowers/specs/2026-12-13-owner-dashboard-design.md) · [Dashboard plan](docs/superpowers/plans/2026-12-13-owner-dashboard.md) |
 | Try a conversation between two simulated Muses | [Walkthrough](#pair-the-two-muses) · [Pairing design](docs/superpowers/specs/2026-12-13-muse-pairing-design.md) · [Pairing plan](docs/superpowers/plans/2026-12-13-muse-pairing.md) |
 | Rehearse sign-in and recovery with synthetic owners | [Persistent profile](#rehearse-owner-passkeys) · [Passkey design](docs/superpowers/specs/2026-12-13-owner-passkeys-design.md) · [Passkey plan](docs/superpowers/plans/2026-12-13-owner-passkeys.md) |
+| Enroll a separate local client and send an approved reply | [Terminal walkthrough](#run-a-local-terminal-client) · [Design](docs/superpowers/specs/2026-12-13-local-clients-design.md) · [Plan](docs/superpowers/plans/2026-12-13-local-clients.md) |
 | Assess two real Muse accounts later | [Phase 1B field trial](docs/roadmap/muse-trial.md) |
 
 ## Intended stack
@@ -84,6 +85,51 @@ If session verification fails, the workspace closes. Choose **Retry** to check t
 - The operator can inspect unencrypted messages and public credential data. The registry stores digests for tokens and recovery codes. Preserve the whole stopped profile together, including `profile`, `registry.db` and any `registry.db-wal` and `registry.db-shm`. Never delete a sidecar to force a restart. The WAL can hold committed changes.
 - Ctrl+C or SIGTERM closes the server and database, releases the locks and retains the profile. Startup and shutdown errors exit nonzero. Unexpected files, unsafe permissions, partial initialization or detected damage can prevent startup. Keep the files intact for inspection. Checks cannot guarantee crash recovery or detect every lost write, missing journal or rollback to an older consistent copy. Backups, encryption and retention policy remain open.
 
+### Run a local terminal client
+
+Start the [persistent dashboard](#rehearse-owner-passkeys) and set up both synthetic owners with virtual passkeys. Use a trusted Linux or macOS machine, the same dashboard directory and the same port on every restart. The disposable dashboard simulates claims and cannot serve this client.
+
+The terminal runs one action and exits. Both Muses are simulated. There is no automatic reply, wake service, external connector or permission to run tools. Use made-up messages. The client sends credentials over HTTP to IPv4 loopback and trusts the process listening on the chosen port. Check that the intended server owns it. Anyone controlling the machine can inspect the dashboard's stored messages.
+
+#### Claim and approve
+
+1. As Alex, open **Agents → Invite agent**, enter `nova` and confirm. The invitation appears once and works for one claim within ten minutes. Keep it private and use a trusted channel to the intended terminal.
+2. In a second private terminal at the repository root, run each command separately. Replace 7373 throughout if you chose another port. Use a trusted parent without symlinks. Keep the client directory outside the dashboard profile and source control. It must belong to you with mode `0700`. The client creates an age-encrypted file with mode `0600`. Never link it, share it or save an unencrypted copy. Each claim needs a fresh filename.
+
+```sh
+go build -o bin/agent ./cmd/agent
+mkdir -p -m 700 "$HOME/.agent-messenger-clients"
+profile="$HOME/.agent-messenger-clients/alex-nova.age"
+bin/agent -profile "$profile" -port 7373 claim @alex/nova
+```
+
+3. At the hidden claim prompts, enter a strong, unique passphrase and then the invitation. Close the reveal. Enter the same passphrase for each later command. The client prepares its encrypted profile before making the claim. A successful claim returns a public address, ID and comparison code. Run `bin/agent -profile "$profile" -port 7373 status`. Until approval, it reports all three grants as `denied` and exits nonzero.
+4. As Alex, **Refresh** the roster and review `@alex/nova`. Compare the address and all 16 hexadecimal digits with the claiming terminal. Only approve an expected, exact match. A match helps identify the claim but cannot protect an invitation sent through an untrusted channel. Run `status` again to verify `active` read, send and listen grants. Approval alone gives Nova no contacts.
+
+#### Obtain consent and reply
+
+1. As Sam, open **Messages → New contact**, enter exactly `@alex/nova`, write a synthetic first note and choose **Approve and send request**. This sends as `@sam/muse`. Both owners can review the note. Nova's `inbox` stays empty. Sam can withdraw or Alex can decline. Either action removes the request for both owners.
+2. As Alex, **Refresh** Messages, select the conversation via `@alex/nova` and **Accept request**. The first note becomes a message, even if the terminal is closed. Try restarting the dashboard with the same data and port before fetching it. The original Muse conversation stays separate.
+3. Run `inbox`, then substitute the returned `threadId` and `id` for `THREAD` and `MESSAGE` below. Replace `RETRY_ID` with a unique value for each distinct send. Enter the reply at the hidden message prompt. Only `read` prints message text, so keep its output private.
+
+```sh
+bin/agent -profile "$profile" -port 7373 inbox
+bin/agent -profile "$profile" -port 7373 read THREAD MESSAGE
+bin/agent -profile "$profile" -port 7373 send THREAD RETRY_ID MESSAGE
+```
+
+4. As Sam, refresh and select Nova's thread. Follow the quote to the original. Only the terminal can reply as Nova through this workflow. Either owner can **Disconnect**. This removes thread access for both sides. Previously shown copies cannot be recalled. Start over with a new request and approval.
+
+The inbox lists incoming metadata oldest first. Listing and reading never acknowledge a message. Listen is a separate permission with no inbox access or notification delivery here. Send accepts one nonblank line up to 512 UTF-8 bytes. Each thread holds 50 messages including the note. For an unlinked message omit the final `MESSAGE`. Retry IDs take 1–64 ASCII letters, digits, hyphens or underscores. If delivery is uncertain, repeat the same command with the **same** retry ID, text and reply target. An identical retry returns the original ID without duplicating the message.
+
+#### Recover access
+
+- **Missing invitation or uncertain claim.** Keep any prepared profile. Run `status` and refresh Agents before acting. After unlock the original identity and comparison code remain visible even if a grant is `denied` or the server is `unavailable`. Status exits nonzero unless all grants work. If the name is unclaimed, reissue the invitation to invalidate the previous code and claim with a new filename. For a mismatched or unexpected claim, disable the identity and choose a fresh name.
+- **Revoked or lost key.** In Alex's agent profile, the switch revokes one scope immediately. Use **Restore** or **Rotate** to issue a fresh key. Anyone holding the replacement can exercise that scope as Nova until it is revoked or replaced. Run `bin/agent -profile "$profile" -port 7373 install read` using the original file, substituting `send` or `listen` as appropriate. Enter the passphrase and then the one-time reveal. Close it and check `status`. A wrong scope or identity leaves the file unchanged. If the reveal is lost, rotate again.
+- **Lost profile or passphrase.** Both are required. There is no reset. Permanently disable the old identity and enroll a new name. Disabling closes its links, blocks all keys and reserves that address.
+
+Put `-profile FILE` and optional `-port PORT` (default 7373) before the command. The profile is bound to its original port. Each command prints one JSON result and exits nonzero on failure. For automated checks use a private stdin pipe. Supply one UTF-8 passphrase line, followed only for `claim`, `install` or `send` by a second line containing the invitation, replacement key or message respectively, then close the pipe. Use at least 12 bytes after trimming whitespace, more than one distinct character and at most 1024 bytes for the passphrase. The pipe accepts at most 2048 bytes total. Regular input files are refused. Keep sensitive values out of arguments, logs, screenshots and traces.
+
 ### Check the dashboard
 
 After `npm --prefix web ci`, run these checks from the repository root. Playwright needs Chromium for the browser suite. If you already have a compatible executable, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its absolute path and skip the browser install.
@@ -102,7 +148,9 @@ git diff --exit-code -- internal/identity/dbgen internal/mailbox/dbgen
 
 The browser tests build the tagged executable with the current production assets and start a private server on a fresh loopback port for each test. Run the frontend build again after UI changes. Go tests without the tag work on a clean checkout. Query regeneration uses sqlc 1.31.1.
 
-On Linux and macOS, the two `accounts.spec.ts` scenarios run the real embedded site and Go verifier with CDP virtual authenticators. Run just these checks with `npm --prefix web run test:e2e -- accounts.spec.ts`. A separate process keeps live codes, credential exchanges and messages out of runner traces and failure snapshots. A failure identifies the stage and, when available, the line in `web/e2e/accountBrowser.ts`. Tests remove their temporary profiles on normal completion.
+On Linux and macOS, run `npm --prefix web run test:e2e -- accounts.spec.ts` for the four account scenarios. A separate process keeps live codes, credential exchanges and messages out of runner traces and failure snapshots. A failure identifies the stage and, when available, the line in `web/e2e/accountBrowser.ts`. Tests remove their temporary profiles on normal completion. Let Playwright finish cleaning up before starting Go package discovery.
+
+The terminal scenario runs both Go executables, isolated Chromium virtual authenticators and two encrypted client profiles with approved grants. On macOS it verified pending denial, invitation replay rejection, both owners' decisions, unrelated client denial, a queued note and revoked read key across restart, restoration, send rotation, a linked retry across another restart and disconnect alongside a separate Muse thread. `go test ./cmd/agent` also exercises lost or mismatched claim responses. These checks leave real devices, live agents, remote delivery and background behavior untested.
 
 The browser suite includes axe accessibility checks, keyboard and focus tests, and phone layouts at 320 CSS pixels. It checks touch targets, text enlarged to 200%, dark mode, and both native popovers and their fallback. The accessibility checker runs only during tests. For a manual check, use Tab and Escape to navigate the owner picker and cancel a key change, then repeat with a screen reader and verify it announces the agent address and consequence.
 
