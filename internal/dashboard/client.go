@@ -1,0 +1,222 @@
+package dashboard
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json/v2"
+	"errors"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"agent-messenger/internal/clientid"
+	"agent-messenger/internal/identity"
+)
+
+func clientHeaders(r *http.Request) bool {
+	markers := r.Header.Values("X-Agent-Client")
+	if len(markers) != 1 || markers[0] != "1" || r.Response != nil {
+		return false
+	}
+	for name := range r.Header {
+		lower := strings.ToLower(name)
+		switch lower {
+		case "origin", "cookie", "referer", "x-owner-session", "x-owner-flow":
+			return false
+		}
+		if strings.HasPrefix(lower, "sec-fetch-") {
+			return false
+		}
+	}
+	return true
+}
+
+func canonicalToken(value string) bool {
+	if len(value) != base64.RawURLEncoding.EncodedLen(32) {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	return err == nil && len(raw) == 32
+}
+
+func (h handler) client(w http.ResponseWriter, r *http.Request) {
+	route := strings.TrimPrefix(r.URL.Path, "/api/client/")
+	if r.RequestURI != r.URL.Path {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	switch route {
+	case "claim", "identity", "inbox", "read", "send":
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if !requireMethod(w, r, "POST") {
+		return
+	}
+	if !clientHeaders(r) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+
+	var token string
+	auth := r.Header.Values("Authorization")
+	if route == "claim" {
+		if len(auth) != 0 {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+	} else {
+		if len(auth) != 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var ok bool
+		token, ok = strings.CutPrefix(auth[0], "Bearer ")
+		if !ok || !canonicalToken(token) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+	}
+	data, status := readJSON(w, r, 4<<10)
+	var cmd clientCommand
+	if status != 0 || len(r.Trailer) != 0 || !cmd.decode(route, data) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	result, err := h.service.runClient(r.Context(), token, cmd)
+	switch {
+	case errors.Is(err, identity.ErrDenied):
+		w.WriteHeader(http.StatusForbidden)
+	case err != nil:
+		w.WriteHeader(http.StatusInternalServerError)
+	default:
+		writeJSON(w, result)
+	}
+}
+
+type clientCommand struct {
+	route string
+	claim struct {
+		Address    string `json:"address"`
+		Invitation string `json:"invitation"`
+		Read       string `json:"readDigest"`
+		Send       string `json:"sendDigest"`
+		Listen     string `json:"listenDigest"`
+	}
+	identity struct {
+		Scope string `json:"scope"`
+	}
+	read struct {
+		ThreadID string `json:"threadId"`
+		ID       string `json:"id"`
+	}
+	send struct {
+		ThreadID string `json:"threadId"`
+		Key      string `json:"key"`
+		Body     string `json:"body"`
+		ReplyTo  string `json:"replyTo"`
+	}
+}
+
+var clientRetryKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+func (c *clientCommand) decode(route string, data []byte) bool {
+	decode := func(dst any) bool {
+		return json.Unmarshal(data, dst, json.RejectUnknownMembers(true), nonEmptyStrings) == nil
+	}
+	c.route = route
+	switch route {
+	case "claim":
+		if !decode(&c.claim) || c.claim.Address == "" || !canonicalToken(c.claim.Invitation) {
+			return false
+		}
+		_, err := c.digests().ID()
+		return err == nil
+	case "identity":
+		return decode(&c.identity) && (c.identity.Scope == "read" || c.identity.Scope == "send" || c.identity.Scope == "listen")
+	case "inbox":
+		var empty *struct{}
+		return decode(&empty) && empty != nil
+	case "read":
+		return decode(&c.read) && c.read.ThreadID != "" && c.read.ID != ""
+	case "send":
+		return decode(&c.send) && c.send.ThreadID != "" && clientRetryKey.MatchString(c.send.Key) && len(c.send.Body) <= 512 && strings.TrimSpace(c.send.Body) != ""
+	}
+	return false
+}
+
+func (c *clientCommand) digests() clientid.Digests {
+	return clientid.Digests{Read: c.claim.Read, Send: c.claim.Send, Listen: c.claim.Listen}
+}
+
+// The metadata type has no body field, even when a future registry call
+// supplies one. Only a successful single-message read can include text.
+type clientMetadata struct {
+	ThreadID string    `json:"threadId"`
+	ID       string    `json:"id"`
+	From     string    `json:"from"`
+	At       time.Time `json:"at"`
+	ReplyTo  string    `json:"replyTo"`
+}
+
+func metadata(m identity.ClientMessage) clientMetadata {
+	return clientMetadata{ThreadID: m.ThreadID, ID: m.ID, From: m.From, At: m.At, ReplyTo: m.ReplyTo}
+}
+
+func (s *Service) runClient(ctx context.Context, token string, c clientCommand) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.route == "claim" {
+		agent, err := s.registry.ClaimClient(ctx, c.claim.Invitation, c.claim.Address, c.digests())
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": agent.ID, "address": agent.Address}, nil
+	}
+	scope := "read"
+	switch c.route {
+	case "identity":
+		scope = c.identity.Scope
+	case "send":
+		scope = "send"
+	}
+	agent, err := s.registry.Authenticate(ctx, token, scope)
+	if err != nil {
+		return nil, err
+	}
+	if !clientid.Valid(agent.ID) {
+		return nil, identity.ErrDenied
+	}
+	switch c.route {
+	case "identity":
+		return map[string]string{"id": agent.ID, "address": agent.Address}, nil
+	case "inbox":
+		messages, err := s.registry.ClientInbox(ctx, token)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]clientMetadata, len(messages))
+		for i, m := range messages {
+			items[i] = metadata(m)
+		}
+		return map[string][]clientMetadata{"items": items}, nil
+	case "read":
+		m, err := s.registry.ClientRead(ctx, token, c.read.ThreadID, c.read.ID)
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			clientMetadata
+			Body string `json:"body"`
+		}{metadata(m), m.Body}, nil
+	case "send":
+		id, err := s.registry.SendDirect(ctx, token, c.send.ThreadID, c.send.Key, c.send.Body, c.send.ReplyTo)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": id}, nil
+	}
+	return nil, identity.ErrDenied
+}

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"agent-messenger/internal/clientid"
 	"agent-messenger/internal/identity"
 )
 
@@ -18,11 +19,20 @@ var (
 )
 
 type Snapshot struct {
-	Owner   string  `json:"owner"`
-	Version int64   `json:"version"`
-	Agents  []Agent `json:"agents"`
-	Events  []Event `json:"events"`
-	Thread  Thread  `json:"thread"`
+	Owner   string               `json:"owner"`
+	Version int64                `json:"version"`
+	Agents  []Agent              `json:"agents"`
+	Events  []Event              `json:"events"`
+	Thread  Thread               `json:"thread"`
+	Clients []ClientConversation `json:"clients,omitzero"`
+	Handoff *Handoff             `json:"handoff,omitempty"`
+}
+
+type Handoff struct {
+	Kind    string `json:"kind"`
+	Address string `json:"address"`
+	Scope   string `json:"scope"`
+	Secret  string `json:"secret"`
 }
 
 type Agent struct {
@@ -54,12 +64,13 @@ type Action struct {
 	Key      string `json:"key,omitempty"`
 	Body     string `json:"body,omitempty"`
 	ReplyTo  string `json:"replyTo,omitempty"`
+	Peer     string `json:"peer,omitempty"`
 }
 
 var uuidKey = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-func (a Action) valid() bool {
-	if a.Version <= 0 {
+func (a Action) valid(persistent bool) bool {
+	if a.Version <= 0 || a.Peer != "" && (!persistent || a.Kind != "request") {
 		return false
 	}
 	noMessage := a.ThreadID == "" && a.Key == "" && a.Body == "" && a.ReplyTo == ""
@@ -160,10 +171,10 @@ func (s *Service) invite(ctx context.Context, token, name string) (identity.Agen
 func (s *Service) Snapshot(ctx context.Context, owner string) (Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.snapshotLocked(ctx, owner)
+	return s.snapshotLocked(ctx, owner, false)
 }
 
-func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, error) {
+func (s *Service) snapshotLocked(ctx context.Context, owner string, persistent bool) (Snapshot, error) {
 	token, ok := s.tokens[owner]
 	if !ok {
 		return Snapshot{}, ErrUnknownOwner
@@ -191,6 +202,12 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 	for i, event := range events {
 		snap.Events[i] = Event(event)
 	}
+	if persistent {
+		snap.Clients, err = s.clientConversations(ctx, owner)
+		if err != nil {
+			return Snapshot{}, err
+		}
+	}
 	return snap, nil
 }
 
@@ -200,11 +217,15 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 func (s *Service) Apply(ctx context.Context, owner string, action Action) (Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.applyLocked(ctx, owner, action, false)
+}
+
+func (s *Service) applyLocked(ctx context.Context, owner string, action Action, persistent bool) (Snapshot, error) {
 	token, ok := s.tokens[owner]
 	if !ok {
 		return Snapshot{}, ErrUnknownOwner
 	}
-	if !action.valid() {
+	if !action.valid(persistent) {
 		return Snapshot{}, ErrInvalidAction
 	}
 	events, err := s.registry.Audit(ctx, token)
@@ -215,9 +236,15 @@ func (s *Service) Apply(ctx context.Context, owner string, action Action) (Snaps
 		return Snapshot{}, ErrStale
 	}
 	var replacement string
+	var handoff *Handoff
 	switch action.Kind {
 	case "invite":
-		_, _, err = s.invite(ctx, token, action.Name)
+		if persistent {
+			handoff = &Handoff{Kind: "invite", Address: "@" + owner + "/" + action.Name}
+			handoff.Secret, err = s.registry.Invite(ctx, token, action.Name)
+		} else {
+			_, _, err = s.invite(ctx, token, action.Name)
+		}
 	case "approve":
 		err = s.registry.Approve(ctx, token, action.AgentID)
 	case "disable":
@@ -227,7 +254,7 @@ func (s *Service) Apply(ctx context.Context, owner string, action Action) (Snaps
 	case "revoke":
 		err = s.registry.Revoke(ctx, token, action.AgentID, action.Scope)
 	default:
-		err = s.applyConversation(ctx, owner, action)
+		err = s.applyConversation(ctx, owner, action, persistent)
 	}
 	if err != nil {
 		return Snapshot{}, err
@@ -237,5 +264,18 @@ func (s *Service) Apply(ctx context.Context, owner string, action Action) (Snaps
 		// Only a successful rotation supplies a replacement. Revoke and disable clear it.
 		local.sendKey = replacement
 	}
-	return s.snapshotLocked(ctx, owner)
+	snap, err := s.snapshotLocked(ctx, owner, persistent)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if persistent && action.Kind == "rotate" && clientid.Valid(action.AgentID) {
+		for _, agent := range snap.Agents {
+			if agent.ID == action.AgentID {
+				handoff = &Handoff{Kind: "rotate", Address: agent.Address, Scope: action.Scope, Secret: replacement}
+				break
+			}
+		}
+	}
+	snap.Handoff = handoff
+	return snap, nil
 }

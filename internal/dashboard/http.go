@@ -31,15 +31,27 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "same-origin")
 
+	if r.Host != h.host || h.accounts != nil && h.host != "localhost:"+h.accounts.port {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	p := r.URL.Path
+	if h.accounts != nil && strings.HasPrefix(p, "/api/client/") {
+		h.client(w, r)
+		return
+	}
+	if h.accounts != nil && (len(r.Header.Values("Authorization")) != 0 || len(r.Header.Values("X-Agent-Client")) != 0) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	origins := r.Header.Values("Origin")
 	originRequired := r.Method == "POST" || len(origins) != 0
 	sameOrigin := len(origins) == 1 && origins[0] == "http://"+h.host
-	if r.Host != h.host || originRequired && !sameOrigin || h.accounts != nil && h.host != "localhost:"+h.accounts.port {
+	if originRequired && !sameOrigin {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 
-	p := r.URL.Path
 	// Permit a query on the app entry point only. Reject path aliases
 	// rather than redirecting a mutation or rewriting an asset path.
 	entryQuery := p == "/" && strings.HasPrefix(r.RequestURI, "/?")
@@ -152,9 +164,15 @@ func requireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 var errSession = errors.New("session required")
 
 func (h handler) ownerOperation(r *http.Request, owner string, action Action) (Snapshot, error) {
-	if a := h.accounts; a != nil {
+	a := h.accounts
+	if a != nil {
 		a.mu.Lock()
 		defer a.mu.Unlock()
+	}
+	// Bind the session after waiting for any concurrent client operation.
+	h.service.mu.Lock()
+	defer h.service.mu.Unlock()
+	if a != nil {
 		s, err := a.boundSession(r)
 		if errors.Is(err, identity.ErrDenied) {
 			return Snapshot{}, errSession
@@ -168,9 +186,9 @@ func (h handler) ownerOperation(r *http.Request, owner string, action Action) (S
 		owner = s.Handle
 	}
 	if r.Method == "GET" {
-		return h.service.Snapshot(r.Context(), owner)
+		return h.service.snapshotLocked(r.Context(), owner, a != nil)
 	}
-	return h.service.Apply(r.Context(), owner, action)
+	return h.service.applyLocked(r.Context(), owner, action, a != nil)
 }
 
 func writeJSON(w http.ResponseWriter, value any) {

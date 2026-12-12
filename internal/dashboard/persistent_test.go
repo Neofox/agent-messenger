@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -91,7 +92,17 @@ func TestPersistentRestart(t *testing.T) {
 		r := request(t, s, "GET", alexPath, "")
 		r.AddCookie(&http.Cookie{Name: "__Host-session-" + r.URL.Port(), Value: session.Token})
 		r.Header.Set("X-Owner-Session", session.ID)
-		if !reflect.DeepEqual(before[0], snapshotHTTP(t, s, r)) {
+		// Account snapshots extend the base service view with the client
+		// list, which must remain present and empty in this seeded profile.
+		var got Snapshot
+		dec := json.NewDecoder(bytes.NewReader(exchange(t, r, 200)))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&got) != nil || got.Clients == nil || len(got.Clients) != 0 {
+			t.Fatal("invalid persistent snapshot")
+		}
+		got.Clients = nil
+		checkSnapshotJSON(t, service, got)
+		if !reflect.DeepEqual(before[0], got) {
 			t.Fatal("session lost or changed on restart")
 		}
 	}
