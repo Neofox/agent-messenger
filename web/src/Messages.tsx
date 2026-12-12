@@ -42,9 +42,11 @@ export function Messages(props: Props) {
     thread: props.snapshot.thread,
   });
   const current = () => contact() ? { ...seeded(), thread: empty } : selected() ?? seeded();
+  const currentKey = () => contact() ? "new" : selected()?.thread.id ?? "";
 
   function choose(id: string) {
-    props.leaveView();
+    // An expired client link already displays the seeded editor.
+    if (id !== currentKey()) props.leaveView();
     setSelection(id);
     queueMicrotask(() => {
       const field = id === "new" && document.getElementById("client-address");
@@ -75,7 +77,7 @@ export function Messages(props: Props) {
             const pair = () => links().get(key) ?? seeded();
             const state = () => pair().thread.state;
             return <button type="button" class={s.row}
-              aria-current={!contact() && key === (selected()?.thread.id ?? "") ? "true" : undefined}
+              aria-current={key === currentKey() ? "true" : undefined}
               onClick={() => choose(key)}>
               <Avatar name={pair().peer.split("/")[1]} />
               <span>{pair().peer}<small>Via {pair().local}</small>

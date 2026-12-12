@@ -217,7 +217,8 @@ function Dashboard(props: {
           <button aria-current={page() === "Agents" ? "page" : undefined} onClick={() => navigate("Agents")}>
             <Bot size={18} />Agents
           </button>
-          <button aria-current={page() === "Messages" ? "page" : undefined} onClick={() => navigate("Messages")}>
+          <button aria-current={page() === "Messages" ? "page" : undefined}
+            onClick={() => page() === "Messages" ? focus("h1") : navigate("Messages")}>
             <MessageCircle size={17} />Messages
           </button>
           <button aria-current={page() === "Activity" ? "page" : undefined} onClick={() => navigate("Activity")}>

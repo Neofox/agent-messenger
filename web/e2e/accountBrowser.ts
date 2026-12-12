@@ -374,6 +374,41 @@ async function clientsFlow(setup: string) {
   await expect(editor).toHaveValue("");
   await expect(button(page, "Cancel reply")).toHaveCount(0);
   await checkLayout();
+
+  // Re-activating either current destination keeps the same editor mounted.
+  // A successful send must clear both its draft and reply target.
+  const cleared: boolean[] = [];
+  for (const target of ["conversation", "messages"]) {
+    stage = "delayed send " + target;
+    const draft = crypto.randomUUID();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/owners/alex/actions", async route => {
+      const action = route.request().postDataJSON();
+      if (action.kind !== "send" || action.threadId !== "remote" || action.body !== draft ||
+          action.replyTo !== msg.id || !action.key || action.version !== snapshot.version) return route.abort();
+      await release.promise;
+      snapshot.version++;
+      snapshot.clients[1].thread.messages.push({
+        ...msg, id: crypto.randomUUID(), from: "@alex/muse", body: draft, replyTo: msg.id,
+      });
+      await route.fulfill({ json: snapshot });
+    }, { times: 1 });
+    await button(page, "Reply").first().press("Enter");
+    await editor.fill(draft);
+    const sending = page.waitForRequest("**/api/owners/alex/actions");
+    await enter("Send");
+    await sending;
+    if (target === "conversation") await pick(remote);
+    else await enter("Messages");
+    await expect(editor).toHaveValue(draft);
+    release.resolve();
+    await expect(page.getByRole("list", { name: "Messages" }).getByText(draft, { exact: true })).toBeVisible();
+    cleared.push(await editor.inputValue() === "" && await button(page, "Cancel reply").count() === 0 &&
+      await button(page, "Send").isDisabled());
+  }
+  stage = "delayed cleanup " + cleared.map(Number).join(" ");
+  expect(cleared).toEqual([true, true]);
+  stage = "client conversations";
   await pick(address);
   await expect(button(page, "Accept request")).toBeVisible();
   await checkLayout();
