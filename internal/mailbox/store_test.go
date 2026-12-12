@@ -1,11 +1,13 @@
 package mailbox
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestSend(t *testing.T) {
@@ -47,7 +49,8 @@ func TestSend(t *testing.T) {
 }
 
 func TestSendConcurrent(t *testing.T) {
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
 	store := openTestStore(t, filepath.Join(t.TempDir(), "mailbox.sqlite"))
 	type result struct {
 		id      int64
@@ -67,12 +70,17 @@ func TestSendConcurrent(t *testing.T) {
 	close(start)
 
 	var createdCount int
-	for range calls {
-		result := <-results
-		if result.err != nil || result.id != 1 {
-			t.Errorf("concurrent Send = (%d, %t, %v), want ID 1 and no error", result.id, result.created, result.err)
+	for i := range calls {
+		var got result
+		select {
+		case got = <-results:
+		case <-ctx.Done():
+			t.Fatalf("received %d of %d Send results: %v", i, calls, ctx.Err())
 		}
-		if result.created {
+		if got.err != nil || got.id != 1 {
+			t.Errorf("concurrent Send = (%d, %t, %v), want ID 1 and no error", got.id, got.created, got.err)
+		}
+		if got.created {
 			createdCount++
 		}
 	}
@@ -147,7 +155,8 @@ func TestRecipient(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, err := store.Read(t.Context(), tc.recipient, tc.id); got != (Message{}) || !errors.Is(err, ErrNotFound) {
-				t.Errorf("Read(%q, %d) = (%+v, %v), want an empty message and ErrNotFound", tc.recipient, tc.id, got, err)
+				t.Errorf("Read(%q, %d) = (id=%d, from=%q, bodyEmpty=%t, %v), want an empty message and ErrNotFound",
+					tc.recipient, tc.id, got.ID, got.From, got.Body == "", err)
 			}
 			if err := store.Ack(t.Context(), tc.recipient, tc.id); !errors.Is(err, ErrNotFound) {
 				t.Errorf("Ack(%q, %d) = %v, want ErrNotFound", tc.recipient, tc.id, err)
@@ -167,7 +176,8 @@ func TestAck(t *testing.T) {
 	want := Message{ID: 1, From: "a", Body: "hi"}
 	for attempt := 1; attempt <= 2; attempt++ {
 		if got, err := store.Read(ctx, "b", 1); got != want || err != nil {
-			t.Errorf("Read before Ack, attempt %d = (%+v, %v), want (%+v, nil)", attempt, got, err, want)
+			t.Errorf("Read before Ack, attempt %d = (id=%d, from=%q, bodyMatches=%t, %v), want (%d, %q, true, nil)",
+				attempt, got.ID, got.From, got.Body == want.Body, err, want.ID, want.From)
 		}
 		checkPending(t, store, "b", []Header{{ID: 1, From: "a"}})
 	}
@@ -179,7 +189,8 @@ func TestAck(t *testing.T) {
 		checkPending(t, store, "b", []Header{})
 	}
 	if got, err := store.Read(ctx, "b", 1); got != want || err != nil {
-		t.Errorf("Read after Ack = (%+v, %v), want (%+v, nil)", got, err, want)
+		t.Errorf("Read after Ack = (id=%d, from=%q, bodyMatches=%t, %v), want (%d, %q, true, nil)",
+			got.ID, got.From, got.Body == want.Body, err, want.ID, want.From)
 	}
 	if id, created, err := store.Send(ctx, "a", "b", "k", "hi"); id != 1 || created || err != nil {
 		t.Errorf("Send retry after Ack = (%d, %t, %v), want (1, false, nil)", id, created, err)

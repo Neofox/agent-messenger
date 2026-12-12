@@ -215,3 +215,30 @@ func TestMailboxInput(t *testing.T) {
 		checkHTTP(t, h, "POST", send+"/"+id+"/ack", "", 400, "", b)
 	}
 }
+
+func TestMailboxUnicode(t *testing.T) {
+	a, b := "Bearer "+mailA, "Bearer "+mailB
+	const send = "/v1/messages"
+	const prefix = `{"to":"b","key":"unicode","body":"`
+	for name, escape := range map[string]string{"lone high": `\ud800`, "lone low": `\udc00`} {
+		t.Run(name, func(t *testing.T) {
+			h := New(fixtureStore(t), fixtureTokens(), Timing{})
+			data := prefix + escape + `"}`
+			checkHTTP(t, h, "POST", send, data, 400, "", a)
+			checkHTTP(t, h, "GET", "/v1/inbox", "", 200, `{"items":[]}`, b)
+			checkHTTP(t, h, "POST", send, payload("b", "unicode", "\uFFFD"), 201, `{"id":1}`, a)
+			checkHTTP(t, h, "POST", send, data, 400, "", a)
+		})
+	}
+	for _, tc := range []struct{ name, encoded, want string }{
+		{"surrogate pair", `\ud83d\ude00`, "😀"},
+		{"replacement character", "\uFFFD", "\uFFFD"},
+		{"literal backslash", `\\ud800`, `\\ud800`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New(fixtureStore(t), fixtureTokens(), Timing{})
+			checkHTTP(t, h, "POST", send, prefix+tc.encoded+`"}`, 201, `{"id":1}`, a)
+			checkHTTP(t, h, "GET", send+"/1", "", 200, `{"id":1,"from":"a","body":"`+tc.want+`"}`, b)
+		})
+	}
+}

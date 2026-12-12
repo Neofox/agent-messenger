@@ -4,6 +4,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"maps"
@@ -13,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"agent-messenger/internal/mailbox"
 )
@@ -96,7 +96,7 @@ var requestKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // sendFields accepts exactly one object with three distinct string-valued fields.
 func sendFields(data []byte) (map[string]string, bool) {
-	if !utf8.Valid(data) {
+	if !jsontext.Value(data).IsValid() {
 		return nil, false
 	}
 	d := json.NewDecoder(bytes.NewReader(data))

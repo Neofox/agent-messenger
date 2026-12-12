@@ -87,6 +87,7 @@ func TestWaitFailedInsert(t *testing.T) {
 
 	h := New(store, fixtureTokens(), Timing{Interval: time.Millisecond, Timeout: 10 * time.Millisecond})
 	checkHTTP(t, h, "POST", "/v1/messages", payload("b", "aborted", "Blue kite"), 500, "", "Bearer "+mailA)
+	checkHTTP(t, h, "GET", "/v1/inbox", "", 200, `{"items":[]}`, "Bearer "+mailB)
 	checkHTTP(t, h, "GET", "/v1/wait", "", 204, "", "Bearer "+waitB)
 }
 

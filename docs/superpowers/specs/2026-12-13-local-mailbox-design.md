@@ -41,6 +41,8 @@ Send a single JSON object with exactly these three string fields.
 
 Reject an empty or unknown destination, self-addressing, unknown, incorrectly cased or repeated fields, extra JSON values and malformed JSON with 400. Only positive decimal message IDs are valid. Return 400 for malformed IDs and 404 for absent or unauthorized messages, including acknowledgements. Acknowledged bodies remain readable by their recipient in this local experiment. Return 500 on unexpected storage failure. Error responses have empty bodies. Use JSON content type on successful JSON responses and disable caching on all API responses.
 
+Reject invalid UTF-8 and unpaired JSON surrogate escapes with 400. Decode valid surrogate pairs and preserve literal U+FFFD and escaped backslash text such as `"\\ud800"`.
+
 Limit send requests to 16 KiB, with 413 on overflow. Keys match `^[A-Za-z0-9_-]{1,64}$`. Bodies must contain a non-whitespace character and occupy at most 4096 UTF-8 bytes after decoding. Reject invalid fields with 400. Preserve the original body including whitespace. Never interpret its contents.
 
 ## Durability and recovery
