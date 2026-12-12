@@ -16,6 +16,22 @@ import (
 // ErrConflict means the sender already used the request key with a different recipient or body.
 var ErrConflict = errors.New("request key already used for a different message")
 
+// ErrNotFound means the message does not exist for the specified recipient.
+var ErrNotFound = errors.New("message not found")
+
+// Header contains the metadata for a pending message.
+type Header struct {
+	ID   int64
+	From string
+}
+
+// Message is a stored message and its sender.
+type Message struct {
+	ID   int64
+	From string
+	Body string
+}
+
 //go:embed schema.sql
 var schema string
 
@@ -101,4 +117,47 @@ func (s *Store) Send(ctx context.Context, from, to, key, body string) (id int64,
 		return 0, false, fmt.Errorf("commit send: %w", err)
 	}
 	return id, created, nil
+}
+
+// Pending returns up to 20 unacknowledged message headers for the recipient in ID order.
+func (s *Store) Pending(ctx context.Context, recipient string) ([]Header, error) {
+	rows, err := s.queries.ListPending(ctx, recipient)
+	if err != nil {
+		return nil, fmt.Errorf("list pending messages: %w", err)
+	}
+	headers := make([]Header, len(rows))
+	for i, row := range rows {
+		headers[i] = Header{ID: row.ID, From: row.Sender}
+	}
+	return headers, nil
+}
+
+// Read retrieves a message for its recipient without acknowledging delivery.
+func (s *Store) Read(ctx context.Context, recipient string, id int64) (Message, error) {
+	row, err := s.queries.ReadMessage(ctx, dbgen.ReadMessageParams{
+		Recipient: recipient,
+		ID:        id,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return Message{}, ErrNotFound
+	}
+	if err != nil {
+		return Message{}, fmt.Errorf("read message: %w", err)
+	}
+	return Message{ID: row.ID, From: row.Sender, Body: row.Body}, nil
+}
+
+// Ack marks a message as acknowledged by its recipient. A repeated acknowledgement succeeds.
+func (s *Store) Ack(ctx context.Context, recipient string, id int64) error {
+	_, err := s.queries.AckMessage(ctx, dbgen.AckMessageParams{
+		Recipient: recipient,
+		ID:        id,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("acknowledge message: %w", err)
+	}
+	return nil
 }

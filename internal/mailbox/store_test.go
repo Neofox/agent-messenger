@@ -2,7 +2,9 @@ package mailbox
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -103,6 +105,93 @@ func TestSendFailure(t *testing.T) {
 	}
 	if count != 0 {
 		t.Errorf("aborted Send stored %d matching rows, want 0", count)
+	}
+}
+
+func TestPending(t *testing.T) {
+	ctx := t.Context()
+	store := openTestStore(t, filepath.Join(t.TempDir(), "mailbox.sqlite"))
+	var sent []Header
+	for id := int64(1); id <= 21; id++ {
+		key := fmt.Sprintf("k%d", id)
+		gotID, created, err := store.Send(ctx, "a", "b", key, "hi")
+		if gotID != id || !created || err != nil {
+			t.Fatalf("Send with key %q = (%d, %t, %v), want (%d, true, nil)", key, gotID, created, err, id)
+		}
+		sent = append(sent, Header{ID: id, From: "a"})
+	}
+
+	checkPending(t, store, "b", sent[:20])
+	checkPending(t, store, "a", []Header{})
+
+	if err := store.Ack(ctx, "b", 1); err != nil {
+		t.Fatalf("Ack(b, 1) = %v, want nil", err)
+	}
+	checkPending(t, store, "b", sent[1:])
+}
+
+func TestRecipient(t *testing.T) {
+	ctx := t.Context()
+	store := openTestStore(t, filepath.Join(t.TempDir(), "mailbox.sqlite"))
+	if id, created, err := store.Send(ctx, "a", "b", "k", "hi"); id != 1 || !created || err != nil {
+		t.Fatalf("Send = (%d, %t, %v), want (1, true, nil)", id, created, err)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		recipient string
+		id        int64
+	}{
+		{name: "wrong recipient", recipient: "a", id: 1},
+		{name: "unknown ID", recipient: "b", id: 999},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := store.Read(t.Context(), tc.recipient, tc.id); got != (Message{}) || !errors.Is(err, ErrNotFound) {
+				t.Errorf("Read(%q, %d) = (%+v, %v), want an empty message and ErrNotFound", tc.recipient, tc.id, got, err)
+			}
+			if err := store.Ack(t.Context(), tc.recipient, tc.id); !errors.Is(err, ErrNotFound) {
+				t.Errorf("Ack(%q, %d) = %v, want ErrNotFound", tc.recipient, tc.id, err)
+			}
+		})
+	}
+	checkPending(t, store, "b", []Header{{ID: 1, From: "a"}})
+}
+
+func TestAck(t *testing.T) {
+	ctx := t.Context()
+	store := openTestStore(t, filepath.Join(t.TempDir(), "mailbox.sqlite"))
+	if id, created, err := store.Send(ctx, "a", "b", "k", "hi"); id != 1 || !created || err != nil {
+		t.Fatalf("Send = (%d, %t, %v), want (1, true, nil)", id, created, err)
+	}
+
+	want := Message{ID: 1, From: "a", Body: "hi"}
+	for attempt := 1; attempt <= 2; attempt++ {
+		if got, err := store.Read(ctx, "b", 1); got != want || err != nil {
+			t.Errorf("Read before Ack, attempt %d = (%+v, %v), want (%+v, nil)", attempt, got, err, want)
+		}
+		checkPending(t, store, "b", []Header{{ID: 1, From: "a"}})
+	}
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := store.Ack(ctx, "b", 1); err != nil {
+			t.Errorf("Ack, attempt %d = %v, want nil", attempt, err)
+		}
+		checkPending(t, store, "b", []Header{})
+	}
+	if got, err := store.Read(ctx, "b", 1); got != want || err != nil {
+		t.Errorf("Read after Ack = (%+v, %v), want (%+v, nil)", got, err, want)
+	}
+	if id, created, err := store.Send(ctx, "a", "b", "k", "hi"); id != 1 || created || err != nil {
+		t.Errorf("Send retry after Ack = (%d, %t, %v), want (1, false, nil)", id, created, err)
+	}
+	checkPending(t, store, "b", []Header{})
+}
+
+func checkPending(t *testing.T, store *Store, recipient string, want []Header) {
+	t.Helper()
+	got, err := store.Pending(t.Context(), recipient)
+	if err != nil || got == nil || !slices.Equal(got, want) {
+		t.Errorf("Pending(%q) = (%#v, %v), want (%#v, nil)", recipient, got, err, want)
 	}
 }
 

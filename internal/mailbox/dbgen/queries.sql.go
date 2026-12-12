@@ -9,6 +9,25 @@ import (
 	"context"
 )
 
+const ackMessage = `-- name: AckMessage :one
+UPDATE messages
+SET acked = 1
+WHERE recipient = ? AND id = ?
+RETURNING id
+`
+
+type AckMessageParams struct {
+	Recipient string
+	ID        int64
+}
+
+func (q *Queries) AckMessage(ctx context.Context, arg AckMessageParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, ackMessage, arg.Recipient, arg.ID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getMessageByRequestKey = `-- name: GetMessageByRequestKey :one
 SELECT id, recipient, body
 FROM messages
@@ -57,4 +76,64 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (i
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const listPending = `-- name: ListPending :many
+SELECT id, sender
+FROM messages
+WHERE recipient = ? AND acked = 0
+ORDER BY id
+LIMIT 20
+`
+
+type ListPendingRow struct {
+	ID     int64
+	Sender string
+}
+
+func (q *Queries) ListPending(ctx context.Context, recipient string) ([]ListPendingRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPending, recipient)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPendingRow
+	for rows.Next() {
+		var i ListPendingRow
+		if err := rows.Scan(&i.ID, &i.Sender); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readMessage = `-- name: ReadMessage :one
+SELECT id, sender, body
+FROM messages
+WHERE recipient = ? AND id = ?
+`
+
+type ReadMessageParams struct {
+	Recipient string
+	ID        int64
+}
+
+type ReadMessageRow struct {
+	ID     int64
+	Sender string
+	Body   string
+}
+
+func (q *Queries) ReadMessage(ctx context.Context, arg ReadMessageParams) (ReadMessageRow, error) {
+	row := q.db.QueryRowContext(ctx, readMessage, arg.Recipient, arg.ID)
+	var i ReadMessageRow
+	err := row.Scan(&i.ID, &i.Sender, &i.Body)
+	return i, err
 }
