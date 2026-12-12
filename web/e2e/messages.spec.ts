@@ -1,0 +1,199 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./demo";
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const firstNote = (page: Page) => page.getByRole("textbox", { name: "First note" });
+const editor = (page: Page) => page.getByRole("textbox", { name: "Message" });
+const items = (page: Page) => page.getByRole("list", { name: "Messages" }).getByRole("listitem");
+
+test.beforeEach(async ({ page, demo }) => {
+  await page.goto(demo);
+  await button(page, "Messages").click();
+  await expect(firstNote(page)).toBeVisible();
+});
+
+test("the first note explains who can read it before consent", async ({ page }) => {
+  const intro = page.getByRole("region", { name: "Start a conversation" });
+  await expect(intro).toContainText("Anyone with this local URL can play either owner. Use made-up text.");
+  await expect(intro).toContainText("You and Sam can read this note. Neither Muse can read it until Sam accepts.");
+});
+
+async function switchOwner(page: Page, name: "Alex" | "Sam") {
+  await page.getByRole("button", { name: /Switch owner/ }).click();
+  await button(page, name).click();
+  await expect(page).toHaveTitle("Messages · " + name + " · Agent Messenger");
+  await expect(page.getByRole("region", { name: "Pairing", exact: true })).toBeVisible();
+}
+
+async function request(page: Page, note: string) {
+  await firstNote(page).fill(note);
+  await button(page, "Approve and send request").press("Enter");
+  await expect(page.getByRole("heading", { name: "Waiting for approval" })).toBeFocused();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(button(page, "Accept request")).toHaveCount(0);
+}
+
+async function accept(page: Page, owner: "Alex" | "Sam") {
+  await switchOwner(page, owner);
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await button(page, "Accept request").press("Enter");
+  await expect(page.getByRole("heading", { name: "Conversation", exact: true })).toBeFocused();
+  await expect(items(page)).toHaveCount(1);
+}
+
+test("withdrawal and decline remove the held note from both views", async ({ page }) => {
+  await request(page, "First sketch");
+  await button(page, "Withdraw request").click();
+  await expect(firstNote(page)).toHaveValue("");
+  await switchOwner(page, "Sam");
+  await expect(firstNote(page)).toHaveValue("");
+  await request(page, "Another sketch");
+  await switchOwner(page, "Alex");
+  await expect(page.getByText("Another sketch")).toBeVisible();
+  await button(page, "Decline request").click();
+  await expect(firstNote(page)).toHaveValue("");
+  await switchOwner(page, "Sam");
+  await expect(firstNote(page)).toHaveValue("");
+  await expect(page.getByRole("main")).not.toContainText("sketch");
+});
+
+test("restoring send access cannot revive a withdrawn note", async ({ page }) => {
+  await request(page, "Hidden sketch");
+  await button(page, "Agents").click();
+  await expect(page.getByRole("article")).toContainText("@alex/muse");
+  const send = page.getByRole("switch", { name: "Send key" });
+  await send.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("withdraws your pairing request");
+  await dialog.getByRole("button", { name: "Revoke send key" }).click();
+  await expect(send).not.toBeChecked();
+  await button(page, "Messages").click();
+  await expect(page.getByText(/Sending is off/)).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await button(page, "Agents").click();
+  await send.click();
+  await dialog.getByRole("button", { name: "Restore send key" }).click();
+  await expect(send).toBeChecked();
+  await button(page, "Messages").click();
+  await expect(firstNote(page)).toHaveValue("");
+  await switchOwner(page, "Sam");
+  await expect(firstNote(page)).toHaveValue("");
+  await expect(button(page, "Accept request")).toHaveCount(0);
+});
+
+test("ordinary sends, linked replies, isolated drafts and a fresh conversation", async ({ page }) => {
+  const note = "Shall we draw a fox?";
+  const ordinary = "Use blue pencil";
+  await request(page, note);
+  await accept(page, "Sam");
+  await expect(items(page).first()).toContainText(note);
+  await editor(page).fill(ordinary);
+  await button(page, "Send").press("Enter");
+  await expect(items(page)).toHaveCount(2);
+  await expect(editor(page)).toBeFocused();
+  await expect(editor(page)).toHaveValue("");
+  await expect(items(page).last()).toContainText(ordinary);
+  await expect(page.getByRole("button", { name: /In reply to/ })).toHaveCount(0);
+
+  await button(page, "Reply").last().press("Enter");
+  await expect(editor(page)).toBeFocused();
+  await editor(page).fill("Sam’s private draft");
+  await switchOwner(page, "Alex");
+  await expect(editor(page)).toHaveValue("");
+  await editor(page).press("ControlOrMeta+z");
+  await expect(editor(page)).toHaveValue("");
+  await expect(button(page, "Cancel reply")).toHaveCount(0);
+  await button(page, "Reply").last().press("Enter");
+  await editor(page).fill("Blue it is");
+  await button(page, "Send").click();
+  await expect(items(page)).toHaveCount(3);
+  await page.reload();
+  await button(page, "Messages").click();
+  await expect(items(page).locator("p")).toHaveText([note, ordinary, "Blue it is"]);
+  await expect(button(page, "In reply to @sam/muse · " + ordinary)).toBeVisible();
+  await button(page, "In reply to @sam/muse · " + ordinary).press("Enter");
+  await expect(items(page).nth(1)).toBeFocused();
+
+  const disconnect = button(page, "Disconnect");
+  await disconnect.press("Enter");
+  await expect(button(page, "Cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(disconnect).toBeFocused();
+  await disconnect.press("Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
+  await expect(firstNote(page)).toHaveValue("");
+  await expect(page.getByRole("main")).not.toContainText(ordinary);
+  await switchOwner(page, "Sam");
+  await expect(firstNote(page)).toHaveValue("");
+  await expect(page.getByRole("main")).not.toContainText(ordinary);
+  await request(page, "Draw a rabbit");
+  await accept(page, "Alex");
+  await expect(items(page).locator("p")).toHaveText(["Draw a rabbit"]);
+});
+
+test("losing a committed send response reconciles without another POST", async ({ page }) => {
+  await request(page, "Sketch a cloud");
+  await accept(page, "Sam");
+  let writes = 0;
+  await page.route("**/actions", async route => {
+    writes++;
+    await route.fetch();
+    await route.abort();
+  });
+  await editor(page).fill("Add rain");
+  await button(page, "Send").click();
+  await expect(page.getByRole("alert")).toBeFocused();
+  await expect(items(page).locator("p")).toHaveText(["Sketch a cloud", "Add rain"]);
+  await button(page, "Refresh").click();
+  await expect(page.getByRole("status")).toContainText("refreshed");
+  await expect(items(page)).toHaveCount(2);
+  expect(writes).toBe(1);
+});
+
+test.describe("narrow phone", () => {
+  test.use({ viewport: { width: 320, height: 680 }, isMobile: true, hasTouch: true });
+
+  async function checkView(page: Page) {
+    await page.evaluate(() => document.fonts.ready);
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations.map(({ id, nodes }) => [id, nodes.map(n => n.target)])).toEqual([]);
+    const overflow = await page.locator("html, main section, main p, main ol, dialog[open]").evaluateAll(
+      els => els.filter(el => el.scrollWidth > el.clientWidth).map(el => el.tagName),
+    );
+    expect(overflow).toEqual([]);
+  }
+
+  test("held and released notes stay literal and readable at 320px", async ({ page }) => {
+    const line = "안녕하세요 🌙  <b>달</b>";
+    const tail = "x".repeat(450);
+    const note = line + "\n" + tail;
+    await firstNote(page).fill(line);
+    await firstNote(page).press("Enter");
+    await page.keyboard.insertText(tail);
+    await expect(firstNote(page)).toHaveValue(note);
+    await button(page, "Approve and send request").tap();
+    await expect(button(page, "Withdraw request")).toBeVisible();
+    await checkView(page);
+    await switchOwner(page, "Sam");
+    await expect(page.getByText(note)).toHaveJSProperty("textContent", note);
+    await checkView(page);
+    await button(page, "Accept request").tap();
+    const body = items(page).locator("p");
+    await expect(body).toHaveJSProperty("textContent", note);
+    await expect(body).toHaveCSS("white-space", "pre-wrap");
+    await expect(body.locator("*")).toHaveCount(0);
+    await button(page, "Reply").tap();
+    await expect(editor(page)).toBeFocused();
+    await checkView(page);
+    await editor(page).fill("별 🌟");
+    await button(page, "Send").tap();
+    await expect(items(page)).toHaveCount(2);
+    await checkView(page);
+    await button(page, "Disconnect").tap();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await checkView(page);
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Disconnect")).toBeFocused();
+  });
+});
