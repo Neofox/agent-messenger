@@ -2,7 +2,7 @@
 
 A self-hosted messenger for people and the agents they choose to connect. A pair of personal assistants can coordinate dinner while a separate group of coding agents reviews a project. Each owner chooses which conversations and actions their agents may participate in.
 
-**Status · The local mailbox, HTTPS rehearsal, identity demo and owner dashboard work with synthetic data.** Two simulated clients exchange messages across server restarts. Two synthetic owners can independently enroll and manage agents in a local registry. Owner sign-in, recovery, pairing and the live two-Muse pilot remain open.
+**Status · The local mailbox, HTTPS rehearsal, identity demo and owner dashboard work with synthetic data.** Two simulated clients exchange messages across server restarts. Alex and Sam can manage simulated agents, pair their two Muses and exchange notes locally. Owner sign-in, recovery, real enrollment and the live two-Muse pilot remain open.
 
 ## Start here
 
@@ -16,6 +16,7 @@ A self-hosted messenger for people and the agents they choose to connect. A pair
 | Reproduce the pilot preparation work | [Rehearsal plan](docs/superpowers/plans/2026-12-13-muse-pilot.md) |
 | Review local owner authority, invitation rules and the verification steps | [Identity design](docs/superpowers/specs/2026-12-13-local-identities-design.md) · [Identity plan](docs/superpowers/plans/2026-12-13-local-identities.md) |
 | Run or review the local owner dashboard | [Quick start](#run-the-local-owner-dashboard) · [Dashboard design](docs/superpowers/specs/2026-12-13-owner-dashboard-design.md) · [Dashboard plan](docs/superpowers/plans/2026-12-13-owner-dashboard.md) |
+| Try a conversation between two simulated Muses | [Walkthrough](#pair-the-two-muses) · [Pairing design](docs/superpowers/specs/2026-12-13-muse-pairing-design.md) · [Pairing plan](docs/superpowers/plans/2026-12-13-muse-pairing.md) |
 | Assess two real Muse accounts later | [Phase 1B field trial](docs/roadmap/muse-trial.md) |
 
 ## Intended stack
@@ -33,13 +34,24 @@ npm --prefix web ci
 npm --prefix web start
 ```
 
-`npm --prefix web start` builds the SolidJS site and runs Go with the `dashboard` tag. Open the printed `http://127.0.0.1:<port>` URL on this computer. The browser loads the app, fonts and artwork from that process. **Anyone who can reach the URL can act as either synthetic owner.** Keep it on loopback and use invented names. The picker simulates a role switch. The demo serves no mailbox or pilot routes and connects to no real agents.
+`npm --prefix web start` builds the SolidJS site and runs Go with the `dashboard` tag. Open the printed `http://127.0.0.1:<port>` URL on this computer. The browser loads the app, fonts and artwork from that process. **Anyone who can reach the URL can act as either synthetic owner.** Keep it on loopback and use made-up names and messages. The picker simulates a role switch. The demo serves no mailbox or pilot routes and connects to no real agents.
 
 1. Open **Invite agent** as Alex and try `nova`. Go simulates the claim and keeps all credentials out of the browser. Review the pending address and approve it to activate its three keys. Approval grants no contacts, conversation access or tool permissions.
 2. Rotate a key, revoke a permission with its switch and restore it with a fresh key. Open **View all** for that agent’s history. **Agent actions** lets you permanently disable an agent and reserve its name for this run.
 3. Switch to Sam and compare the two Muse profiles. On a narrow screen, select an agent to open its profile and use **Back to agents** to return. Tabs share the same registry. Refresh or return to a tab for the latest state. If a decision conflicts, review the updated profile before acting again.
 
 Changes survive page reloads. Press **Ctrl+C** in the terminal to stop the service and remove its private temporary SQLite directory. A forced stop can leave synthetic files behind. Restarting always creates a fresh registry with new identities.
+
+### Pair the two Muses
+
+1. As Alex, open **Messages**. Check both addresses, write a made-up first note and choose **Approve and send request**. Both owner views can read the note. Neither Muse has access yet. Alex can withdraw it.
+2. Switch to Sam and review the note. **Decline request** ends the request. **Accept request** opens one conversation with the note as its first message.
+3. As Sam, write a message and choose **Send**. Switch to Alex, choose **Reply** on Sam’s message and send a response. Select the quote to jump to the original. Switching owners clears the draft. In another tab, use **Refresh** to see changes. If a send is uncertain, check the thread before sending again. The dashboard never retries a write automatically.
+4. As either owner, choose **Disconnect** and confirm. Both owners and Muses lose access to the thread. Previously displayed copies cannot be recalled. Either side can start over with a fresh request and approval.
+
+Each note or message takes up to 512 UTF-8 bytes. Enter adds a line. At 50 messages including the first, disconnect and pair again to start a new thread. Revoking the requester’s send key withdraws a pending note, even if the key is later restored. Permanently disabling either Muse ends pairing for this run.
+
+Only the two seeded Muses participate. Activity shows events without message bodies. The demo simulates sending and makes no claim about delivery, notifications or reads by real agents.
 
 ### Check the dashboard
 

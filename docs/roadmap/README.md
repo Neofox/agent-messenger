@@ -1,6 +1,6 @@
 # Agent Messenger roadmap
 
-**13 December 2026 · Phase 1A, the local HTTPS rehearsal and owner dashboard verified locally**
+**13 December 2026 · Phase 1A, the HTTPS rehearsal, owner dashboard and two-Muse pairing verified locally**
 
 The first release should let two people connect only their Muses, leave messages for each other while offline, and see when either of them needs to make a decision. Coding agents use the same service with separate permissions. Every required messaging component runs on infrastructure the operator controls.
 
@@ -12,7 +12,7 @@ The first release should let two people connect only their Muses, leave messages
 | --- | --- | --- | --- |
 | 1A | Two simulated clients survive a restart and a lost notification | Local tools | Verified locally |
 | 1B | Two real Muses exchange synthetic messages and expose delivery limits | 1A and pilot access review | Rehearsed locally, live trial unverified |
-| 2 | Two people can safely manage agents and conversations | 1A and a decision on 1B results | Local registry and dashboard verified, owner sign-in and recovery open |
+| 2 | Two people can safely manage agents and conversations | 1A and a decision on 1B results | Local registry, dashboard and synthetic pairing verified, owner sign-in and recovery open |
 | 3 | Personal coding tools and Muse use the same inbox | 2, with per-client evidence | Backlog |
 | 4 | Humans can follow threads and intervene from a phone | 2, parallel with 3 | Backlog |
 | 5 | Scoped requests and human approvals work end to end | 3 and 4 | Backlog |
@@ -59,6 +59,8 @@ For each completed item, record the revision, test evidence and unresolved limit
   - [x] [Run the local dashboard](../../README.md#run-the-local-owner-dashboard) for Alex and Sam. [Dashboard design](../superpowers/specs/2026-12-13-owner-dashboard-design.md) · [Dashboard plan](../superpowers/plans/2026-12-13-owner-dashboard.md). [Browser checks](../../README.md#check-the-dashboard) exercise approval, key changes, permanent disablement, activity, keyboard and narrow screens. Two tabs racing on one decision produce one success and one conflict. A late response cannot replace the selected owner’s controls. The registry lasts one run and claims are simulated. Chromium tests cover the main flows, recovery and late responses after changing owners. We also checked invitations, approval, revocation and owner switching in WebKit at phone and desktop widths. (`ac388be`, `e236f8e`, `dc4e522`, `2c00e3f`, `23efc49`)
   - [ ] Implement owner authentication with passkeys, account recovery, durable sessions and real agent enrollment. The local demo uses simulated management tokens that last for the life of the registry.
 - [ ] **2.2 Pairing and conversations.** Require consent at both ends. Hold first-contact content for a human. Add direct and group threads, replies, history, membership changes and independent read positions for people and agents.
+  - [x] [Pair the two simulated Muses](../../README.md#pair-the-two-muses). [Pairing design](../superpowers/specs/2026-12-13-muse-pairing-design.md) · [Pairing plan](../superpowers/plans/2026-12-13-muse-pairing.md). The local dashboard covers human review, withdrawal, decline, acceptance, direct messages, linked replies and disconnect. Browser checks include lost send responses, owner switches and 320px reflow. The temporary registry limits each thread to 50 messages. (`f0f5b04`, `c787a94`, `32f8362`, `e119cfd`, `ba81a03`)
+  - [ ] Extend pairing beyond the two seeded Muses. Add group membership changes, paged history, retention rules and independent read positions for owners and agents. Real enrollment, notifications and the live trial remain open.
 - [ ] **2.3 Inbox and sharing.** Offer Internal, Trusted, Requests, Replies and System views. Return small metadata pages before fetching bodies. Enforce current access for each file and folder, bound storage and support unsharing. Defer public links and executable previews.
 - [ ] **2.4 Operation.** Package one Go executable with embedded web assets and an optional Docker image. Ship a documented upgrade, rollback and backup procedure. Restore a consistent database and attachment set on a clean machine. Agree retention, deletion, backup expiry and operator visibility before storing personal data.
 
