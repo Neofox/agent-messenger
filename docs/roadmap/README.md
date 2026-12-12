@@ -36,11 +36,11 @@ For each completed item, record the revision, test evidence and unresolved limit
 
 #### Local rehearsal
 
-- [x] Implement the [HTTPS design](../superpowers/specs/2026-12-13-muse-pilot-design.md) and [plan](../superpowers/plans/2026-12-13-muse-pilot.md). Limit access to two synthetic owners, separate mailbox and notification permissions, bound request rates and interrupt waits when access ends.
-- [x] Run the five messaging routes over disposable loopback HTTPS. Preserve pending mail and the original access deadline across orderly restarts. Stop the service and remove the private mailbox on expiry or shutdown.
-- [x] [Rehearse the exchange](../../README.md#run-the-local-https-rehearsal) in both directions. Drop a notification, retry a send, simulate a scheduled check and a session check, rotate and revoke credentials, deny an overlapping poll and withdraw with queued mail.
+- [x] Implement the [HTTPS design](../superpowers/specs/2026-12-13-muse-pilot-design.md) and [plan](../superpowers/plans/2026-12-13-muse-pilot.md). Limit access to two synthetic owners, separate mailbox and notification permissions, bound request rates and interrupt waits when access ends. (`c404ab3`, `cb44c7a`, `b15f4f3`)
+- [x] Run the five messaging routes over disposable loopback HTTPS. Preserve pending mail and the original access deadline across orderly restarts. Stop the service and remove the private mailbox on expiry or shutdown. (`732b1c3`)
+- [x] [Rehearse the exchange](../../README.md#run-the-local-https-rehearsal) in both directions. Drop a notification, retry a send, simulate a scheduled check and a session check, rotate and revoke credentials, deny an overlapping poll and withdraw with queued mail. (`5561dd3`)
 
-**Local evidence** — `TestRehearsal` checks every step and limits output to UTC timing, fixed labels, status and result. `TestRehearsalEarlyFailure` interrupts reporting after startup and checks shutdown and directory removal. Vet and the full suite passed, including three shuffled runs with the race detector. These checks cover one process on one host. They establish no real account capability.
+**Local evidence** — The rehearsal passed all 46 checks. `TestRehearsal` checks every step and limits output to UTC timing, fixed labels, status and result. `TestRehearsalEarlyFailure` interrupts reporting after startup and checks shutdown and directory removal. Vet and the full suite passed, including three shuffled runs with the race detector. These checks cover one process on one host. They establish no real account capability.
 
 #### Live pilot · Unverified
 

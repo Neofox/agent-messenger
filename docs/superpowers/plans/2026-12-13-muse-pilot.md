@@ -38,11 +38,11 @@ Keep authorization hooks in `internal/api`, the in-memory gate and HTTPS lifecyc
 
 **Interfaces:** Add `type Admit func(ctx context.Context, token string, waitOnly bool) (Grant, int)`. A grant has fields `Agent string`, `Context context.Context`, `Do func(func()) int`, `Release func()`. A zero status admits, otherwise return the empty HTTP error. `Do` executes a short protected callback or returns a denial without calling it. `NewAuthorized(store *mailbox.Store, admit Admit, timing Timing) http.Handler` serves all five operations. Keep `New` compatible for Phase 1A fixtures.
 
-- [ ] Write `TestGuardedSend` and `TestGuardedWait`. Pause a valid body after admission, invalidate the grant and finish the body. Expect 401 and zero pending. Deny a ready result at the final check and expect empty 403. Assert denied read, inbox and ack reveal nothing, mutations are absent and each acquired grant is released once.
-- [ ] Run `rtk go test ./internal/api -run TestGuarded`. Expect missing grant interfaces.
-- [ ] Implement admission and guard the DB operation for each mailbox route. Keep parsing and socket writes outside `Do`. Poll on the grant context outside the guard, then recheck before returning the result including cancellation. Preserve no-store and fixture behavior.
-- [ ] Run `rtk go test -race ./internal/api`. All old and new tests must pass.
-- [ ] Commit `internal/api` with subject `Recheck mailbox authorization at commit and notification delivery`.
+- [x] Write `TestGuardedSend` and `TestGuardedWait`. Pause a valid body after admission, invalidate the grant and finish the body. Expect 401 and zero pending. Deny a ready result at the final check and expect empty 403. Assert denied read, inbox and ack reveal nothing, mutations are absent and each acquired grant is released once.
+- [x] Run `rtk go test ./internal/api -run TestGuarded`. Expect missing grant interfaces.
+- [x] Implement admission and guard the DB operation for each mailbox route. Keep parsing and socket writes outside `Do`. Poll on the grant context outside the guard, then recheck before returning the result including cancellation. Preserve no-store and fixture behavior.
+- [x] Run `rtk go test -race ./internal/api`. All old and new tests must pass.
+- [x] Commit `internal/api` with subject `Recheck mailbox authorization at commit and notification delivery`.
 
 ### Task 2 · Control the two owners and live revocation
 
@@ -50,12 +50,12 @@ Keep authorization hooks in `internal/api`, the in-memory gate and HTTPS lifecyc
 
 **Interfaces:** Consume `api.Admit` and `api.Grant`. Add `NewGate(lifetime, tokenTTL time.Duration) (*Gate, error)`, `Credentials{Mailbox, Wait string}`. Methods on `*Gate` are `Admit` matching `api.Admit`, `Enroll(agent string) (Credentials, error)`, `Rotate(agent string, waitOnly bool) (string, error)`, `Revoke(agent string, waitOnly bool) error`, `Withdraw(agent string) error`, `Waiting(agent string) bool`, `Done() <-chan struct{}` and idempotent `Stop()`. Withdrawal terminates the pair and rejects further access while leaving the server available to verify denial. Stop or trial expiry also closes Done.
 
-- [ ] Add `TestEnrollment`, `TestRevocation`, `TestExpiry` and `TestLimits`. Reject unknown and duplicate owners. Assert 403 before the second enrollment, 401 on revoked, rotated or expired secrets, 403 on a wrong scope or withdrawn pair. One open wait per owner, 30 attempts per owner and 120 overall per one-second window, then 429. Test reset, rotation preserving counters and unknown-token traffic.
-- [ ] Use the actual handler with the gate. Hold an admitted upload, withdraw, then finish and assert no insert. Interrupt a long wait by rotation, revocation, expiry or withdrawal with no pending flag leaked. Test the other scope remains usable after single-key revocation.
-- [ ] Run `rtk go test ./internal/pilot`. Expect missing gate implementation.
-- [ ] Implement a synchronized gate, independent 256-bit secrets from crypto/rand, SHA-256 digests, immutable trial deadline and cancellable grants. Serialize the `Do` callback with control mutations. Use bounded counters. Ensure idempotent cleanup. Do not hold a lock while waiting or writing HTTP responses.
-- [ ] Run `rtk go test -race -count=3 ./internal/pilot`. All three runs must pass.
-- [ ] Commit the gate files with subject `Limit and revoke two-owner rehearsal credentials`.
+- [x] Add `TestEnrollment`, `TestRevocation`, `TestExpiry` and `TestLimits`. Reject unknown and duplicate owners. Assert 403 before the second enrollment, 401 on revoked, rotated or expired secrets, 403 on a wrong scope or withdrawn pair. One open wait per owner, 30 attempts per owner and 120 overall per one-second window, then 429. Test reset, rotation preserving counters and unknown-token traffic.
+- [x] Use the actual handler with the gate. Hold an admitted upload, withdraw, then finish and assert no insert. Interrupt a long wait by rotation, revocation, expiry or withdrawal with no pending flag leaked. Test the other scope remains usable after single-key revocation.
+- [x] Run `rtk go test ./internal/pilot`. Expect missing gate implementation.
+- [x] Implement a synchronized gate, independent 256-bit secrets from crypto/rand, SHA-256 digests, immutable trial deadline and cancellable grants. Serialize the `Do` callback with control mutations. Use bounded counters. Ensure idempotent cleanup. Do not hold a lock while waiting or writing HTTP responses.
+- [x] Run `rtk go test -race -count=3 ./internal/pilot`. All three runs must pass.
+- [x] Commit the gate files with subject `Limit and revoke two-owner rehearsal credentials`.
 
 ### Task 3 · Serve disposable loopback HTTPS
 
@@ -63,11 +63,11 @@ Keep authorization hooks in `internal/api`, the in-memory gate and HTTPS lifecyc
 
 **Interfaces:** Consume `*Gate`, `api.NewAuthorized` and `mailbox.Open`. Add `Start(gate *Gate) (*Server, error)`. Methods on `*Server` are `Client() (*http.Client, string)` returning a dedicated verifying client and its base URL, `Restart() error`, `Close() error` and `Done() <-chan struct{}`. Dispose clients on restart and reacquire them. Close also stops the gate. No listen, proxy or trust override flags.
 
-- [ ] Write `TestLocalTLS`, `TestRestart` and `TestCleanup`. Verify the IP and scheme, untrusted and mismatched client trust failure, successful verified TLS, no admin route, HTTP timeouts and unchanged OS trust. Verify the same pending ID after restart, stale credentials still refused and the old listener closed. Confirm expiry and stop close active waits and remove the exact private directory including sidecars.
-- [ ] Run `rtk go test ./internal/pilot -run 'Test(LocalTLS|Restart|Cleanup)'`. Expect no server implementation.
-- [ ] Generate a unique in-memory certificate for 127.0.0.1 and listen only on `127.0.0.1:0`. Use minimum TLS 1.2, bounded HTTP timeouts, custom trust roots, no redirects or proxy, no raw logs. Keep the gate and file on restart. On shutdown close HTTP before SQLite and then remove only owned files. Ensure errors reach callers and cleanup executes on failures.
-- [ ] Run `rtk go test -race -count=3 ./internal/pilot`. All checks must pass.
-- [ ] Commit the lifecycle files with subject `Serve and clean up a private HTTPS rehearsal`.
+- [x] Write `TestLocalTLS`, `TestRestart` and `TestCleanup`. Verify the IP and scheme, untrusted and mismatched client trust failure, successful verified TLS, no admin route, HTTP timeouts and unchanged OS trust. Verify the same pending ID after restart, stale credentials still refused and the old listener closed. Confirm expiry and stop close active waits and remove the exact private directory including sidecars.
+- [x] Run `rtk go test ./internal/pilot -run 'Test(LocalTLS|Restart|Cleanup)'`. Expect no server implementation.
+- [x] Generate a unique in-memory certificate for 127.0.0.1 and listen only on `127.0.0.1:0`. Use minimum TLS 1.2, bounded HTTP timeouts, custom trust roots, no redirects or proxy, no raw logs. Keep the gate and file on restart. On shutdown close HTTP before SQLite and then remove only owned files. Ensure errors reach callers and cleanup executes on failures.
+- [x] Run `rtk go test -race -count=3 ./internal/pilot`. All checks must pass.
+- [x] Commit the lifecycle files with subject `Serve and clean up a private HTTPS rehearsal`.
 
 ### Task 4 · Reproduce the field card safely
 
@@ -75,10 +75,10 @@ Keep authorization hooks in `internal/api`, the in-memory gate and HTTPS lifecyc
 
 **Interfaces:** Consume the gate and server from Tasks 2–3. Add `run(out io.Writer) error` to drive a complete exercise using real HTTPS requests. The entry point accepts no arguments, reports sanitized failures only and exits nonzero on failure.
 
-- [ ] Test `TestRehearsal` for both directions, deliberate lost notification, restart after read, retry, acknowledgement, periodic and session fallback, rotated/revoked token denial, interrupted open wait, overlapping wait 429, terminal withdrawal, shutdown and cleanup. Assert only fixed labels, UTC timing, safe statuses and results appear. Test an early failure still closes and removes data.
-- [ ] Run `rtk go test ./cmd/rehearse`. Expect missing runner.
-- [ ] Implement the bounded exercise using a 15-minute trial with 5-minute credentials and synthetic messages. Assert response contents privately. Separate simulated receipt from human visibility. Fail any unexpected result. Document prerequisites, limits, commands and remaining Phase 1B work.
-- [ ] Run `rtk go run ./cmd/rehearse`, `rtk go vet ./...`, `rtk go test ./...` and `rtk go test -race -shuffle=on -count=3 ./...`. Require a clean exit, all scenarios passing and no raw credentials or payloads.
-- [ ] Commit the command and docs with subject `Rehearse two-way HTTPS delivery and withdrawal locally`.
+- [x] Test `TestRehearsal` for both directions, deliberate lost notification, restart after read, retry, acknowledgement, periodic and session fallback, rotated/revoked token denial, interrupted open wait, overlapping wait 429, terminal withdrawal, shutdown and cleanup. Assert only fixed labels, UTC timing, safe statuses and results appear. Test an early failure still closes and removes data.
+- [x] Run `rtk go test ./cmd/rehearse`. Expect missing runner.
+- [x] Implement the bounded exercise using a 15-minute trial with 5-minute credentials and synthetic messages. Assert response contents privately. Separate simulated receipt from human visibility. Fail any unexpected result. Document prerequisites, limits, commands and remaining Phase 1B work.
+- [x] Run `rtk go run ./cmd/rehearse`, `rtk go vet ./...`, `rtk go test ./...` and `rtk go test -race -shuffle=on -count=3 ./...`. Require a clean exit, all scenarios passing and no raw credentials or payloads.
+- [x] Commit the command and docs with subject `Rehearse two-way HTTPS delivery and withdrawal locally`.
 
 Leave the real-account field trial unverified. Do not connect a Muse or deploy any endpoint.
