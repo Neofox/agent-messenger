@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"net"
 	"net/http"
@@ -271,21 +272,105 @@ func TestPersistentAfterInterruption(t *testing.T) {
 			t.Fatal(err)
 		}
 		service := s.http.Handler.(handler).service
+		if os.Getenv("DASHBOARD_TEST_WAL_RESET") == "yes" {
+			// Force an actual checkpoint and leave old frames beyond the
+			// next shorter transaction, exactly as SQLite does on WAL reuse.
+			db, err := sql.Open("sqlite", filepath.Join(dir, "registry.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var busy, frames, checkpointed int
+			if err := db.QueryRow("PRAGMA wal_checkpoint(RESTART)").Scan(&busy, &frames, &checkpointed); err != nil || busy != 0 || frames != checkpointed {
+				t.Fatal("checkpoint failed")
+			}
+		}
 		applyOwner(t, service, "alex", Action{Kind: "revoke", AgentID: service.muses["alex"].id, Scope: "send"}, nil)
 		return
 	}
+	dir := interruptedRevocation(t, false, false)
+	checkRevocation(t, dir)
+}
+
+func interruptedRevocation(t *testing.T, clean, reset bool) string {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), "profile")
+	if clean {
+		s, _ := openPersistent(t, dir)
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPersistentAfterInterruption$")
 	cmd.Env = append(os.Environ(), "DASHBOARD_INTERRUPTION_TEST_DIR="+dir)
+	if reset {
+		cmd.Env = append(cmd.Env, "DASHBOARD_TEST_WAL_RESET=yes")
+	}
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(filepath.Join(dir, "registry.db-wal")); err != nil || info.Size() == 0 {
 		t.Fatal("expected WAL after interruption")
 	}
+	return dir
+}
+
+func checkRevocation(t *testing.T, dir string) {
+	t.Helper()
 	s, _ := openPersistent(t, dir)
 	service := s.http.Handler.(handler).service
 	if findAgent(t, readOwner(t, service, "alex"), "muse").Send || service.muses["alex"].sendKey != "" {
 		t.Fatal("interrupted shutdown lost revocation")
+	}
+}
+
+func TestPersistentReusedWAL(t *testing.T) {
+	dir := interruptedRevocation(t, false, true)
+	wal, err := os.ReadFile(filepath.Join(dir, "registry.db-wal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frameSize := 24 + int(binary.BigEndian.Uint32(wal[8:12]))
+	if bytes.Equal(wal[16:24], wal[len(wal)-frameSize+8:len(wal)-frameSize+16]) {
+		t.Fatal("expected stale frames after checkpoint")
+	}
+	checkRevocation(t, dir)
+}
+
+func TestPersistentDamagedWAL(t *testing.T) {
+	for _, damage := range []string{"header-checksum", "first-salt", "frame-checksum", "last-page", "last-salt"} {
+		t.Run(damage, func(t *testing.T) {
+			dir := interruptedRevocation(t, true, false)
+			db := filepath.Join(dir, "registry.db")
+			base, err := os.ReadFile(db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wal, err := os.ReadFile(db + "-wal")
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch damage {
+			case "header-checksum":
+				wal[24] ^= 1
+			case "first-salt":
+				wal[32+8] ^= 1
+			case "frame-checksum":
+				wal[32+16] ^= 1
+			case "last-page":
+				wal[len(wal)-1] ^= 1
+			case "last-salt":
+				wal[len(wal)-24-int(binary.BigEndian.Uint32(wal[8:12]))+8] ^= 1
+			}
+			if err := os.WriteFile(db+"-wal", wal, 0600); err != nil {
+				t.Fatal(err)
+			}
+			rejectPersistent(t, dir, 0)
+			for path, before := range map[string][]byte{db: base, db + "-wal": wal} {
+				if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+					t.Fatal("failed startup changed storage")
+				}
+			}
+		})
 	}
 }

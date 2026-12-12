@@ -152,14 +152,76 @@ func (p *profile) inspect(path string, e fs.DirEntry) error {
 			return err
 		}
 		defer f.Close()
-		var header [32]byte
-		if _, err := io.ReadFull(f, header[:]); err != nil || binary.BigEndian.Uint32(header[:4])&^1 != 0x377f0682 {
-			return errProfile
-		}
+		return validateWAL(f)
 	default:
 		return errProfile
 	}
 	return nil
+}
+
+// SQLite can silently discard a damaged WAL suffix during recovery, rolling
+// back a committed revocation. Check the journal before SQLite touches it.
+// https://sqlite.org/fileformat2.html#walformat (sections 4.1, 4.2 and 4.4)
+func validateWAL(r io.Reader) error {
+	var h [32]byte
+	if _, err := io.ReadFull(r, h[:]); err != nil {
+		return errProfile
+	}
+	be := binary.BigEndian
+	magic, pageSize := be.Uint32(h[:4]), be.Uint32(h[8:12])
+	if magic&^1 != 0x377f0682 || be.Uint32(h[4:8]) != 3007000 ||
+		pageSize < 512 || pageSize > 65536 || pageSize&(pageSize-1) != 0 {
+		return errProfile
+	}
+	var order binary.ByteOrder = binary.LittleEndian
+	if magic&1 != 0 {
+		order = be
+	}
+	var a, b uint32
+	accumulate := func(data []byte) {
+		for len(data) > 0 {
+			a += order.Uint32(data[:4]) + b
+			b += order.Uint32(data[4:8]) + a
+			data = data[8:]
+		}
+	}
+	matches := func(sum []byte) bool { return a == be.Uint32(sum[:4]) && b == be.Uint32(sum[4:8]) }
+	accumulate(h[:24])
+	if !matches(h[24:]) {
+		return errProfile
+	}
+
+	frame := make([]byte, 24+pageSize)
+	stale := false
+	for {
+		if _, err := io.ReadFull(r, frame); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return errProfile
+		}
+		current := be.Uint64(frame[8:16]) == be.Uint64(h[16:24])
+		if stale {
+			if current {
+				return errProfile
+			}
+			continue
+		}
+		accumulate(frame[:8])
+		accumulate(frame[24:])
+		if !current {
+			// A reused WAL may end with older frames. Their salts and
+			// checksum chain both differ. Salts alone are outside the
+			// checksum, so a matching checksum means a damaged salt.
+			if matches(frame[16:24]) {
+				return errProfile
+			}
+			stale = true
+			continue
+		}
+		if be.Uint32(frame[:4]) == 0 || !matches(frame[16:24]) {
+			return errProfile
+		}
+	}
 }
 
 func (p *profile) lock(path string) (bool, error) {
