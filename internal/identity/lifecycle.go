@@ -35,6 +35,9 @@ func (r *Registry) Revoke(ctx context.Context, ownerToken, agentID, scope string
 		if n == 0 {
 			return ErrDenied
 		}
+		if scope == "send" {
+			return r.closeAgentPairs(ctx, q, agentID, false)
+		}
 		return nil
 	})
 }
@@ -74,6 +77,9 @@ func (r *Registry) Disable(ctx context.Context, ownerToken, agentID string) erro
 			return ErrDenied
 		}
 		if err != nil {
+			return err
+		}
+		if err := r.closeAgentPairs(ctx, q, agentID, true); err != nil {
 			return err
 		}
 		return r.appendEvent(ctx, q, owner.ID, Event{Kind: "disabled", AgentID: agentID, Name: name})

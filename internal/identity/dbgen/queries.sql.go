@@ -57,6 +57,56 @@ func (q *Queries) ActiveAgentName(ctx context.Context, arg ActiveAgentNameParams
 	return name, err
 }
 
+const agentByID = `-- name: AgentByID :one
+SELECT id, owner_id, name, status FROM agents WHERE id = ?
+`
+
+func (q *Queries) AgentByID(ctx context.Context, id string) (Agent, error) {
+	row := q.db.QueryRowContext(ctx, agentByID, id)
+	var i Agent
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Status,
+	)
+	return i, err
+}
+
+const agentPairs = `-- name: AgentPairs :many
+SELECT id, initiator_id, recipient_id, state FROM pairs
+WHERE state <> 'closed' AND (initiator_id = ?1 OR recipient_id = ?1)
+ORDER BY id
+`
+
+func (q *Queries) AgentPairs(ctx context.Context, agentID string) ([]Pair, error) {
+	rows, err := q.db.QueryContext(ctx, agentPairs, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Pair
+	for rows.Next() {
+		var i Pair
+		if err := rows.Scan(
+			&i.ID,
+			&i.InitiatorID,
+			&i.RecipientID,
+			&i.State,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const appendEvent = `-- name: AppendEvent :exec
 INSERT INTO audit_events (owner_id, at_ns, kind, agent_id, name, scope)
 VALUES (?, ?, ?, ?, ?, ?)
@@ -164,6 +214,36 @@ func (q *Queries) CreateCredential(ctx context.Context, arg CreateCredentialPara
 	return err
 }
 
+const createDirectMessage = `-- name: CreateDirectMessage :exec
+INSERT INTO direct_messages (id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type CreateDirectMessageParams struct {
+	ID         string
+	ThreadID   string
+	SenderID   string
+	RequestKey string
+	FirstNote  bool
+	Body       string
+	ReplyTo    string
+	AtNs       int64
+}
+
+func (q *Queries) CreateDirectMessage(ctx context.Context, arg CreateDirectMessageParams) error {
+	_, err := q.db.ExecContext(ctx, createDirectMessage,
+		arg.ID,
+		arg.ThreadID,
+		arg.SenderID,
+		arg.RequestKey,
+		arg.FirstNote,
+		arg.Body,
+		arg.ReplyTo,
+		arg.AtNs,
+	)
+	return err
+}
+
 const createOwner = `-- name: CreateOwner :exec
 INSERT INTO owners (id, handle, token_digest) VALUES (?, ?, ?)
 `
@@ -177,6 +257,47 @@ type CreateOwnerParams struct {
 func (q *Queries) CreateOwner(ctx context.Context, arg CreateOwnerParams) error {
 	_, err := q.db.ExecContext(ctx, createOwner, arg.ID, arg.Handle, arg.TokenDigest)
 	return err
+}
+
+const createPair = `-- name: CreatePair :exec
+INSERT INTO pairs (id, initiator_id, recipient_id, state) VALUES (?, ?, ?, 'pending')
+`
+
+type CreatePairParams struct {
+	ID          string
+	InitiatorID string
+	RecipientID string
+}
+
+func (q *Queries) CreatePair(ctx context.Context, arg CreatePairParams) error {
+	_, err := q.db.ExecContext(ctx, createPair, arg.ID, arg.InitiatorID, arg.RecipientID)
+	return err
+}
+
+const directByKey = `-- name: DirectByKey :one
+SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns FROM direct_messages WHERE sender_id = ? AND request_key = ?
+`
+
+type DirectByKeyParams struct {
+	SenderID   string
+	RequestKey string
+}
+
+func (q *Queries) DirectByKey(ctx context.Context, arg DirectByKeyParams) (DirectMessage, error) {
+	row := q.db.QueryRowContext(ctx, directByKey, arg.SenderID, arg.RequestKey)
+	var i DirectMessage
+	err := row.Scan(
+		&i.Sequence,
+		&i.ID,
+		&i.ThreadID,
+		&i.SenderID,
+		&i.RequestKey,
+		&i.FirstNote,
+		&i.Body,
+		&i.ReplyTo,
+		&i.AtNs,
+	)
+	return i, err
 }
 
 const disableAgent = `-- name: DisableAgent :one
@@ -225,6 +346,47 @@ func (q *Queries) IssueInvitation(ctx context.Context, arg IssueInvitationParams
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const openPair = `-- name: OpenPair :one
+SELECT id, initiator_id, recipient_id, state FROM pairs
+WHERE state <> 'closed' AND (
+    (initiator_id = ?1 AND recipient_id = ?2) OR
+    (initiator_id = ?2 AND recipient_id = ?1)
+)
+`
+
+type OpenPairParams struct {
+	LocalID string
+	PeerID  string
+}
+
+func (q *Queries) OpenPair(ctx context.Context, arg OpenPairParams) (Pair, error) {
+	row := q.db.QueryRowContext(ctx, openPair, arg.LocalID, arg.PeerID)
+	var i Pair
+	err := row.Scan(
+		&i.ID,
+		&i.InitiatorID,
+		&i.RecipientID,
+		&i.State,
+	)
+	return i, err
+}
+
+const openPairByID = `-- name: OpenPairByID :one
+SELECT id, initiator_id, recipient_id, state FROM pairs WHERE id = ? AND state <> 'closed'
+`
+
+func (q *Queries) OpenPairByID(ctx context.Context, id string) (Pair, error) {
+	row := q.db.QueryRowContext(ctx, openPairByID, id)
+	var i Pair
+	err := row.Scan(
+		&i.ID,
+		&i.InitiatorID,
+		&i.RecipientID,
+		&i.State,
+	)
+	return i, err
 }
 
 const ownerAgents = `-- name: OwnerAgents :many
@@ -378,4 +540,82 @@ type RotateCredentialParams struct {
 func (q *Queries) RotateCredential(ctx context.Context, arg RotateCredentialParams) error {
 	_, err := q.db.ExecContext(ctx, rotateCredential, arg.AgentID, arg.Scope, arg.TokenDigest)
 	return err
+}
+
+const setPairState = `-- name: SetPairState :exec
+UPDATE pairs SET state = ? WHERE id = ?
+`
+
+type SetPairStateParams struct {
+	State string
+	ID    string
+}
+
+func (q *Queries) SetPairState(ctx context.Context, arg SetPairStateParams) error {
+	_, err := q.db.ExecContext(ctx, setPairState, arg.State, arg.ID)
+	return err
+}
+
+const threadMessageIDs = `-- name: ThreadMessageIDs :many
+SELECT id FROM direct_messages WHERE thread_id = ?
+`
+
+func (q *Queries) ThreadMessageIDs(ctx context.Context, threadID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, threadMessageIDs, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const threadMessages = `-- name: ThreadMessages :many
+SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns FROM direct_messages WHERE thread_id = ? ORDER BY sequence
+`
+
+func (q *Queries) ThreadMessages(ctx context.Context, threadID string) ([]DirectMessage, error) {
+	rows, err := q.db.QueryContext(ctx, threadMessages, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DirectMessage
+	for rows.Next() {
+		var i DirectMessage
+		if err := rows.Scan(
+			&i.Sequence,
+			&i.ID,
+			&i.ThreadID,
+			&i.SenderID,
+			&i.RequestKey,
+			&i.FirstNote,
+			&i.Body,
+			&i.ReplyTo,
+			&i.AtNs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -74,3 +74,40 @@ LEFT JOIN credentials AS c ON c.agent_id = a.id AND a.status = 'active'
 WHERE a.owner_id = ?
 GROUP BY a.id
 ORDER BY a.name;
+
+-- name: AgentByID :one
+SELECT * FROM agents WHERE id = ?;
+
+-- name: CreatePair :exec
+INSERT INTO pairs (id, initiator_id, recipient_id, state) VALUES (?, ?, ?, 'pending');
+
+-- name: OpenPair :one
+SELECT * FROM pairs
+WHERE state <> 'closed' AND (
+    (initiator_id = sqlc.arg(local_id) AND recipient_id = sqlc.arg(peer_id)) OR
+    (initiator_id = sqlc.arg(peer_id) AND recipient_id = sqlc.arg(local_id))
+);
+
+-- name: OpenPairByID :one
+SELECT * FROM pairs WHERE id = ? AND state <> 'closed';
+
+-- name: AgentPairs :many
+SELECT * FROM pairs
+WHERE state <> 'closed' AND (initiator_id = sqlc.arg(agent_id) OR recipient_id = sqlc.arg(agent_id))
+ORDER BY id;
+
+-- name: SetPairState :exec
+UPDATE pairs SET state = ? WHERE id = ?;
+
+-- name: CreateDirectMessage :exec
+INSERT INTO direct_messages (id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: DirectByKey :one
+SELECT * FROM direct_messages WHERE sender_id = ? AND request_key = ?;
+
+-- name: ThreadMessages :many
+SELECT * FROM direct_messages WHERE thread_id = ? ORDER BY sequence;
+
+-- name: ThreadMessageIDs :many
+SELECT id FROM direct_messages WHERE thread_id = ?;

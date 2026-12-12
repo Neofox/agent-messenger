@@ -27,6 +27,18 @@ type Credential struct {
 	TokenDigest []byte
 }
 
+type DirectMessage struct {
+	Sequence   int64
+	ID         string
+	ThreadID   string
+	SenderID   string
+	RequestKey string
+	FirstNote  bool
+	Body       string
+	ReplyTo    string
+	AtNs       int64
+}
+
 type Invitation struct {
 	OwnerID     string
 	Name        string
@@ -38,4 +50,11 @@ type Owner struct {
 	ID          string
 	Handle      string
 	TokenDigest []byte
+}
+
+type Pair struct {
+	ID          string
+	InitiatorID string
+	RecipientID string
+	State       string
 }

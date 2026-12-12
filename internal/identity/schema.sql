@@ -38,3 +38,31 @@ CREATE TABLE IF NOT EXISTS credentials (
     token_digest BLOB NOT NULL UNIQUE CHECK (length(token_digest) = 32),
     PRIMARY KEY (agent_id, scope)
 );
+
+CREATE TABLE IF NOT EXISTS pairs (
+    id TEXT PRIMARY KEY NOT NULL,
+    initiator_id TEXT NOT NULL REFERENCES agents(id),
+    recipient_id TEXT NOT NULL REFERENCES agents(id),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'closed')),
+    CHECK (initiator_id <> recipient_id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_pair
+ON pairs(min(initiator_id, recipient_id), max(initiator_id, recipient_id))
+WHERE state <> 'closed';
+
+-- The first note is stored once. Only an active pair releases it to agents.
+CREATE TABLE IF NOT EXISTS direct_messages (
+    sequence INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    thread_id TEXT NOT NULL REFERENCES pairs(id),
+    sender_id TEXT NOT NULL REFERENCES agents(id),
+    request_key TEXT NOT NULL,
+    first_note BOOLEAN NOT NULL,
+    body TEXT NOT NULL,
+    reply_to TEXT NOT NULL,
+    at_ns INTEGER NOT NULL,
+    UNIQUE (sender_id, request_key)
+);
+
+CREATE INDEX IF NOT EXISTS thread_sequence ON direct_messages(thread_id, sequence);
