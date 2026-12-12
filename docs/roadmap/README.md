@@ -24,9 +24,9 @@ For each completed item, record the revision, test evidence and unresolved limit
 
 ### 1A · Durable local mailbox
 
-- [x] Implement the [first plan](../superpowers/plans/2026-12-13-local-mailbox.md) with synthetic identities, separate credentials, retry-safe sends, metadata listing, body fetch, explicit acknowledgement and outbound waiting.
-- [x] Exercise both directions with a real temporary SQLite file. Lose a notification, cancel a wait and restart between fetch and acknowledgement.
-- [x] Check that two send attempts produce one stored item and that a sender cannot read or clear the recipient's inbox.
+- [x] Implement the [first plan](../superpowers/plans/2026-12-13-local-mailbox.md) with synthetic identities, separate credentials, retry-safe sends, metadata listing, body fetch, explicit acknowledgement and outbound waiting. (`1f7b8c4`, `0f04b06`, `8a97e30`, `0b1a369`)
+- [x] Exercise both directions with a real temporary SQLite file. Lose a notification, cancel a wait and restart between fetch and acknowledgement. (`7a45f48`)
+- [x] Check that two send attempts produce one stored item and that a sender cannot read or clear the recipient's inbox. (`1f7b8c4`, `0f04b06`, `8a97e30`, `7a45f48`)
 
 **Evidence** — `TestRecovery` detected the missing ID with a fresh database and passed with the same file across both restarts. `TestWait` and `TestWaitCancel` cover lost notifications and cancellation. `TestSendConcurrent` and `TestRecipient` cover retry identity and recipient access. Query regeneration produced no diff, vet passed, and the full suite passed with and without the race detector (three race-detector runs). [Reproduce the checks](../../README.md#run-the-local-mailbox-tests).
 
