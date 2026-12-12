@@ -1,0 +1,212 @@
+package identity
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func openTestRegistry(t *testing.T, path string) *Registry {
+	t.Helper()
+	r, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return r
+}
+
+func TestBootstrap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "local ?#%.db")
+	r := openTestRegistry(t, path)
+	ctx := t.Context()
+	for _, pair := range [][2]string{
+		{"same", "same"}, {"", "sam"}, {"alex", "Sam"}, {"1alex", "sam"},
+		{" alex", "sam"}, {"alex", "sam\n"}, {"é", "sam"}, {"alex", strings.Repeat("x", 33)},
+	} {
+		if got, err := r.Bootstrap(ctx, pair[0], pair[1]); err == nil || got != ([2]Owner{}) {
+			t.Fatal("invalid bootstrap succeeded or returned owner data")
+		}
+	}
+	names := [2]string{"a0_-", strings.Repeat("z", 32)}
+	owners, err := r.Bootstrap(ctx, names[0], names[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owners[0].ID == owners[1].ID || owners[0].Token == owners[1].Token {
+		t.Fatal("owners must have independent identities and tokens")
+	}
+	for i, owner := range owners {
+		if owner.Handle != names[i] || owner.ID == "" || owner.Token == "" {
+			t.Fatal("owner bootstrap returned incomplete identity")
+		}
+		var digest []byte
+		err := r.db.QueryRowContext(ctx, "SELECT token_digest FROM owners WHERE id = ? AND handle = ?", owner.ID, owner.Handle).Scan(&digest)
+		expected := sha256.Sum256([]byte(owner.Token))
+		if err != nil || !bytes.Equal(expected[:], digest) {
+			t.Fatal("stored token digest differs from issued token hash")
+		}
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openTestRegistry(t, path)
+	if got, err := reopened.Bootstrap(ctx, "other", "pair"); err == nil || got != ([2]Owner{}) {
+		t.Fatal("bootstrap replaced existing owners or returned credentials")
+	}
+	for _, owner := range owners {
+		var id string
+		if err := reopened.db.QueryRowContext(ctx, "SELECT id FROM owners WHERE handle = ?", owner.Handle).Scan(&id); err != nil || id != owner.ID {
+			t.Fatal("owner ID changed across reopen")
+		}
+		if events, err := reopened.Audit(ctx, owner.Token); err != nil || len(events) != 1 {
+			t.Fatal("owner session lost after reopen")
+		}
+	}
+}
+
+func TestBootstrapConcurrent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "registry.db")
+	stores := [2]*Registry{openTestRegistry(t, path), openTestRegistry(t, path)}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	type result struct {
+		owners [2]Owner
+		err    error
+	}
+	start := make(chan struct{})
+	done := make(chan result, len(stores))
+	names := [2][2]string{{"alex", "sam"}, {"lisa", "eric"}}
+	for i, r := range stores {
+		go func() {
+			<-start
+			owners, err := r.Bootstrap(ctx, names[i][0], names[i][1])
+			done <- result{owners, err}
+		}()
+	}
+	close(start)
+	successes := 0
+	for range stores {
+		select {
+		case result := <-done:
+			if result.err != nil {
+				if !errors.Is(result.err, ErrDenied) || result.owners != ([2]Owner{}) {
+					t.Fatal("losing bootstrap must deny and return no owners")
+				}
+				continue
+			}
+			successes++
+			for _, owner := range result.owners {
+				if events, err := stores[0].Audit(ctx, owner.Token); err != nil || len(events) != 1 {
+					t.Fatal("winning owner session unavailable")
+				}
+			}
+		case <-ctx.Done():
+			t.Fatal("concurrent bootstraps timed out")
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("got %d successful bootstraps, want 1", successes)
+	}
+}
+
+func TestOwnerAudit(t *testing.T) {
+	r := openTestRegistry(t, filepath.Join(t.TempDir(), "registry.db"))
+	ctx := t.Context()
+	at := time.Date(2026, 12, 13, 4, 30, 0, 123456789, time.FixedZone("local", 9*60*60))
+	r.now = func() time.Time { return at }
+	owners, err := r.Bootstrap(ctx, "alex", "sam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Interleave a second event for the first owner after the other owner's creation.
+	_, err = r.db.ExecContext(ctx, "INSERT INTO audit_events (owner_id, at_ns, kind, agent_id, name, scope) VALUES (?, ?, 'rotated', 'opaque', 'muse', 'read')", owners[0].ID, at.Add(time.Minute).UnixNano())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstSequences [2]int64
+	for i, owner := range owners {
+		trail, err := r.Audit(ctx, owner.Token)
+		if err != nil || len(trail) != 2-i {
+			t.Fatal("audit did not return only this owner's events")
+		}
+		event := trail[0]
+		if event.Sequence <= 0 || event.Kind != "owner_created" || event.At != at.UTC() || event.AgentID != "" || event.Name != "" || event.Scope != "" {
+			t.Fatal("owner creation event has unexpected fields")
+		}
+		firstSequences[i] = event.Sequence
+		if i == 0 {
+			last := trail[1]
+			if last.Sequence <= event.Sequence || last.At != at.Add(time.Minute).UTC() || last.Kind != "rotated" || last.AgentID != "opaque" || last.Name != "muse" || last.Scope != "read" {
+				t.Fatal("later audit event missing or unordered")
+			}
+		}
+	}
+	if firstSequences[0] == firstSequences[1] {
+		t.Fatal("owner creation events share a sequence")
+	}
+	for _, invalid := range []string{"", "unrecognized", owners[0].ID} {
+		if trail, err := r.Audit(ctx, invalid); !errors.Is(err, ErrDenied) || len(trail) != 0 {
+			t.Fatal("invalid owner session received audit access")
+		}
+	}
+}
+
+func TestBootstrapRollback(t *testing.T) {
+	r := openTestRegistry(t, filepath.Join(t.TempDir(), "registry.db"))
+	ctx := t.Context()
+	_, err := r.db.ExecContext(ctx, `CREATE TRIGGER fail_second_event BEFORE INSERT ON audit_events
+		WHEN (SELECT COUNT(*) FROM audit_events) = 1
+		BEGIN SELECT RAISE(ABORT, 'private trigger detail'); END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners, err := r.Bootstrap(ctx, "alex", "sam")
+	if err == nil || strings.Contains(err.Error(), "private trigger detail") || owners != ([2]Owner{}) {
+		t.Fatal("failed commit exposed data or diagnostics")
+	}
+	var n int
+	if err := r.db.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM owners)").Scan(&n); err != nil || n != 0 {
+		t.Fatal("failed bootstrap left rows behind")
+	}
+	if _, err := r.db.ExecContext(ctx, "DROP TRIGGER fail_second_event"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Bootstrap(ctx, "alex", "sam"); err != nil {
+		t.Fatalf("retry failed after rollback: %v", err)
+	}
+}
+
+func TestRegistryConnectionSettings(t *testing.T) {
+	r := openTestRegistry(t, filepath.Join(t.TempDir(), "registry.db"))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	// Hold both connections at once so the pool must initialize two connections.
+	for range 2 {
+		conn, err := r.db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		var mode string
+		var foreignKeys, timeout int
+		if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+			t.Fatal("WAL is required on each connection")
+		}
+		if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil || foreignKeys != 1 {
+			t.Fatal("foreign keys are required on each connection")
+		}
+		if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout <= 0 || timeout > 10000 {
+			t.Fatal("expected a bounded wait for contended writes")
+		}
+	}
+}
