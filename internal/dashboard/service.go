@@ -1,0 +1,193 @@
+// Package dashboard runs a disposable demonstration of local owner management.
+package dashboard
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"agent-messenger/internal/identity"
+)
+
+var (
+	ErrUnknownOwner  = errors.New("unknown demo owner")
+	ErrInvalidAction = errors.New("invalid dashboard action")
+	ErrStale         = errors.New("stale dashboard version")
+)
+
+type Snapshot struct {
+	Owner   string  `json:"owner"`
+	Version int64   `json:"version"`
+	Agents  []Agent `json:"agents"`
+	Events  []Event `json:"events"`
+}
+
+type Agent struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	Status  string `json:"status"`
+	Read    bool   `json:"read"`
+	Send    bool   `json:"send"`
+	Listen  bool   `json:"listen"`
+}
+
+type Event struct {
+	Sequence int64     `json:"sequence"`
+	At       time.Time `json:"at"`
+	Kind     string    `json:"kind"`
+	AgentID  string    `json:"agentId"`
+	Name     string    `json:"name"`
+	Scope    string    `json:"scope"`
+}
+
+type Action struct {
+	Version int64  `json:"version"`
+	Kind    string `json:"kind"`
+	Name    string `json:"name,omitempty"`
+	AgentID string `json:"agentId,omitempty"`
+	Scope   string `json:"scope,omitempty"`
+}
+
+func (a Action) valid() bool {
+	if a.Version <= 0 {
+		return false
+	}
+	switch a.Kind {
+	case "invite":
+		return a.Name != "" && a.AgentID == "" && a.Scope == ""
+	case "approve", "disable":
+		return a.Name == "" && a.AgentID != "" && a.Scope == ""
+	case "rotate", "revoke":
+		return a.Name == "" && a.AgentID != "" && (a.Scope == "read" || a.Scope == "send" || a.Scope == "listen")
+	default:
+		return false
+	}
+}
+
+// Service serializes all registry access for the two simulated owners.
+type Service struct {
+	mu       sync.Mutex
+	registry *identity.Registry
+	tokens   map[string]string
+}
+
+// NewService seeds a fresh registry. The caller closes it after the demo.
+func NewService(ctx context.Context, registry *identity.Registry) (*Service, error) {
+	owners, err := registry.Bootstrap(ctx, "alex", "sam")
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{registry: registry, tokens: make(map[string]string)}
+	for _, owner := range owners {
+		s.tokens[owner.Handle] = owner.Token
+	}
+	for _, seed := range []struct{ owner, name, status string }{
+		{"alex", "muse", "active"},
+		{"alex", "codex", "active"},
+		{"alex", "gemini", "active"},
+		{"alex", "deepseek", "pending"},
+		{"alex", "scout", "disabled"},
+		{"sam", "muse", "active"},
+	} {
+		token := s.tokens[seed.owner]
+		id, err := s.invite(ctx, token, seed.name)
+		if err != nil {
+			return nil, err
+		}
+		if seed.status == "pending" {
+			continue
+		}
+		if err := registry.Approve(ctx, token, id); err != nil {
+			return nil, err
+		}
+		if seed.status == "disabled" {
+			if err := registry.Disable(ctx, token, id); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return s, nil
+}
+
+// invite simulates only the claim. Discard keys and leave approval to the owner.
+func (s *Service) invite(ctx context.Context, token, name string) (string, error) {
+	invitation, err := s.registry.Invite(ctx, token, name)
+	if err != nil {
+		return "", err
+	}
+	agent, _, err := s.registry.Claim(ctx, invitation)
+	return agent.ID, err
+}
+
+// Snapshot returns a consistent, credential-free view of one owner's registry.
+func (s *Service) Snapshot(ctx context.Context, owner string) (Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snapshotLocked(ctx, owner)
+}
+
+func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, error) {
+	token, ok := s.tokens[owner]
+	if !ok {
+		return Snapshot{}, ErrUnknownOwner
+	}
+	agents, err := s.registry.Agents(ctx, token)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	events, err := s.registry.Audit(ctx, token)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snap := Snapshot{
+		Owner: owner, Version: int64(len(events)),
+		Agents: make([]Agent, len(agents)), Events: make([]Event, len(events)),
+	}
+	for i, agent := range agents {
+		snap.Agents[i] = Agent(agent)
+	}
+	for i, event := range events {
+		snap.Events[i] = Event(event)
+	}
+	return snap, nil
+}
+
+// Apply holds one lock across the version check, all registry operations and
+// readback. A failed claim can leave an invitation event, so callers must
+// refresh after an uncertain failure before making another decision.
+func (s *Service) Apply(ctx context.Context, owner string, action Action) (Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token, ok := s.tokens[owner]
+	if !ok {
+		return Snapshot{}, ErrUnknownOwner
+	}
+	if !action.valid() {
+		return Snapshot{}, ErrInvalidAction
+	}
+	events, err := s.registry.Audit(ctx, token)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if action.Version != int64(len(events)) {
+		return Snapshot{}, ErrStale
+	}
+	switch action.Kind {
+	case "invite":
+		_, err = s.invite(ctx, token, action.Name)
+	case "approve":
+		err = s.registry.Approve(ctx, token, action.AgentID)
+	case "disable":
+		err = s.registry.Disable(ctx, token, action.AgentID)
+	case "rotate":
+		_, err = s.registry.Rotate(ctx, token, action.AgentID, action.Scope)
+	case "revoke":
+		err = s.registry.Revoke(ctx, token, action.AgentID, action.Scope)
+	}
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return s.snapshotLocked(ctx, owner)
+}

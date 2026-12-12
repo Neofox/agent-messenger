@@ -63,3 +63,14 @@ DELETE FROM credentials WHERE agent_id = ? AND scope = ?;
 UPDATE agents SET status = 'disabled'
 WHERE owner_id = ? AND id = ? AND status IN ('pending', 'active')
 RETURNING name;
+
+-- name: OwnerAgents :many
+SELECT a.id, a.name, a.status,
+       COUNT(CASE WHEN c.scope = 'read' THEN 1 END) AS read_grant,
+       COUNT(CASE WHEN c.scope = 'send' THEN 1 END) AS send_grant,
+       COUNT(CASE WHEN c.scope = 'listen' THEN 1 END) AS listen_grant
+FROM agents AS a
+LEFT JOIN credentials AS c ON c.agent_id = a.id AND a.status = 'active'
+WHERE a.owner_id = ?
+GROUP BY a.id
+ORDER BY a.name;

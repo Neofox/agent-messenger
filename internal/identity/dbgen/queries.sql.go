@@ -227,6 +227,57 @@ func (q *Queries) IssueInvitation(ctx context.Context, arg IssueInvitationParams
 	return result.RowsAffected()
 }
 
+const ownerAgents = `-- name: OwnerAgents :many
+SELECT a.id, a.name, a.status,
+       COUNT(CASE WHEN c.scope = 'read' THEN 1 END) AS read_grant,
+       COUNT(CASE WHEN c.scope = 'send' THEN 1 END) AS send_grant,
+       COUNT(CASE WHEN c.scope = 'listen' THEN 1 END) AS listen_grant
+FROM agents AS a
+LEFT JOIN credentials AS c ON c.agent_id = a.id AND a.status = 'active'
+WHERE a.owner_id = ?
+GROUP BY a.id
+ORDER BY a.name
+`
+
+type OwnerAgentsRow struct {
+	ID          string
+	Name        string
+	Status      string
+	ReadGrant   int64
+	SendGrant   int64
+	ListenGrant int64
+}
+
+func (q *Queries) OwnerAgents(ctx context.Context, ownerID string) ([]OwnerAgentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, ownerAgents, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OwnerAgentsRow
+	for rows.Next() {
+		var i OwnerAgentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Status,
+			&i.ReadGrant,
+			&i.SendGrant,
+			&i.ListenGrant,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ownerByDigest = `-- name: OwnerByDigest :one
 SELECT id, handle FROM owners WHERE token_digest = ?
 `
