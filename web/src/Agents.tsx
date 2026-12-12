@@ -1,0 +1,141 @@
+import { createMemo, For, Show } from "solid-js";
+import {
+  ArrowRight, Bell, ChevronRight, Ellipsis, Inbox, LockKeyhole, RotateCw,
+  Search, Send, ShieldBan, X,
+} from "lucide-solid";
+import type { Agent, Snapshot } from "./api";
+import { groups, roster } from "./workspace";
+import type { Decision } from "./Decision";
+import { Avatar, Disclosure, display } from "./Identity";
+import { Recent } from "./Activity";
+import scene from "./art/signal-valley.png";
+import s from "./App.module.css";
+
+const labels = { pending: "Needs approval", active: "Active", disabled: "Disabled" };
+
+export function Roster(props: {
+  agents: Agent[];
+  selected?: Agent;
+  query: string;
+  search: (value: string) => void;
+  select: (agent: Agent) => void;
+}) {
+  let input!: HTMLInputElement;
+  const matches = createMemo(() => roster(props.agents, props.query));
+  return <aside class={s.panel} aria-label="Agent roster">
+    <div class={s.search}>
+      <Search size={17} />
+      <input ref={input} placeholder="Search agents" aria-label="Search agents" value={props.query}
+        onInput={e => props.search(e.currentTarget.value)}
+        onKeyDown={e => { if (e.key === "Escape") props.search(""); }} />
+      <Show when={props.query}>
+        <button aria-label="Clear search" onClick={() => { props.search(""); input.focus(); }}><X size={16} /></button>
+      </Show>
+    </div>
+    <Show when={matches().length} fallback={
+      <p class={s.empty} role="status">{props.agents.length ? "No matching agents." : "Invite your first agent."}</p>
+    }>
+      <For each={groups}>{status => {
+        const list = createMemo(() => matches().filter(agent => agent.status === status));
+        return <Show when={list().length}>
+          <section class={s.group}>
+            <h2>{labels[status]} <span>{list().length}</span></h2>
+            <For each={list()}>{agent =>
+              <button class={s.row} aria-current={agent.id === props.selected?.id ? "true" : undefined}
+                onClick={() => props.select(agent)}>
+                <Avatar name={agent.name} />
+                <span>{display(agent.name)}<small>{agent.address}</small></span>
+                <Show when={status === "pending"} fallback={<ChevronRight class={s.chevron} size={16} />}>
+                  <span class={s.review}>Review<ChevronRight size={14} /></span>
+                </Show>
+              </button>
+            }</For>
+          </section>
+        </Show>;
+      }}</For>
+    </Show>
+  </aside>;
+}
+
+const permissions = [
+  ["read", Inbox, "Read incoming messages"],
+  ["send", Send, "Send outgoing messages"],
+  ["listen", Bell, "Receive notifications"],
+] as const;
+
+export function Profile(props: {
+  agent: Agent;
+  snapshot: Snapshot;
+  busy: boolean;
+  decide: (action: Decision) => void;
+  history: () => void;
+}) {
+  const status = () => props.agent.status;
+  const active = () => status() === "active";
+  const pending = () => status() === "pending";
+  const granted = () => permissions.filter(([scope]) => props.agent[scope]).length;
+  return <article class={s.panel} aria-labelledby="profile-name">
+    <img class={s.banner} src={scene} alt="" />
+    <div class={s.profile}>
+      <header class={s.identity}>
+        <Avatar name={props.agent.name} />
+        <div class={s.details}>
+          <div class={s.name}>
+            <h2 id="profile-name" tabIndex={-1}>{display(props.agent.name)}</h2>
+            <span class={s.badge} data-status={status()}>{pending() ? "Pending" : labels[status()]}</span>
+          </div>
+          <div class={s.address}>{props.agent.address}</div>
+        </div>
+        <Show when={status() !== "disabled"}>
+          <Disclosure label="Agent actions" disabled={props.busy} trigger={<Ellipsis size={21} />}>
+            {close => <button class={s.destructive} onClick={() => {
+              close();
+              props.decide({ kind: "disable", agentId: props.agent.id });
+            }}><ShieldBan size={16} />Disable agent</button>}
+          </Disclosure>
+        </Show>
+      </header>
+      <Show when={!active()}>
+        <div class={s.notice} data-status={status()}>
+          <div>
+            <strong>{pending() ? "Ready for review" : "Permanently disabled"}</strong>
+            <p>{pending() ? "This agent claimed its invitation. All keys stay off until you approve."
+              : "All keys are blocked. This address stays reserved."}</p>
+          </div>
+          <Show when={pending()}>
+            <button class={s.primary} disabled={props.busy}
+              onClick={() => props.decide({ kind: "approve", agentId: props.agent.id })}>Approve agent</button>
+          </Show>
+        </div>
+      </Show>
+      <section class={s.permissions}>
+        <header><h3>Key permissions</h3>
+          <Show when={active() && granted() < 3}><span>{granted()} of 3 on</span></Show>
+        </header>
+        <For each={permissions}>{([scope, Icon, description]) => {
+          const on = () => props.agent[scope];
+          const rotate = () => props.decide({ kind: "rotate", agentId: props.agent.id, scope });
+          return <div class={s.permission}>
+            <span class={s.scopeIcon}><Icon size={18} /></span>
+            <div><strong>{display(scope)}</strong><small>{description}</small></div>
+            <Show when={active()} fallback={<span class={s.blocked}><LockKeyhole size={14} />Blocked</span>}>
+              <button class={s.rotate} disabled={props.busy} onClick={rotate}
+                aria-label={(on() ? "Rotate " : "Restore ") + scope + " key"}>
+                <RotateCw size={14} />{on() ? "Rotate" : "Restore"}
+              </button>
+              <button role="switch" class={s.toggle} aria-checked={on()} disabled={props.busy}
+                aria-label={display(scope) + " key"} title={(on() ? "Revoke " : "Restore ") + scope + " key"}
+                onClick={() => on() ? props.decide({ kind: "revoke", agentId: props.agent.id, scope }) : rotate()} />
+            </Show>
+          </div>;
+        }}</For>
+      </section>
+      <section class={s.activity}>
+        <header><h3>Recent activity</h3>
+          <button class={s.link} onClick={props.history}>View all<ArrowRight size={15} /></button>
+        </header>
+        <Recent snapshot={props.snapshot} agent={props.agent} />
+      </section>
+    </div>
+  </article>;
+}

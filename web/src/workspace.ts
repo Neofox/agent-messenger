@@ -1,0 +1,105 @@
+import { batch, createSignal, onCleanup } from "solid-js";
+import { request, type Action, type Agent, type AuditEvent, type Owner, type Snapshot } from "./api";
+
+export function initialOwner(search: string): Owner {
+  return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
+}
+
+export const groups = ["pending", "active", "disabled"] as const;
+
+export function roster(agents: Agent[], query: string) {
+  const term = query.trim().toLowerCase();
+  return agents.filter(agent => agent.address.includes(term))
+    .sort((a, b) => groups.indexOf(a.status) - groups.indexOf(b.status));
+}
+
+export function activity(events: AuditEvent[], agent?: Agent) {
+  // Invites precede agent IDs. Names stay reserved within an owner.
+  return events.filter(event => !agent ||
+    (event.agentId ? event.agentId === agent.id : event.name === agent.name)).reverse();
+}
+
+export function inviteError(name: string, agents: Agent[]) {
+  if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) {
+    return "Use 1–32 lowercase letters, numbers, hyphens or underscores. Start with a letter.";
+  }
+  const existing = agents.find(agent => agent.name === name);
+  if (existing?.status === "disabled") return "This address is permanently reserved.";
+  return existing ? "This address is already in use." : "";
+}
+
+export function createWorkspace(initial: Owner) {
+  const [owner, setOwner] = createSignal(initial);
+  const [snapshot, setSnapshot] = createSignal<Snapshot>();
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal("");
+  let generation = 0;
+
+  // Serialize requests within a visit. A switch always starts a fresh visit,
+  // even if the user returns to the same owner before an old response arrives.
+  async function load(action?: Action & { version: number }) {
+    if (busy()) return;
+    const visit = generation;
+    const target = owner();
+    setBusy(true);
+    setError("");
+    try {
+      let next: Snapshot;
+      try {
+        next = await request(target, action);
+      } catch (failure) {
+        if (visit !== generation || !action) throw failure;
+        // A failed command can still have committed. Never repeat the POST.
+        next = await request(target);
+        if (visit !== generation) return;
+        setError(failure === 409
+          ? "Another tab changed this account. Review the latest details before deciding again."
+          : "We couldn’t confirm that change. Check the latest activity before trying again.");
+      }
+      if (visit !== generation) return;
+      // A restarted demo may have the same event count but different identities.
+      const current = snapshot();
+      if (action || next.version !== current?.version || next.agents.length !== current.agents.length ||
+          next.agents.some((agent, i) => agent.id !== current.agents[i].id)) {
+        setSnapshot(next);
+      }
+      return next;
+    } catch {
+      if (visit !== generation) return;
+      setSnapshot(undefined);
+      setError("Couldn’t load the latest data. Check that the local demo is running, then retry.");
+    } finally {
+      if (visit === generation) setBusy(false);
+    }
+  }
+
+  function switchOwner(target: Owner) {
+    generation++;
+    batch(() => {
+      setSnapshot(undefined);
+      setBusy(false);
+      setOwner(target);
+    });
+    return load();
+  }
+
+  function submit(before: Snapshot, action: Action) {
+    // Bind the decision to the exact snapshot shown at confirmation time.
+    if (!before || before !== snapshot()) return;
+    return load({ ...action, version: before.version });
+  }
+
+  return { owner, snapshot, busy, error, refresh: () => load(), switchOwner, submit };
+}
+
+export function createStatus() {
+  const [message, setMessage] = createSignal("");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function announce(text: string) {
+    clearTimeout(timer);
+    setMessage(text);
+    if (text) timer = setTimeout(() => setMessage(""), 4000);
+  }
+  onCleanup(() => clearTimeout(timer));
+  return [message, announce] as const;
+}
