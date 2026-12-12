@@ -34,6 +34,7 @@ type Owner struct {
 }
 
 // Event is a committed entry in an owner's audit history.
+// Sequence is its stable, one-based position in that owner's commit order.
 type Event struct {
 	Sequence                   int64
 	At                         time.Time
@@ -185,7 +186,7 @@ func (r *Registry) Audit(ctx context.Context, ownerToken string) ([]Event, error
 	events := make([]Event, len(rows))
 	for i, row := range rows {
 		events[i] = Event{
-			Sequence: row.Sequence, At: time.Unix(0, row.AtNs).UTC(), Kind: row.Kind,
+			Sequence: int64(i) + 1, At: time.Unix(0, row.AtNs).UTC(), Kind: row.Kind,
 			AgentID: row.AgentID, Name: row.Name, Scope: row.Scope,
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,7 +121,8 @@ func TestBootstrapConcurrent(t *testing.T) {
 }
 
 func TestOwnerAudit(t *testing.T) {
-	r := openTestRegistry(t, filepath.Join(t.TempDir(), "registry.db"))
+	path := filepath.Join(t.TempDir(), "registry.db")
+	r := openTestRegistry(t, path)
 	ctx := t.Context()
 	at := time.Date(2026, 12, 13, 4, 30, 0, 123456789, time.FixedZone("local", 9*60*60))
 	r.now = func() time.Time { return at }
@@ -128,32 +130,37 @@ func TestOwnerAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Interleave a second event for the first owner after the other owner's creation.
-	_, err = r.db.ExecContext(ctx, "INSERT INTO audit_events (owner_id, at_ns, kind, agent_id, name, scope) VALUES (?, ?, 'rotated', 'opaque', 'muse', 'read')", owners[0].ID, at.Add(time.Minute).UnixNano())
-	if err != nil {
+	alex, sam := owners[0], owners[1]
+	check := func(owner Owner, want []Event) {
+		t.Helper()
+		got, err := r.Audit(ctx, owner.Token)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("unexpected audit for %s: want %d owner-local events in commit order", owner.Handle, len(want))
+		}
+	}
+	created := Event{Sequence: 1, At: at.UTC(), Kind: "owner_created"}
+	alexEvents, samEvents := []Event{created}, []Event{created}
+	check(alex, alexEvents)
+	check(sam, samEvents)
+
+	at = at.Add(time.Minute)
+	mustInvite(t, r, sam, "scout")
+	samEvents = append(samEvents, Event{Sequence: 2, At: at.UTC(), Kind: "invited", Name: "scout"})
+	mustInvite(t, r, alex, "muse")
+	alexEvents = append(alexEvents, Event{Sequence: 2, At: at.UTC(), Kind: "invited", Name: "muse"})
+	check(alex, alexEvents)
+	check(sam, samEvents)
+
+	mustInvite(t, r, sam, "guide")
+	samEvents = append(samEvents, Event{Sequence: 3, At: at.UTC(), Kind: "invited", Name: "guide"})
+	check(alex, alexEvents)
+	check(sam, samEvents)
+	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	var firstSequences [2]int64
-	for i, owner := range owners {
-		trail, err := r.Audit(ctx, owner.Token)
-		if err != nil || len(trail) != 2-i {
-			t.Fatal("audit did not return only this owner's events")
-		}
-		event := trail[0]
-		if event.Sequence <= 0 || event.Kind != "owner_created" || event.At != at.UTC() || event.AgentID != "" || event.Name != "" || event.Scope != "" {
-			t.Fatal("owner creation event has unexpected fields")
-		}
-		firstSequences[i] = event.Sequence
-		if i == 0 {
-			last := trail[1]
-			if last.Sequence <= event.Sequence || last.At != at.Add(time.Minute).UTC() || last.Kind != "rotated" || last.AgentID != "opaque" || last.Name != "muse" || last.Scope != "read" {
-				t.Fatal("later audit event missing or unordered")
-			}
-		}
-	}
-	if firstSequences[0] == firstSequences[1] {
-		t.Fatal("owner creation events share a sequence")
-	}
+	r = openTestRegistry(t, path)
+	check(alex, alexEvents)
+	check(sam, samEvents)
 	for _, invalid := range []string{"", "unrecognized", owners[0].ID} {
 		if trail, err := r.Audit(ctx, invalid); !errors.Is(err, ErrDenied) || len(trail) != 0 {
 			t.Fatal("invalid owner session received audit access")

@@ -286,18 +286,17 @@ func checkReopened(t *testing.T, f restartFixture) {
 			t.Fatal("agent status or identity changed")
 		}
 		// Exact field matches exclude secrets, digests and the other owner's events.
-		first := int64(3 + 3*i)
 		want := []Event{
-			{Sequence: int64(i + 1), At: f.At, Kind: "owner_created"},
-			{Sequence: first, At: f.At, Kind: "invited", Name: "muse"},
-			{Sequence: first + 1, At: f.At, Kind: "claimed", Name: "muse", AgentID: id},
-			{Sequence: first + 2, At: f.At, Kind: "approved", Name: "muse", AgentID: id},
+			{Sequence: 1, At: f.At, Kind: "owner_created"},
+			{Sequence: 2, At: f.At, Kind: "invited", Name: "muse"},
+			{Sequence: 3, At: f.At, Kind: "claimed", Name: "muse", AgentID: id},
+			{Sequence: 4, At: f.At, Kind: "approved", Name: "muse", AgentID: id},
 		}
 		if i == 0 {
-			want = append(want, Event{Sequence: 9, At: f.At, Kind: "rotated", Name: "muse", AgentID: id, Scope: "read"},
-				Event{Sequence: 10, At: f.At, Kind: "revoked", Name: "muse", AgentID: id, Scope: "send"})
+			want = append(want, Event{Sequence: 5, At: f.At, Kind: "rotated", Name: "muse", AgentID: id, Scope: "read"},
+				Event{Sequence: 6, At: f.At, Kind: "revoked", Name: "muse", AgentID: id, Scope: "send"})
 		} else {
-			want = append(want, Event{Sequence: 11, At: f.At, Kind: "disabled", Name: "muse", AgentID: id})
+			want = append(want, Event{Sequence: 5, At: f.At, Kind: "disabled", Name: "muse", AgentID: id})
 		}
 		got, err := r.Audit(t.Context(), e.Owner.Token)
 		if err != nil || len(got) != len(want) {

@@ -244,17 +244,16 @@ func (q *Queries) OwnerByDigest(ctx context.Context, tokenDigest []byte) (OwnerB
 }
 
 const ownerEvents = `-- name: OwnerEvents :many
-SELECT sequence, at_ns, kind, agent_id, name, scope
+SELECT at_ns, kind, agent_id, name, scope
 FROM audit_events WHERE owner_id = ? ORDER BY sequence
 `
 
 type OwnerEventsRow struct {
-	Sequence int64
-	AtNs     int64
-	Kind     string
-	AgentID  string
-	Name     string
-	Scope    string
+	AtNs    int64
+	Kind    string
+	AgentID string
+	Name    string
+	Scope   string
 }
 
 func (q *Queries) OwnerEvents(ctx context.Context, ownerID string) ([]OwnerEventsRow, error) {
@@ -267,7 +266,6 @@ func (q *Queries) OwnerEvents(ctx context.Context, ownerID string) ([]OwnerEvent
 	for rows.Next() {
 		var i OwnerEventsRow
 		if err := rows.Scan(
-			&i.Sequence,
 			&i.AtNs,
 			&i.Kind,
 			&i.AgentID,

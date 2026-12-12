@@ -12,7 +12,7 @@ INSERT INTO audit_events (owner_id, at_ns, kind, agent_id, name, scope)
 VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: OwnerEvents :many
-SELECT sequence, at_ns, kind, agent_id, name, scope
+SELECT at_ns, kind, agent_id, name, scope
 FROM audit_events WHERE owner_id = ? ORDER BY sequence;
 
 -- name: IssueInvitation :execrows
