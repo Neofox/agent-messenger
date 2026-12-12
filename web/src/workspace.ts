@@ -83,9 +83,12 @@ export function createWorkspace(initial: Owner) {
         // A failed command can still have committed. Never repeat the POST.
         next = await request(target);
         if (visit !== generation) return;
+        const destination = action.kind === "send" || action.kind === "request"
+          ? "Messages"
+          : "the latest activity";
         setError(failure === 409
           ? "Another tab changed this account. Review the latest details before deciding again."
-          : "We couldn’t confirm that change. Check the latest activity before trying again.");
+          : `We couldn’t confirm that change. Check ${destination} before trying again.`);
       }
       if (visit !== generation) return;
       // A restarted demo may have the same event count but different identities.

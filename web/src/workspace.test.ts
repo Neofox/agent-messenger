@@ -225,7 +225,7 @@ it("reconciles a lost request with one read and never echoes the note in feedbac
   requests.mockRejectedValueOnce(new Error(request.body)).mockResolvedValueOnce(Response.json(outgoing));
   await app.submit(app.snapshot()!, request);
   expect(app.snapshot()).toEqual(outgoing);
-  expect(app.error()).toBeTruthy();
+  expect(app.error()).toMatch(/check Messages before trying again/i);
   expect(app.error()).not.toContain(request.body);
   expect(requests.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"])).toEqual([
     ["/api/owners/alex", "GET"], ["/api/owners/alex/actions", "POST"], ["/api/owners/alex", "GET"],

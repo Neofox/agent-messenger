@@ -143,7 +143,9 @@ test("losing a committed send response reconciles without another POST", async (
   });
   await editor(page).fill("Add rain");
   await button(page, "Send").click();
-  await expect(page.getByRole("alert")).toBeFocused();
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeFocused();
+  await expect(alert).toContainText(/check Messages before trying again/i);
   await expect(items(page).locator("p")).toHaveText(["Sketch a cloud", "Add rain"]);
   await button(page, "Refresh").click();
   await expect(page.getByRole("status")).toContainText("refreshed");
