@@ -52,6 +52,23 @@ type Owner struct {
 	TokenDigest []byte
 }
 
+type OwnerAccount struct {
+	OwnerID        string
+	Handle         string
+	MuseID         string
+	Revision       int64
+	CredentialID   []byte
+	CredentialJson []byte
+	RecoveryDigest []byte
+}
+
+type OwnerSession struct {
+	ID          string
+	OwnerID     string
+	TokenDigest []byte
+	ExpiresNs   int64
+}
+
 type Pair struct {
 	ID          string
 	InitiatorID string

@@ -111,3 +111,59 @@ SELECT * FROM direct_messages WHERE thread_id = ? ORDER BY sequence;
 
 -- name: ThreadMessageIDs :many
 SELECT id FROM direct_messages WHERE thread_id = ?;
+
+-- name: MarkProfile :execrows
+INSERT INTO owner_accounts (owner_id, handle, muse_id)
+SELECT o.id, o.handle, a.id
+FROM owners o
+JOIN agents a ON a.owner_id = o.id AND a.name = 'muse' AND a.status = 'active'
+JOIN credentials c ON c.agent_id = a.id AND c.scope = 'send'
+WHERE o.handle IN ('alex', 'sam') AND NOT EXISTS (SELECT 1 FROM owner_accounts);
+
+-- name: ProfileOwners :many
+SELECT p.owner_id, p.handle, p.muse_id
+FROM owner_accounts p
+JOIN owners o ON o.id = p.owner_id AND o.handle = p.handle
+JOIN agents a ON a.id = p.muse_id AND a.owner_id = o.id AND a.name = 'muse'
+WHERE a.status IN ('active', 'disabled')
+ORDER BY p.handle;
+
+-- name: RebindOwner :execrows
+UPDATE owners SET token_digest = ? WHERE id = ?;
+
+-- name: RebindMuseSend :execrows
+UPDATE credentials SET token_digest = ?
+WHERE agent_id = ? AND scope = 'send'
+AND EXISTS (SELECT 1 FROM agents WHERE agents.id = credentials.agent_id AND status = 'active');
+
+-- name: OwnerAccountByHandle :one
+SELECT * FROM owner_accounts WHERE handle = ?;
+
+-- name: UpdatePasskey :execrows
+UPDATE owner_accounts
+SET credential_id = sqlc.arg(credential_id),
+    credential_json = sqlc.arg(credential_json),
+    recovery_digest = sqlc.arg(recovery_digest),
+    revision = revision + 1
+WHERE owner_accounts.owner_id = sqlc.arg(owner_id) AND owner_accounts.revision = sqlc.arg(revision)
+AND NOT EXISTS (
+    SELECT 1 FROM owner_accounts other
+    WHERE other.credential_id = sqlc.arg(credential_id) AND other.owner_id <> sqlc.arg(owner_id)
+);
+
+-- name: DeleteOwnerSessions :exec
+DELETE FROM owner_sessions WHERE owner_id = ?;
+
+-- name: PurgeExpiredSessions :exec
+DELETE FROM owner_sessions WHERE expires_ns <= ?;
+
+-- name: CreateOwnerSession :exec
+INSERT INTO owner_sessions (id, owner_id, token_digest, expires_ns) VALUES (?, ?, ?, ?);
+
+-- name: SessionByDigest :one
+SELECT p.handle, s.id, s.expires_ns
+FROM owner_sessions s JOIN owner_accounts p ON p.owner_id = s.owner_id
+WHERE s.token_digest = sqlc.arg(token_digest) AND s.expires_ns > sqlc.arg(now_ns);
+
+-- name: DeleteSession :exec
+DELETE FROM owner_sessions WHERE token_digest = ?;

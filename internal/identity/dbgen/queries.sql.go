@@ -259,6 +259,27 @@ func (q *Queries) CreateOwner(ctx context.Context, arg CreateOwnerParams) error 
 	return err
 }
 
+const createOwnerSession = `-- name: CreateOwnerSession :exec
+INSERT INTO owner_sessions (id, owner_id, token_digest, expires_ns) VALUES (?, ?, ?, ?)
+`
+
+type CreateOwnerSessionParams struct {
+	ID          string
+	OwnerID     string
+	TokenDigest []byte
+	ExpiresNs   int64
+}
+
+func (q *Queries) CreateOwnerSession(ctx context.Context, arg CreateOwnerSessionParams) error {
+	_, err := q.db.ExecContext(ctx, createOwnerSession,
+		arg.ID,
+		arg.OwnerID,
+		arg.TokenDigest,
+		arg.ExpiresNs,
+	)
+	return err
+}
+
 const createPair = `-- name: CreatePair :exec
 INSERT INTO pairs (id, initiator_id, recipient_id, state) VALUES (?, ?, ?, 'pending')
 `
@@ -271,6 +292,24 @@ type CreatePairParams struct {
 
 func (q *Queries) CreatePair(ctx context.Context, arg CreatePairParams) error {
 	_, err := q.db.ExecContext(ctx, createPair, arg.ID, arg.InitiatorID, arg.RecipientID)
+	return err
+}
+
+const deleteOwnerSessions = `-- name: DeleteOwnerSessions :exec
+DELETE FROM owner_sessions WHERE owner_id = ?
+`
+
+func (q *Queries) DeleteOwnerSessions(ctx context.Context, ownerID string) error {
+	_, err := q.db.ExecContext(ctx, deleteOwnerSessions, ownerID)
+	return err
+}
+
+const deleteSession = `-- name: DeleteSession :exec
+DELETE FROM owner_sessions WHERE token_digest = ?
+`
+
+func (q *Queries) DeleteSession(ctx context.Context, tokenDigest []byte) error {
+	_, err := q.db.ExecContext(ctx, deleteSession, tokenDigest)
 	return err
 }
 
@@ -348,6 +387,23 @@ func (q *Queries) IssueInvitation(ctx context.Context, arg IssueInvitationParams
 	return result.RowsAffected()
 }
 
+const markProfile = `-- name: MarkProfile :execrows
+INSERT INTO owner_accounts (owner_id, handle, muse_id)
+SELECT o.id, o.handle, a.id
+FROM owners o
+JOIN agents a ON a.owner_id = o.id AND a.name = 'muse' AND a.status = 'active'
+JOIN credentials c ON c.agent_id = a.id AND c.scope = 'send'
+WHERE o.handle IN ('alex', 'sam') AND NOT EXISTS (SELECT 1 FROM owner_accounts)
+`
+
+func (q *Queries) MarkProfile(ctx context.Context) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markProfile)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const openPair = `-- name: OpenPair :one
 SELECT id, initiator_id, recipient_id, state FROM pairs
 WHERE state <> 'closed' AND (
@@ -385,6 +441,25 @@ func (q *Queries) OpenPairByID(ctx context.Context, id string) (Pair, error) {
 		&i.InitiatorID,
 		&i.RecipientID,
 		&i.State,
+	)
+	return i, err
+}
+
+const ownerAccountByHandle = `-- name: OwnerAccountByHandle :one
+SELECT owner_id, handle, muse_id, revision, credential_id, credential_json, recovery_digest FROM owner_accounts WHERE handle = ?
+`
+
+func (q *Queries) OwnerAccountByHandle(ctx context.Context, handle string) (OwnerAccount, error) {
+	row := q.db.QueryRowContext(ctx, ownerAccountByHandle, handle)
+	var i OwnerAccount
+	err := row.Scan(
+		&i.OwnerID,
+		&i.Handle,
+		&i.MuseID,
+		&i.Revision,
+		&i.CredentialID,
+		&i.CredentialJson,
+		&i.RecoveryDigest,
 	)
 	return i, err
 }
@@ -509,6 +584,89 @@ func (q *Queries) OwnerHandle(ctx context.Context, id string) (string, error) {
 	return handle, err
 }
 
+const profileOwners = `-- name: ProfileOwners :many
+SELECT p.owner_id, p.handle, p.muse_id
+FROM owner_accounts p
+JOIN owners o ON o.id = p.owner_id AND o.handle = p.handle
+JOIN agents a ON a.id = p.muse_id AND a.owner_id = o.id AND a.name = 'muse'
+WHERE a.status IN ('active', 'disabled')
+ORDER BY p.handle
+`
+
+type ProfileOwnersRow struct {
+	OwnerID string
+	Handle  string
+	MuseID  string
+}
+
+func (q *Queries) ProfileOwners(ctx context.Context) ([]ProfileOwnersRow, error) {
+	rows, err := q.db.QueryContext(ctx, profileOwners)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProfileOwnersRow
+	for rows.Next() {
+		var i ProfileOwnersRow
+		if err := rows.Scan(&i.OwnerID, &i.Handle, &i.MuseID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const purgeExpiredSessions = `-- name: PurgeExpiredSessions :exec
+DELETE FROM owner_sessions WHERE expires_ns <= ?
+`
+
+func (q *Queries) PurgeExpiredSessions(ctx context.Context, expiresNs int64) error {
+	_, err := q.db.ExecContext(ctx, purgeExpiredSessions, expiresNs)
+	return err
+}
+
+const rebindMuseSend = `-- name: RebindMuseSend :execrows
+UPDATE credentials SET token_digest = ?
+WHERE agent_id = ? AND scope = 'send'
+AND EXISTS (SELECT 1 FROM agents WHERE agents.id = credentials.agent_id AND status = 'active')
+`
+
+type RebindMuseSendParams struct {
+	TokenDigest []byte
+	AgentID     string
+}
+
+func (q *Queries) RebindMuseSend(ctx context.Context, arg RebindMuseSendParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, rebindMuseSend, arg.TokenDigest, arg.AgentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const rebindOwner = `-- name: RebindOwner :execrows
+UPDATE owners SET token_digest = ? WHERE id = ?
+`
+
+type RebindOwnerParams struct {
+	TokenDigest []byte
+	ID          string
+}
+
+func (q *Queries) RebindOwner(ctx context.Context, arg RebindOwnerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, rebindOwner, arg.TokenDigest, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const revokeCredential = `-- name: RevokeCredential :execrows
 DELETE FROM credentials WHERE agent_id = ? AND scope = ?
 `
@@ -540,6 +698,30 @@ type RotateCredentialParams struct {
 func (q *Queries) RotateCredential(ctx context.Context, arg RotateCredentialParams) error {
 	_, err := q.db.ExecContext(ctx, rotateCredential, arg.AgentID, arg.Scope, arg.TokenDigest)
 	return err
+}
+
+const sessionByDigest = `-- name: SessionByDigest :one
+SELECT p.handle, s.id, s.expires_ns
+FROM owner_sessions s JOIN owner_accounts p ON p.owner_id = s.owner_id
+WHERE s.token_digest = ?1 AND s.expires_ns > ?2
+`
+
+type SessionByDigestParams struct {
+	TokenDigest []byte
+	NowNs       int64
+}
+
+type SessionByDigestRow struct {
+	Handle    string
+	ID        string
+	ExpiresNs int64
+}
+
+func (q *Queries) SessionByDigest(ctx context.Context, arg SessionByDigestParams) (SessionByDigestRow, error) {
+	row := q.db.QueryRowContext(ctx, sessionByDigest, arg.TokenDigest, arg.NowNs)
+	var i SessionByDigestRow
+	err := row.Scan(&i.Handle, &i.ID, &i.ExpiresNs)
+	return i, err
 }
 
 const setPairState = `-- name: SetPairState :exec
@@ -618,4 +800,39 @@ func (q *Queries) ThreadMessages(ctx context.Context, threadID string) ([]Direct
 		return nil, err
 	}
 	return items, nil
+}
+
+const updatePasskey = `-- name: UpdatePasskey :execrows
+UPDATE owner_accounts
+SET credential_id = ?1,
+    credential_json = ?2,
+    recovery_digest = ?3,
+    revision = revision + 1
+WHERE owner_accounts.owner_id = ?4 AND owner_accounts.revision = ?5
+AND NOT EXISTS (
+    SELECT 1 FROM owner_accounts other
+    WHERE other.credential_id = ?1 AND other.owner_id <> ?4
+)
+`
+
+type UpdatePasskeyParams struct {
+	CredentialID   []byte
+	CredentialJson []byte
+	RecoveryDigest []byte
+	OwnerID        string
+	Revision       int64
+}
+
+func (q *Queries) UpdatePasskey(ctx context.Context, arg UpdatePasskeyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updatePasskey,
+		arg.CredentialID,
+		arg.CredentialJson,
+		arg.RecoveryDigest,
+		arg.OwnerID,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

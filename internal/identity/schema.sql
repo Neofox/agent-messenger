@@ -66,3 +66,29 @@ CREATE TABLE IF NOT EXISTS direct_messages (
 );
 
 CREATE INDEX IF NOT EXISTS thread_sequence ON direct_messages(thread_id, sequence);
+
+-- Pin the original owner and Muse even if a handle or agent name is reused.
+CREATE TABLE IF NOT EXISTS owner_accounts (
+    owner_id TEXT PRIMARY KEY NOT NULL REFERENCES owners(id),
+    handle TEXT NOT NULL UNIQUE CHECK (handle IN ('alex', 'sam')),
+    muse_id TEXT NOT NULL UNIQUE REFERENCES agents(id),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+    credential_id BLOB UNIQUE,
+    credential_json BLOB,
+    recovery_digest BLOB,
+    CHECK (
+        (revision = 0 AND credential_id IS NULL AND credential_json IS NULL AND recovery_digest IS NULL)
+        OR (revision > 0 AND credential_id IS NOT NULL AND length(credential_id) > 0
+            AND credential_json IS NOT NULL AND length(credential_json) > 0
+            AND recovery_digest IS NOT NULL AND length(recovery_digest) = 32)
+    )
+);
+
+CREATE TABLE IF NOT EXISTS owner_sessions (
+    id TEXT PRIMARY KEY NOT NULL,
+    owner_id TEXT NOT NULL REFERENCES owner_accounts(owner_id),
+    token_digest BLOB NOT NULL UNIQUE CHECK (length(token_digest) = 32),
+    expires_ns INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS session_expiry ON owner_sessions(expires_ns);
