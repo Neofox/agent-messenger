@@ -178,8 +178,10 @@ func TestRestart(t *testing.T) {
 		t.Fatal("restart failed")
 	}
 	checkInterrupted(t, wait, g)
-	checkListenerGone(t, base)
 	client, newBase := s.Client()
+	if newBase != base { // The OS can reuse the previous ephemeral port.
+		checkListenerGone(t, base)
+	}
 	if client == old || s.current.store == store || g.deadline != deadline {
 		t.Fatal("restart did not replace service resources while preserving the deadline")
 	}

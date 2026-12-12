@@ -2,22 +2,33 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"agent-messenger/internal/pilot"
 )
 
 func main() {
-	if len(os.Args) != 1 || run(os.Stdout) != nil {
-		fmt.Fprintln(os.Stderr, time.Now().UTC().Format(time.RFC3339Nano), "rehearsal - failed")
-		os.Exit(1)
+	if len(os.Args) == 1 {
+		// Finish cleanup before a slow or closed pipe can interrupt reporting.
+		var report bytes.Buffer
+		runErr := run(&report)
+		signal.Ignore(syscall.SIGPIPE) // Handle a closed reader as a write error.
+		_, writeErr := report.WriteTo(os.Stdout)
+		if runErr == nil && writeErr == nil {
+			return
+		}
 	}
+	fmt.Fprintln(os.Stderr, time.Now().UTC().Format(time.RFC3339Nano), "rehearsal - failed")
+	os.Exit(1)
 }
 
 type trial struct {

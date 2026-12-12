@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -93,4 +95,42 @@ func TestRehearsalEarlyFailure(t *testing.T) {
 	}
 	checkRemoved(t, w.root)
 	checkOutput(t, &w.afterFailure, []string{"shutdown -", "cleanup -"})
+}
+
+func TestRehearsalClosedPipe(t *testing.T) {
+	const helper = "REHEARSAL_CLOSED_PIPE_CHILD"
+	if os.Getenv(helper) == "1" {
+		os.Args = os.Args[:1]
+		main()
+		os.Exit(0) // Do not let the test harness write to the pipe.
+	}
+
+	root := privateTemp(t)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal("pipe setup failed")
+	}
+	defer writer.Close()
+	if reader.Close() != nil {
+		t.Fatal("pipe reader close failed")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRehearsalClosedPipe$")
+	cmd.Env = append(os.Environ(), helper+"=1")
+	var diagnostic bytes.Buffer
+	cmd.Stdout, cmd.Stderr = writer, &diagnostic
+	var exit *exec.ExitError
+	if !errors.As(cmd.Run(), &exit) || ctx.Err() != nil {
+		t.Fatal("expected a failed rehearsal exit")
+	}
+	checkRemoved(t, root)
+	stamp, result, ok := strings.Cut(diagnostic.String(), " ")
+	if exit.ExitCode() != 1 || !ok || result != "rehearsal - failed\n" {
+		t.Fatal("unexpected exit or failure diagnostic")
+	}
+	if _, err := time.Parse(time.RFC3339Nano, stamp); err != nil || !strings.HasSuffix(stamp, "Z") {
+		t.Fatal("invalid failure timestamp")
+	}
 }

@@ -60,12 +60,12 @@ func TestGuardedSend(t *testing.T) {
 		w := httptest.NewRecorder()
 		go h.ServeHTTP(w, req)
 		if _, err := io.WriteString(writer, `{"to":"b",`); err != nil {
-			t.Fatal(err)
+			t.Fatal("initial request body write failed")
 		}
 		synctest.Wait()
 		status.Store(http.StatusUnauthorized)
 		if _, err := io.WriteString(writer, `"key":"seed","body":"Blue kite"}`); err != nil {
-			t.Fatal(err)
+			t.Fatal("remaining request body write failed")
 		}
 		writer.Close()
 		synctest.Wait()
@@ -82,7 +82,7 @@ func TestGuardedSend(t *testing.T) {
 func TestGuardedReadInboxAck(t *testing.T) {
 	store := fixtureStore(t)
 	if _, _, err := store.Send(t.Context(), "a", "b", "seed", "Blue kite"); err != nil {
-		t.Fatal(err)
+		t.Fatal("inbox setup failed")
 	}
 	var status atomic.Int32
 	status.Store(http.StatusForbidden)
@@ -125,7 +125,7 @@ func TestGuardedWait(t *testing.T) {
 				if cancelled {
 					cancel()
 				} else if _, _, err := store.Send(t.Context(), "a", "b", "seed", "Blue kite"); err != nil {
-					t.Fatal(err)
+					t.Fatal("wait notification setup failed")
 				}
 				maxDelay := timing.Interval
 				if cancelled {
