@@ -103,8 +103,22 @@ func checkSnapshotJSON(t *testing.T, snap Snapshot) {
 		t.Fatal("invalid snapshot or possible secret material")
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(b, &fields) != nil || len(fields) != 4 || fields["owner"] == nil || fields["version"] == nil {
+	if json.Unmarshal(b, &fields) != nil || len(fields) != 5 || fields["owner"] == nil || fields["version"] == nil {
 		t.Fatal("unexpected snapshot fields")
+	}
+	var thread map[string]json.RawMessage
+	if json.Unmarshal(fields["thread"], &thread) != nil || len(thread) != 4 ||
+		thread["id"] == nil || thread["state"] == nil || thread["note"] == nil || thread["messages"] == nil || string(thread["messages"]) == "null" {
+		t.Fatal("missing thread fields or possible credential exposure")
+	}
+	var messages []map[string]json.RawMessage
+	if json.Unmarshal(thread["messages"], &messages) != nil {
+		t.Fatal("invalid messages")
+	}
+	for _, m := range messages {
+		if len(m) != 5 || m["id"] == nil || m["from"] == nil || m["body"] == nil || m["at"] == nil || m["replyTo"] == nil {
+			t.Fatal("unexpected message fields")
+		}
 	}
 	for key, names := range map[string][]string{
 		"agents": {"id", "name", "address", "status", "read", "send", "listen"},
@@ -263,5 +277,112 @@ func TestStaleDecision(t *testing.T) {
 	if winner.err != nil || loser.err != ErrStale || !reflect.DeepEqual(loser.snapshot, Snapshot{}) ||
 		winner.snapshot.Version != before.Version+1 || !reflect.DeepEqual(winner.snapshot, readOwner(t, s, "alex")) {
 		t.Fatal("expected exactly one committed decision and one stale rejection")
+	}
+}
+
+func applyOwner(t *testing.T, s *Service, owner string, action Action, want error) Snapshot {
+	t.Helper()
+	before := readOwner(t, s, owner)
+	action.Version = before.Version
+	got, err := s.Apply(t.Context(), owner, action)
+	if err != want {
+		t.Fatalf("%s: got %v, want %v", action.Kind, err, want)
+	}
+	if want != nil && (!reflect.DeepEqual(got, Snapshot{}) || !reflect.DeepEqual(before, readOwner(t, s, owner))) {
+		t.Fatal("failed action exposed or changed state")
+	}
+	return got
+}
+
+func TestMuseCredentials(t *testing.T) {
+	s, _ := demoService(t)
+	sam := findAgent(t, readOwner(t, s, "sam"), "muse").ID
+	alex := findAgent(t, readOwner(t, s, "alex"), "muse").ID
+	rotate := Action{Kind: "rotate", AgentID: sam, Scope: "send"}
+	applyOwner(t, s, "sam", rotate, nil)
+	applyOwner(t, s, "sam", Action{Kind: "rotate", AgentID: alex, Scope: "send"}, identity.ErrDenied)
+	ask := Action{Kind: "request", AgentID: sam, Key: noteKey, Body: "private-note"}
+	thread := applyOwner(t, s, "sam", ask, nil).Thread.ID
+	revoke := Action{Kind: "revoke", AgentID: sam, Scope: "send"}
+	applyOwner(t, s, "sam", revoke, nil)
+	if s.muses["sam"].sendKey != "" {
+		t.Fatal("revoked key retained")
+	}
+	applyOwner(t, s, "sam", ask, identity.ErrDenied)
+	applyOwner(t, s, "sam", rotate, nil)
+	applyOwner(t, s, "alex", Action{Kind: "accept", ThreadID: thread}, identity.ErrDenied)
+	ask.Key = replyKey
+	thread = applyOwner(t, s, "sam", ask, nil).Thread.ID
+	applyOwner(t, s, "alex", Action{Kind: "revoke", AgentID: alex, Scope: "read"}, nil)
+	applyOwner(t, s, "alex", Action{Kind: "accept", ThreadID: thread}, nil)
+	send := Action{Kind: "send", ThreadID: thread, Key: "aad1030f-cb0c-4720-8c47-a2f8ad4bfbed", Body: "second"}
+	applyOwner(t, s, "sam", revoke, nil)
+	applyOwner(t, s, "sam", send, identity.ErrDenied)
+	applyOwner(t, s, "sam", rotate, nil)
+	applyOwner(t, s, "sam", send, nil)
+	if len(readOwner(t, s, "alex").Thread.Messages) != 2 {
+		t.Fatal("agent read grant affected owner access")
+	}
+	applyOwner(t, s, "sam", Action{Kind: "disable", AgentID: sam}, nil)
+	if s.muses["sam"].sendKey != "" || readOwner(t, s, "alex").Thread.State != "unavailable" {
+		t.Fatal("disable failed to clear credential or close conversation")
+	}
+}
+
+func TestCompetingPairDecisions(t *testing.T) {
+	s, _ := demoService(t)
+	alex := findAgent(t, readOwner(t, s, "alex"), "muse").ID
+	thread := applyOwner(t, s, "alex", Action{Kind: "request", AgentID: alex, Key: noteKey, Body: "private-note"}, nil).Thread.ID
+	sam := readOwner(t, s, "sam")
+	type result struct {
+		kind string
+		err  error
+	}
+	results := make(chan result, 2)
+	start := make(chan struct{})
+	for _, kind := range []string{"accept", "decline"} {
+		go func() {
+			<-start
+			_, err := s.Apply(t.Context(), "sam", Action{Kind: kind, Version: sam.Version, ThreadID: thread})
+			results <- result{kind, err}
+		}()
+	}
+	close(start)
+	winner, loser := <-results, <-results
+	if winner.err != nil {
+		winner, loser = loser, winner
+	}
+	after := readOwner(t, s, "sam")
+	if winner.err != nil || loser.err != ErrStale || after.Version != sam.Version+1 || !reflect.DeepEqual(after.Thread, readOwner(t, s, "alex").Thread) {
+		t.Fatal("expected one committed decision and one stale conflict")
+	}
+	if winner.kind == "accept" {
+		if after.Thread.State != "active" || len(after.Thread.Messages) != 1 {
+			t.Fatal("wrong release count")
+		}
+	} else if after.Thread.State != "idle" || len(after.Thread.Messages) != 0 || after.Thread.Note != "" {
+		t.Fatal("declined note remains visible")
+	}
+}
+
+func TestRejectOtherAgentThread(t *testing.T) {
+	s, _ := demoService(t)
+	ctx := t.Context()
+	codex := findAgent(t, readOwner(t, s, "alex"), "codex").ID
+	key, err := s.registry.Rotate(ctx, s.tokens["alex"], codex, "send")
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := s.registry.RequestPair(ctx, s.tokens["alex"], key, s.muses["sam"].id, noteKey, "outside")
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyOwner(t, s, "sam", Action{Kind: "accept", ThreadID: thread}, identity.ErrDenied)
+	if err := s.registry.DecidePair(ctx, s.tokens["sam"], thread, "accept"); err != nil {
+		t.Fatal(err)
+	}
+	applyOwner(t, s, "sam", Action{Kind: "send", ThreadID: thread, Key: replyKey, Body: "outside"}, identity.ErrDenied)
+	if readOwner(t, s, "sam").Thread.State != "idle" {
+		t.Fatal("unrelated conversation exposed")
 	}
 }

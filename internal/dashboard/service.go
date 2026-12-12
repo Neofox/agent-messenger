@@ -4,6 +4,7 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"regexp"
 	"sync"
 	"time"
 
@@ -21,6 +22,7 @@ type Snapshot struct {
 	Version int64   `json:"version"`
 	Agents  []Agent `json:"agents"`
 	Events  []Event `json:"events"`
+	Thread  Thread  `json:"thread"`
 }
 
 type Agent struct {
@@ -43,24 +45,39 @@ type Event struct {
 }
 
 type Action struct {
-	Version int64  `json:"version"`
-	Kind    string `json:"kind"`
-	Name    string `json:"name,omitempty"`
-	AgentID string `json:"agentId,omitempty"`
-	Scope   string `json:"scope,omitempty"`
+	Version  int64  `json:"version"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name,omitempty"`
+	AgentID  string `json:"agentId,omitempty"`
+	Scope    string `json:"scope,omitempty"`
+	ThreadID string `json:"threadId,omitempty"`
+	Key      string `json:"key,omitempty"`
+	Body     string `json:"body,omitempty"`
+	ReplyTo  string `json:"replyTo,omitempty"`
 }
+
+var uuidKey = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func (a Action) valid() bool {
 	if a.Version <= 0 {
 		return false
 	}
+	noMessage := a.ThreadID == "" && a.Key == "" && a.Body == "" && a.ReplyTo == ""
+	noAgent := a.Name == "" && a.AgentID == "" && a.Scope == ""
 	switch a.Kind {
 	case "invite":
-		return a.Name != "" && a.AgentID == "" && a.Scope == ""
+		return noMessage && a.Name != "" && a.AgentID == "" && a.Scope == ""
 	case "approve", "disable":
-		return a.Name == "" && a.AgentID != "" && a.Scope == ""
+		return noMessage && a.Name == "" && a.AgentID != "" && a.Scope == ""
 	case "rotate", "revoke":
-		return a.Name == "" && a.AgentID != "" && (a.Scope == "read" || a.Scope == "send" || a.Scope == "listen")
+		return noMessage && a.Name == "" && a.AgentID != "" && (a.Scope == "read" || a.Scope == "send" || a.Scope == "listen")
+	case "request":
+		return a.AgentID != "" && a.Name == "" && a.Scope == "" && a.ThreadID == "" &&
+			a.ReplyTo == "" && uuidKey.MatchString(a.Key) && a.Body != ""
+	case "accept", "decline", "withdraw", "disconnect":
+		return noAgent && a.ThreadID != "" && a.Key == "" && a.Body == "" && a.ReplyTo == ""
+	case "send":
+		return noAgent && a.ThreadID != "" && uuidKey.MatchString(a.Key) && a.Body != ""
 	default:
 		return false
 	}
@@ -71,6 +88,7 @@ type Service struct {
 	mu       sync.Mutex
 	registry *identity.Registry
 	tokens   map[string]string
+	muses    map[string]*muse
 }
 
 // NewService seeds a fresh registry. The caller closes it after the demo.
@@ -79,7 +97,7 @@ func NewService(ctx context.Context, registry *identity.Registry) (*Service, err
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{registry: registry, tokens: make(map[string]string)}
+	s := &Service{registry: registry, tokens: make(map[string]string), muses: make(map[string]*muse)}
 	for _, owner := range owners {
 		s.tokens[owner.Handle] = owner.Token
 	}
@@ -92,9 +110,13 @@ func NewService(ctx context.Context, registry *identity.Registry) (*Service, err
 		{"sam", "muse", "active"},
 	} {
 		token := s.tokens[seed.owner]
-		id, err := s.invite(ctx, token, seed.name)
+		agent, sendKey, err := s.invite(ctx, token, seed.name)
 		if err != nil {
 			return nil, err
+		}
+		id := agent.ID
+		if seed.name == "muse" {
+			s.muses[seed.owner] = &muse{id: id, address: agent.Address, sendKey: sendKey}
 		}
 		if seed.status == "pending" {
 			continue
@@ -111,14 +133,14 @@ func NewService(ctx context.Context, registry *identity.Registry) (*Service, err
 	return s, nil
 }
 
-// invite simulates only the claim. Discard keys and leave approval to the owner.
-func (s *Service) invite(ctx context.Context, token, name string) (string, error) {
+// invite simulates only the claim. Only seeded Muses keep their send keys.
+func (s *Service) invite(ctx context.Context, token, name string) (identity.Agent, string, error) {
 	invitation, err := s.registry.Invite(ctx, token, name)
 	if err != nil {
-		return "", err
+		return identity.Agent{}, "", err
 	}
-	agent, _, err := s.registry.Claim(ctx, invitation)
-	return agent.ID, err
+	agent, keys, err := s.registry.Claim(ctx, invitation)
+	return agent, keys.Send, err
 }
 
 // Snapshot returns a consistent, credential-free view of one owner's registry.
@@ -141,8 +163,13 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 	if err != nil {
 		return Snapshot{}, err
 	}
+	thread, err := s.conversation(ctx, owner)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	snap := Snapshot{
-		Owner: owner, Version: int64(len(events)),
+		Thread: thread,
+		Owner:  owner, Version: int64(len(events)),
 		Agents: make([]Agent, len(agents)), Events: make([]Event, len(events)),
 	}
 	for i, agent := range agents {
@@ -174,20 +201,28 @@ func (s *Service) Apply(ctx context.Context, owner string, action Action) (Snaps
 	if action.Version != int64(len(events)) {
 		return Snapshot{}, ErrStale
 	}
+	var replacement string
 	switch action.Kind {
 	case "invite":
-		_, err = s.invite(ctx, token, action.Name)
+		_, _, err = s.invite(ctx, token, action.Name)
 	case "approve":
 		err = s.registry.Approve(ctx, token, action.AgentID)
 	case "disable":
 		err = s.registry.Disable(ctx, token, action.AgentID)
 	case "rotate":
-		_, err = s.registry.Rotate(ctx, token, action.AgentID, action.Scope)
+		replacement, err = s.registry.Rotate(ctx, token, action.AgentID, action.Scope)
 	case "revoke":
 		err = s.registry.Revoke(ctx, token, action.AgentID, action.Scope)
+	default:
+		err = s.applyConversation(ctx, owner, action)
 	}
 	if err != nil {
 		return Snapshot{}, err
+	}
+	local := s.muses[owner]
+	if action.AgentID == local.id && (action.Kind == "disable" || action.Scope == "send") {
+		// Only a successful rotation supplies a replacement. Revoke and disable clear it.
+		local.sendKey = replacement
 	}
 	return s.snapshotLocked(ctx, owner)
 }

@@ -232,3 +232,113 @@ func TestHTTPRedactsRegistryFailure(t *testing.T) {
 	}
 	exchange(t, request(t, s, "GET", alexPath, ""), 500)
 }
+
+const (
+	noteKey  = "09b28a61-ad67-48bb-9b26-3329831bcf61"
+	replyKey = "1764c3dd-6dce-4baf-9075-d435ad33f403"
+)
+
+func TestHTTPRequestPair(t *testing.T) {
+	s := startDemo(t)
+	alex := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	post := func(id string, status int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"kind":"request","version":%d,"agentId":%q,"key":%q,"body":"private-note"}`, alex.Version, id, noteKey)
+		exchange(t, request(t, s, "POST", actions, body), status)
+	}
+	post(findAgent(t, alex, "codex").ID, 403)
+	id := findAgent(t, alex, "muse").ID
+	post(id, 200)
+	post(id, 409)
+	pending := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	body := fmt.Sprintf(`{"kind":"withdraw","version":%d,"threadId":%q}`, pending.Version, pending.Thread.ID)
+	snapshotHTTP(t, request(t, s, "POST", actions, body))
+	sam := snapshotHTTP(t, request(t, s, "GET", samPath, ""))
+	if sam.Thread.State != "idle" || sam.Thread.Note != "" || len(sam.Thread.Messages) != 0 {
+		t.Fatal("withdrawn note still visible to recipient")
+	}
+}
+
+func TestHTTPConversation(t *testing.T) {
+	s := startDemo(t)
+	get := func(path string) Snapshot {
+		t.Helper()
+		return snapshotHTTP(t, request(t, s, "GET", path, ""))
+	}
+	post := func(owner Snapshot, status int, fields string, args ...any) Snapshot {
+		t.Helper()
+		data := fmt.Sprintf(`{"version":%d,%s}`, owner.Version, fmt.Sprintf(fields, args...))
+		r := request(t, s, "POST", "/api/owners/"+owner.Owner+"/actions", data)
+		if status != 200 {
+			exchange(t, r, status)
+			return Snapshot{}
+		}
+		return snapshotHTTP(t, r)
+	}
+	alex, sam := get(alexPath), get(samPath)
+	id := findAgent(t, alex, "muse").ID
+	const ask = `"kind":"request","agentId":%q,"key":%q,"body":"private-note\n안녕 🙂"`
+	post(alex, 400, ask, id, "not-a-uuid")
+	for _, extra := range []string{`"replyTo":"x"`, `"threadId":"x"`, `"recipient":"x"`, `"from":"x"`, `"scope":"read"`, `"name":"x"`} {
+		post(alex, 400, ask+","+extra, id, noteKey)
+	}
+	post(alex, 400, `"kind":"disable","agentId":%q,"body":"private-note"`, id)
+	alex = post(alex, 200, ask, id, noteKey)
+	thread := alex.Thread.ID
+	const accept = `"kind":"accept","threadId":%q`
+	post(sam, 409, accept, thread)
+	post(alex, 403, accept, thread)
+	sam = get(samPath)
+	if thread == "" || sam.Thread.ID != thread || sam.Thread.State != "incoming" || alex.Thread.State != "outgoing" ||
+		alex.Thread.Note != "private-note\n안녕 🙂" || sam.Thread.Note != alex.Thread.Note || len(sam.Thread.Messages)+len(alex.Thread.Messages) != 0 {
+		t.Fatal("wrong pending owner views")
+	}
+	post(sam, 400, accept+`,"agentId":%q`, thread, id)
+	post(sam, 403, accept, "wrong")
+	sam = post(sam, 200, accept, thread)
+	if sam.Thread.State != "active" || sam.Thread.Note != "" || len(sam.Thread.Messages) != 1 {
+		t.Fatal("accept must release one note")
+	}
+	first := sam.Thread.Messages[0]
+	if first.ID == "" || first.From != "@alex/muse" || first.Body != alex.Thread.Note || first.ReplyTo != "" || first.At.IsZero() {
+		t.Fatal("wrong first message")
+	}
+	const send = `"kind":"send","threadId":%q,"key":%q,"body":"private-reply","replyTo":%q`
+	post(sam, 400, send+`,"agentId":%q`, thread, replyKey, first.ID, id)
+	post(sam, 403, send, thread, replyKey, "wrong")
+	sam = post(sam, 200, send, thread, replyKey, first.ID)
+	alex = get(alexPath)
+	if !reflect.DeepEqual(alex.Thread, sam.Thread) || len(alex.Thread.Messages) != 2 {
+		t.Fatal("divergent conversations")
+	}
+	if reply := alex.Thread.Messages[1]; reply.ReplyTo != first.ID || reply.From != "@sam/muse" || reply.Body != "private-reply" || reply.ID == first.ID {
+		t.Fatal("wrong reply")
+	}
+	for _, view := range []Snapshot{alex, sam} {
+		data, err := json.Marshal(view.Events)
+		if err != nil || strings.Contains(string(data), "private-") {
+			t.Fatal("message text in activity")
+		}
+	}
+	alex = post(alex, 200, `"kind":"disconnect","threadId":%q`, thread)
+	post(sam, 409, send, thread, replyKey, first.ID)
+	for _, view := range []Snapshot{alex, get(samPath)} {
+		if view.Thread.State != "idle" || view.Thread.ID != "" || view.Thread.Note != "" || len(view.Thread.Messages) != 0 {
+			t.Fatal("disconnect left content visible")
+		}
+	}
+}
+
+func TestHTTPIdlePeerDisabled(t *testing.T) {
+	s := startDemo(t)
+	alex := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	sam := snapshotHTTP(t, request(t, s, "GET", samPath, ""))
+	body := fmt.Sprintf(`{"version":%d,"kind":"disable","agentId":%q}`, sam.Version, findAgent(t, sam, "muse").ID)
+	snapshotHTTP(t, request(t, s, "POST", samPath+"/actions", body))
+	after := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	if alex.Thread.State != "idle" || after.Version != alex.Version || after.Thread.State != "unavailable" {
+		t.Fatal("peer availability not refreshed independently of owner version")
+	}
+	body = fmt.Sprintf(`{"version":%d,"kind":"request","agentId":%q,"body":"private-note","key":%q}`, alex.Version, findAgent(t, alex, "muse").ID, noteKey)
+	exchange(t, request(t, s, "POST", actions, body), 403)
+}
