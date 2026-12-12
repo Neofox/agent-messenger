@@ -1,0 +1,227 @@
+package dashboard
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	alexPath = "/api/owners/alex"
+	samPath  = "/api/owners/sam"
+	actions  = alexPath + "/actions"
+)
+
+func request(t *testing.T, s *Server, method, path, body string) *http.Request {
+	t.Helper()
+	r, err := http.NewRequestWithContext(t.Context(), method, s.URL()+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if method == "POST" {
+		r.Header.Set("Content-Type", "application/json; charset=utf-8")
+		r.Header.Set("Origin", s.URL())
+	}
+	return r
+}
+
+func exchange(t *testing.T, req *http.Request, want int) []byte {
+	t.Helper()
+	client := http.Client{
+		Timeout:       5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != want {
+		t.Fatalf("%s %s: got %d, want %d (read error %v)", req.Method, req.URL.Path, res.StatusCode, want, err)
+	}
+	if want >= 400 && len(body) != 0 {
+		t.Fatal("returned failure details")
+	}
+	h := res.Header
+	if h.Get("Referrer-Policy") != "same-origin" || h.Get("Access-Control-Allow-Origin") != "" || h.Get("Cache-Control") != "no-store" ||
+		h.Get("Cross-Origin-Resource-Policy") != "same-origin" || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("missing response protection or CORS enabled")
+	}
+	csp := h.Get("Content-Security-Policy")
+	for _, directive := range []string{"default-src 'none'", "frame-ancestors 'none'", "script-src 'self'", "connect-src 'self'", "img-src 'self'", "font-src 'self'", "style-src 'self'"} {
+		if !strings.Contains(csp, directive) {
+			t.Fatalf("missing CSP directive %q", directive)
+		}
+	}
+	if want == 200 && strings.HasPrefix(req.URL.Path, "/api/") && h.Get("Content-Type") != "application/json" {
+		t.Fatal("snapshot not served as JSON")
+	}
+	return body
+}
+
+func snapshotHTTP(t *testing.T, r *http.Request) Snapshot {
+	t.Helper()
+	data := exchange(t, r, 200)
+	var snap Snapshot
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&snap) != nil || snap.Version != int64(len(snap.Events)) ||
+		r.URL.Path != "/api/owners/"+snap.Owner && r.URL.Path != "/api/owners/"+snap.Owner+"/actions" {
+		t.Fatal("invalid snapshot")
+	}
+	checkSnapshotJSON(t, snap)
+	return snap
+}
+
+func TestHTTPActions(t *testing.T) {
+	s := startDemo(t)
+	alex := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	sam := snapshotHTTP(t, request(t, s, "GET", samPath, ""))
+	apply := func(a Action) {
+		t.Helper()
+		a.Version = alex.Version
+		data, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := snapshotHTTP(t, request(t, s, "POST", actions, string(data)))
+		if next.Version <= alex.Version || !reflect.DeepEqual(next, snapshotHTTP(t, request(t, s, "GET", alexPath, ""))) {
+			t.Fatal("missing committed snapshot")
+		}
+		exchange(t, request(t, s, "POST", actions, string(data)), 409)
+		alex = next
+	}
+	apply(Action{Kind: "invite", Name: "helper"})
+	id := findAgent(t, alex, "helper").ID
+	apply(Action{Kind: "approve", AgentID: id})
+	apply(Action{Kind: "revoke", AgentID: id, Scope: "read"})
+	apply(Action{Kind: "rotate", AgentID: id, Scope: "read"})
+	apply(Action{Kind: "disable", AgentID: id})
+	other := fmt.Sprintf(`{"kind":"disable","version":%d,"agentId":%q}`, alex.Version, sam.Agents[0].ID)
+	exchange(t, request(t, s, "POST", actions, other), 403)
+	if !reflect.DeepEqual(sam, snapshotHTTP(t, request(t, s, "GET", samPath, ""))) {
+		t.Fatal("other owner changed")
+	}
+}
+
+func TestHTTPRejectsUntrustedRequests(t *testing.T) {
+	s := startDemo(t)
+	before := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	valid := fmt.Sprintf(`{"kind":"invite","version":%d,"name":"test"}`, before.Version)
+	for _, path := range []string{"/", alexPath, actions} {
+		method := "GET"
+		if path == actions {
+			method = "POST"
+		}
+		for _, host := range []string{"127.0.0.1", "localhost", "example.invalid:123", "127.0.0.1:1"} {
+			r := request(t, s, method, path, valid)
+			r.Host = host
+			exchange(t, r, 403)
+		}
+		for _, origin := range []string{"null", "https://example.invalid", "http://127.0.0.1:1", s.URL() + "/", strings.Replace(s.URL(), "http:", "https:", 1)} {
+			r := request(t, s, method, path, valid)
+			r.Header.Set("Origin", origin)
+			exchange(t, r, 403)
+		}
+		r := request(t, s, method, path, valid)
+		r.Header.Set("Origin", s.URL())
+		r.Header.Add("Origin", "https://example.invalid")
+		exchange(t, r, 403)
+	}
+	for _, origin := range []string{"", "missing"} {
+		r := request(t, s, "POST", actions, valid)
+		r.Header.Del("Origin")
+		if origin == "" {
+			r.Header.Set("Origin", "")
+		}
+		exchange(t, r, 403)
+	}
+	for _, contentType := range []string{"", "text/plain", "application/xml", "application/json; charset=iso-8859-1", "duplicate"} {
+		r := request(t, s, "POST", actions, valid)
+		if contentType == "duplicate" {
+			r.Header.Add("Content-Type", "text/plain")
+		} else {
+			r.Header.Set("Content-Type", contentType)
+		}
+		exchange(t, r, 415)
+	}
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"GET", actions, 405}, {"PUT", actions, 405}, {"OPTIONS", actions, 405}, {"POST", alexPath, 405},
+		{"POST", "/", 405}, {"GET", "/api/owners/unknown", 404}, {"POST", "/api/owners/unknown/actions", 404},
+		{"POST", actions + "/", 404}, {"POST", actions + "?owner=sam", 404},
+		{"POST", "/v1/messages", 404}, {"POST", "/missing.js", 404},
+	} {
+		exchange(t, request(t, s, tc.method, tc.path, valid), tc.status)
+	}
+	if !reflect.DeepEqual(before, snapshotHTTP(t, request(t, s, "GET", alexPath, ""))) {
+		t.Fatal("untrusted request changed owner")
+	}
+}
+
+func TestHTTPRejectsMalformedActions(t *testing.T) {
+	s := startDemo(t)
+	before := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	base := fmt.Sprintf(`{"version":%d,"kind":"invite","name":"test"`, before.Version)
+	disable := fmt.Sprintf(`{"version":%d,"kind":"disable","agentId":%q`, before.Version, findAgent(t, before, "muse").ID)
+	for i, body := range []string{
+		"", "null", "[]", "{}", base, base + "}{}", base + "}x", base + `,"unknown":1}`, base + `,"scope":""}`,
+		base + `,"agentId":null}`, base + `,"name":"test"}`, base + `,"n\u0061me":"test"}`,
+		base + `,"Kind":"invite"}`, strings.Replace(base, "name", "Name", 1) + "}",
+		disable + `,"name":""}`, disable + `,"scope":"read"}`, disable + `,"scope":false}`,
+		strings.Replace(disable, "agentId", "agentID", 1) + "}",
+		`{"kind":"invite","name":"test"}`, `{"version":1,"name":"test"}`, `{"version":1,"kind":"claim"}`,
+		`{"version":"1","kind":"invite","name":"test"}`, `{"version":1.1,"kind":"invite","name":"test"}`,
+		`{"version":null,"kind":"invite","name":"test"}`, `{"version":1,"kind":"invite","name":true}`,
+		`{"version":1,"kind":"revoke","agentId":"id","scope":"bad"}`,
+	} {
+		t.Run(fmt.Sprint(i), func(t *testing.T) { exchange(t, request(t, s, "POST", actions, body), 400) })
+	}
+	large := request(t, s, "POST", actions, base+"}"+strings.Repeat(" ", 4096))
+	large.ContentLength = -1
+	exchange(t, large, 413)
+	if !reflect.DeepEqual(before, snapshotHTTP(t, request(t, s, "GET", alexPath, ""))) {
+		t.Fatal("malformed request changed owner")
+	}
+}
+
+func TestHTTPAssets(t *testing.T) {
+	s := startDemo(t)
+	for path, expected := range map[string]string{
+		"/": "demo", "/?owner=sam": "demo", "/index.html": "demo", "/assets/app.js": "app",
+		"/assets/mark.png": "mark", "/assets/font.woff2": "font", "/assets/theme.css": "style",
+	} {
+		if string(exchange(t, request(t, s, "GET", path, ""), 200)) != expected {
+			t.Fatal("unexpected asset")
+		}
+	}
+	for _, path := range []string{
+		"/assets/", "/assets", "/assets/../index.html", "/assets/%2e%2e/index.html", "//index.html",
+		"/.env", "/assets/.private.js", "/registry.db", "/api/test.js", "/api/owners/sam/", "/v1/messages", "/missing",
+	} {
+		exchange(t, request(t, s, "GET", path, ""), 404)
+	}
+}
+
+func TestHTTPRedactsRegistryFailure(t *testing.T) {
+	s := startDemo(t)
+	db, err := sql.Open("sqlite", filepath.Join(s.dir, "registry.db"))
+	if err != nil {
+		t.Fatal("open failed")
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), "DROP TABLE agents"); err != nil {
+		t.Fatal("could not inject storage error")
+	}
+	exchange(t, request(t, s, "GET", alexPath, ""), 500)
+}
