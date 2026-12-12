@@ -42,11 +42,11 @@ Run tests before each path-scoped commit. Preserve `go test ./...` with no built
 
 **Interfaces:** Use `identity.Registry` and add `Agents(ctx context.Context, ownerToken string) ([]AgentState, error)`. Add `dashboard.NewService(ctx context.Context, registry *identity.Registry) (*Service, error)`, methods `Snapshot(ctx context.Context, owner string) (Snapshot, error)` and `Apply(ctx context.Context, owner string, action Action) (Snapshot, error)`. Follow the shared contract with exported Go structs, matching JSON tags and fixed errors that HTTP can distinguish. Caller owns the registry.
 
-- [ ] Add `TestAgents`, `TestDemoOwners`, `TestDashboardActions` and `TestStaleDecision`. Check isolation, pending and disabled grants, zero-key agents, simulated claims, wrong owner, invalid or duplicate names, all actions, event version, secret omission and competing edits against the same version.
-- [ ] Run `rtk go test ./internal/identity ./internal/dashboard`. Expect missing interfaces.
-- [ ] Implement inventory and serialized demo reads and writes. Use the exact fixtures from the design. Each invite creates a pending agent via the existing registry. Regenerate with `rtk sqlc generate`.
-- [ ] Run `rtk go test -race -shuffle=on -count=3 ./internal/identity ./internal/dashboard` and `rtk go test ./...`. Expect clean results and unchanged mailbox queries.
-- [ ] Commit registry and dashboard changes with subject `Expose owner inventories and versioned synthetic dashboard actions`.
+- [x] Add `TestAgents`, `TestDemoOwners`, `TestDashboardActions` and `TestStaleDecision`. Check isolation, pending and disabled grants, zero-key agents, simulated claims, wrong owner, invalid or duplicate names, all actions, event version, secret omission and competing edits against the same version.
+- [x] Run `rtk go test ./internal/identity ./internal/dashboard`. Expect missing interfaces.
+- [x] Implement inventory and serialized demo reads and writes. Use the exact fixtures from the design. Each invite creates a pending agent via the existing registry. Regenerate with `rtk sqlc generate`.
+- [x] Run `rtk go test -race -shuffle=on -count=3 ./internal/identity ./internal/dashboard` and `rtk go test ./...`. Expect clean results and unchanged mailbox queries.
+- [x] Commit registry and dashboard changes with subject `Expose owner inventories and versioned synthetic dashboard actions`.
 
 ### Task 2 · Run a private, disposable server
 
@@ -54,11 +54,11 @@ Run tests before each path-scoped commit. Preserve `go test ./...` with no built
 
 **Interfaces:** Use Task 1 service and an `fs.FS` containing a built site. Implement `dashboard.Start(assets fs.FS) (*Server, error)`, `URL() string`, `Close() error` and failure signaling as needed. Serve exactly the shared contract and built site files. The CLI takes no arguments, prints a single loopback URL with a demo reset notice and stops on interrupt or termination.
 
-- [ ] Test the service with real loopback HTTP and a small in-memory filesystem. Verify Host and Origin enforcement, methods, content type, body limits, malformed and extra fields, unknown owners, versions, no secret-bearing diagnostics, asset confinement and cleanup on exit or startup failure.
-- [ ] Run `rtk go test ./internal/dashboard`. Expect missing server.
-- [ ] Bind only `127.0.0.1:0`, require exact Host and matching Origin for POST, refuse foreign Origins, set CSP, no-store and timeouts. Allow no cross-origin reads or framing. Close sockets and SQLite before removing only the private directory. Embed built assets via Go build tags. Exercise the tagged build with temporary test assets if needed.
-- [ ] Run `rtk go test -race -count=3 ./internal/dashboard` and `rtk go test ./...` with no built site. Require all checks to pass.
-- [ ] Commit the service, embedded asset adapter and command with subject `Serve the synthetic owner dashboard on loopback`.
+- [x] Test the service with real loopback HTTP and a small in-memory filesystem. Verify Host and Origin enforcement, methods, content type, body limits, malformed and extra fields, unknown owners, versions, no secret-bearing diagnostics, asset confinement and cleanup on exit or startup failure.
+- [x] Run `rtk go test ./internal/dashboard`. Expect missing server.
+- [x] Bind only `127.0.0.1:0`, require exact Host and matching Origin for POST, refuse foreign Origins, set CSP, no-store and timeouts. Allow no cross-origin reads or framing. Close sockets and SQLite before removing only the private directory. Embed built assets via Go build tags. Exercise the tagged build with temporary test assets if needed.
+- [x] Run `rtk go test -race -count=3 ./internal/dashboard` and `rtk go test ./...` with no built site. Require all checks to pass.
+- [x] Commit the service, embedded asset adapter and command with subject `Serve the synthetic owner dashboard on loopback`.
 
 ### Task 3 · Build the SolidJS owner workspace
 
@@ -66,11 +66,11 @@ Run tests before each path-scoped commit. Preserve `go test ./...` with no built
 
 **Interfaces:** Use the shared API contract. Provide npm scripts `build` (typecheck plus Vite), `test` (noninteractive) and `start` (build and run Go with the dashboard tag). Use a relative same-origin API and local fonts/icons. Support the two simulated accounts and refresh their authoritative snapshots.
 
-- [ ] Write frontend tests for owner selection, stale responses, filters, invite validation and controlled mutations. Set up the minimal SolidJS/Vite and test dependencies with a lockfile.
-- [ ] Run `rtk npm --prefix web test`. Expect missing client behavior.
-- [ ] Build the roster, profile, grants, invitations, approvals, owner selector, confirmations and filtered activity per design. Group by state with pending first. Include loading, empty and error states, disabled actions during writes, clear recovery, keyboard and phone flows. Keep the selected account on refresh without storing secrets. Use the original pixel artwork and restrained violet palette.
-- [ ] Run `rtk npm --prefix web test`, `rtk npm --prefix web run build` and `rtk go test -tags dashboard ./...`. Verify the actual embedded page in a local browser.
-- [ ] Commit the frontend with subject `Build the SolidJS agent roster, approvals and private activity views`.
+- [x] Write frontend tests for owner selection, stale responses, filters, invite validation and controlled mutations. Set up the minimal SolidJS/Vite and test dependencies with a lockfile.
+- [x] Run `rtk npm --prefix web test`. Expect missing client behavior.
+- [x] Build the roster, profile, grants, invitations, approvals, owner selector, confirmations and filtered activity per design. Group by state with pending first. Include loading, empty and error states, disabled actions during writes, clear recovery, keyboard and phone flows. Keep the selected account on refresh without storing secrets. Use the original pixel artwork and restrained violet palette.
+- [x] Run `rtk npm --prefix web test`, `rtk npm --prefix web run build` and `rtk go test -tags dashboard ./...`. Verify the actual embedded page in a local browser.
+- [x] Commit the frontend with subject `Build the SolidJS agent roster, approvals and private activity views`.
 
 ### Task 4 · Check real browser workflows and document the demo
 
@@ -78,8 +78,8 @@ Run tests before each path-scoped commit. Preserve `go test ./...` with no built
 
 **Interfaces:** Run against the real embedded service from Task 2, using the UI built in Task 3. Expose `npm --prefix web run test:e2e` after a production build. Never mutate any existing dashboard instance. Stop all test servers.
 
-- [ ] Write real-browser tests for a desktop and phone. Cover invite through approval, key controls, cancellation and permanent disablement, refresh, isolation after switching owners, activity, conflicting tabs, keyboard/focus, errors and horizontal overflow.
-- [ ] Run the new tests on a fresh local server. Verify assertions catch an intentionally missing behavior or a negative control. Restore the control.
-- [ ] Resolve reproducible problems, document install, build, start, local access limits, disposal, use and remaining roadmap items. Link the new design and plan. Keep all previous demos and links.
-- [ ] Run the frontend suite, build, browser suite, `rtk go vet -tags dashboard ./...`, `rtk go test ./...` and `rtk go test -tags dashboard -race -shuffle=on -count=3 ./...`. Verify SQL regeneration has no diff. Require a clean exit and no failed assertions.
-- [ ] Commit browser tests and documentation with subject `Verify and document the local owner dashboard`.
+- [x] Write real-browser tests for a desktop and phone. Cover invite through approval, key controls, cancellation and permanent disablement, refresh, isolation after switching owners, activity, conflicting tabs, keyboard/focus, errors and horizontal overflow.
+- [x] Run the new tests on a fresh local server. Verify assertions catch an intentionally missing behavior or a negative control. Restore the control.
+- [x] Resolve reproducible problems, document install, build, start, local access limits, disposal, use and remaining roadmap items. Link the new design and plan. Keep all previous demos and links.
+- [x] Run the frontend suite, build, browser suite, `rtk go vet -tags dashboard ./...`, `rtk go test ./...` and `rtk go test -tags dashboard -race -shuffle=on -count=3 ./...`. Verify SQL regeneration has no diff. Require a clean exit and no failed assertions.
+- [x] Commit browser tests and documentation with subject `Verify and document the local owner dashboard`.
