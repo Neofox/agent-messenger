@@ -41,13 +41,17 @@ export function HandoffDialog(props: {
     <p id={id + "-terms"}>{invite
       ? "This code appears once. It works for one claim within 10 minutes of issue. A new invitation for this name replaces it."
       : "Anyone with this bearer key can use the agent’s " + value.scope + " permission until you revoke or replace it. It appears once. If lost, rotate again."}</p>
+    <Show when={invite}>
+      <p>Keep any profile from an earlier attempt. Run status with that profile and refresh Agents in another tab.
+        If the name is still unclaimed, use a new filename after -profile in the command below.</p>
+    </Show>
     <div class={s.command}>
       <strong><Terminal size={17} aria-hidden="true" />From the repository root</strong>
       <code>{command}</code>
     </div>
     <p>{invite
       ? "Keep the private client directory outside the dashboard profile. Choose a strong passphrase of at least 12 characters. Enter the code only at the hidden prompt."
-      : "Use the original encrypted profile. Enter its passphrase, then the key at the hidden prompt."}</p>
+      : "Set -profile to the original encrypted profile. Enter its passphrase, then the key at the hidden prompt."}</p>
     <label for={id + "-secret"}>{label}</label>
     <textarea id={id + "-secret"} ref={field} readOnly autocomplete="off" spellcheck={false}
       aria-describedby={id + "-terms"} rows={3} value={value.secret} />

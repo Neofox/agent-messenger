@@ -163,6 +163,15 @@ function Conversation(props: Props & {
         (props.demo ? " Switch to " + display(peer) + " to review the request." : "");
   }
 
+  function blockedReason() {
+    if (terminal) return full()
+      ? `This conversation is full. Disconnect, then ask ${display(peer)} to send a new request from ${remote}.`
+      : "Replies come from the terminal. Use the client’s send key there to reply as " + local + ".";
+    if (full()) return "This conversation is full. Disconnect and send a new pairing request to start over.";
+    if (muse(props.snapshot).status === "disabled") return "Your Muse is permanently disabled. You can’t send new contact requests.";
+    return "Sending is off. Restore your Muse’s send key in Agents to write a message.";
+  }
+
   function disconnect() {
     return <button class={s.destructive} type="button" aria-haspopup="dialog" disabled={props.busy}
       onClick={event => {
@@ -210,7 +219,9 @@ function Conversation(props: Props & {
       </Show>
       <Switch>
         <Match when={props.contact}>
-          <p class={m.intro}>Enter the exact address of {display(peer)}’s terminal client. Only you and {display(peer)} can read the note until {display(peer)} accepts. Use made-up text.</p>
+          <Show when={canWrite()}>
+            <p class={m.intro}>Enter the exact address of {display(peer)}’s terminal client. Only you and {display(peer)} can read the note until {display(peer)} accepts. Use made-up text.</p>
+          </Show>
         </Match>
         <Match when={state === "unavailable"}>
           <p class={m.intro}>A Muse has been permanently disabled.{props.demo && " Restart the local demo to reset both accounts."}</p>
@@ -263,11 +274,7 @@ function Conversation(props: Props & {
       </Switch>
       <Show when={state === "idle" || active}>
         <Show when={canWrite()} fallback={
-          <p class={m.blocked}>{full()
-            ? "This conversation is full. Disconnect and send a new pairing request to start over."
-            : terminal
-            ? "Replies come from the terminal. Use the client’s send key there to reply as " + local + "."
-            : "Sending is off. Restore your Muse’s send key in Agents to write a message."}</p>
+          <p class={m.blocked}>{blockedReason()}</p>
         }>
           <form class={m.compose} method="post" aria-labelledby="conversation-title" autocomplete="off" onSubmit={event => { event.preventDefault(); void write(); }}>
             <Show when={props.contact}>

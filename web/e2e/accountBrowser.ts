@@ -306,6 +306,7 @@ async function clientsFlow(setup: string) {
   await page.emulateMedia({ colorScheme: "light" });
   await invite();
   stage = "enlarged invitation";
+  await expect(dialog.getByText(/keep .*profile.*status.*refresh Agents in another tab.*new filename/i)).toBeVisible();
   await checkLayout();
   await enter("Close");
   await expect(open).toBeFocused();
@@ -339,6 +340,12 @@ async function clientsFlow(setup: string) {
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("heading", { name: new RegExp("^" + name + "$", "i") })).toBeFocused();
   await expect(page.getByRole("status")).toContainText("changed");
+  stage = "terminal listen";
+  const profile = page.getByRole("article");
+  const polling = /no notifications.*inbox.*read key/i;
+  await expect(profile.getByText(polling)).toBeVisible();
+  await expect(profile.getByRole("switch", { name: "Listen key" })).toHaveAccessibleDescription(polling);
+  await expect(profile.getByText("Receive notifications")).toHaveCount(0);
   stage = "replacement";
   await page.route("**/api/owners/alex/actions", route => {
     const action = route.request().postDataJSON();
@@ -350,6 +357,8 @@ async function clientsFlow(setup: string) {
   await dialog.getByRole("button", { name: "Rotate send key" }).press("Enter");
   await expect(dialog.getByLabel("Replacement send key")).toBeVisible();
   await expect(dialog.locator("code")).toContainText("install send");
+  await expect(dialog.getByText(/original encrypted profile/i)).toBeVisible();
+  await expect(dialog.getByText(/new filename/i)).toHaveCount(0);
   await checkLayout();
   await enter("Close");
   await page.unroute("**/api/owners/alex/actions");
@@ -426,6 +435,19 @@ async function clientsFlow(setup: string) {
   await page.keyboard.press("Escape");
   await expect(button(page, "Disconnect")).toBeFocused();
 
+  stage = "terminal thread limit";
+  const full = Array.from({ length: 50 }, (_, index) => ({ ...msg, id: String(index) }));
+  snapshot.clients[0].thread.messages = full;
+  snapshot.clients[1].thread.messages = full.map(item => ({ ...item, from: remote }));
+  snapshot.version++;
+  await refresh.press("Enter");
+  await expect(page.getByText(/full.*disconnect.*ask Sam.*request.*@sam\/muse/i)).toBeVisible();
+  await expect(button(page, "Disconnect")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await pick(remote);
+  await expect(page.getByText(/full.*disconnect and send a new pairing request/i)).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+
   stage = "new contact";
   await enter("New contact");
   const field = page.getByLabel("Client address");
@@ -469,6 +491,21 @@ async function clientsFlow(setup: string) {
   await expect(button(page, "Withdraw request")).toHaveCount(0);
   await expect(page.getByText(note, { exact: true })).toHaveCount(0);
   await expect(editor).toHaveValue("");
+  stage = "blocked new contact";
+  const muse = snapshot.agents.find((agent: { name: string }) => agent.name === "muse");
+  muse.send = false;
+  snapshot.version++;
+  await refresh.press("Enter");
+  await enter("New contact");
+  await expect(page.getByText(/restore your Muse’s send key/i)).toBeVisible();
+  Object.assign(muse, { status: "disabled", read: false, listen: false });
+  snapshot.thread = { id: "", state: "unavailable", note: "", messages: [] };
+  snapshot.clients.pop();
+  snapshot.version++;
+  await refresh.press("Enter");
+  await expect(page.getByText(/your Muse is permanently disabled/i)).toBeVisible();
+  await expect(page.getByText(/restore|enter the exact address/i)).toHaveCount(0);
+  await expect(page.getByRole("textbox")).toHaveCount(0);
   await page.unroute("**/api/owners/alex/actions");
   await page.unroute("**/api/owners/alex");
   await page.reload();

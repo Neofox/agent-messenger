@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createUniqueId, For, Show } from "solid-js";
 import {
   ArrowRight, Bell, ChevronRight, Ellipsis, Inbox, LockKeyhole, RotateCw,
   Search, Send, ShieldBan, X,
@@ -75,6 +75,7 @@ export function Profile(props: {
   const active = () => status() === "active";
   const pending = () => status() === "pending";
   const granted = () => permissions.filter(([scope]) => props.agent[scope]).length;
+  const listenHint = createUniqueId();
   return <article class={s.panel} aria-labelledby="profile-name">
     <img class={s.banner} src={scene} width={384} height={88} alt="" />
     <div class={s.profile}>
@@ -121,18 +122,23 @@ export function Profile(props: {
         </header>
         <For each={permissions}>{([scope, Icon, description]) => {
           const on = () => props.agent[scope];
+          const hint = () => scope === "listen" && comparisonCode(props.agent) ? listenHint : undefined;
           const rotate = () => props.decide({ kind: "rotate", agentId: props.agent.id, scope });
           return <div class={s.permission}>
             <span class={s.scopeIcon}><Icon size={18} /></span>
-            <div><strong>{display(scope)}</strong><small>{description}</small></div>
+            <div><strong>{display(scope)}</strong>
+              <small id={hint()}>{hint()
+                ? "The status command verifies this key. No notifications. Run inbox with the read key to check for messages."
+                : description}</small>
+            </div>
             <Show when={active()} fallback={<span class={s.blocked}><LockKeyhole size={14} />Blocked</span>}>
               <button class={s.rotate} aria-haspopup="dialog" disabled={props.busy} onClick={rotate}
-                aria-label={(on() ? "Rotate " : "Restore ") + scope + " key"}>
+                aria-label={(on() ? "Rotate " : "Restore ") + scope + " key"} aria-describedby={hint()}>
                 <RotateCw size={14} />{on() ? "Rotate" : "Restore"}
               </button>
               {/* The request opens a confirmation. Only the registry can change the switch state. */}
               <button role="switch" aria-haspopup="dialog" class={s.toggle} aria-checked={on()} disabled={props.busy}
-                aria-label={display(scope) + " key"} title={(on() ? "Revoke " : "Restore ") + scope + " key"}
+                aria-label={display(scope) + " key"} aria-describedby={hint()} title={(on() ? "Revoke " : "Restore ") + scope + " key"}
                 onClick={() => on() ? props.decide({ kind: "revoke", agentId: props.agent.id, scope }) : rotate()} />
             </Show>
           </div>;
