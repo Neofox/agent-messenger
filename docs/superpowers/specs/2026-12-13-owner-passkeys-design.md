@@ -41,6 +41,10 @@ Exclude the current credential when creating its replacement. Use a different au
 
 Recheck visible sessions every 30 seconds as well as on focus and tab return. A server-side revocation applies immediately to subsequent calls. Clear the workspace on failed checks. A sleeping or suspended browser may keep an already rendered copy until it resumes.
 
+Verify that a signed-out browser returns a protected test cookie before beginning a passkey operation. A missing cookie returns HTTP 428 and the UI explains how to retry in a compatible browser. This avoids creating a passkey the browser cannot link to the local account.
+
+The persistent dashboard checks the existing registry against the current schema without running initialization SQL. It takes cooperative locks on both the directory and database. Keep the directory private and intact, including SQLite recovery files. The locks apply to dashboard instances. Other programs with local filesystem access can still modify this data.
+
 ## Evidence and scope
 
 Exercise restart with held and active messages, mixed permissions and disabled agents. Check isolated owners, one-use setup and recovery, concurrent completion, old sessions and credentials, rollback, exact-origin failures and denial without a session. Run real registration and authentication through the embedded UI with Chromium virtual authenticators. Check keyboard use, narrow screens, accessibility, errors, dark mode and retention of the disposable demo.
