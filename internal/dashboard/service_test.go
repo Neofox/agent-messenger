@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,15 +93,34 @@ func TestDemoOwners(t *testing.T) {
 				t.Fatal("event belongs to another identity")
 			}
 		}
-		checkSnapshotJSON(t, snap)
+		checkSnapshotJSON(t, s, snap)
 	}
 }
 
-func checkSnapshotJSON(t *testing.T, snap Snapshot) {
+func checkSnapshotJSON(t *testing.T, s *Service, snap Snapshot) {
 	t.Helper()
 	b, err := json.Marshal(snap)
-	// The registry uses 32 random bytes for secrets and SHA-256 digests.
-	if err != nil || regexp.MustCompile(`[A-Za-z0-9_+/-]{43}`).Match(b) {
+	if err != nil {
+		t.Fatal("invalid snapshot")
+	}
+	// Check the full payload against real demo credentials. Valid note and
+	// message text can look like a digest, so scan only metadata by shape.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	payload := string(b)
+	for owner, token := range s.tokens {
+		key := s.muses[owner].sendKey
+		if strings.Contains(payload, token) || (key != "" && strings.Contains(payload, key)) {
+			t.Fatal("demo credential in snapshot")
+		}
+	}
+	snap.Thread.Note = ""
+	snap.Thread.Messages = slices.Clone(snap.Thread.Messages)
+	for i := range snap.Thread.Messages {
+		snap.Thread.Messages[i].Body = ""
+	}
+	metadata, err := json.Marshal(snap)
+	if err != nil || regexp.MustCompile(`[A-Za-z0-9_+/-]{43}`).Match(metadata) {
 		t.Fatal("invalid snapshot or possible secret material")
 	}
 	var fields map[string]json.RawMessage
@@ -212,7 +233,7 @@ func TestDashboardActions(t *testing.T) {
 		t.Fatal("disablement must preserve identity and remove access")
 	}
 	reject(Action{Kind: "approve", AgentID: id}, identity.ErrDenied)
-	checkSnapshotJSON(t, alex)
+	checkSnapshotJSON(t, s, alex)
 	if !reflect.DeepEqual(sam, readOwner(t, s, "sam")) {
 		t.Fatal("Alex's actions changed Sam's data")
 	}
@@ -292,6 +313,18 @@ func applyOwner(t *testing.T, s *Service, owner string, action Action, want erro
 		t.Fatal("failed action exposed or changed state")
 	}
 	return got
+}
+
+func TestLongNoteSnapshot(t *testing.T) {
+	s, _ := demoService(t)
+	note := strings.Repeat("x", 512)
+	pending := applyOwner(t, s, "alex", Action{Kind: "request", AgentID: s.muses["alex"].id, Key: noteKey, Body: note}, nil)
+	checkSnapshotJSON(t, s, pending)
+	active := applyOwner(t, s, "sam", Action{Kind: "accept", ThreadID: pending.Thread.ID}, nil)
+	checkSnapshotJSON(t, s, active)
+	if pending.Thread.Note != note || len(active.Thread.Messages) != 1 || active.Thread.Messages[0].Body != note {
+		t.Fatal("long note changed during pairing")
+	}
 }
 
 func TestMuseCredentials(t *testing.T) {

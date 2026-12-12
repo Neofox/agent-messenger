@@ -74,7 +74,7 @@ func exchange(t *testing.T, req *http.Request, want int) []byte {
 	return body
 }
 
-func snapshotHTTP(t *testing.T, r *http.Request) Snapshot {
+func snapshotHTTP(t *testing.T, s *Server, r *http.Request) Snapshot {
 	t.Helper()
 	data := exchange(t, r, 200)
 	var snap Snapshot
@@ -84,14 +84,14 @@ func snapshotHTTP(t *testing.T, r *http.Request) Snapshot {
 		r.URL.Path != "/api/owners/"+snap.Owner && r.URL.Path != "/api/owners/"+snap.Owner+"/actions" {
 		t.Fatal("invalid snapshot")
 	}
-	checkSnapshotJSON(t, snap)
+	checkSnapshotJSON(t, s.http.Handler.(handler).service, snap)
 	return snap
 }
 
 func TestHTTPActions(t *testing.T) {
 	s := startDemo(t)
-	alex := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
-	sam := snapshotHTTP(t, request(t, s, "GET", samPath, ""))
+	alex := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
+	sam := snapshotHTTP(t, s, request(t, s, "GET", samPath, ""))
 	apply := func(a Action) {
 		t.Helper()
 		a.Version = alex.Version
@@ -99,8 +99,8 @@ func TestHTTPActions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		next := snapshotHTTP(t, request(t, s, "POST", actions, string(data)))
-		if next.Version <= alex.Version || !reflect.DeepEqual(next, snapshotHTTP(t, request(t, s, "GET", alexPath, ""))) {
+		next := snapshotHTTP(t, s, request(t, s, "POST", actions, string(data)))
+		if next.Version <= alex.Version || !reflect.DeepEqual(next, snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))) {
 			t.Fatal("missing committed snapshot")
 		}
 		exchange(t, request(t, s, "POST", actions, string(data)), 409)
@@ -114,14 +114,14 @@ func TestHTTPActions(t *testing.T) {
 	apply(Action{Kind: "disable", AgentID: id})
 	other := fmt.Sprintf(`{"kind":"disable","version":%d,"agentId":%q}`, alex.Version, sam.Agents[0].ID)
 	exchange(t, request(t, s, "POST", actions, other), 403)
-	if !reflect.DeepEqual(sam, snapshotHTTP(t, request(t, s, "GET", samPath, ""))) {
+	if !reflect.DeepEqual(sam, snapshotHTTP(t, s, request(t, s, "GET", samPath, ""))) {
 		t.Fatal("other owner changed")
 	}
 }
 
 func TestHTTPRejectsUntrustedRequests(t *testing.T) {
 	s := startDemo(t)
-	before := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	before := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
 	valid := fmt.Sprintf(`{"kind":"invite","version":%d,"name":"test"}`, before.Version)
 	for _, path := range []string{"/", alexPath, actions} {
 		method := "GET"
@@ -171,14 +171,14 @@ func TestHTTPRejectsUntrustedRequests(t *testing.T) {
 	} {
 		exchange(t, request(t, s, tc.method, tc.path, valid), tc.status)
 	}
-	if !reflect.DeepEqual(before, snapshotHTTP(t, request(t, s, "GET", alexPath, ""))) {
+	if !reflect.DeepEqual(before, snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))) {
 		t.Fatal("untrusted request changed owner")
 	}
 }
 
 func TestHTTPRejectsMalformedActions(t *testing.T) {
 	s := startDemo(t)
-	before := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	before := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
 	base := fmt.Sprintf(`{"version":%d,"kind":"invite","name":"test"`, before.Version)
 	disable := fmt.Sprintf(`{"version":%d,"kind":"disable","agentId":%q`, before.Version, findAgent(t, before, "muse").ID)
 	for i, body := range []string{
@@ -197,7 +197,7 @@ func TestHTTPRejectsMalformedActions(t *testing.T) {
 	large := request(t, s, "POST", actions, base+"}"+strings.Repeat(" ", 4096))
 	large.ContentLength = -1
 	exchange(t, large, 413)
-	if !reflect.DeepEqual(before, snapshotHTTP(t, request(t, s, "GET", alexPath, ""))) {
+	if !reflect.DeepEqual(before, snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))) {
 		t.Fatal("malformed request changed owner")
 	}
 }
@@ -240,7 +240,7 @@ const (
 
 func TestHTTPRequestPair(t *testing.T) {
 	s := startDemo(t)
-	alex := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	alex := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
 	post := func(id string, status int) {
 		t.Helper()
 		body := fmt.Sprintf(`{"kind":"request","version":%d,"agentId":%q,"key":%q,"body":"private-note"}`, alex.Version, id, noteKey)
@@ -250,10 +250,10 @@ func TestHTTPRequestPair(t *testing.T) {
 	id := findAgent(t, alex, "muse").ID
 	post(id, 200)
 	post(id, 409)
-	pending := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	pending := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
 	body := fmt.Sprintf(`{"kind":"withdraw","version":%d,"threadId":%q}`, pending.Version, pending.Thread.ID)
-	snapshotHTTP(t, request(t, s, "POST", actions, body))
-	sam := snapshotHTTP(t, request(t, s, "GET", samPath, ""))
+	snapshotHTTP(t, s, request(t, s, "POST", actions, body))
+	sam := snapshotHTTP(t, s, request(t, s, "GET", samPath, ""))
 	if sam.Thread.State != "idle" || sam.Thread.Note != "" || len(sam.Thread.Messages) != 0 {
 		t.Fatal("withdrawn note still visible to recipient")
 	}
@@ -263,7 +263,7 @@ func TestHTTPConversation(t *testing.T) {
 	s := startDemo(t)
 	get := func(path string) Snapshot {
 		t.Helper()
-		return snapshotHTTP(t, request(t, s, "GET", path, ""))
+		return snapshotHTTP(t, s, request(t, s, "GET", path, ""))
 	}
 	post := func(owner Snapshot, status int, fields string, args ...any) Snapshot {
 		t.Helper()
@@ -273,7 +273,7 @@ func TestHTTPConversation(t *testing.T) {
 			exchange(t, r, status)
 			return Snapshot{}
 		}
-		return snapshotHTTP(t, r)
+		return snapshotHTTP(t, s, r)
 	}
 	alex, sam := get(alexPath), get(samPath)
 	id := findAgent(t, alex, "muse").ID
@@ -331,11 +331,11 @@ func TestHTTPConversation(t *testing.T) {
 
 func TestHTTPIdlePeerDisabled(t *testing.T) {
 	s := startDemo(t)
-	alex := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
-	sam := snapshotHTTP(t, request(t, s, "GET", samPath, ""))
+	alex := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
+	sam := snapshotHTTP(t, s, request(t, s, "GET", samPath, ""))
 	body := fmt.Sprintf(`{"version":%d,"kind":"disable","agentId":%q}`, sam.Version, findAgent(t, sam, "muse").ID)
-	snapshotHTTP(t, request(t, s, "POST", samPath+"/actions", body))
-	after := snapshotHTTP(t, request(t, s, "GET", alexPath, ""))
+	snapshotHTTP(t, s, request(t, s, "POST", samPath+"/actions", body))
+	after := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
 	if alex.Thread.State != "idle" || after.Version != alex.Version || after.Thread.State != "unavailable" {
 		t.Fatal("peer availability not refreshed independently of owner version")
 	}
