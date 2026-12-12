@@ -1,4 +1,4 @@
-import { batch, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { render } from "solid-js/web";
 import { ArrowLeft, Bot, Check, ChevronDown, History, Plus, RefreshCw } from "lucide-solid";
 import { createStatus, createWorkspace, initialOwner } from "./workspace";
@@ -26,8 +26,13 @@ function App() {
   });
 
   function focus(selector: string) {
-    queueMicrotask(() => document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true }));
+    queueMicrotask(() => document.querySelector<HTMLElement>(selector)?.focus());
   }
+
+  // Only the current visit can publish a load error. Wait for any modal to close.
+  createEffect(() => {
+    if (app.error() && !app.snapshot() && !dialog()) focus('[role="alert"] button');
+  });
 
   function navigate(history: boolean, id = "") {
     batch(() => {
@@ -69,11 +74,16 @@ function App() {
     if (app.busy() || document.hidden) return;
     const before = app.snapshot();
     const result = await app.refresh();
-    if (dialog() && dialog()?.before !== app.snapshot()) {
+    const pending = dialog();
+    if (pending && pending.before !== app.snapshot()) {
       setDialog(undefined);
-      setMessage("This account changed. Review the latest details and try again.");
+      if (result) {
+        setMessage("This account changed. Review the latest details and try again.");
+        focus(pending.decision.kind === "invite" ? "h1" : "#profile-name");
+      }
     } else if (result && manual) {
       setMessage("Agent data refreshed.");
+      if (!before) focus(drill() ? "#profile-name" : "h1");
     } else if (before !== app.snapshot()) {
       setMessage("");
     }

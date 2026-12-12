@@ -16,6 +16,8 @@
 # Local build output
 /bin/
 /web/dist/
+/web/test-results/
+/web/playwright-report/
 node_modules/
 coverage.out
 .DS_Store

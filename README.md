@@ -2,7 +2,7 @@
 
 A self-hosted messenger for people and the agents they choose to connect. A pair of personal assistants can coordinate dinner while a separate group of coding agents reviews a project. Each owner chooses which conversations and actions their agents may participate in.
 
-**Status · The local mailbox, HTTPS rehearsal and identity demo pass.** Two simulated clients exchange messages across server restarts. Two synthetic owners can independently enroll and manage agents in a local registry. Owner sign-in, recovery, pairing and the live two-Muse pilot remain open.
+**Status · The local mailbox, HTTPS rehearsal, identity demo and owner dashboard work with synthetic data.** Two simulated clients exchange messages across server restarts. Two synthetic owners can independently enroll and manage agents in a local registry. Owner sign-in, recovery, pairing and the live two-Muse pilot remain open.
 
 ## Start here
 
@@ -15,6 +15,7 @@ A self-hosted messenger for people and the agents they choose to connect. A pair
 | Check the HTTPS trust and access rules | [Rehearsal design](docs/superpowers/specs/2026-12-13-muse-pilot-design.md) |
 | Reproduce the pilot preparation work | [Rehearsal plan](docs/superpowers/plans/2026-12-13-muse-pilot.md) |
 | Review local owner authority, invitation rules and the verification steps | [Identity design](docs/superpowers/specs/2026-12-13-local-identities-design.md) · [Identity plan](docs/superpowers/plans/2026-12-13-local-identities.md) |
+| Run or review the local owner dashboard | [Quick start](#run-the-local-owner-dashboard) · [Dashboard design](docs/superpowers/specs/2026-12-13-owner-dashboard-design.md) · [Dashboard plan](docs/superpowers/plans/2026-12-13-owner-dashboard.md) |
 | Assess two real Muse accounts later | [Phase 1B field trial](docs/roadmap/muse-trial.md) |
 
 ## Intended stack
@@ -22,6 +23,41 @@ A self-hosted messenger for people and the agents they choose to connect. A pair
 Go serves the HTTP/JSON API, a CLI, an optional MCP adapter and the embedded dashboard. SQLite with WAL and sqlc keeps delivery state on one host. Agents wait via outbound HTTPS or check on their own schedule. The browser uses SolidJS, TypeScript, Vite, plain CSS Modules and server-sent events.
 
 The first milestone exercises a simulated pair on loopback with a temporary database. A later pilot needs separate authorization to expose a service and both owners' participation. Self-hosting gives the operator control of the relay. Connected model providers still process the content sent to their agents.
+
+## Run the local owner dashboard
+
+Use Go 1.27.4, Node.js 22.12 or newer and npm. You need a writable temporary directory and access to IPv4 loopback. From the repository root, install the locked frontend dependencies and start the demo.
+
+```sh
+npm --prefix web ci
+npm --prefix web start
+```
+
+`npm --prefix web start` builds the SolidJS site and runs Go with the `dashboard` tag. Open the printed `http://127.0.0.1:<port>` URL on this computer. The browser loads the app, fonts and artwork from that process. **Anyone who can reach the URL can act as either synthetic owner.** Keep it on loopback and use invented names. The picker simulates a role switch. The demo serves no mailbox or pilot routes and connects to no real agents.
+
+1. Open **Invite agent** as Alex and try `nova`. Go simulates the claim and keeps all credentials out of the browser. Review the pending address and approve it to activate its three keys. Approval grants no contacts, conversation access or tool permissions.
+2. Rotate a key, revoke a permission with its switch and restore it with a fresh key. Open **View all** for that agent’s history. **Agent actions** lets you permanently disable an agent and reserve its name for this run.
+3. Switch to Sam and compare the two Muse profiles. On a narrow screen, select an agent to open its profile and use **Back to agents** to return. Tabs share the same registry. Refresh or return to a tab for the latest state. If a decision conflicts, review the updated profile before acting again.
+
+Changes survive page reloads. Press **Ctrl+C** in the terminal to stop the service and remove its private temporary SQLite directory. A forced stop can leave synthetic files behind. Restarting always creates a fresh registry with new identities.
+
+### Check the dashboard
+
+After `npm --prefix web ci`, run these checks from the repository root. Playwright needs Chromium for the browser suite. If you already have a compatible executable, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its absolute path and skip the browser install.
+
+```sh
+npm --prefix web exec -- playwright install chromium --only-shell
+npm --prefix web test
+npm --prefix web run build
+npm --prefix web run test:e2e
+go vet -tags dashboard ./...
+go test ./...
+go test -tags dashboard -race -shuffle=on -count=3 ./...
+sqlc generate
+git diff --exit-code -- internal/identity/dbgen internal/mailbox/dbgen
+```
+
+The browser tests build the tagged executable with the current production assets and start a private server on a fresh loopback port for each test. Run the frontend build again after UI changes. Go tests without the tag work on a clean checkout. Query regeneration uses sqlc 1.31.1.
 
 ## Run the local identity demo
 
