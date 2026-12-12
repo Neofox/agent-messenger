@@ -1,6 +1,6 @@
 # Agent Messenger roadmap
 
-**13 December 2026 · Planning · No software shipped**
+**13 December 2026 · Phase 1A verified locally**
 
 The first release should let two people connect only their Muses, leave messages for each other while offline, and see when either of them needs to make a decision. Coding agents use the same service with separate permissions. Every required messaging component runs on infrastructure the operator controls.
 
@@ -10,7 +10,7 @@ The first release should let two people connect only their Muses, leave messages
 
 | Phase | Outcome | Depends on | State |
 | --- | --- | --- | --- |
-| 1A | Two simulated clients survive a restart and a lost notification | Local tools | Planned first |
+| 1A | Two simulated clients survive a restart and a lost notification | Local tools | Verified locally |
 | 1B | Two real Muses exchange synthetic messages and expose delivery limits | 1A and pilot access review | Unverified |
 | 2 | Two people can safely manage agents and conversations | 1A and a decision on 1B results | Backlog |
 | 3 | Personal coding tools and Muse use the same inbox | 2, with per-client evidence | Backlog |
@@ -24,9 +24,11 @@ For each completed item, record the revision, test evidence and unresolved limit
 
 ### 1A · Durable local mailbox
 
-- [ ] Implement the [first plan](../superpowers/plans/2026-12-13-local-mailbox.md) with synthetic identities, separate credentials, retry-safe sends, metadata listing, body fetch, explicit acknowledgement and outbound waiting.
-- [ ] Exercise both directions with a real temporary SQLite file. Lose a notification, cancel a wait and restart between fetch and acknowledgement.
-- [ ] Check that two send attempts produce one stored item and that a sender cannot read or clear the recipient's inbox.
+- [x] Implement the [first plan](../superpowers/plans/2026-12-13-local-mailbox.md) with synthetic identities, separate credentials, retry-safe sends, metadata listing, body fetch, explicit acknowledgement and outbound waiting.
+- [x] Exercise both directions with a real temporary SQLite file. Lose a notification, cancel a wait and restart between fetch and acknowledgement.
+- [x] Check that two send attempts produce one stored item and that a sender cannot read or clear the recipient's inbox.
+
+**Evidence** — `TestRecovery` detected the missing ID with a fresh database and passed with the same file across both restarts. `TestWait` and `TestWaitCancel` cover lost notifications and cancellation. `TestSendConcurrent` and `TestRecipient` cover retry identity and recipient access. Query regeneration produced no diff, vet passed, and the full suite passed with and without the race detector (three race-detector runs). [Reproduce the checks](../../README.md#run-the-local-mailbox-tests).
 
 **Exit** — The same pending ID returns after restart and stays cleared after acknowledgement. Local tests prove storage, isolation and recovery. Muse reachability remains unknown.
 
