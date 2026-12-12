@@ -55,42 +55,50 @@ func (r *Registry) Invite(ctx context.Context, ownerToken, name string) (string,
 
 // Claim consumes an invitation and enrolls a pending agent in one transaction.
 func (r *Registry) Claim(ctx context.Context, invitation string) (Agent, Keys, error) {
+	keys := Keys{Read: newToken(), Send: newToken(), Listen: newToken()}
 	var agent Agent
-	var keys Keys
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		invite, err := q.ConsumeInvitation(ctx, dbgen.ConsumeInvitationParams{
-			TokenDigest: tokenDigest(invitation), NowNs: r.now().UnixNano(),
+		var err error
+		agent, err = r.enroll(ctx, q, invitation, newID(), nil, map[string][]byte{
+			"read": tokenDigest(keys.Read), "send": tokenDigest(keys.Send), "listen": tokenDigest(keys.Listen),
 		})
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrDenied
-		}
-		if err != nil {
-			return err
-		}
-		handle, err := q.OwnerHandle(ctx, invite.OwnerID)
-		if err != nil {
-			return err
-		}
-		agent = Agent{ID: newID(), OwnerID: invite.OwnerID, Address: address(handle, invite.Name)}
-		if err := q.CreateAgent(ctx, dbgen.CreateAgentParams{
-			ID: agent.ID, OwnerID: agent.OwnerID, Name: invite.Name,
-		}); err != nil {
-			return err
-		}
-		keys = Keys{Read: newToken(), Send: newToken(), Listen: newToken()}
-		for scope, token := range map[string]string{"read": keys.Read, "send": keys.Send, "listen": keys.Listen} {
-			if err := q.CreateCredential(ctx, dbgen.CreateCredentialParams{
-				AgentID: agent.ID, Scope: scope, TokenDigest: tokenDigest(token),
-			}); err != nil {
-				return err
-			}
-		}
-		return r.appendEvent(ctx, q, agent.OwnerID, Event{Kind: "claimed", AgentID: agent.ID, Name: invite.Name})
+		return err
 	})
 	if err != nil {
 		return Agent{}, Keys{}, err
 	}
 	return agent, keys, nil
+}
+
+// enroll runs inside the claim transaction. Only legacy claims omit the address check.
+func (r *Registry) enroll(ctx context.Context, q *dbgen.Queries, invitation, id string, expected *string, digests map[string][]byte) (Agent, error) {
+	invite, err := q.ConsumeInvitation(ctx, dbgen.ConsumeInvitationParams{
+		TokenDigest: tokenDigest(invitation), NowNs: r.now().UnixNano(),
+	})
+	if err != nil {
+		return Agent{}, requiredRow(err)
+	}
+	handle, err := q.OwnerHandle(ctx, invite.OwnerID)
+	if err != nil {
+		return Agent{}, err
+	}
+	agent := Agent{ID: id, OwnerID: invite.OwnerID, Address: address(handle, invite.Name)}
+	if expected != nil && agent.Address != *expected {
+		return Agent{}, ErrDenied
+	}
+	if err := q.CreateAgent(ctx, dbgen.CreateAgentParams{
+		ID: agent.ID, OwnerID: agent.OwnerID, Name: invite.Name,
+	}); err != nil {
+		return Agent{}, err
+	}
+	for scope, digest := range digests {
+		if err := q.CreateCredential(ctx, dbgen.CreateCredentialParams{
+			AgentID: agent.ID, Scope: scope, TokenDigest: digest,
+		}); err != nil {
+			return Agent{}, err
+		}
+	}
+	return agent, r.appendEvent(ctx, q, agent.OwnerID, Event{Kind: "claimed", AgentID: agent.ID, Name: invite.Name})
 }
 
 // Approve activates a pending agent belonging to the authenticated owner.

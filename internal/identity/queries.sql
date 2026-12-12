@@ -167,3 +167,42 @@ WHERE s.token_digest = sqlc.arg(token_digest) AND s.expires_ns > sqlc.arg(now_ns
 
 -- name: DeleteSession :exec
 DELETE FROM owner_sessions WHERE token_digest = ?;
+
+-- name: ReservedDigest :one
+SELECT CAST(EXISTS (SELECT 1 FROM credentials WHERE credentials.token_digest = sqlc.arg(digest))
+    OR EXISTS (SELECT 1 FROM owners WHERE owners.token_digest = sqlc.arg(digest))
+    OR EXISTS (SELECT 1 FROM invitations WHERE invitations.token_digest = sqlc.arg(digest))
+    OR EXISTS (SELECT 1 FROM owner_sessions WHERE owner_sessions.token_digest = sqlc.arg(digest))
+    OR EXISTS (SELECT 1 FROM owner_accounts WHERE recovery_digest = sqlc.arg(digest))
+    AS INTEGER) AS reserved;
+
+-- name: ActiveByAddress :one
+SELECT a.id, a.owner_id FROM agents a JOIN owners o ON o.id = a.owner_id
+WHERE a.status = 'active' AND '@' || o.handle || '/' || a.name = sqlc.arg(address);
+
+-- name: OpenClientPairs :many
+SELECT p.id, p.initiator_id, p.state, c.id AS client_id, c.owner_id AS client_owner,
+       c.name, o.handle AS client_handle, m.muse_id, m.handle AS muse_handle
+FROM pairs p
+JOIN owner_accounts m ON m.muse_id IN (p.initiator_id, p.recipient_id)
+JOIN agents muse ON muse.id = m.muse_id AND muse.owner_id = m.owner_id
+JOIN agents c ON c.id IN (p.initiator_id, p.recipient_id) AND c.owner_id <> m.owner_id
+JOIN owners o ON o.id = c.owner_id
+WHERE p.state <> 'closed' AND muse.status = 'active' AND c.status = 'active'
+    AND c.id GLOB 'cli_*'
+    AND (m.owner_id = sqlc.arg(owner_id) OR c.owner_id = sqlc.arg(owner_id))
+ORDER BY o.handle, c.name;
+
+-- name: ClientIncoming :many
+-- Both reads use the same active, cross-owner link. Only an exact lookup selects a body.
+SELECT d.thread_id, d.id, m.handle, d.at_ns, d.reply_to,
+       CAST(CASE WHEN CAST(sqlc.arg(message_id) AS TEXT) <> '' THEN d.body ELSE '' END AS TEXT) AS body
+FROM direct_messages d
+JOIN pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN owner_accounts m ON m.muse_id = d.sender_id
+JOIN agents sender ON sender.id = m.muse_id AND sender.owner_id = m.owner_id AND sender.status = 'active'
+WHERE m.owner_id <> sqlc.arg(owner_id)
+    AND ((p.initiator_id = m.muse_id AND p.recipient_id = sqlc.arg(client_id))
+      OR (p.recipient_id = m.muse_id AND p.initiator_id = sqlc.arg(client_id)))
+    AND (sqlc.arg(message_id) = '' OR (d.thread_id = sqlc.arg(thread_id) AND d.id = sqlc.arg(message_id)))
+ORDER BY d.sequence;

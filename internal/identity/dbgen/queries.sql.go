@@ -57,6 +57,23 @@ func (q *Queries) ActiveAgentName(ctx context.Context, arg ActiveAgentNameParams
 	return name, err
 }
 
+const activeByAddress = `-- name: ActiveByAddress :one
+SELECT a.id, a.owner_id FROM agents a JOIN owners o ON o.id = a.owner_id
+WHERE a.status = 'active' AND '@' || o.handle || '/' || a.name = ?1
+`
+
+type ActiveByAddressRow struct {
+	ID      string
+	OwnerID string
+}
+
+func (q *Queries) ActiveByAddress(ctx context.Context, address string) (ActiveByAddressRow, error) {
+	row := q.db.QueryRowContext(ctx, activeByAddress, address)
+	var i ActiveByAddressRow
+	err := row.Scan(&i.ID, &i.OwnerID)
+	return i, err
+}
+
 const agentByID = `-- name: AgentByID :one
 SELECT id, owner_id, name, status FROM agents WHERE id = ?
 `
@@ -149,6 +166,72 @@ func (q *Queries) ApproveAgent(ctx context.Context, arg ApproveAgentParams) (str
 	var name string
 	err := row.Scan(&name)
 	return name, err
+}
+
+const clientIncoming = `-- name: ClientIncoming :many
+SELECT d.thread_id, d.id, m.handle, d.at_ns, d.reply_to,
+       CAST(CASE WHEN CAST(?1 AS TEXT) <> '' THEN d.body ELSE '' END AS TEXT) AS body
+FROM direct_messages d
+JOIN pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN owner_accounts m ON m.muse_id = d.sender_id
+JOIN agents sender ON sender.id = m.muse_id AND sender.owner_id = m.owner_id AND sender.status = 'active'
+WHERE m.owner_id <> ?2
+    AND ((p.initiator_id = m.muse_id AND p.recipient_id = ?3)
+      OR (p.recipient_id = m.muse_id AND p.initiator_id = ?3))
+    AND (?1 = '' OR (d.thread_id = ?4 AND d.id = ?1))
+ORDER BY d.sequence
+`
+
+type ClientIncomingParams struct {
+	MessageID string
+	OwnerID   string
+	ClientID  string
+	ThreadID  string
+}
+
+type ClientIncomingRow struct {
+	ThreadID string
+	ID       string
+	Handle   string
+	AtNs     int64
+	ReplyTo  string
+	Body     string
+}
+
+// Both reads use the same active, cross-owner link. Only an exact lookup selects a body.
+func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) ([]ClientIncomingRow, error) {
+	rows, err := q.db.QueryContext(ctx, clientIncoming,
+		arg.MessageID,
+		arg.OwnerID,
+		arg.ClientID,
+		arg.ThreadID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClientIncomingRow
+	for rows.Next() {
+		var i ClientIncomingRow
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.ID,
+			&i.Handle,
+			&i.AtNs,
+			&i.ReplyTo,
+			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const consumeInvitation = `-- name: ConsumeInvitation :one
@@ -402,6 +485,65 @@ func (q *Queries) MarkProfile(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const openClientPairs = `-- name: OpenClientPairs :many
+SELECT p.id, p.initiator_id, p.state, c.id AS client_id, c.owner_id AS client_owner,
+       c.name, o.handle AS client_handle, m.muse_id, m.handle AS muse_handle
+FROM pairs p
+JOIN owner_accounts m ON m.muse_id IN (p.initiator_id, p.recipient_id)
+JOIN agents muse ON muse.id = m.muse_id AND muse.owner_id = m.owner_id
+JOIN agents c ON c.id IN (p.initiator_id, p.recipient_id) AND c.owner_id <> m.owner_id
+JOIN owners o ON o.id = c.owner_id
+WHERE p.state <> 'closed' AND muse.status = 'active' AND c.status = 'active'
+    AND c.id GLOB 'cli_*'
+    AND (m.owner_id = ?1 OR c.owner_id = ?1)
+ORDER BY o.handle, c.name
+`
+
+type OpenClientPairsRow struct {
+	ID           string
+	InitiatorID  string
+	State        string
+	ClientID     string
+	ClientOwner  string
+	Name         string
+	ClientHandle string
+	MuseID       string
+	MuseHandle   string
+}
+
+func (q *Queries) OpenClientPairs(ctx context.Context, ownerID string) ([]OpenClientPairsRow, error) {
+	rows, err := q.db.QueryContext(ctx, openClientPairs, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OpenClientPairsRow
+	for rows.Next() {
+		var i OpenClientPairsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.InitiatorID,
+			&i.State,
+			&i.ClientID,
+			&i.ClientOwner,
+			&i.Name,
+			&i.ClientHandle,
+			&i.MuseID,
+			&i.MuseHandle,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const openPair = `-- name: OpenPair :one
@@ -665,6 +807,22 @@ func (q *Queries) RebindOwner(ctx context.Context, arg RebindOwnerParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const reservedDigest = `-- name: ReservedDigest :one
+SELECT CAST(EXISTS (SELECT 1 FROM credentials WHERE credentials.token_digest = ?1)
+    OR EXISTS (SELECT 1 FROM owners WHERE owners.token_digest = ?1)
+    OR EXISTS (SELECT 1 FROM invitations WHERE invitations.token_digest = ?1)
+    OR EXISTS (SELECT 1 FROM owner_sessions WHERE owner_sessions.token_digest = ?1)
+    OR EXISTS (SELECT 1 FROM owner_accounts WHERE recovery_digest = ?1)
+    AS INTEGER) AS reserved
+`
+
+func (q *Queries) ReservedDigest(ctx context.Context, digest []byte) (int64, error) {
+	row := q.db.QueryRowContext(ctx, reservedDigest, digest)
+	var reserved int64
+	err := row.Scan(&reserved)
+	return reserved, err
 }
 
 const revokeCredential = `-- name: RevokeCredential :execrows

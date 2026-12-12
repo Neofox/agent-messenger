@@ -205,30 +205,36 @@ func (r *Registry) Conversation(ctx context.Context, ownerToken, localID, peerID
 		if err != nil {
 			return err
 		}
-		rows, err := q.ThreadMessages(ctx, pair.ID)
-		if err != nil {
-			return err
-		}
-		view.ID = pair.ID
-		if pair.State == "pending" {
-			if len(rows) != 1 || !rows[0].FirstNote {
-				return errStore
-			}
-			view.Note = rows[0].Body
-			view.State = "incoming"
-			if pair.InitiatorID == localID {
-				view.State = "outgoing"
-			}
-			return nil
-		}
-		view.State = "active"
-		for _, row := range rows {
-			view.Messages = append(view.Messages, directMessage(row))
-		}
-		return nil
+		view, err = threadView(ctx, q, pair.ID, pair.State, pair.InitiatorID, localID)
+		return err
 	})
 	if err != nil {
 		return Thread{}, err
+	}
+	return view, nil
+}
+
+func threadView(ctx context.Context, q *dbgen.Queries, id, state, initiatorID, localID string) (Thread, error) {
+	var view Thread
+	rows, err := q.ThreadMessages(ctx, id)
+	if err != nil {
+		return Thread{}, err
+	}
+	view.ID = id
+	if state == "pending" {
+		if len(rows) != 1 || !rows[0].FirstNote {
+			return Thread{}, errStore
+		}
+		view.Note = rows[0].Body
+		view.State = "incoming"
+		if initiatorID == localID {
+			view.State = "outgoing"
+		}
+		return view, nil
+	}
+	view.State = "active"
+	for _, row := range rows {
+		view.Messages = append(view.Messages, directMessage(row))
 	}
 	return view, nil
 }
