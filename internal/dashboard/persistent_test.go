@@ -1,3 +1,5 @@
+//go:build (linux && !android) || (darwin && !ios)
+
 package dashboard
 
 import (
@@ -152,6 +154,7 @@ func TestPersistentFailedBind(t *testing.T) {
 	}
 	defer ln.Close()
 	rejectPersistent(t, dir, ln.Addr().(*net.TCPAddr).Port)
+	rejectPersistent(t, dir, 80)
 	rejectPersistent(t, dir, -1)
 	rejectPersistent(t, dir, 65536)
 	if s, codes, err := StartPersistent(nil, dir, 0); err == nil || s != nil || codes != nil {

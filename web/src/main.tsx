@@ -2,7 +2,7 @@ import { batch, createEffect, createMemo, createSignal, For, Match, onMount, Sho
 import { render } from "solid-js/web";
 import { ArrowLeft, Bot, Check, ChevronDown, History, LogOut, MessageCircle, Plus, RefreshCw } from "lucide-solid";
 import { Account, SessionCheck } from "./Account";
-import { createSession, createStatus, createWorkspace, initialOwner, watchSession } from "./workspace";
+import { createSession, createStatus, createWorkspace, initialOwner, watchSession, type SessionBinding } from "./workspace";
 import type { Action, Agent, Owner, Snapshot } from "./api";
 import { Disclosure, display } from "./Identity";
 import { Profile, Roster } from "./Agents";
@@ -29,7 +29,7 @@ function App() {
 
 function Dashboard(props: {
   owner: Owner;
-  account?: { sessionId: string; check: () => Promise<void>; deny: (error: unknown) => void; logout: () => void };
+  account?: SessionBinding & { check: () => Promise<void>; logout: () => void };
 }) {
   let content!: HTMLElement;
   const account = props.account;

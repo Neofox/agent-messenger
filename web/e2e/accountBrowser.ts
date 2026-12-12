@@ -21,12 +21,13 @@ async function start() {
   const child = spawn(binary, ["-data", dir, "-port", port], { stdio: ["ignore", "pipe", "ignore"] });
   const closed = once(child, "close");
   const lines = createInterface({ input: child.stdout });
+  const input = lines[Symbol.asyncIterator]();
   stop = async () => {
     child.kill("SIGTERM");
     const [code] = await closed;
     expect(code).toBe(0);
+    expect((await input.next()).done).toBe(true);
   };
-  const input = lines[Symbol.asyncIterator]();
   const first = (await input.next()).value ?? "";
   expect(first).toMatch(/^http:\/\/localhost:\d+$/);
   if (origin) {
@@ -141,7 +142,19 @@ async function restartFlow(codes: { alex: string; sam: string }) {
   await button(alex, "Messages").click();
   const note = crypto.randomUUID();
   await alex.getByLabel("First note").fill(note);
+  stage = "lost send response";
+  let writes = 0;
+  await alex.route("**/api/owners/alex/actions", async route => {
+    writes++;
+    expect((await route.fetch({ maxRetries: 0 })).status()).toBe(200);
+    await route.abort();
+  });
   await button(alex, "Approve and send request").click();
+  await expect(alex.getByRole("alert")).toContainText("Messages");
+  await expect(alex.locator("textarea, article")).toHaveCount(0);
+  await button(alex, "Retry").click();
+  await button(alex, "Messages").click();
+  expect(writes).toBe(1);
   await expect(button(alex, "Withdraw request")).toBeVisible();
 
   stage = "pending restart";
@@ -229,14 +242,16 @@ async function recoveryFlow(setup: string) {
   // Obtain a real signature from the old resident key. Let Chromium discover
   // it so we exercise Go verification even though the new allow-list omits it.
   expect(await original.evaluate(async () => {
-    const post = (path: string, body: object) => fetch("/api/auth/" + path, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    const post = (path: string, body: object, flowId?: string) => fetch("/api/auth/" + path, {
+      method: "POST", body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...(flowId && { "X-Owner-Flow": flowId }) },
     });
     const challenge = await post("begin", { kind: "login", owner: "alex" });
-    const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON((await challenge.json()).publicKey);
+    const options = await challenge.json();
+    const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options.publicKey);
     const assertion = await navigator.credentials.get({ publicKey: { ...publicKey, allowCredentials: [] } });
     if (!(assertion instanceof PublicKeyCredential)) throw new Error("Missing assertion");
-    return (await post("finish", assertion.toJSON())).status;
+    return (await post("finish", assertion.toJSON(), options.flowId)).status;
   })).toBe(401);
   await original.reload();
   await expect(original.getByLabel("Owner name")).toBeFocused();

@@ -156,8 +156,11 @@ func (h handler) ownerOperation(r *http.Request, owner string, action Action) (S
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		s, err := a.boundSession(r)
-		if err != nil {
+		if errors.Is(err, identity.ErrDenied) {
 			return Snapshot{}, errSession
+		}
+		if err != nil {
+			return Snapshot{}, err
 		}
 		if owner != s.Handle {
 			return Snapshot{}, identity.ErrDenied

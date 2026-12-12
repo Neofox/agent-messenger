@@ -26,6 +26,8 @@ func main() {
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
 		if errors.Is(err, errUsage) {
 			fmt.Fprintln(os.Stderr, errUsage)
+		} else if errors.Is(err, errors.ErrUnsupported) {
+			fmt.Fprintln(os.Stderr, "Persistent owner profiles require Linux or macOS.")
 		} else {
 			fmt.Fprintln(os.Stderr, "Dashboard failed.")
 		}

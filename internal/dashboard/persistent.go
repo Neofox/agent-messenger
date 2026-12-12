@@ -1,3 +1,5 @@
+//go:build (linux && !android) || (darwin && !ios)
+
 package dashboard
 
 import (
@@ -23,6 +25,10 @@ var errProfile = errors.New("dashboard profile unavailable")
 // StartPersistent serves the two synthetic accounts from a dedicated private
 // directory. Only the operator should see the returned one-time setup codes.
 func StartPersistent(assets fs.FS, dir string, port int) (*Server, map[string]string, error) {
+	// Browsers omit :80 from both Host and Origin on HTTP.
+	if port == 80 {
+		return nil, nil, errors.New("dashboard requires a non-default HTTP port")
+	}
 	if err := validateAssets(assets); err != nil {
 		return nil, nil, err
 	}
@@ -31,7 +37,7 @@ func StartPersistent(assets fs.FS, dir string, port int) (*Server, map[string]st
 		return nil, nil, errors.New("dashboard listen failed")
 	}
 	host := "localhost:" + strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	s := &Server{served: make(chan error, 1), done: make(chan struct{}), profile: &profile{}}
+	s := &Server{served: make(chan error, 1), done: make(chan struct{})}
 	service, err := s.loadProfile(dir)
 	if err != nil {
 		listener.Close()
@@ -53,7 +59,7 @@ type profile struct {
 	marker  string
 }
 
-func (p *profile) close() error {
+func (p *profile) Close() error {
 	var err error
 	if p.db != nil {
 		err = p.db.Close()
@@ -267,14 +273,16 @@ func (s *Server) loadProfile(dir string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	fresh, err := s.profile.lock(path)
+	p := &profile{}
+	s.profile = p
+	fresh, err := p.lock(path)
 	if err != nil {
 		return nil, err
 	}
 	ctx := context.Background()
 	var service *Service
 	if fresh {
-		s.registry, err = identity.Open(s.profile.db.Name())
+		s.registry, err = identity.Open(p.db.Name())
 		if err != nil {
 			return nil, err
 		}
@@ -286,7 +294,7 @@ func (s *Server) loadProfile(dir string) (*Service, error) {
 			return nil, err
 		}
 	} else {
-		s.registry, err = identity.OpenExisting(s.profile.db.Name())
+		s.registry, err = identity.OpenExisting(p.db.Name())
 		if err != nil {
 			return nil, err
 		}
@@ -307,7 +315,7 @@ func (s *Server) loadProfile(dir string) (*Service, error) {
 		_, err = f.WriteString(marker)
 		return service, errors.Join(err, f.Close())
 	}
-	if s.profile.marker != marker {
+	if p.marker != marker {
 		return nil, errProfile
 	}
 	return resumeService(ctx, s.registry)

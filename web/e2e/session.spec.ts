@@ -46,7 +46,7 @@ test("keyboard recovery on a narrow screen can cancel without creating a passkey
   await page.emulateMedia({ colorScheme: "dark" });
   await page.route("**/api/session", route => route.fulfill({ json: anonymous }));
   await page.route("**/api/auth/begin", route => route.fulfill({ json: {
-    publicKey: { challenge: "AQI", rp: { name: "Test" }, user: { name: "alex", displayName: "alex", id: "AwQ" },
+    flowId: "attempt", publicKey: { timeout: 300000, challenge: "AQI", rp: { name: "Test" }, user: { name: "alex", displayName: "alex", id: "AwQ" },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }] },
     recoveryCode: "sample".repeat(8),
   } }));

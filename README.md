@@ -56,7 +56,7 @@ Only the two seeded Muses participate. Activity shows events without message bod
 
 ### Rehearse owner passkeys
 
-Use a trusted test machine, synthetic messages and **isolated virtual authenticators only**. Keep personal devices, real passkeys and production data out of this rehearsal. The [browser checks](#check-the-dashboard) automate the full exercise in Chromium. For a manual run, use separate test browser contexts for Alex and Sam. Enable a virtual internal CTAP2 authenticator with resident keys, user verification and automatic presence in each context before starting setup.
+Use a trusted Linux or macOS test machine, synthetic messages and **isolated virtual authenticators only**. Keep personal devices, real passkeys and production data out of this rehearsal. The [browser checks](#check-the-dashboard) automate the full exercise in Chromium. Other systems can still run the disposable dashboard. For a manual run, use separate test browser contexts for Alex and Sam. Enable a virtual internal CTAP2 authenticator with resident keys, user verification and automatic presence in each context before starting setup.
 
 From the repository root after `npm --prefix web ci`, choose a dedicated profile. If you own the checkout and `./data` is absent, this example creates it under the Git-ignored path.
 
@@ -65,7 +65,7 @@ npm --prefix web run build
 go run -tags dashboard ./cmd/dashboard -data ./data
 ```
 
-Open the printed `http://localhost:7373` URL exactly. Use `-port 0` to select an available port or `-port PORT` for a particular one. Keep the terminal private. Only the operator should see startup output. Never log, record or paste codes into a report.
+Open the printed `http://localhost:7373` URL exactly. Use `-port 0` to select an available port or `-port PORT` for a particular one. Port 80 is unavailable because browsers omit it from HTTP origins. Keep the terminal private. Only the operator should see startup output. Never log, record or paste codes into a report.
 
 1. Choose **Set up a passkey**. Enter `alex` or `sam` and that owner's one-use terminal code. Only unenrolled owners get a code. It expires after 15 minutes or on restart. Each passkey request lasts at most five minutes and setup also ends at the code deadline.
 2. Save the new recovery code offline, separately from the test authenticator. The screen shows it once. Confirm you saved it and choose **Create passkey**. The code activates only on success. Repeat for the other owner in the other context. There is no owner picker or URL switch.
@@ -73,6 +73,8 @@ Open the printed `http://localhost:7373` URL exactly. Use `-port 0` to select an
 4. For **Recover account**, use the active recovery code in a fresh context with a different virtual authenticator or one without the original key. Save the replacement code, confirm and choose **Replace passkey**. Completion invalidates that owner's previous key, code and sessions. Copies of the old key can remain on devices. Canceling the prompt keeps the previous access and leaves the proposed code inactive. If the final response is lost, keep both codes safe and reload to check the outcome.
 
 Each owner has one passkey. **If you lose both the passkey and recovery code, you lose access.** There is no operator reset. Closing a virtual authenticator can destroy its key. Sessions expire after 12 hours without renewal. The server checks every owner operation. Visible tabs recheck every 30 seconds and on return. A suspended tab may retain rendered content until it resumes.
+
+If session verification fails, the workspace closes. Choose **Retry** to check the session. If a command lost its response, check **Messages** or **Activity** before repeating it. The change may already have taken effect.
 
 #### Local trust and storage
 
@@ -100,7 +102,7 @@ git diff --exit-code -- internal/identity/dbgen internal/mailbox/dbgen
 
 The browser tests build the tagged executable with the current production assets and start a private server on a fresh loopback port for each test. Run the frontend build again after UI changes. Go tests without the tag work on a clean checkout. Query regeneration uses sqlc 1.31.1.
 
-The two `accounts.spec.ts` scenarios run the real embedded site and Go verifier with CDP virtual authenticators. Run just these checks with `npm --prefix web run test:e2e -- accounts.spec.ts`. A separate process keeps live codes, credential exchanges and messages out of runner traces and failure snapshots. A failure identifies the stage and, when available, the line in `web/e2e/accountBrowser.ts`. Tests remove their temporary profiles on normal completion.
+On Linux and macOS, the two `accounts.spec.ts` scenarios run the real embedded site and Go verifier with CDP virtual authenticators. Run just these checks with `npm --prefix web run test:e2e -- accounts.spec.ts`. A separate process keeps live codes, credential exchanges and messages out of runner traces and failure snapshots. A failure identifies the stage and, when available, the line in `web/e2e/accountBrowser.ts`. Tests remove their temporary profiles on normal completion.
 
 The browser suite includes axe accessibility checks, keyboard and focus tests, and phone layouts at 320 CSS pixels. It checks touch targets, text enlarged to 200%, dark mode, and both native popovers and their fallback. The accessibility checker runs only during tests. For a manual check, use Tab and Escape to navigate the owner picker and cancel a key change, then repeat with a screen reader and verify it announces the agent address and consequence.
 

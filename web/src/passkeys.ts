@@ -45,7 +45,7 @@ export function createPasskeys(signedIn: (session: SignedIn) => void) {
   const [error, setError] = createSignal("");
   const verifying = () => step() === "verifying";
   let controller: AbortController | undefined;
-  let pending: { owner: string; publicKey: PublicKeyCredentialCreationOptions } | undefined;
+  let pending: { owner: string; flowId: string; publicKey: PublicKeyCredentialCreationOptions } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let deadline = 0;
   let registration = false;
@@ -64,7 +64,7 @@ export function createPasskeys(signedIn: (session: SignedIn) => void) {
     if (controller && !verifying() && Date.now() >= deadline) cancel(expired(registration));
   }
 
-  async function prompt(owner: string, signal: AbortSignal, credential: Promise<Credential | null>) {
+  async function prompt(owner: string, flowId: string, signal: AbortSignal, credential: Promise<Credential | null>) {
     setStep("prompting");
     const result = await credential;
     if (signal.aborted) return;
@@ -73,7 +73,7 @@ export function createPasskeys(signedIn: (session: SignedIn) => void) {
     if (signal.aborted) return;
     clearTimeout(timer);
     setStep("verifying");
-    const next = parseSession(await json("/api/auth/finish", (result as PublicKeyCredential).toJSON(), undefined, signal));
+    const next = parseSession(await json("/api/auth/finish", (result as PublicKeyCredential).toJSON(), { flowId, signal }));
     if (signal.aborted) return;
     if (next.mode !== "accounts" || !next.owner || next.owner !== owner) throw new Error("Invalid session");
     signedIn(next);
@@ -95,17 +95,28 @@ export function createPasskeys(signedIn: (session: SignedIn) => void) {
           !PublicKeyCredential.prototype.toJSON) await import("webauthn-polyfills");
       if (signal.aborted) return;
       const body = kind === "login" ? { kind, owner } : { kind, owner, code };
-      const options = await json("/api/auth/begin", body, undefined, signal);
+      const started = Date.now();
+      const options = await json("/api/auth/begin", body, { signal });
       if (signal.aborted) return;
-      expire();
-      if (signal.aborted) return;
+      const { flowId, publicKey: { timeout } } = options;
+      if (typeof flowId !== "string" || !flowId || !Number.isInteger(timeout) || timeout < 1) {
+        throw new Error("Invalid passkey options");
+      }
+      // Setup can expire before the normal five minutes. Count the whole
+      // round trip so time spent waiting for the response cannot extend it.
+      deadline = Math.min(deadline, started + timeout);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return cancel(expired(registration));
+      clearTimeout(timer);
+      timer = setTimeout(expire, remaining);
       if (kind === "login") {
         const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options.publicKey);
-        await prompt(owner, signal, navigator.credentials.get({ publicKey, signal }));
+        publicKey.timeout = remaining;
+        await prompt(owner, flowId, signal, navigator.credentials.get({ publicKey, signal }));
       } else {
         const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(options.publicKey);
         if (!options.recoveryCode || typeof options.recoveryCode !== "string") throw new Error("Missing recovery code");
-        pending = { owner, publicKey };
+        pending = { owner, flowId, publicKey };
         setStep(undefined);
         setRecoveryCode(options.recoveryCode);
       }
@@ -115,14 +126,15 @@ export function createPasskeys(signedIn: (session: SignedIn) => void) {
   }
 
   async function register(saved: boolean) {
-    expire();
     if (!saved || !controller || !pending) return;
     const { signal } = controller;
-    const { owner, publicKey } = pending;
+    const { owner, flowId, publicKey } = pending;
+    publicKey.timeout = deadline - Date.now();
+    if (publicKey.timeout <= 0) return cancel(expired(true));
     pending = undefined;
     setRecoveryCode("");
     try {
-      await prompt(owner, signal, navigator.credentials.create({ publicKey, signal }));
+      await prompt(owner, flowId, signal, navigator.credentials.create({ publicKey, signal }));
     } catch (error) {
       if (!signal.aborted) cancel(guidance(error, verifying(), registration));
     }

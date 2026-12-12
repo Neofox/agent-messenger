@@ -1,5 +1,5 @@
 import { createRoot } from "solid-js";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   activity, compose, createSession, createStatus, createWorkspace, initialOwner, inviteError, measureMessage, roster,
 } from "./workspace";
@@ -343,7 +343,10 @@ it("binds reads and actions to the public session and closes on 401 without reco
   const requests = transport();
   requests.mockResolvedValueOnce(new Response(null, { status: 401 }));
   let denied = false;
-  const app = createWorkspace("alex", { sessionId: "first", deny: () => { denied = true; } });
+  const app = createRoot(dispose => {
+    onTestFinished(() => dispose());
+    return createWorkspace("alex", { sessionId: "first", deny: () => { denied = true; } });
+  });
   await app.refresh();
   const before = app.snapshot()!;
   await app.switchOwner("sam");
@@ -376,3 +379,37 @@ it("discards late actions and rejects stale callbacks after the workspace unmoun
   await app.refresh();
   expect(requests).toHaveBeenCalledTimes(2);
 });
+
+it("clears a verified workspace on a failed session check without claiming sign out", async () => {
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(signedIn))
+    .mockResolvedValueOnce(new Response(null, { status: 500 })));
+  const auth = createSession();
+  await auth.check();
+  expect(auth.session()).toEqual(signedIn);
+  await auth.check();
+  expect(auth.session()).toBeUndefined();
+  expect(auth.error()).toMatch(/verify/i);
+  expect(auth.notice()).toBe("");
+});
+
+it.each([[request, "Messages"], [revoke, "Activity"]] as const)(
+  "warns where to check a lost command result without repeating the write (#%#)",
+  async (command, destination) => {
+    const requests = transport().mockRejectedValueOnce(new Error("lost response"));
+    const auth = createSession();
+    auth.login(signedIn);
+    const app = createRoot(dispose => {
+      onTestFinished(() => dispose());
+      return createWorkspace("alex", { sessionId: signedIn.sessionId, deny: auth.deny });
+    });
+    await app.refresh();
+    const before = app.snapshot()!;
+    await app.submit(before, command);
+    await app.submit(before, command);
+    expect(app.snapshot()).toBeUndefined();
+    expect(auth.session()).toBeUndefined();
+    expect(auth.error()).toContain(destination);
+    expect(auth.error()).toMatch(/before/i);
+    expect(requests.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  },
+);

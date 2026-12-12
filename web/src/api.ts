@@ -66,10 +66,13 @@ export function parseSession(value: Session): Session {
   throw new Error("Invalid session");
 }
 
-export async function json(path: string, body?: object, sessionId?: string, signal?: AbortSignal) {
+type RequestOptions = { sessionId?: string; flowId?: string; signal?: AbortSignal };
+
+export async function json(path: string, body?: object, { sessionId, flowId, signal }: RequestOptions = {}) {
   const timeout = AbortSignal.timeout(15000);
   const headers = new Headers();
   if (sessionId) headers.set("X-Owner-Session", sessionId);
+  if (flowId) headers.set("X-Owner-Flow", flowId);
   if (body) headers.set("Content-Type", "application/json");
   const response = await fetch(path, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -84,7 +87,7 @@ export async function json(path: string, body?: object, sessionId?: string, sign
 }
 
 export async function request(owner: Owner, action?: Action & { version: number }, sessionId?: string): Promise<Snapshot> {
-  const snapshot: Snapshot = await json("/api/owners/" + owner + (action ? "/actions" : ""), action, sessionId);
+  const snapshot: Snapshot = await json("/api/owners/" + owner + (action ? "/actions" : ""), action, { sessionId });
   if (snapshot.owner !== owner || !Number.isInteger(snapshot.version) ||
       !Array.isArray(snapshot.thread?.messages) ||
       !["idle", "incoming", "outgoing", "active", "unavailable"].includes(snapshot.thread.state) ||

@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -41,7 +42,7 @@ func newSecret() (string, [sha256.Size]byte) {
 func newAccounts(registry *identity.Registry, host string) (*accounts, map[string]string, error) {
 	port, ok := strings.CutPrefix(host, "localhost:")
 	n, err := strconv.Atoi(port)
-	if !ok || err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+	if !ok || err != nil || n < 1 || n == 80 || n > 65535 || strconv.Itoa(n) != port {
 		return nil, nil, identity.ErrDenied
 	}
 	verifier, err := newVerifier(host)
@@ -86,6 +87,13 @@ type beginRequest struct {
 	Code  string `json:"code"`
 }
 
+func authStatus(err error) int {
+	if errors.Is(err, identity.ErrDenied) {
+		return http.StatusUnauthorized
+	}
+	return http.StatusInternalServerError
+}
+
 func (a *accounts) begin(ctx context.Context, req beginRequest) (challenge, string, int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -112,9 +120,6 @@ func (a *accounts) begin(ctx context.Context, req beginRequest) (challenge, stri
 			f.expires = a.setupExpires
 		}
 		account, err = a.registry.Account(ctx, req.Owner)
-		if account.Revision != 0 {
-			return challenge{}, "", http.StatusUnauthorized
-		}
 	case "recover":
 		account, err = a.registry.CheckRecovery(ctx, req.Owner, req.Code)
 	case "login":
@@ -122,34 +127,43 @@ func (a *accounts) begin(ctx context.Context, req beginRequest) (challenge, stri
 			return challenge{}, "", http.StatusBadRequest
 		}
 		account, err = a.registry.Account(ctx, req.Owner)
-		if account.Revision == 0 {
-			return challenge{}, "", http.StatusUnauthorized
-		}
 	default:
 		return challenge{}, "", http.StatusBadRequest
 	}
 	if err != nil {
+		return challenge{}, "", authStatus(err)
+	}
+	if (req.Kind == "setup") != (account.Revision == 0) {
 		return challenge{}, "", http.StatusUnauthorized
 	}
 	if len(a.flows) >= 128 {
 		return challenge{}, "", http.StatusTooManyRequests
 	}
-	options, err := f.start(a.verifier, account, req.Kind)
-	if err != nil {
+	timeout := int(f.expires.Sub(a.now()).Milliseconds())
+	if timeout <= 0 {
 		return challenge{}, "", http.StatusUnauthorized
 	}
+	options, err := f.start(a.verifier, account, req.Kind, timeout)
+	if err != nil {
+		return challenge{}, "", authStatus(err)
+	}
+	f.flowID = rand.Text()
+	options.FlowID = f.flowID
 	secret, key := newSecret()
 	a.flows[key] = f
 	return options, secret, 0
 }
 
-func (a *accounts) take(secret string) *ceremony {
+func (a *accounts) take(flowID, secret string) *ceremony {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	key := sha256.Sum256([]byte(secret))
 	f := a.flows[key]
+	if f == nil || f.flowID != flowID {
+		return nil
+	}
 	delete(a.flows, key)
-	if f == nil || !a.now().Before(f.expires) {
+	if !a.now().Before(f.expires) {
 		return nil
 	}
 	return f
@@ -181,8 +195,11 @@ func (a *accounts) resolve(r *http.Request) (identity.Session, error) {
 // Caller holds mu through the operation authorized by this binding.
 func (a *accounts) boundSession(r *http.Request) (identity.Session, error) {
 	s, err := a.resolve(r)
+	if err != nil {
+		return identity.Session{}, err
+	}
 	ids := r.Header.Values("X-Owner-Session")
-	if err != nil || len(ids) != 1 || ids[0] != s.ID {
+	if len(ids) != 1 || ids[0] != s.ID {
 		return identity.Session{}, identity.ErrDenied
 	}
 	return s, nil
@@ -192,10 +209,10 @@ func (a *accounts) logout(r *http.Request) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if _, err := a.boundSession(r); err != nil {
-		return http.StatusUnauthorized
+		return authStatus(err)
 	}
-	if a.registry.EndSession(r.Context(), a.cookie(r, "session")) != nil {
-		return http.StatusInternalServerError
+	if err := a.registry.EndSession(r.Context(), a.cookie(r, "session")); err != nil {
+		return authStatus(err)
 	}
 	return 0
 }
@@ -219,11 +236,13 @@ func (a *accounts) session(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	s, err := a.resolve(r)
 	a.mu.Unlock()
-	if err != nil {
+	if errors.Is(err, identity.ErrDenied) {
 		a.signedOut(w)
-		return
+	} else if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+	} else {
+		writeSession(w, s)
 	}
-	writeSession(w, s)
 }
 
 func (a *accounts) auth(w http.ResponseWriter, r *http.Request) {
@@ -248,26 +267,34 @@ func (a *accounts) auth(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(status)
 			return
 		}
-		a.setCookie(w, "flow", secret, int(ceremonyLifetime.Seconds()))
+		a.setCookie(w, "flow-"+options.FlowID, secret, int(ceremonyLifetime.Seconds()))
 		writeJSON(w, options)
 	case "/api/auth/finish":
-		f := a.take(a.cookie(r, "flow"))
+		// Tabs share the jar. Only consume the attempt named by this tab.
+		ids := r.Header.Values("X-Owner-Flow")
+		if len(ids) != 1 || ids[0] == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		kind := "flow-" + ids[0]
+		f := a.take(ids[0], a.cookie(r, kind))
 		if f == nil {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		a.setCookie(w, kind, "", -1)
 		data, status := readJSON(w, r, 64<<10)
 		if status != 0 {
 			w.WriteHeader(status)
 			return
 		}
-		if f.verify(a.verifier, data) != nil {
-			w.WriteHeader(http.StatusUnauthorized)
+		if err := f.verify(a.verifier, data); err != nil {
+			w.WriteHeader(authStatus(err))
 			return
 		}
 		s, err := a.commit(r.Context(), f)
 		if err != nil {
-			w.WriteHeader(http.StatusUnauthorized)
+			w.WriteHeader(authStatus(err))
 			return
 		}
 		a.setCookie(w, "session", s.Token, int((12 * time.Hour).Seconds()))

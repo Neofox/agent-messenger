@@ -2,6 +2,8 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import { test } from "./demo";
 
+test.skip(!["darwin", "linux"].includes(process.platform), "Persistent profiles require macOS or Linux.");
+
 // Even with tracing off, Playwright Test can save the page on failure.
 // Keep the actual Playwright Library sessions outside the runner. No browser
 // events, stdout, stderr or assertion payloads enter the report.

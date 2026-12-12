@@ -20,7 +20,7 @@ import (
 type Server struct {
 	url         string
 	dir         string // only disposable directories may be removed
-	profile     *profile
+	profile     io.Closer
 	registry    *identity.Registry
 	http        *http.Server
 	cancel      context.CancelFunc
@@ -125,7 +125,7 @@ func (s *Server) Close() error {
 		if s.registry != nil && s.registry.Close() != nil {
 			s.err = errors.Join(s.err, errors.New("dashboard storage close failed"))
 		}
-		if s.profile != nil && s.profile.close() != nil {
+		if s.profile != nil && s.profile.Close() != nil {
 			s.err = errors.Join(s.err, errors.New("dashboard profile close failed"))
 		}
 		if s.dir != "" && os.RemoveAll(s.dir) != nil {

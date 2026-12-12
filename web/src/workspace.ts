@@ -66,10 +66,17 @@ export function createSession() {
   let generation = 0;
   let mode: Session["mode"] | undefined;
 
-  function deny(failure: unknown) {
+  function deny(failure: unknown, pending?: Action["kind"]) {
     generation++;
     setSession(undefined);
-    setError(failure === 401 ? changedSession : "Couldn’t verify your session. Check that the local service is running and retry.");
+    if (failure === 401) {
+      setError(changedSession);
+      return;
+    }
+    const destination = pending === "request" || pending === "send" ? "Messages" : "Activity";
+    setError(pending
+      ? `We couldn’t confirm that change. Retry to check your session, then review ${destination} before trying again.`
+      : "Couldn’t verify your session. Check that the local service is running and retry.");
   }
 
   async function check() {
@@ -106,7 +113,7 @@ export function createSession() {
     const visit = ++generation;
     setSession(undefined);
     try {
-      const next = parseSession(await json("/api/auth/logout", {}, previous.sessionId));
+      const next = parseSession(await json("/api/auth/logout", {}, { sessionId: previous.sessionId }));
       if (visit !== generation) return;
       if (next.mode !== "accounts" || next.owner) return deny(401);
       setNotice("You’re signed out.");
@@ -151,7 +158,9 @@ export function watchSession(check?: () => Promise<void>, refresh?: () => void) 
   return concealed;
 }
 
-export function createWorkspace(initial: Owner, binding?: { sessionId: string; deny: (error: unknown) => void }) {
+export type SessionBinding = { sessionId: string; deny: ReturnType<typeof createSession>["deny"] };
+
+export function createWorkspace(initial: Owner, binding?: SessionBinding) {
   const [owner, setOwner] = createSignal(initial);
   const [snapshot, setSnapshot] = createSignal<Snapshot>();
   const [requestKind, setRequestKind] = createSignal<"load" | "save">();
@@ -204,7 +213,7 @@ export function createWorkspace(initial: Owner, binding?: { sessionId: string; d
     } catch (failure) {
       if (visit !== generation) return;
       setSnapshot(undefined);
-      if (binding) return binding.deny(failure);
+      if (binding) return binding.deny(failure, action?.kind);
       setError("Couldn’t load the latest data. Check that the local demo is running, then retry.");
     } finally {
       if (visit === generation) setRequestKind(undefined);

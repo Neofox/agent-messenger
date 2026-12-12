@@ -20,11 +20,11 @@ An operator reset would make it possible to recover after losing both factors bu
 
 ## First run and restart
 
-Add an explicit persistent command accepting a dedicated private data directory. Create a missing directory with mode 0700. Reject an unsafe or unrelated directory, symlinks and a simultaneous second instance. On first run initialize an identified profile with the same synthetic agents as the demo. Fail closed on partial or mismatched state. Never reseed, erase or downgrade an existing profile on failure. Shutdown removes only temporary demo data.
+Support persistent profiles on Linux and macOS. On other platforms reject persistent startup before touching the directory and keep the disposable dashboard available. Require a dedicated private data directory. Create a missing directory with mode 0700. Reject an unsafe or unrelated directory, symlinks and a simultaneous second instance. On first run initialize an identified profile with the same synthetic agents as the demo. Fail closed on partial or mismatched state. Never reseed, erase or downgrade an existing profile on failure. Shutdown removes only temporary demo data.
 
 On restart validate the same two owner and Muse IDs. Rebind fresh in-memory management credentials and only the still-present active Muse send keys in one registry transaction. Do not recreate revoked grants, enabled status, invitations, events or messages. Reopening must preserve active and pending conversations. A private profile stores public credential data and digests for session and code lookup.
 
-Serve the persistent app only at an exact configured http://localhost port on a loopback socket. Use localhost as the relying party ID. Pin the full origin in the verifier. Require exact Host and mutation Origin, same-origin JSON, bounded bodies, no CORS, no caching and the existing restrictive CSP. Use Secure, HttpOnly, host-only, SameSite=Strict cookies with a port-specific name. Cookies are shared across localhost ports, so trust other services on this test machine. This is a local rehearsal. Production needs a dedicated HTTPS origin and new credentials.
+Serve the persistent app only at an exact configured http://localhost port on a loopback socket. Reject port 80 because the browser omits the default port from HTTP origins. Use localhost as the relying party ID. Pin the full origin in the verifier. Require exact Host and mutation Origin, same-origin JSON, bounded bodies, no CORS, no caching and the existing restrictive CSP. Use Secure, HttpOnly, host-only, SameSite=Strict cookies with a port-specific name. Cookies are shared across localhost ports, so trust other services on this test machine. This is a local rehearsal. Production needs a dedicated HTTPS origin and new credentials.
 
 ## Owner flow
 
@@ -40,6 +40,10 @@ Serve the persistent app only at an exact configured http://localhost port on a 
 Exclude the current credential when creating its replacement. Use a different authenticator or one that no longer holds the original. This limits accidental replacement on the original device before the server commits. Rollback protects server acceptance. The application cannot restore a credential lost on a device.
 
 Recheck visible sessions every 30 seconds as well as on focus and tab return. A server-side revocation applies immediately to subsequent calls. Clear the workspace on failed checks. A sleeping or suspended browser may keep an already rendered copy until it resumes.
+
+Each attempt has a public flow ID and its own protected cookie. The browser sends the ID in `X-Owner-Flow` on completion so overlapping tabs select separate challenges. The recovery screen and credential prompt share the remaining five-minute budget. For setup, both expire at the earlier of the request deadline and the original terminal code deadline.
+
+Unexpected storage errors return an empty HTTP 500 response. A failed session check closes the workspace and asks the owner to retry verification. If a write may have committed, tell the owner to check Messages or Activity before repeating it.
 
 Verify that a signed-out browser returns a protected test cookie before beginning a passkey operation. A missing cookie returns HTTP 428 and the UI explains how to retry in a compatible browser. This avoids creating a passkey the browser cannot link to the local account.
 

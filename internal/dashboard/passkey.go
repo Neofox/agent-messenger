@@ -35,6 +35,7 @@ func (u passkeyUser) WebAuthnDisplayName() string                { return u.name
 func (u passkeyUser) WebAuthnCredentials() []webauthn.Credential { return u.credentials }
 
 type ceremony struct {
+	flowID  string
 	user    passkeyUser
 	session *webauthn.SessionData
 	update  identity.PasskeyUpdate
@@ -42,11 +43,12 @@ type ceremony struct {
 }
 
 type challenge struct {
+	FlowID       string `json:"flowId"`
 	PublicKey    any    `json:"publicKey"`
 	RecoveryCode string `json:"recoveryCode,omitempty"`
 }
 
-func (f *ceremony) start(verifier *webauthn.WebAuthn, account identity.Account, kind string) (challenge, error) {
+func (f *ceremony) start(verifier *webauthn.WebAuthn, account identity.Account, kind string, timeout int) (challenge, error) {
 	f.user = passkeyUser{id: account.ID, name: account.Handle}
 	f.update = identity.PasskeyUpdate{Handle: account.Handle, Kind: kind, Revision: account.Revision}
 	if account.Revision != 0 {
@@ -63,6 +65,7 @@ func (f *ceremony) start(verifier *webauthn.WebAuthn, account identity.Account, 
 		if err != nil {
 			return challenge{}, err
 		}
+		options.Response.Timeout = timeout
 		f.session = session
 		return challenge{PublicKey: options.Response}, nil
 	case "setup", "recover":
@@ -74,6 +77,7 @@ func (f *ceremony) start(verifier *webauthn.WebAuthn, account identity.Account, 
 		if err != nil {
 			return challenge{}, err
 		}
+		options.Response.Timeout = timeout
 		f.session = session
 		code, digest := newSecret()
 		f.update.NextRecoveryDigest = digest[:]

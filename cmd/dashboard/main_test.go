@@ -5,8 +5,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"testing"
 )
 
@@ -24,7 +27,15 @@ func TestCommand(t *testing.T) {
 	}
 	out.Reset()
 	dir := filepath.Join(t.TempDir(), "profile")
-	if err := run(ctx, []string{"-data", dir, "-port", "0"}, &out); err != nil {
+	err := run(ctx, []string{"-data", dir, "-port", "0"}, &out)
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		_, statErr := os.Stat(dir)
+		if !errors.Is(err, errors.ErrUnsupported) || out.Len() != 0 || !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatal("unsupported persistence must refuse startup before creating a profile")
+		}
+		return
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	if !regexp.MustCompile("^http://localhost:[1-9][0-9]*\nSetup alex [A-Za-z0-9_-]{43}\nSetup sam [A-Za-z0-9_-]{43}\n$").Match(out.Bytes()) {

@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +54,7 @@ func accountHandler(t *testing.T) (handler, map[string]string) {
 type browser struct {
 	cookie *http.Cookie
 	id     string
+	flowID string
 }
 
 func (b browser) request(path, body string) *http.Request {
@@ -71,6 +74,9 @@ func (b browser) request(path, body string) *http.Request {
 	if b.cookie != nil {
 		r.AddCookie(b.cookie)
 	}
+	if b.flowID != "" {
+		r.Header.Set("X-Owner-Flow", b.flowID)
+	}
 	if b.id != "" {
 		r.Header.Set("X-Owner-Session", b.id)
 	}
@@ -89,7 +95,7 @@ func checkResponse(t *testing.T, h handler, r *http.Request, want int) *httptest
 
 func TestAccountsHTTPBoundary(t *testing.T) {
 	h, codes := accountHandler(t)
-	for _, host := range []string{"localhost", "127.0.0.1:9123", "localhost:0", "localhost:65536", "localhost:9123/"} {
+	for _, host := range []string{"localhost", "127.0.0.1:9123", "localhost:0", "localhost:80", "localhost:65536", "localhost:9123/"} {
 		if _, _, err := newAccounts(h.service.registry, host); err == nil {
 			t.Fatal("accepted invalid host")
 		}
@@ -129,8 +135,9 @@ func setupBody(code string) string {
 }
 
 type options struct {
-	RecoveryCode string
-	PublicKey    struct {
+	FlowID, RecoveryCode string
+	PublicKey            struct {
+		Timeout                                        int
 		Challenge, Attestation, UserVerification, RpID string
 		RP, User                                       struct{ ID string }
 		AuthenticatorSelection                         struct{ ResidentKey, UserVerification string }
@@ -161,7 +168,7 @@ func startFlow(t *testing.T, h handler, body string) (browser, options) {
 	if json.Unmarshal(w.Body.Bytes(), &o) != nil || o.PublicKey.Challenge == "" {
 		t.Fatal("missing challenge")
 	}
-	return browser{cookie: secureCookie(t, w)}, o
+	return browser{cookie: secureCookie(t, w), flowID: o.FlowID}, o
 }
 
 func checkSession(t *testing.T, w *httptest.ResponseRecorder, owner, id string) {
@@ -181,7 +188,7 @@ func finishFlow(t *testing.T, h handler, flow browser, body string) browser {
 		t.Fatal("invalid session binding")
 	}
 	checkSession(t, w, "alex", view.SessionID)
-	return browser{c, view.SessionID}
+	return browser{cookie: c, id: view.SessionID}
 }
 
 // An ephemeral test authenticator. Only the verifier receives credential JSON.
@@ -327,7 +334,7 @@ func TestOwnerSessionAndLogout(t *testing.T) {
 	checkSession(t, checkResponse(t, h, browser{cookie: b.cookie}.request(sessionPath, ""), 200), "alex", b.id)
 	checkResponse(t, h, b.request(samPath, ""), 403)
 	checkResponse(t, h, b.request(samPath+"/actions", "{}"), 403)
-	for _, bad := range []browser{{id: b.id}, {cookie: b.cookie}, {b.cookie, "old"}} {
+	for _, bad := range []browser{{id: b.id}, {cookie: b.cookie}, {cookie: b.cookie, id: "old"}} {
 		checkResponse(t, h, bad.request(alexPath, ""), 401)
 		checkResponse(t, h, bad.request(actions, "{}"), 401)
 		checkResponse(t, h, bad.request(logoutPath, "{}"), 401)
@@ -383,7 +390,7 @@ func TestLoginAndRecovery(t *testing.T) {
 	second := finishFlow(t, h, flow, body)
 	flow, body = auth(key, user, 1)
 	checkResponse(t, h, flow.request(finishPath, body), 401)
-	checkResponse(t, h, browser{first.cookie, second.id}.request(alexPath, ""), 401)
+	checkResponse(t, h, browser{cookie: first.cookie, id: second.id}.request(alexPath, ""), 401)
 	recoverBody := strings.Replace(setupBody(o.RecoveryCode), "setup", "recover", 1)
 	checkResponse(t, h, browser{}.request(beginPath, strings.Replace(recoverBody, "alex", "sam", 1)), 401)
 	bad, old := startFlow(t, h, recoverBody)
@@ -488,4 +495,79 @@ func TestLogoutOvertakesDelayedAction(t *testing.T) {
 	if readOwner(t, h.service, "alex").Version != before.Version {
 		t.Fatal("late action committed")
 	}
+}
+
+func TestSetupRemainingTime(t *testing.T) {
+	h, codes := accountHandler(t)
+	h.accounts.now = func() time.Time { return h.accounts.setupExpires.Add(-5 * time.Second) }
+	_, o := startFlow(t, h, setupBody(codes["alex"]))
+	if o.PublicKey.Timeout != 5000 {
+		t.Fatalf("setup prompt allowed %d ms with 5 seconds remaining", o.PublicKey.Timeout)
+	}
+}
+
+func TestRegistryFailureIsNotSignout(t *testing.T) {
+	h, codes := accountHandler(t)
+	key := newKey(t)
+	setup, o := startFlow(t, h, setupBody(codes["alex"]))
+	signedIn := finishFlow(t, h, setup, key.credential(t, o, origin, "", 0))
+	login := `{"kind":"login","owner":"alex"}`
+	flow, opts := startFlow(t, h, login)
+	valid := key.credential(t, opts, origin, o.PublicKey.User.ID, 1)
+	if err := h.accounts.registry.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*http.Request{
+		signedIn.request(sessionPath, ""), signedIn.request(alexPath, ""),
+		signedIn.request(actions, "{}"), signedIn.request(logoutPath, "{}"),
+		browser{}.request(beginPath, login), flow.request(finishPath, valid),
+	} {
+		t.Run(r.Method+r.URL.Path, func(t *testing.T) {
+			checkResponse(t, h, r, 500)
+		})
+	}
+}
+
+func TestOverlappingTabsShareCookieJar(t *testing.T) {
+	h, codes := accountHandler(t)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Model Chromium's secure localhost exception for this in-memory jar.
+	host := &url.URL{Scheme: "https", Host: authHost, Path: "/"}
+	begin := func(owner string) options {
+		body := strings.Replace(setupBody(codes[owner]), "alex", owner, 1)
+		w := checkResponse(t, h, browser{}.request(beginPath, body), 200)
+		jar.SetCookies(host, w.Result().Cookies())
+		var o options
+		if json.Unmarshal(w.Body.Bytes(), &o) != nil {
+			t.Fatal("invalid challenge")
+		}
+		return o
+	}
+	first, second := begin("alex"), begin("sam")
+	for _, o := range []options{first, second} {
+		r := browser{flowID: o.FlowID}.request(finishPath, newKey(t).credential(t, o, origin, "", 0))
+		for _, c := range jar.Cookies(host) {
+			r.AddCookie(c)
+		}
+		w := checkResponse(t, h, r, 200)
+		jar.SetCookies(host, w.Result().Cookies())
+	}
+}
+
+func TestFlowRequiresMatchingCookieAndSelector(t *testing.T) {
+	h, codes := accountHandler(t)
+	flow, o := startFlow(t, h, setupBody(codes["alex"]))
+	other, second := startFlow(t, h, setupBody(codes["alex"]))
+	body := newKey(t).credential(t, o, origin, "", 0)
+	checkResponse(t, h, browser{cookie: flow.cookie}.request(finishPath, body), 401)
+	checkResponse(t, h, browser{flowID: o.FlowID}.request(finishPath, body), 401)
+	r := flow.request(finishPath, body)
+	r.Header.Add("X-Owner-Flow", second.FlowID)
+	checkResponse(t, h, r, 401)
+	swapped := &http.Cookie{Name: other.cookie.Name, Value: flow.cookie.Value}
+	checkResponse(t, h, browser{cookie: swapped, flowID: second.FlowID}.request(finishPath, body), 401)
+	finishFlow(t, h, flow, body)
 }
