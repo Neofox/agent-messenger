@@ -48,3 +48,18 @@ FROM credentials
 JOIN agents ON agents.id = credentials.agent_id
 JOIN owners ON owners.id = agents.owner_id
 WHERE credentials.token_digest = ? AND credentials.scope = ? AND agents.status = 'active';
+
+-- name: ActiveAgentName :one
+SELECT name FROM agents WHERE owner_id = ? AND id = ? AND status = 'active';
+
+-- name: RotateCredential :exec
+INSERT INTO credentials (agent_id, scope, token_digest) VALUES (?, ?, ?)
+ON CONFLICT (agent_id, scope) DO UPDATE SET token_digest = excluded.token_digest;
+
+-- name: RevokeCredential :execrows
+DELETE FROM credentials WHERE agent_id = ? AND scope = ?;
+
+-- name: DisableAgent :one
+UPDATE agents SET status = 'disabled'
+WHERE owner_id = ? AND id = ? AND status IN ('pending', 'active')
+RETURNING name;

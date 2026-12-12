@@ -41,6 +41,22 @@ func (q *Queries) ActiveAgent(ctx context.Context, arg ActiveAgentParams) (Activ
 	return i, err
 }
 
+const activeAgentName = `-- name: ActiveAgentName :one
+SELECT name FROM agents WHERE owner_id = ? AND id = ? AND status = 'active'
+`
+
+type ActiveAgentNameParams struct {
+	OwnerID string
+	ID      string
+}
+
+func (q *Queries) ActiveAgentName(ctx context.Context, arg ActiveAgentNameParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, activeAgentName, arg.OwnerID, arg.ID)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const appendEvent = `-- name: AppendEvent :exec
 INSERT INTO audit_events (owner_id, at_ns, kind, agent_id, name, scope)
 VALUES (?, ?, ?, ?, ?, ?)
@@ -163,6 +179,24 @@ func (q *Queries) CreateOwner(ctx context.Context, arg CreateOwnerParams) error 
 	return err
 }
 
+const disableAgent = `-- name: DisableAgent :one
+UPDATE agents SET status = 'disabled'
+WHERE owner_id = ? AND id = ? AND status IN ('pending', 'active')
+RETURNING name
+`
+
+type DisableAgentParams struct {
+	OwnerID string
+	ID      string
+}
+
+func (q *Queries) DisableAgent(ctx context.Context, arg DisableAgentParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, disableAgent, arg.OwnerID, arg.ID)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const issueInvitation = `-- name: IssueInvitation :execrows
 INSERT INTO invitations (owner_id, name, token_digest, expires_ns)
 SELECT ?1, ?2, ?3, ?4
@@ -262,4 +296,37 @@ func (q *Queries) OwnerHandle(ctx context.Context, id string) (string, error) {
 	var handle string
 	err := row.Scan(&handle)
 	return handle, err
+}
+
+const revokeCredential = `-- name: RevokeCredential :execrows
+DELETE FROM credentials WHERE agent_id = ? AND scope = ?
+`
+
+type RevokeCredentialParams struct {
+	AgentID string
+	Scope   string
+}
+
+func (q *Queries) RevokeCredential(ctx context.Context, arg RevokeCredentialParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, revokeCredential, arg.AgentID, arg.Scope)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const rotateCredential = `-- name: RotateCredential :exec
+INSERT INTO credentials (agent_id, scope, token_digest) VALUES (?, ?, ?)
+ON CONFLICT (agent_id, scope) DO UPDATE SET token_digest = excluded.token_digest
+`
+
+type RotateCredentialParams struct {
+	AgentID     string
+	Scope       string
+	TokenDigest []byte
+}
+
+func (q *Queries) RotateCredential(ctx context.Context, arg RotateCredentialParams) error {
+	_, err := q.db.ExecContext(ctx, rotateCredential, arg.AgentID, arg.Scope, arg.TokenDigest)
+	return err
 }
