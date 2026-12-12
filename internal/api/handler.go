@@ -25,6 +25,7 @@ type Principal struct {
 }
 
 // Timing configures the polling interval and deadline for wait requests.
+// Nonpositive values use the defaults of 100 milliseconds and 5 seconds, respectively.
 type Timing struct {
 	Interval time.Duration
 	Timeout  time.Duration
@@ -42,6 +43,7 @@ func New(store *mailbox.Store, tokens map[string]Principal, timing Timing) http.
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/messages", h.route(http.MethodPost, false, h.send))
 	mux.HandleFunc("/v1/inbox", h.route(http.MethodGet, false, h.inbox))
+	mux.HandleFunc("/v1/wait", h.route(http.MethodGet, true, h.notify))
 	mux.HandleFunc("/v1/messages/{id}", h.route(http.MethodGet, false, h.read))
 	mux.HandleFunc("/v1/messages/{id}/ack", h.route(http.MethodPost, false, h.ack))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) })
