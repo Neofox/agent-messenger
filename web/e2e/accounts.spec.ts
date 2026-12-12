@@ -1,0 +1,30 @@
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { test } from "./demo";
+
+// Even with tracing off, Playwright Test can save the page on failure.
+// Keep the actual Playwright Library sessions outside the runner. No browser
+// events, stdout, stderr or assertion payloads enter the report.
+async function rehearse(binary: string, scenario: string) {
+  test.setTimeout(60_000);
+  const child = fork("e2e/accountBrowser.ts", [binary, scenario], {
+    execArgv: ["--experimental-strip-types"],
+    env: { ...process.env, DEBUG: "", PWDEBUG: "", NODE_OPTIONS: "" },
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+    timeout: 45_000,
+  });
+  let checkpoint = "startup";
+  child.on("message", value => {
+    if (typeof value === "string" && /^[a-z :0-9]{1,60}$/.test(value)) checkpoint = value;
+  });
+  const [code] = await once(child, "close");
+  if (code !== 0) throw new Error("Account rehearsal failed at " + checkpoint);
+}
+
+test("owner isolation, pending and active messages and revoked grants survive restart", async ({ binary }) => {
+  await rehearse(binary, "restart");
+});
+
+test("cancel keeps the old key, recovery rejects replays, stale sessions and the old key", async ({ binary }) => {
+  await rehearse(binary, "recovery");
+});

@@ -115,3 +115,25 @@ test("suspended recovery cannot reveal a code until the session is rechecked", a
   await expect(page.getByRole("button", { name: "Retry" })).toBeFocused();
   await expect(code).toHaveCount(0);
 });
+
+test("the zoomed sign-in label fits the button on a narrow phone", async ({ page, demo }) => {
+  await page.setViewportSize({ width: 1280, height: 810 });
+  await page.route("**/api/session", route => route.fulfill({ json: anonymous }));
+  await page.goto(demo);
+  const submit = page.getByRole("button", { name: "Sign in with passkey" });
+  await expect(submit).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await expect(submit).toBeVisible();
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce", forcedColors: "none" });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.evaluate(() => document.fonts.ready);
+  expect(await submit.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const label = range.getBoundingClientRect();
+    return box.top <= label.top && label.bottom <= box.bottom &&
+      box.left <= label.left && label.right <= box.right;
+  })).toBe(true);
+});

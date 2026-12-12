@@ -3,9 +3,9 @@
 .brand { display: flex; align-items: center; justify-content: center; gap: .625rem; font-size: 1.25rem; font-weight: 710; letter-spacing: -.045em; margin-block-end: 1.5rem; }
 .shell .valley { block-size: auto; aspect-ratio: 3.6; object-position: 70% center; }
 .content { padding: clamp(1.25rem, 7cqi, 2rem); }
-.content, .content form, .field { display: grid; grid-template-columns: minmax(0, 1fr); }
+.content, .field { display: grid; grid-template-columns: minmax(0, 1fr); }
 .content { gap: .875rem; }
-.content form { gap: 1.125rem; margin-block-start: .5rem; }
+.content form { display: flex; flex-direction: column; gap: 1.125rem; margin-block-start: .5rem; }
 .content p { color: var(--muted); line-height: 1.55; }
 .content button { min-block-size: 3rem; }
 .field { gap: .375rem; }
