@@ -1,0 +1,10 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: internal/mailbox/schema.sql
+    queries: internal/mailbox/queries.sql
+    gen:
+      go:
+        package: dbgen
+        out: internal/mailbox/dbgen
+        sql_package: database/sql
