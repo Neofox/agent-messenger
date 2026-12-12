@@ -37,11 +37,11 @@ Keep the four tasks in order. Use context as the first argument on registry oper
 
 **Interfaces:** `Open(path string) (*Registry, error)`, `(*Registry).Close() error`, `Bootstrap(ctx context.Context, first, second string) ([2]Owner, error)`, `Audit(ctx context.Context, ownerToken string) ([]Event, error)`. Owner has string fields ID, Handle and Token. Event has Sequence int64, At time.Time (UTC), Kind, AgentID, Name and Scope strings. Use empty strings for inapplicable values. Use stable `ErrDenied` for authorization failure. Internally share name validation, ID and token helpers, owner lookup, transaction and audit helpers. Allow a package-private clock for tests.
 
-- [ ] Write `TestBootstrap`, `TestBootstrapConcurrent`, `TestOwnerAudit` and `TestBootstrapRollback`. Check duplicate, invalid and 32/33-character names, two independent sessions, invalid token denial, one winner across two handles, private ordered events and unchanged IDs on reopen. Force audit failure with a SQLite trigger and retry after removing it.
-- [ ] Run `rtk go test ./internal/identity`. Expect a missing registry.
-- [ ] Implement owner and audit storage, two-owner bootstrap with an `owner_created` event per owner, and reusable transaction helpers. Use WAL, per-connection foreign keys, finite busy timeout and serialized writes before validation of mutable state. Use random IDs of at least 128 bits and 256-bit tokens, store only SHA-256 token digests. Generate the queries.
-- [ ] Run `rtk go test -race -count=3 ./internal/identity` and `rtk git diff --exit-code -- internal/mailbox`. Require three clean passes and no mailbox diff.
-- [ ] Commit the generation config and registry paths with subject `Persist two local owners and their isolated audit trails`.
+- [x] Write `TestBootstrap`, `TestBootstrapConcurrent`, `TestOwnerAudit` and `TestBootstrapRollback`. Check duplicate, invalid and 32/33-character names, two independent sessions, invalid token denial, one winner across two handles, private ordered events and unchanged IDs on reopen. Force audit failure with a SQLite trigger and retry after removing it.
+- [x] Run `rtk go test ./internal/identity`. Expect a missing registry.
+- [x] Implement owner and audit storage, two-owner bootstrap with an `owner_created` event per owner, and reusable transaction helpers. Use WAL, per-connection foreign keys, finite busy timeout and serialized writes before validation of mutable state. Use random IDs of at least 128 bits and 256-bit tokens, store only SHA-256 token digests. Generate the queries.
+- [x] Run `rtk go test -race -count=3 ./internal/identity` and `rtk git diff --exit-code -- internal/mailbox`. Require three clean passes and no mailbox diff.
+- [x] Commit the generation config and registry paths with subject `Persist two local owners and their isolated audit trails`.
 
 ### Task 2 · Issue, claim and approve invitations
 
@@ -49,11 +49,11 @@ Keep the four tasks in order. Use context as the first argument on registry oper
 
 **Interfaces:** Use the existing Registry, owner token, Event, clock and transaction helpers. Add `Invite(ctx context.Context, ownerToken, name string) (string, error)`, `Claim(ctx context.Context, invitation string) (Agent, Keys, error)`, `Approve(ctx context.Context, ownerToken, agentID string) error`, `Authenticate(ctx context.Context, token, scope string) (Agent, error)`. Agent has string ID, OwnerID and Address. Keys has string Read, Send and Listen. The only scope strings are `read`, `send` and `listen`. Add events `invited`, `claimed` and `approved` with agent name and, once claimed, ID.
 
-- [ ] Write `TestInvite`, `TestClaimRace`, `TestClaimRollback` and `TestApproval`. Exercise a replaced invitation, rejection exactly ten minutes after issue across reopen, simultaneous claims through independent connections, forced audit failure and retry, same name with two owners, duplicate registration denial, pending keys denied, wrong owner or key type denied, all three scopes after approval, and no secret bytes in SQLite.
-- [ ] Run `rtk go test ./internal/identity -run 'Test(Invite|Claim|Approval)'`. Expect missing invitation methods.
-- [ ] Add owner-bound invites, atomic consumption and pending agent creation, owner approval and scoped authentication. Derive the address from the stored owner and name. Do not accept caller-supplied ownership. Regenerate queries.
-- [ ] Run `rtk go test -race -shuffle=on -count=3 ./internal/identity`. Require one successful claim in every race, no retries after consumption and no partial state.
-- [ ] Commit only the identity files with subject `Claim one-time invitations and require owner approval`.
+- [x] Write `TestInvite`, `TestClaimRace`, `TestClaimRollback` and `TestApproval`. Exercise a replaced invitation, rejection exactly ten minutes after issue across reopen, simultaneous claims through independent connections, forced audit failure and retry, same name with two owners, duplicate registration denial, pending keys denied, wrong owner or key type denied, all three scopes after approval, and no secret bytes in SQLite.
+- [x] Run `rtk go test ./internal/identity -run 'Test(Invite|Claim|Approval)'`. Expect missing invitation methods.
+- [x] Add owner-bound invites, atomic consumption and pending agent creation, owner approval and scoped authentication. Derive the address from the stored owner and name. Do not accept caller-supplied ownership. Regenerate queries.
+- [x] Run `rtk go test -race -shuffle=on -count=3 ./internal/identity`. Require one successful claim in every race, no retries after consumption and no partial state.
+- [x] Commit only the identity files with subject `Claim one-time invitations and require owner approval`.
 
 ### Task 3 · Rotate, revoke and disable an agent
 
@@ -61,11 +61,11 @@ Keep the four tasks in order. Use context as the first argument on registry oper
 
 **Interfaces:** Consume Bootstrap, Audit, Invite, Claim, Approve, Authenticate, Agent and Keys. Add `Rotate(ctx context.Context, ownerToken, agentID, scope string) (string, error)`, `Revoke(ctx context.Context, ownerToken, agentID, scope string) error`, `Disable(ctx context.Context, ownerToken, agentID string) error`. Audit a successful change as `rotated`, `revoked` or `disabled`. Include the agent ID and name plus scope for rotation and revocation.
 
-- [ ] Write `TestKeyLifecycle`, `TestDisable`, `TestRotateRollback` and `TestFreshProcess`. Check all scopes independently, wrong owner, invalid scope, pending denial, rotation after revocation, failed audit preserving the old key, permanent disablement and address reservation. Pass synthetic credentials via stdin to a bounded test subprocess. It must reopen the same file and check used invitations, live and invalid keys, disabled status, stable IDs, ordered isolated events and redaction.
-- [ ] Run `rtk go test ./internal/identity -run 'Test(KeyLifecycle|Disable|Rotate|FreshProcess)'`. Expect missing controls.
-- [ ] Implement ownership and status checks in the same transaction as each change. Reject repeated no-op revocations and disablements. Regenerate queries. Neither a new key nor approval can restore a disabled identity.
-- [ ] Run `rtk go test -race -shuffle=on -count=3 ./internal/identity`. Require clean restart, rollback and isolation results.
-- [ ] Commit the registry changes with subject `Make scoped credential changes and agent disablement durable`.
+- [x] Write `TestKeyLifecycle`, `TestDisable`, `TestRotateRollback` and `TestFreshProcess`. Check all scopes independently, wrong owner, invalid scope, pending denial, rotation after revocation, failed audit preserving the old key, permanent disablement and address reservation. Pass synthetic credentials via stdin to a bounded test subprocess. It must reopen the same file and check used invitations, live and invalid keys, disabled status, stable IDs, ordered isolated events and redaction.
+- [x] Run `rtk go test ./internal/identity -run 'Test(KeyLifecycle|Disable|Rotate|FreshProcess)'`. Expect missing controls.
+- [x] Implement ownership and status checks in the same transaction as each change. Reject repeated no-op revocations and disablements. Regenerate queries. Neither a new key nor approval can restore a disabled identity.
+- [x] Run `rtk go test -race -shuffle=on -count=3 ./internal/identity`. Require clean restart, rollback and isolation results.
+- [x] Commit the registry changes with subject `Make scoped credential changes and agent disablement durable`.
 
 ### Task 4 · Demonstrate two independent owners locally
 
@@ -73,8 +73,8 @@ Keep the four tasks in order. Use context as the first argument on registry oper
 
 **Interfaces:** Consume all three earlier tasks through the public registry API. Use `run(out io.Writer) error` and an argument-free `go run ./cmd/identities`. End with a fixed cleanup result. A failed assertion, argument or write must return a failing exit status. No user-controlled text or secrets in output.
 
-- [ ] Write `TestIdentities` and `TestOutputFailure`. Assert the exact sequence of sanitized results, zero leftover files, an untouched sibling, and cleanup before a failing write. Include the two synthetic addresses and scoped audit evidence.
-- [ ] Run `rtk go test ./cmd/identities`. Expect missing runner.
-- [ ] Demonstrate approval for `@alex/muse` and `@sam/muse`, denial of a pending third agent, replay and cross-owner denial, rotation, revocation, permanent disablement, unaffected owner access, reopen and independent audit inspection. Use a disposable private directory and finish cleanup before printing. Document persistence boundaries and reproduction. Keep passkeys, owner recovery, pairing and real Muse results open. Link the design and plan.
-- [ ] Run `rtk go run ./cmd/identities`, `rtk go run ./cmd/rehearse`, `rtk go vet ./...` and `rtk go test -race -shuffle=on -count=3 ./...`. Require all checks to pass. Regenerate SQL and require a clean diff against committed query packages.
-- [ ] Commit the command and documentation with subject `Demonstrate local identity enrollment and isolation`.
+- [x] Write `TestIdentities` and `TestOutputFailure`. Assert the exact sequence of sanitized results, zero leftover files, an untouched sibling, and cleanup before a failing write. Include the two synthetic addresses and scoped audit evidence.
+- [x] Run `rtk go test ./cmd/identities`. Expect missing runner.
+- [x] Demonstrate approval for `@alex/muse` and `@sam/muse`, denial of a pending third agent, replay and cross-owner denial, rotation, revocation, permanent disablement, unaffected owner access, reopen and independent audit inspection. Use a disposable private directory and finish cleanup before printing. Document persistence boundaries and reproduction. Keep passkeys, owner recovery, pairing and real Muse results open. Link the design and plan.
+- [x] Run `rtk go run ./cmd/identities`, `rtk go run ./cmd/rehearse`, `rtk go vet ./...` and `rtk go test -race -shuffle=on -count=3 ./...`. Require all checks to pass. Regenerate SQL and require a clean diff against committed query packages.
+- [x] Commit the command and documentation with subject `Demonstrate local identity enrollment and isolation`.
