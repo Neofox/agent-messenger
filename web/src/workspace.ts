@@ -33,6 +33,30 @@ export function inviteError(name: string, agents: Agent[]) {
   return existing ? "This address is already in use." : "";
 }
 
+export function muse(snapshot: Snapshot) {
+  return snapshot.agents.find(agent => agent.name === "muse")!;
+}
+
+export function compose(snapshot: Snapshot, body: string, replyTo: string) {
+  const key = crypto.randomUUID();
+  if (snapshot.thread.state === "idle") {
+    return { kind: "request", agentId: muse(snapshot).id, key, body } as const;
+  }
+  // The strict HTTP decoder rejects present but empty optional strings.
+  return { kind: "send", threadId: snapshot.thread.id, key, body, ...(replyTo && { replyTo }) } as const;
+}
+
+const encoder = new TextEncoder();
+
+export function measureMessage(body: string) {
+  const bytes = encoder.encode(body).length;
+  // Match Go's Unicode whitespace rules, including U+0085.
+  if (!/\P{White_Space}/u.test(body)) return { bytes, error: "Enter some text." };
+  if (!body.isWellFormed()) return { bytes, error: "Remove the invalid character." };
+  if (bytes > 512) return { bytes, error: "Shorten the text to 512 bytes or fewer." };
+  return { bytes, error: "" };
+}
+
 export function createWorkspace(initial: Owner) {
   const [owner, setOwner] = createSignal(initial);
   const [snapshot, setSnapshot] = createSignal<Snapshot>();
@@ -66,7 +90,9 @@ export function createWorkspace(initial: Owner) {
       if (visit !== generation) return;
       // A restarted demo may have the same event count but different identities.
       const current = snapshot();
-      if (action || next.version !== current?.version || next.agents.length !== current.agents.length ||
+      // Disabling an idle peer changes availability without a local audit event.
+      if (action || next.version !== current?.version || next.thread.state !== current.thread.state ||
+          next.thread.id !== current.thread.id || next.agents.length !== current.agents.length ||
           next.agents.some((agent, i) => agent.id !== current.agents[i].id)) {
         setSnapshot(next);
       }

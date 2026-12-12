@@ -1,19 +1,22 @@
-import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { render } from "solid-js/web";
-import { ArrowLeft, Bot, Check, ChevronDown, History, Plus, RefreshCw } from "lucide-solid";
+import { ArrowLeft, Bot, Check, ChevronDown, History, MessageCircle, Plus, RefreshCw } from "lucide-solid";
 import { createStatus, createWorkspace, initialOwner } from "./workspace";
 import type { Action, Agent, Owner, Snapshot } from "./api";
 import { Disclosure, display } from "./Identity";
 import { Profile, Roster } from "./Agents";
+import { Messages } from "./Messages";
 import { Activity } from "./Activity";
 import { DecisionDialog, type Decision } from "./Decision";
 import logo from "./art/messenger.svg";
 import s from "./App.module.css";
 
+type Page = "Agents" | "Messages" | "Activity";
+
 function App() {
   let content!: HTMLElement;
   const app = createWorkspace(initialOwner(location.search));
-  const [historyView, setHistoryView] = createSignal(false);
+  const [page, setPage] = createSignal<Page>("Agents");
   const [filter, setFilter] = createSignal("");
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal("");
@@ -28,8 +31,7 @@ function App() {
   });
 
   createEffect(() => {
-    const page = historyView() ? "Activity" : "Agents";
-    document.title = `${page} · ${display(app.owner())} · Agent Messenger`;
+    document.title = `${page()} · ${display(app.owner())} · Agent Messenger`;
   });
 
   function focus(selector: string) {
@@ -41,11 +43,11 @@ function App() {
     if (app.error() && !app.snapshot() && !dialog()) focus('[role="alert"] button');
   });
 
-  function navigate(history: boolean, id = "") {
+  function navigate(next: Page, id = "") {
     navigation++;
     batch(() => {
       setDrill(false);
-      setHistoryView(history);
+      setPage(next);
       setFilter(id);
       setQuery("");
       setMessage("");
@@ -59,13 +61,13 @@ function App() {
     window.history.replaceState(null, "", "/?owner=" + owner);
     setDialog(undefined);
     setSelected("");
-    navigate(false);
+    navigate(page() === "Messages" ? "Messages" : "Agents");
     void app.switchOwner(owner);
   }
 
   function select(target: Agent) {
     navigation++;
-    if (historyView()) navigate(false);
+    if (page() !== "Agents") navigate("Agents");
     setSelected(target.id);
     setDrill(true);
     setMessage("");
@@ -91,7 +93,7 @@ function App() {
       setDialog(undefined);
       if (result) {
         setMessage("Account changed. Review the latest details.");
-        focus(pending.decision.kind === "invite" ? "h1" : "#profile-name");
+        focus(pending.decision.kind === "invite" || page() === "Messages" ? "h1" : "#profile-name");
       }
     } else if (result && manual) {
       setMessage("Data refreshed.");
@@ -124,19 +126,35 @@ function App() {
     const pending = dialog();
     if (!pending || app.busy()) return;
     setDialog(undefined);
+    await submit(pending.before, action);
+  }
+
+  async function submit(before: Snapshot, action: Action) {
+    setMessage("");
     const view = navigation;
     const previousFocus = document.activeElement;
-    const result = await app.submit(pending.before, action);
+    const result = await app.submit(before, action);
     if (!result || result !== app.snapshot()) return;
     // The snapshot must update even if the user has moved on during the request.
     // In that case keep their current view, search and keyboard focus intact.
     const focusMoved = document.activeElement !== document.body && document.activeElement !== previousFocus;
-    if (view !== navigation || focusMoved) return;
+    const saved = !app.error();
+    if (view !== navigation || focusMoved) return saved;
     if (app.error()) {
       focus('[role="alert"]');
       return;
     }
-    if (action.kind === "invite") {
+    if (page() === "Messages") {
+      if (action.kind === "send") {
+        setMessage("Message added.");
+        focus(document.querySelector("textarea") ? "textarea" : "#conversation-title");
+      } else {
+        if (action.kind === "disconnect") setMessage("Muses disconnected.");
+        if (action.kind === "decline") setMessage("Request declined.");
+        if (action.kind === "withdraw") setMessage("Request withdrawn.");
+        focus("#conversation-title");
+      }
+    } else if (action.kind === "invite") {
       const added = result.agents.find(a => a.name === action.name);
       setQuery("");
       if (added) select(added);
@@ -145,6 +163,7 @@ function App() {
       setMessage("Changes saved.");
       focus("#profile-name");
     }
+    return true;
   }
 
   return <>
@@ -158,10 +177,13 @@ function App() {
       <div class={s.container}>
         <div class={s.brand}><img src={logo} alt="" width={35} height={35} />Agent Messenger</div>
         <nav aria-label="Workspace">
-          <button aria-current={!historyView() ? "page" : undefined} onClick={() => navigate(false)}>
+          <button aria-current={page() === "Agents" ? "page" : undefined} onClick={() => navigate("Agents")}>
             <Bot size={18} />Agents
           </button>
-          <button aria-current={historyView() ? "page" : undefined} onClick={() => navigate(true)}>
+          <button aria-current={page() === "Messages" ? "page" : undefined} onClick={() => navigate("Messages")}>
+            <MessageCircle size={17} />Messages
+          </button>
+          <button aria-current={page() === "Activity" ? "page" : undefined} onClick={() => navigate("Activity")}>
             <History size={17} />Activity
           </button>
         </nav>
@@ -186,11 +208,11 @@ function App() {
     </header>
     <main ref={content} class={s.container} id="content" tabIndex={-1} data-profile={drill() && !!agent()}>
       <div class={s.toolbar}>
-        <h1 tabIndex={-1}>{historyView() ? "Activity" : "Agents"}</h1>
+        <h1 tabIndex={-1}>{page()}</h1>
         <button class={s.back} onClick={back}><ArrowLeft size={17} />Back to agents</button>
         <button class={s.iconButton} aria-label="Refresh" title="Refresh" aria-disabled={app.busy()}
           onClick={() => void refresh(true)}><RefreshCw size={17} /></button>
-        <Show when={!historyView()}>
+        <Show when={page() === "Agents"}>
           <button class={s.primary} aria-haspopup="dialog" disabled={!app.snapshot() || app.busy()} onClick={() => decide({ kind: "invite" })}>
             <Plus size={18} />Invite agent
           </button>
@@ -207,19 +229,25 @@ function App() {
           <Show when={!app.snapshot()}><button class={s.secondary} onClick={() => void refresh(true)}>Retry</button></Show>
         </div>
       </Show>
-      <Show when={app.snapshot()} fallback={app.busy() && <p class={s.empty}>Loading agents…</p>}>
-        {snapshot => <Show when={!historyView()} fallback={
-          <Activity snapshot={snapshot()} filter={filter()} setFilter={setFilter} select={select} />
-        }>
-          <div class={s.workspace}>
-            <Roster agents={snapshot().agents} selected={agent()} query={query()}
-              search={value => { navigation++; setQuery(value); }} select={select} />
-            <Show when={agent()}>{target =>
-              <Profile agent={target()} snapshot={snapshot()} busy={app.busy()} decide={decide}
-                history={() => navigate(true, target().id)} />
-            }</Show>
-          </div>
-        </Show>}
+      <Show when={app.snapshot()} fallback={app.busy() && <p class={s.empty}>Loading…</p>}>
+        {snapshot => <Switch>
+          <Match when={page() === "Messages"}>
+            <Messages snapshot={snapshot()} busy={app.busy()} saving={app.saving()} submit={submit} decide={decide} />
+          </Match>
+          <Match when={page() === "Activity"}>
+            <Activity snapshot={snapshot()} filter={filter()} setFilter={setFilter} select={select} />
+          </Match>
+          <Match when={page() === "Agents"}>
+            <div class={s.workspace}>
+              <Roster agents={snapshot().agents} selected={agent()} query={query()}
+                search={value => { navigation++; setQuery(value); }} select={select} />
+              <Show when={agent()}>{target =>
+                <Profile agent={target()} snapshot={snapshot()} busy={app.busy()} decide={decide}
+                  history={() => navigate("Activity", target().id)} />
+              }</Show>
+            </div>
+          </Match>
+        </Switch>}
       </Show>
       <Show when={dialog()} keyed>{pending =>
         <DecisionDialog snapshot={pending.before} decision={pending.decision} busy={app.busy()}

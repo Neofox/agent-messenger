@@ -1,19 +1,25 @@
 import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
 import { X } from "lucide-solid";
-import type { Action, Agent, Snapshot } from "./api";
+import type { Action, Agent, ConversationAction, Snapshot } from "./api";
 import { inviteError, nameHint, namePattern } from "./workspace";
 import s from "./App.module.css";
 
-type Change = Exclude<Action, {kind: "invite"}>;
-export type Decision = { kind: "invite" } | Change;
+type Change = Exclude<Action, ConversationAction | { kind: "invite" }>;
+export type Decision = { kind: "invite" } | Change | Extract<Action, { kind: "disconnect" }>;
 
-function explanation(action: Decision, agent: Agent) {
+function explanation(action: Decision, agent: Agent | undefined, snapshot: Snapshot) {
+  const state = snapshot.thread.state;
+  const paired = agent?.name === "muse" && !!snapshot.thread.id;
   switch (action.kind) {
     case "invite": return ["Invite agent", "The demo simulates a claim immediately. You’ll review the agent before any keys work."];
     case "approve": return ["Approve agent", "Activate the read, send and listen keys for this identity. Approval grants no contacts, conversation access or permission to run tools."];
-    case "disable": return ["Disable agent", "Permanently block every key and reserve this address. You can’t undo this or invite the same name again."];
-    case "revoke": return ["Revoke " + action.scope + " key", "This key will stop working immediately. You can restore access later with a fresh key."];
-    case "rotate": return agent[action.scope]
+    case "disconnect": return ["Disconnect", "Both owners and their Muses will lose access to this conversation. Copies already shown can’t be recalled. Starting over requires a new request and approval."];
+    case "disable": return ["Disable agent", "Permanently block every key and reserve this address. You can’t undo this or invite the same name again." +
+      (paired ? " This also ends the current " + (state === "active" ? "conversation." : "pairing request.") : "")];
+    case "revoke": return ["Revoke " + action.scope + " key", "This key will stop working immediately. You can restore access later with a fresh key." +
+      (paired && action.scope === "send" && state === "outgoing"
+        ? " This withdraws your pairing request. Restoring the key won’t restore the note." : "")];
+    case "rotate": return agent?.[action.scope]
       ? ["Rotate " + action.scope + " key", "Replace this key with a fresh one. The previous key will stop working immediately."]
       : ["Restore " + action.scope + " key", "Issue a fresh key and turn this permission back on. The previous key stays invalid."];
   }
@@ -32,11 +38,12 @@ export function DecisionDialog(props: {
   const id = createUniqueId();
   const decision = props.decision;
   const invite = decision.kind === "invite";
-  const agent = props.snapshot.agents.find(a => !invite && a.id === decision.agentId)!;
+  const disconnect = decision.kind === "disconnect";
+  const agent = "agentId" in decision ? props.snapshot.agents.find(a => a.id === decision.agentId) : undefined;
   const [name, setName] = createSignal("");
   const [error, setError] = createSignal("");
-  const [title, description] = explanation(decision, agent);
-  const danger = decision.kind === "disable" || decision.kind === "revoke";
+  const [title, description] = explanation(decision, agent, props.snapshot);
+  const danger = disconnect || decision.kind === "disable" || decision.kind === "revoke";
 
   function validate() {
     const message = inviteError(input.value, props.snapshot.agents);
@@ -69,7 +76,7 @@ export function DecisionDialog(props: {
           <X size={19} aria-hidden="true" />
         </button>
       </header>
-      <Show when={!invite}><strong id={id + "-target"} class={s.address}>{agent.address}</strong></Show>
+      <Show when={!invite}><strong id={id + "-target"} class={s.address}>{disconnect ? "@alex/muse and @sam/muse" : agent?.address}</strong></Show>
       <p id={id + "-effect"}>{description}</p>
       <Show when={invite}>
         <label for={id + "-name"}>Agent name <span aria-hidden="true">(required)</span></label>

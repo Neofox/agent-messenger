@@ -84,7 +84,7 @@ button:hover { background: var(--subtle); }
 button:disabled, button[aria-disabled=true] { opacity: .58; cursor: default; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .skip { position: fixed; inset: 8px auto auto 8px; z-index: 9; background: var(--surface); color: var(--violet); padding: 12px; }
-.skip:not(:focus) { transform: translateY(calc(-100% - 16px)); }
+.skip:not(:focus) { clip-path: inset(50%); }
 
 .container { width: min(1140px, 92%); margin: auto; }
 .top { background: var(--surface); border-bottom: 1px solid var(--line); }
@@ -96,7 +96,7 @@ button:disabled, button[aria-disabled=true] { opacity: .58; cursor: default; }
 .top .container { min-height: 73px; flex-wrap: wrap; }
 .brand { font-size: 1.125rem; font-weight: 710; letter-spacing: -.045em; gap: 9px; }
 .brand img { width: 35px; }
-.top nav { margin-inline-start: clamp(36px, 6vw, 90px); gap: 24px; align-self: stretch; }
+.top nav { margin-inline-start: clamp(24px, 5vw, 72px); gap: clamp(8px, 1.6vw, 24px); align-self: stretch; flex-wrap: wrap; }
 .top nav button {
   position: relative;
   align-self: stretch;
@@ -304,7 +304,7 @@ div.record { padding-right: 53px; }
   .top .container { padding-top: 13px; }
   .top .disclosure { margin-inline-start: auto; }
   .top nav { margin: 8px 0 0; order: 4; width: 100%; min-height: 44px; gap: 0; }
-  .top nav button { flex: 1; }
+  .top nav button { flex: 1 1 auto; min-height: 44px; }
   .toolbar { margin-block-start: 16px; gap: 8px; }
   h1 { font-size: 1.5625rem; }
   .workspace { display: block; }
@@ -349,7 +349,7 @@ div.record { padding-right: 53px; }
   .modal { padding: 19px; }
 }
 @media (max-width: 23.125em) {
-  .scopeIcon, .record .avatar { display: none; }
+  .scopeIcon, .record .avatar, .top nav svg { display: none; }
   .row { gap: 7px; padding-inline: 5px; }
   .review { padding: 5px; }
 }

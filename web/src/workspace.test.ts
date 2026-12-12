@@ -1,7 +1,7 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  activity, createStatus, createWorkspace, initialOwner, inviteError, roster,
+  activity, compose, createStatus, createWorkspace, initialOwner, inviteError, measureMessage, roster,
 } from "./workspace";
 import type { Agent, Snapshot } from "./api";
 
@@ -16,7 +16,9 @@ function agent(name: string, status: Agent["status"], owner = "alex"): Agent {
 const muse = agent("muse", "active");
 const scout = agent("scout", "disabled");
 const deepseek = agent("deepseek", "pending");
+const idle: Snapshot["thread"] = { id: "", state: "idle", note: "", messages: [] };
 const alex: Snapshot = {
+  thread: idle,
   owner: "alex", version: 3, agents: [scout, muse, deepseek],
   events: [
     { sequence: 1, at: "2026-12-13T00:00:00Z", agentId: "", name: "muse", kind: "invited", scope: "" },
@@ -24,7 +26,7 @@ const alex: Snapshot = {
     { sequence: 3, at: "2026-12-13T00:02:00Z", agentId: scout.id, name: "scout", kind: "disabled", scope: "" },
   ],
 };
-const sam: Snapshot = { owner: "sam", version: 1, agents: [agent("muse", "active", "sam")], events: [] };
+const sam: Snapshot = { thread: idle, owner: "sam", version: 1, agents: [agent("muse", "active", "sam")], events: [] };
 
 it("accepts only a known simulated owner from the URL", () => {
   expect(initialOwner("?owner=sam")).toBe("sam");
@@ -187,4 +189,86 @@ it("preserves a decision across an unchanged read but invalidates it for fresh I
   expect(app.snapshot()).toEqual(restarted);
   await app.submit(before, revoke);
   expect(requests).toHaveBeenCalledTimes(3);
+});
+
+it("counts UTF-8 bytes including whitespace and rejects overlong or malformed text", () => {
+  const exact = "봄".repeat(169) + "\n🌱";
+  expect(measureMessage(exact)).toEqual({ bytes: 512, error: "" });
+  expect(measureMessage(exact + " ").error).toBeTruthy();
+  expect(measureMessage("\ud800").error).toBeTruthy();
+  for (const blank of ["", "\n \t", "\u3000", "\u0085"]) {
+    expect(measureMessage(blank).error).toBeTruthy();
+  }
+});
+
+it("observes a disabled peer even when the local owner's event count is unchanged", async () => {
+  const requests = transport();
+  const app = createWorkspace("alex");
+  await app.refresh();
+  const before = app.snapshot()!;
+  requests.mockResolvedValueOnce(Response.json({ ...alex, thread: { ...idle, state: "unavailable" } }));
+  await app.refresh();
+  expect(app.snapshot()?.thread.state).toBe("unavailable");
+  await app.submit(before, { kind: "request", agentId: muse.id, body: "Hello", key: crypto.randomUUID() });
+  expect(requests).toHaveBeenCalledTimes(2);
+});
+
+const request = { kind: "request", agentId: muse.id, body: "  안녕\n<봄> 🌱", key: crypto.randomUUID() } as const;
+const outgoing = {
+  ...alex, version: 4, thread: { ...idle, state: "outgoing", id: "first", note: request.body },
+};
+
+it("reconciles a lost request with one read and never echoes the note in feedback", async () => {
+  const requests = transport();
+  const app = createWorkspace("alex");
+  await app.refresh();
+  requests.mockRejectedValueOnce(new Error(request.body)).mockResolvedValueOnce(Response.json(outgoing));
+  await app.submit(app.snapshot()!, request);
+  expect(app.snapshot()).toEqual(outgoing);
+  expect(app.error()).toBeTruthy();
+  expect(app.error()).not.toContain(request.body);
+  expect(requests.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"])).toEqual([
+    ["/api/owners/alex", "GET"], ["/api/owners/alex/actions", "POST"], ["/api/owners/alex", "GET"],
+  ]);
+  expect(JSON.parse(String(requests.mock.calls[1][1]?.body))).toEqual({ ...request, version: 3 });
+});
+
+it("discards a late note when the owner has switched during reconciliation", async () => {
+  const requests = transport();
+  const app = createWorkspace("alex");
+  await app.refresh();
+  const started = Promise.withResolvers<void>();
+  const delayed = Promise.withResolvers<Response>();
+  requests.mockRejectedValueOnce(new Error("offline")).mockImplementationOnce(() => {
+    started.resolve();
+    return delayed.promise;
+  }).mockResolvedValueOnce(Response.json(sam));
+  const saving = app.submit(app.snapshot()!, request);
+  await started.promise;
+  await app.switchOwner("sam");
+  delayed.resolve(Response.json(outgoing));
+  await saving;
+  expect(app.snapshot()).toEqual(sam);
+  expect(app.error()).toBe("");
+});
+
+it("blocks decisions on snapshots with a missing thread", async () => {
+  const requests = transport();
+  const app = createWorkspace("alex");
+  await app.refresh();
+  requests.mockResolvedValueOnce(Response.json({ ...alex, thread: undefined }));
+  await app.refresh();
+  expect(app.snapshot()).toBeUndefined();
+  expect(app.error()).toBeTruthy();
+});
+
+it("omits an empty reply target on the wire and binds replies to the chosen message", () => {
+  const before: Snapshot = { ...alex, thread: { ...idle, state: "active", id: "current" } };
+  const body = "  Coffee?\n";
+  const plain = compose(before, body, "");
+  const reply = compose(before, body, "original");
+  expect(plain).toEqual({ kind: "send", body, threadId: "current", key: expect.any(String) });
+  expect(plain).not.toHaveProperty("replyTo");
+  expect(reply).toEqual({ kind: "send", body, threadId: "current", key: expect.any(String), replyTo: "original" });
+  expect(plain.key).not.toBe(reply.key);
 });

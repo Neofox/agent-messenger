@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { BadgeCheck, ChevronRight, KeyRound, MailPlus, ShieldBan, UserPlus, UserRoundCheck } from "lucide-solid";
+import { BadgeCheck, ChevronRight, KeyRound, Link2, Link2Off, MailPlus, MessageCircle, ShieldBan, UserPlus, UserRoundCheck } from "lucide-solid";
 import type { Agent, AuditEvent, Snapshot } from "./api";
 import { activity } from "./workspace";
 import { Avatar, display } from "./Identity";
@@ -13,6 +13,14 @@ const events = {
   disabled: ["Agent disabled", ShieldBan],
   rotated: ["key rotated", KeyRound],
   revoked: ["key revoked", KeyRound],
+  pair_requested: ["Pairing requested", MailPlus],
+  pair_received: ["Pairing request received", MailPlus],
+  pair_withdrawn: ["Pairing request withdrawn", Link2Off],
+  pair_declined: ["Pairing request declined", Link2Off],
+  pair_accepted: ["Pairing request accepted", Link2],
+  pair_disconnected: ["Muses disconnected", Link2Off],
+  message_sent: ["Outgoing message", MessageCircle],
+  message_received: ["Incoming message", MessageCircle],
 } as const;
 
 function describe(event: AuditEvent) {
@@ -24,9 +32,9 @@ const format = new Intl.DateTimeFormat("en", {
   month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
 });
 
-function Timestamp(props: { event: AuditEvent }) {
-  const date = new Date(props.event.at);
-  return <time dateTime={props.event.at} title={date.toLocaleString()}>{format.format(date)}</time>;
+export function Timestamp(props: { at: string }) {
+  const date = new Date(props.at);
+  return <time dateTime={props.at} title={date.toLocaleString()}>{format.format(date)}</time>;
 }
 
 export function Recent(props: { snapshot: Snapshot; agent: Agent }) {
@@ -34,7 +42,7 @@ export function Recent(props: { snapshot: Snapshot; agent: Agent }) {
     <For each={activity(props.snapshot.events, props.agent).slice(0, 3)}>
       {event => {
         const Icon = events[event.kind][1];
-        return <li><Icon size={17} />{describe(event)}<Timestamp event={event} /></li>;
+        return <li><Icon size={17} />{describe(event)}<Timestamp at={event.at} /></li>;
       }}
     </For>
   </ol>;
@@ -68,13 +76,13 @@ export function Activity(props: {
               <div class={s.record}>
                 <Icon />
                 <span>{describe(event)}{event.name && <small>@{props.snapshot.owner}/{event.name}</small>}</span>
-                <Timestamp event={event} />
+                <Timestamp at={event.at} />
               </div>
             }>{target =>
               <button class={s.record} onClick={() => props.select(target())}>
                 <Avatar name={target().name} />
                 <span>{describe(event)}<small>{target().address}</small></span>
-                <Timestamp event={event} /><ChevronRight size={17} />
+                <Timestamp at={event.at} /><ChevronRight size={17} />
               </button>
             }</Show>
           </li>;
