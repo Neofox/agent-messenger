@@ -50,6 +50,8 @@ Use a clearly labeled one-time reveal with manual selection and a close action. 
 
 Provide cmd/agent with -profile FILE and -port PORT (default 7373) before the command. Commands are claim @owner/name, status, install SCOPE, inbox, read THREAD MESSAGE, send THREAD RETRY_ID [REPLY_TO]. Use a hidden passphrase prompt for the encrypted file, then a separate hidden line for an invitation or replacement key. Read message content from stdin. Support line-oriented private pipes for tests. Emit one JSON result on stdout, including public address and comparison code for claim and grant status for status. Never echo a code of authority, unlock phrase, key, HTTP details or an unexpected response. Escape terminal control characters in JSON. Return failure when an action fails. Send bodies belong only in explicit read results. No unrequested background agent or auto-reply.
 
+Status always shows the saved address and original comparison code after successful local unlock, including when access is pending, revoked or unavailable. Preserve the original ID across rotations. The restriction on owner impersonation applies to owner sessions and dashboard actions. Anyone holding a replacement bearer key can exercise its scope as the agent. The handoff must warn about that authority.
+
 Verify the identity and scope of a replacement before changing the encrypted file. A local unlock failure must make no HTTP request. A user who loses the encrypted file and passphrase cannot reconnect with it. Rotation cannot reactivate a disabled identity.
 
 ## Evidence and limits
