@@ -86,6 +86,8 @@ button:disabled, button[aria-disabled=true] { opacity: .58; cursor: default; }
 .skip { position: fixed; inset: 8px auto auto 8px; z-index: 9; background: var(--surface); color: var(--violet); padding: 12px; }
 .skip:not(:focus) { clip-path: inset(50%); }
 
+/* Revalidate a returning tab before showing the workspace or its top-layer UI. */
+.concealed, .concealed dialog, .concealed [popover] { visibility: hidden; }
 .container { width: min(1140px, 92%); margin: auto; }
 .top { background: var(--surface); border-bottom: 1px solid var(--line); }
 .top .container, .brand, .top nav, .demo, .toolbar, .identity, .name, .badge,
@@ -120,6 +122,8 @@ button:disabled, button[aria-disabled=true] { opacity: .58; cursor: default; }
 .initial, .avatar, .scopeIcon { display: grid; place-items: center; flex: none; }
 .initial { width: max(32px, 1.8em); aspect-ratio: 1; border-radius: 50%; background: var(--soft); color: var(--violet); font-weight: 650; }
 .initial::before { content: attr(data-letter); }
+.account { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+.account button { margin-inline-start: 6px; color: var(--violet); min-height: 40px; padding-inline: 8px; }
 .disclosure { position: relative; }
 .trigger { min-height: 36px; padding: 3px 6px; gap: 9px; }
 .trigger svg, .iconButton, .chevron { color: var(--muted); }

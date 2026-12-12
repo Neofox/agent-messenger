@@ -1,0 +1,117 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect } from "@playwright/test";
+import { test } from "./demo";
+
+// Drive session failures independently of an authenticator. All fixtures here
+// are deliberately inert, including the pre-registration response.
+const signedIn = { mode: "accounts", owner: "alex", sessionId: "first" };
+const anonymous = { mode: "accounts", owner: "", sessionId: "" };
+
+test("a replaced session closes a private dialog and requires explicit review", async ({ page, demo }) => {
+  let sessionId = "first";
+  await page.route("**/api/session", route => route.fulfill({ json: { ...signedIn, sessionId } }));
+  await page.goto(demo + "/?owner=sam");
+  await expect(page.getByRole("article")).toContainText("@alex/muse");
+  await expect(page.getByRole("button", { name: /Switch owner/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Invite agent" }).click();
+  await page.getByLabel("Agent name").fill("pending");
+  sessionId = "changed";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("article")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Retry" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Invite agent" }).click();
+  await expect(page.getByLabel("Agent name")).toHaveValue("");
+});
+
+test("a failed visible check clears a message draft, including on return to the same session", async ({ page, demo }) => {
+  await page.clock.install();
+  let offline = false;
+  await page.route("**/api/session", route => offline ? route.abort() : route.fulfill({ json: signedIn }));
+  await page.goto(demo);
+  await page.getByRole("button", { name: "Messages", exact: true }).click();
+  await page.getByLabel("First note").fill("draft");
+  offline = true;
+  await page.clock.fastForward(30000);
+  await expect(page.locator("textarea")).toHaveCount(0);
+  offline = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await page.getByRole("button", { name: "Messages", exact: true }).click();
+  await expect(page.getByLabel("First note")).toHaveValue("");
+});
+
+test("keyboard recovery on a narrow screen can cancel without creating a passkey", async ({ page, demo }) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.route("**/api/session", route => route.fulfill({ json: anonymous }));
+  await page.route("**/api/auth/begin", route => route.fulfill({ json: {
+    publicKey: { challenge: "AQI", rp: { name: "Test" }, user: { name: "alex", displayName: "alex", id: "AwQ" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }] },
+    recoveryCode: "sample".repeat(8),
+  } }));
+  await page.goto(demo);
+  await page.getByRole("button", { name: "Recover account" }).click();
+  await page.getByLabel("Owner name").fill("alex");
+  await page.getByLabel("Recovery code", { exact: true }).fill("fixture");
+  await page.keyboard.press("Enter");
+  const code = page.getByLabel("New recovery code", { exact: true });
+  await expect(code).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations.map(v => v.id)).toEqual([]);
+  await page.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(code).toHaveCount(0);
+  await expect(page.getByLabel("Owner name")).toBeFocused();
+});
+
+test("resuming conceals both workspace and modal while verification is delayed", async ({ page, demo }) => {
+  const delayed = Promise.withResolvers<void>();
+  let resume = false;
+  await page.route("**/api/session", async route => {
+    if (resume) await delayed.promise;
+    await route.fulfill({ json: resume ? anonymous : signedIn });
+  });
+  await page.goto(demo);
+  await page.getByRole("button", { name: "Invite agent" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  resume = true;
+  const started = page.waitForRequest("**/api/session");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await started;
+  try {
+    expect(await page.locator("dialog").isVisible()).toBe(false);
+    expect(await page.locator("article").isVisible()).toBe(false);
+  } finally {
+    delayed.resolve();
+  }
+  await expect(page.getByLabel("Owner name")).toBeFocused();
+  await expect(page.locator("dialog, article")).toHaveCount(0);
+});
+
+test("suspended recovery cannot reveal a code until the session is rechecked", async ({ page, demo }) => {
+  const delayed = Promise.withResolvers<void>();
+  let offline = false;
+  await page.route("**/api/session", async route => {
+    if (!offline) return route.fulfill({ json: anonymous });
+    await delayed.promise;
+    await route.abort();
+  });
+  await page.goto(demo);
+  await page.getByRole("button", { name: "Recover account" }).click();
+  const code = page.getByLabel("Recovery code", { exact: true });
+  await code.fill("fixture");
+  await page.getByRole("button", { name: "Show code" }).click();
+  offline = true;
+  const started = page.waitForRequest("**/api/session");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await started;
+  try {
+    expect(await code.isVisible()).toBe(false);
+  } finally {
+    delayed.resolve();
+  }
+  await expect(page.getByRole("button", { name: "Retry" })).toBeFocused();
+  await expect(code).toHaveCount(0);
+});

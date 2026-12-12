@@ -6,7 +6,7 @@ import { Avatar, display } from "./Identity";
 import s from "./App.module.css";
 
 const events = {
-  owner_created: ["Demo owner created", UserPlus],
+  owner_created: ["Owner created", UserPlus],
   invited: ["Invitation created", MailPlus],
   claimed: ["Invitation claimed", UserRoundCheck],
   approved: ["Agent approved", BadgeCheck],

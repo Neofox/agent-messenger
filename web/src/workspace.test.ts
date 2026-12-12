@@ -1,7 +1,7 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  activity, compose, createStatus, createWorkspace, initialOwner, inviteError, measureMessage, roster,
+  activity, compose, createSession, createStatus, createWorkspace, initialOwner, inviteError, measureMessage, roster,
 } from "./workspace";
 import type { Agent, Snapshot } from "./api";
 
@@ -271,4 +271,108 @@ it("omits an empty reply target on the wire and binds replies to the chosen mess
   expect(plain).not.toHaveProperty("replyTo");
   expect(reply).toEqual({ kind: "send", body, threadId: "current", key: expect.any(String), replyTo: "original" });
   expect(plain.key).not.toBe(reply.key);
+});
+
+const signedIn = { mode: "accounts", owner: "alex", sessionId: "first" } as const;
+const signedOut = { mode: "accounts", owner: "", sessionId: "" };
+
+it("never assumes demo on failed discovery, malformed accounts or a changed server mode", async () => {
+  const requests = vi.fn<typeof fetch>()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(Response.json({ mode: "accounts", owner: "alex" }))
+    .mockResolvedValueOnce(Response.json(signedOut))
+    .mockResolvedValueOnce(Response.json({ mode: "demo" }));
+  vi.stubGlobal("fetch", requests);
+  const auth = createSession();
+  await auth.check();
+  expect(auth.session()).toBeUndefined();
+  expect(auth.error()).toBeTruthy();
+  await auth.check();
+  expect(auth.session()).toBeUndefined();
+  await auth.check();
+  expect(auth.session()).toEqual(signedOut);
+  await auth.check();
+  expect(auth.session()).toBeUndefined();
+  expect(auth.error()).toBeTruthy();
+});
+
+it("retains only the identical session and blocks automatic entry into a replacement", async () => {
+  const requests = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(signedIn))
+    .mockResolvedValueOnce(Response.json(signedIn))
+    .mockResolvedValueOnce(Response.json({ ...signedIn, sessionId: "second" }))
+    .mockResolvedValueOnce(Response.json(signedIn))
+    .mockRejectedValueOnce(new Error("offline"));
+  vi.stubGlobal("fetch", requests);
+  const auth = createSession();
+  await auth.check();
+  const first = auth.session();
+  expect(first).toEqual(signedIn);
+  await auth.check();
+  expect(auth.session()).toBe(first);
+  await auth.check();
+  expect(auth.session()).toBeUndefined();
+  expect(auth.error()).toMatch(/changed/i);
+  await auth.check();
+  await auth.check();
+  expect(auth.session()).toBeUndefined();
+  expect(auth.error()).toBeTruthy();
+});
+
+it("clears on logout before the server responds and ignores a late session check", async () => {
+  const delayed = Promise.withResolvers<Response>();
+  const requests = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(signedIn))
+    .mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(Response.json(signedOut));
+  vi.stubGlobal("fetch", requests);
+  const auth = createSession();
+  await auth.check();
+  const previous = auth.check();
+  const ending = auth.logout();
+  expect(auth.session()).toBeUndefined();
+  await ending;
+  const [path, init] = requests.mock.calls[2];
+  expect(path).toBe("/api/auth/logout");
+  expect(new Headers(init?.headers).get("X-Owner-Session")).toBe("first");
+  expect(init?.body).toBe("{}");
+  delayed.resolve(Response.json(signedIn));
+  await previous;
+  expect(auth.session()).toEqual(signedOut);
+});
+
+it("binds reads and actions to the public session and closes on 401 without reconciliation", async () => {
+  const requests = transport();
+  requests.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  let denied = false;
+  const app = createWorkspace("alex", { sessionId: "first", deny: () => { denied = true; } });
+  await app.refresh();
+  const before = app.snapshot()!;
+  await app.switchOwner("sam");
+  expect(app.owner()).toBe("alex");
+  await app.submit(before, revoke);
+  expect(denied).toBe(true);
+  expect(app.snapshot()).toBeUndefined();
+  await app.submit(before, revoke);
+  expect(requests).toHaveBeenCalledTimes(2);
+  for (const [, init] of requests.mock.calls) {
+    expect(new Headers(init?.headers).get("X-Owner-Session")).toBe("first");
+  }
+});
+
+it("discards late actions and rejects stale callbacks after the workspace unmounts", async () => {
+  const requests = transport();
+  const delayed = Promise.withResolvers<Response>();
+  requests.mockReturnValueOnce(delayed.promise);
+  const { app, dispose } = createRoot(dispose => ({
+    app: createWorkspace("alex", { sessionId: "first", deny: () => {} }), dispose,
+  }));
+  await app.refresh();
+  const before = app.snapshot()!;
+  const earlier = app.submit(before, revoke);
+  dispose();
+  delayed.resolve(Response.json(changed));
+  expect(await earlier).toBeUndefined();
+  expect(app.snapshot()).toBeUndefined();
+  await app.submit(before, revoke);
+  await app.refresh();
+  expect(requests).toHaveBeenCalledTimes(2);
 });

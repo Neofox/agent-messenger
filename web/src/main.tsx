@@ -1,7 +1,8 @@
-import { batch, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, Match, onMount, Show, Switch } from "solid-js";
 import { render } from "solid-js/web";
-import { ArrowLeft, Bot, Check, ChevronDown, History, MessageCircle, Plus, RefreshCw } from "lucide-solid";
-import { createStatus, createWorkspace, initialOwner } from "./workspace";
+import { ArrowLeft, Bot, Check, ChevronDown, History, LogOut, MessageCircle, Plus, RefreshCw } from "lucide-solid";
+import { Account, SessionCheck } from "./Account";
+import { createSession, createStatus, createWorkspace, initialOwner, watchSession } from "./workspace";
 import type { Action, Agent, Owner, Snapshot } from "./api";
 import { Disclosure, display } from "./Identity";
 import { Profile, Roster } from "./Agents";
@@ -14,8 +15,26 @@ import s from "./App.module.css";
 type Page = "Agents" | "Messages" | "Activity";
 
 function App() {
+  const auth = createSession();
+  onMount(() => void auth.check());
+
+  return <Show when={auth.session()} keyed fallback={<SessionCheck error={auth.error()} retry={auth.check} />}>
+    {session => {
+      if (session.mode === "demo") return <Dashboard owner={initialOwner(location.search)} />;
+      if (!session.owner) return <Account login={auth.login} notice={auth.notice()} check={auth.check} />;
+      return <Dashboard owner={session.owner} account={{ sessionId: session.sessionId, check: auth.check, deny: auth.deny, logout: auth.logout }} />;
+    }}
+  </Show>;
+}
+
+function Dashboard(props: {
+  owner: Owner;
+  account?: { sessionId: string; check: () => Promise<void>; deny: (error: unknown) => void; logout: () => void };
+}) {
   let content!: HTMLElement;
-  const app = createWorkspace(initialOwner(location.search));
+  const account = props.account;
+  const app = createWorkspace(props.owner, account);
+  const concealed = watchSession(account?.check, refresh);
   const [page, setPage] = createSignal<Page>("Agents");
   const [filter, setFilter] = createSignal("");
   const [query, setQuery] = createSignal("");
@@ -35,7 +54,7 @@ function App() {
   });
 
   function focus(selector: string) {
-    queueMicrotask(() => document.querySelector<HTMLElement>(selector)?.focus());
+    queueMicrotask(() => content.isConnected && content.querySelector<HTMLElement>(selector)?.focus());
   }
 
   // Only the current visit can publish a load error. Wait for any modal to close.
@@ -57,7 +76,7 @@ function App() {
   }
 
   function switchTo(owner: Owner) {
-    if (owner === app.owner()) return;
+    if (account || owner === app.owner()) return;
     window.history.replaceState(null, "", "/?owner=" + owner);
     setDialog(undefined);
     setSelected("");
@@ -104,14 +123,8 @@ function App() {
   }
 
   onMount(() => {
-    const resume = () => void refresh();
-    resume();
-    document.addEventListener("visibilitychange", resume);
-    window.addEventListener("focus", resume);
-    onCleanup(() => {
-      document.removeEventListener("visibilitychange", resume);
-      window.removeEventListener("focus", resume);
-    });
+    if (account) focus("h1");
+    void refresh();
   });
 
   function decide(decision: Decision) {
@@ -166,7 +179,7 @@ function App() {
     return true;
   }
 
-  return <>
+  return <div classList={{ [s.concealed]: concealed() }}>
     <a class={s.skip} href="#content" onClick={event => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
@@ -187,23 +200,31 @@ function App() {
             <History size={17} />Activity
           </button>
         </nav>
-        <span class={s.demo}>Local demo</span>
-        <Disclosure label={"Switch owner, " + display(app.owner())} trigger={<>
-          <span class={s.initial} aria-hidden="true" data-letter={app.owner().charAt(0).toUpperCase()} />
-          {display(app.owner())}<ChevronDown size={15} />
+        <Show when={account} fallback={<>
+          <span class={s.demo}>Local demo</span>
+          <Disclosure label={"Switch owner, " + display(app.owner())} trigger={<>
+            <span class={s.initial} aria-hidden="true" data-letter={app.owner().charAt(0).toUpperCase()} />
+            {display(app.owner())}<ChevronDown size={15} />
+          </>}>
+            {close => <>
+              <strong>Demo owner</strong>
+              <div role="group" aria-label="Demo owner">
+                <For each={["alex", "sam"] as const}>{owner =>
+                  <button aria-current={app.owner() === owner ? "true" : undefined} onClick={() => { close(); switchTo(owner); }}>
+                    {display(owner)}{app.owner() === owner && <Check size={16} />}
+                  </button>
+                }</For>
+              </div>
+              <p>These accounts are simulated. Restarting the local demo resets all changes.</p>
+            </>}
+          </Disclosure>
         </>}>
-          {close => <>
-            <strong>Demo owner</strong>
-            <div role="group" aria-label="Demo owner">
-              <For each={["alex", "sam"] as const}>{owner =>
-                <button aria-current={app.owner() === owner ? "true" : undefined} onClick={() => { close(); switchTo(owner); }}>
-                  {display(owner)}{app.owner() === owner && <Check size={16} />}
-                </button>
-              }</For>
-            </div>
-            <p>These accounts are simulated. Restarting the local demo resets all changes.</p>
-          </>}
-        </Disclosure>
+          {active => <div class={s.account}>
+            <span class={s.initial} aria-hidden="true" data-letter={app.owner().charAt(0).toUpperCase()} />
+            <strong>{display(app.owner())}</strong>
+            <button type="button" onClick={() => active().logout()}><LogOut size={16} />Sign out</button>
+          </div>}
+        </Show>
       </div>
     </header>
     <main ref={content} class={s.container} id="content" tabIndex={-1} data-profile={drill() && !!agent()}>
@@ -232,7 +253,7 @@ function App() {
       <Show when={app.snapshot()} fallback={app.busy() && <p class={s.empty}>Loading…</p>}>
         {snapshot => <Switch>
           <Match when={page() === "Messages"}>
-            <Messages snapshot={snapshot()} busy={app.busy()} saving={app.saving()} submit={submit} decide={decide} />
+            <Messages demo={!account} snapshot={snapshot()} busy={app.busy()} saving={app.saving()} submit={submit} decide={decide} />
           </Match>
           <Match when={page() === "Activity"}>
             <Activity snapshot={snapshot()} filter={filter()} setFilter={setFilter} select={select} />
@@ -254,7 +275,7 @@ function App() {
           confirm={confirm} cancel={() => setDialog(undefined)} />
       }</Show>
     </main>
-  </>;
+  </div>;
 }
 
 render(App, document.getElementById("app")!);

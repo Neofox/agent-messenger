@@ -53,19 +53,38 @@ export type Action =
   | { kind: "approve" | "disable"; agentId: string }
   | { kind: "rotate" | "revoke"; agentId: string; scope: Scope };
 
-export async function request(owner: Owner, action?: Action & { version: number }): Promise<Snapshot> {
-  const response = await fetch("/api/owners/" + owner + (action ? "/actions" : ""), {
-    signal: AbortSignal.timeout(15000),
+export type SignedIn = { mode: "accounts"; owner: Owner; sessionId: string };
+export type Session = SignedIn | { mode: "accounts"; owner: ""; sessionId: "" } | { mode: "demo" };
+
+export function parseSession(value: Session): Session {
+  if (value?.mode === "demo" && Object.keys(value).length === 1) return value;
+  if (value?.mode === "accounts" &&
+      ((value.owner === "" && value.sessionId === "") ||
+      ((value.owner === "alex" || value.owner === "sam") && typeof value.sessionId === "string" && value.sessionId.trim()))) {
+    return value;
+  }
+  throw new Error("Invalid session");
+}
+
+export async function json(path: string, body?: object, sessionId?: string, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(15000);
+  const headers = new Headers();
+  if (sessionId) headers.set("X-Owner-Session", sessionId);
+  if (body) headers.set("Content-Type", "application/json");
+  const response = await fetch(path, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     mode: "same-origin",
     redirect: "error",
-    ...(action && {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(action),
-    }),
+    cache: "no-store",
+    headers,
+    ...(body && { method: "POST", body: JSON.stringify(body) }),
   });
   if (!response.ok) throw response.status;
-  const snapshot: Snapshot = await response.json();
+  return response.json();
+}
+
+export async function request(owner: Owner, action?: Action & { version: number }, sessionId?: string): Promise<Snapshot> {
+  const snapshot: Snapshot = await json("/api/owners/" + owner + (action ? "/actions" : ""), action, sessionId);
   if (snapshot.owner !== owner || !Number.isInteger(snapshot.version) ||
       !Array.isArray(snapshot.thread?.messages) ||
       !["idle", "incoming", "outgoing", "active", "unavailable"].includes(snapshot.thread.state) ||

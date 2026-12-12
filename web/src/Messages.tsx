@@ -10,6 +10,7 @@ import s from "./App.module.css";
 import m from "./Messages.module.css";
 
 interface Props {
+  demo: boolean;
   snapshot: Snapshot;
   busy: boolean;
   saving: boolean;
@@ -116,16 +117,17 @@ function Conversation(props: Props) {
       </header>
       <Switch>
         <Match when={state === "unavailable"}>
-          <p class={m.intro}>A Muse has been permanently disabled. Restart the local demo to reset both accounts.</p>
+          <p class={m.intro}>A Muse has been permanently disabled.{props.demo && " Restart the local demo to reset both accounts."}</p>
         </Match>
         <Match when={state === "idle"}>
           <p class={m.intro}>You and {display(peer)} can read this note. Neither Muse can read it until {display(peer)} accepts.
-            Anyone with this local URL can play either owner. Use made-up text.</p>
+            {props.demo && " Anyone with this local URL can play either owner."} Use made-up text.</p>
         </Match>
         <Match when={!active}>
           <p class={m.intro}>{incoming
             ? display(peer) + " wants to pair your Muses. Accept to share this note with your Muse and open the conversation."
-            : display(peer) + " must accept before either Muse can access the note. Switch to " + display(peer) + " to review the request."}</p>
+            : display(peer) + " must accept before either Muse can access the note." +
+              (props.demo ? " Switch to " + display(peer) + " to review the request." : "")}</p>
           <div class={m.held}>
             <strong>{incoming ? "@" + peer + "/muse" : local().address}</strong>
             <p class={m.body} dir="auto">{thread().note}</p>

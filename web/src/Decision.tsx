@@ -11,7 +11,7 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
   const state = snapshot.thread.state;
   const paired = agent?.name === "muse" && !!snapshot.thread.id;
   switch (action.kind) {
-    case "invite": return ["Invite agent", "The demo simulates a claim immediately. You’ll review the agent before any keys work."];
+    case "invite": return ["Invite agent", "The agent will claim this invitation automatically. You’ll review the agent before any keys work."];
     case "approve": return ["Approve agent", "Activate the read, send and listen keys for this identity. Approval grants no contacts, conversation access or permission to run tools."];
     case "disconnect": return ["Disconnect", "Both owners and their Muses will lose access to this conversation. Copies already shown can’t be recalled. Starting over requires a new request and approval."];
     case "disable": return ["Disable agent", "Permanently block every key and reserve this address. You can’t undo this or invite the same name again." +

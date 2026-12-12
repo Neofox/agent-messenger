@@ -1,0 +1,118 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { createPasskeys } from "./passkeys";
+
+const request = { challenge: "AQI", rpId: "localhost", allowCredentials: [{ type: "public-key", id: "AwQ" }] };
+const creation = {
+  challenge: "AQI", rp: { id: "localhost", name: "Agent Messenger" },
+  user: { name: "alex", displayName: "alex", id: "BQY" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+  excludeCredentials: [{ type: "public-key", id: "AwQ" }],
+};
+const session = { mode: "accounts", owner: "alex", sessionId: "first" };
+
+class LegacyCredential {}
+
+function browser() {
+  const credentials = { get: vi.fn(), create: vi.fn() };
+  const requests = vi.fn<typeof fetch>();
+  const signedIn = vi.fn();
+  vi.stubGlobal("fetch", requests);
+  vi.stubGlobal("navigator", { credentials, userAgent: "Test" });
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal("PublicKeyCredential", LegacyCredential);
+  vi.stubGlobal("window", globalThis);
+  return { credentials, requests, signedIn, flow: createPasskeys(signedIn) };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("converts named login options with the bundled fallback and posts credential JSON directly", async () => {
+  const { requests, credentials, signedIn, flow } = browser();
+  requests.mockResolvedValueOnce(Response.json({ publicKey: request })).mockResolvedValueOnce(Response.json(session));
+  credentials.get.mockResolvedValueOnce({ toJSON: () => ({ id: "AwQ", type: "public-key" }) });
+  await flow.begin("login", "alex");
+  expect(requests.mock.calls[0][0]).toBe("/api/auth/begin");
+  expect(JSON.parse(String(requests.mock.calls[0][1]?.body))).toEqual({ kind: "login", owner: "alex" });
+  const { publicKey } = credentials.get.mock.calls[0][0];
+  expect(new Uint8Array(publicKey.challenge)).toEqual(new Uint8Array([1, 2]));
+  expect(new Uint8Array(publicKey.allowCredentials[0].id)).toEqual(new Uint8Array([3, 4]));
+  expect(requests.mock.calls[1][0]).toBe("/api/auth/finish");
+  expect(JSON.parse(String(requests.mock.calls[1][1]?.body))).toEqual({ id: "AwQ", type: "public-key" });
+  expect(signedIn).toHaveBeenCalledWith(session);
+});
+
+it("requires acknowledgement before registration and discards the provisional code on cancellation", async () => {
+  const { requests, credentials, signedIn, flow } = browser();
+  requests.mockResolvedValueOnce(Response.json({ publicKey: creation, recoveryCode: "sample" }));
+  credentials.create.mockRejectedValueOnce(new DOMException("", "NotAllowedError"));
+  await flow.begin("recover", "alex", "fixture");
+  expect(flow.recoveryCode()).toBe("sample");
+  await flow.register(false);
+  expect(credentials.create).not.toHaveBeenCalled();
+  const registration = flow.register(true);
+  expect(flow.recoveryCode()).toBe("");
+  await registration;
+  const { publicKey } = credentials.create.mock.calls[0][0];
+  expect(new Uint8Array(publicKey.user.id)).toEqual(new Uint8Array([5, 6]));
+  expect(new Uint8Array(publicKey.excludeCredentials[0].id)).toEqual(new Uint8Array([3, 4]));
+  expect(flow.error()).toMatch(/cancel/i);
+  expect(signedIn).not.toHaveBeenCalled();
+  expect(requests).toHaveBeenCalledTimes(1);
+});
+
+it("never verifies a late credential after cancelling registration", async () => {
+  const { requests, credentials, flow } = browser();
+  const delayed = Promise.withResolvers<Credential>();
+  requests.mockResolvedValueOnce(Response.json({ publicKey: creation, recoveryCode: "sample" }));
+  credentials.create.mockReturnValueOnce(delayed.promise);
+  await flow.begin("setup", "alex", "fixture");
+  const registration = flow.register(true);
+  flow.cancel();
+  delayed.resolve({ id: "AwQ", type: "public-key", toJSON: () => ({ id: "AwQ" }) } as Credential);
+  await registration;
+  expect(requests).toHaveBeenCalledTimes(1);
+  expect(flow.recoveryCode()).toBe("");
+});
+
+it("expires the recovery display and prevents starting an expired request", async () => {
+  vi.useFakeTimers();
+  const { requests, credentials, flow } = browser();
+  requests.mockResolvedValueOnce(Response.json({ publicKey: creation, recoveryCode: "sample" }));
+  await flow.begin("setup", "alex", "fixture");
+  vi.advanceTimersByTime(300000);
+  expect(flow.recoveryCode()).toBe("");
+  expect(flow.error()).toMatch(/expired/i);
+  await flow.register(true);
+  expect(credentials.create).not.toHaveBeenCalled();
+});
+
+it("explains blocked secure cookies before prompting", async () => {
+  const { requests, credentials, flow } = browser();
+  requests.mockResolvedValueOnce(new Response(null, { status: 428 }));
+  await flow.begin("login", "alex");
+  expect(flow.error()).toMatch(/cookies.*Chromium/i);
+  expect(credentials.get).not.toHaveBeenCalled();
+});
+
+it("discards a late begin response after suspension past the wall-clock deadline", async () => {
+  vi.useFakeTimers();
+  const { requests, flow } = browser();
+  requests.mockImplementationOnce(async () => {
+    vi.setSystemTime(Date.now() + 301000);
+    return Response.json({ publicKey: creation, recoveryCode: "sample" });
+  });
+  await flow.begin("recover", "alex", "fixture");
+  expect(flow.recoveryCode()).toBe("");
+  expect(flow.error()).toMatch(/expired/i);
+});
+
+it("a rejected sign-in gives retry guidance without mentioning recovery codes", async () => {
+  const { requests, credentials, flow } = browser();
+  requests.mockResolvedValueOnce(Response.json({ publicKey: request }));
+  credentials.get.mockRejectedValueOnce(new DOMException("", "NotAllowedError"));
+  await flow.begin("login", "alex");
+  expect(flow.error()).toMatch(/try again/i);
+  expect(flow.error()).not.toMatch(/code/i);
+});

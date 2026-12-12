@@ -1,5 +1,5 @@
-import { batch, createSignal, onCleanup } from "solid-js";
-import { request, type Action, type Agent, type AuditEvent, type Owner, type Snapshot } from "./api";
+import { batch, createSignal, onCleanup, onMount } from "solid-js";
+import { json, parseSession, request, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -57,7 +57,101 @@ export function measureMessage(body: string) {
   return { bytes, error: "" };
 }
 
-export function createWorkspace(initial: Owner) {
+const changedSession = "Your session ended or changed in another tab. Check the current session before continuing.";
+
+export function createSession() {
+  const [session, setSession] = createSignal<Session>();
+  const [error, setError] = createSignal("");
+  const [notice, setNotice] = createSignal("");
+  let generation = 0;
+  let mode: Session["mode"] | undefined;
+
+  function deny(failure: unknown) {
+    generation++;
+    setSession(undefined);
+    setError(failure === 401 ? changedSession : "Couldn’t verify your session. Check that the local service is running and retry.");
+  }
+
+  async function check() {
+    const visit = ++generation;
+    const previous = session();
+    setError("");
+    try {
+      const next = parseSession(await json("/api/session"));
+      if (visit !== generation) return;
+      if (mode && mode !== next.mode) return deny(401);
+      mode = next.mode;
+      if (previous?.mode === "accounts" && next.mode === "accounts") {
+        if (previous.sessionId === next.sessionId && previous.owner === next.owner) return;
+        if (next.owner) return deny(401);
+        setNotice("Your session ended. Sign in again to continue.");
+      } else {
+        setNotice("");
+      }
+      setSession(next);
+    } catch (error) {
+      if (visit === generation) deny(error);
+    }
+  }
+
+  function login(next: SignedIn) {
+    generation++;
+    setNotice("");
+    setSession(next);
+  }
+
+  async function logout() {
+    const previous = session();
+    if (previous?.mode !== "accounts" || !previous.owner) return;
+    const visit = ++generation;
+    setSession(undefined);
+    try {
+      const next = parseSession(await json("/api/auth/logout", {}, previous.sessionId));
+      if (visit !== generation) return;
+      if (next.mode !== "accounts" || next.owner) return deny(401);
+      setNotice("You’re signed out.");
+      setSession(next);
+    } catch (error) {
+      if (visit !== generation) return;
+      setError(error === 401 ? changedSession : "Sign out couldn’t be confirmed. Retry to check your session and sign out again.");
+    }
+  }
+  return { session, check, deny, login, logout, error, notice };
+}
+
+// A returning tab may contain a modal, a draft, or a revealed recovery code.
+// Conceal it until the newest resume check completes. Quiet interval checks
+// leave keyboard focus alone and the demo only needs its regular refresh.
+export function watchSession(check?: () => Promise<void>, refresh?: () => void) {
+  const [concealed, setConcealed] = createSignal(false);
+  onMount(() => {
+    let attempt = 0;
+    async function resume() {
+      const current = ++attempt;
+      if (check) setConcealed(true);
+      if (document.hidden) return;
+      if (check) await check();
+      if (current !== attempt) return;
+      setConcealed(false);
+      refresh?.();
+    }
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) void resume(); };
+    const timer = check && setInterval(() => { if (!document.hidden && !concealed()) void check(); }, 30000);
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
+    window.addEventListener("pageshow", restore);
+    onCleanup(() => {
+      attempt++;
+      clearInterval(timer);
+      window.removeEventListener("pageshow", restore);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("focus", resume);
+    });
+  });
+  return concealed;
+}
+
+export function createWorkspace(initial: Owner, binding?: { sessionId: string; deny: (error: unknown) => void }) {
   const [owner, setOwner] = createSignal(initial);
   const [snapshot, setSnapshot] = createSignal<Snapshot>();
   const [requestKind, setRequestKind] = createSignal<"load" | "save">();
@@ -66,10 +160,17 @@ export function createWorkspace(initial: Owner) {
   const [error, setError] = createSignal("");
   let generation = 0;
 
+  let disposed = false;
+  if (binding) onCleanup(() => {
+    disposed = true;
+    generation++;
+    setSnapshot(undefined);
+  });
+
   // Serialize requests within a visit. A switch always starts a fresh visit,
   // even if the user returns to the same owner before an old response arrives.
   async function load(action?: Action & { version: number }) {
-    if (busy()) return;
+    if (disposed || busy()) return;
     const visit = generation;
     const target = owner();
     setRequestKind(action ? "save" : "load");
@@ -77,11 +178,11 @@ export function createWorkspace(initial: Owner) {
     try {
       let next: Snapshot;
       try {
-        next = await request(target, action);
+        next = await request(target, action, binding?.sessionId);
       } catch (failure) {
-        if (visit !== generation || !action) throw failure;
+        if (visit !== generation || !action || (binding && failure !== 409)) throw failure;
         // A failed command can still have committed. Never repeat the POST.
-        next = await request(target);
+        next = await request(target, undefined, binding?.sessionId);
         if (visit !== generation) return;
         const destination = action.kind === "send" || action.kind === "request"
           ? "Messages"
@@ -100,9 +201,10 @@ export function createWorkspace(initial: Owner) {
         setSnapshot(next);
       }
       return next;
-    } catch {
+    } catch (failure) {
       if (visit !== generation) return;
       setSnapshot(undefined);
+      if (binding) return binding.deny(failure);
       setError("Couldn’t load the latest data. Check that the local demo is running, then retry.");
     } finally {
       if (visit === generation) setRequestKind(undefined);
@@ -110,6 +212,7 @@ export function createWorkspace(initial: Owner) {
   }
 
   function switchOwner(target: Owner) {
+    if (binding) return;
     generation++;
     batch(() => {
       setSnapshot(undefined);
