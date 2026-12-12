@@ -36,7 +36,7 @@ Use the same canonical rules for owner handles and agent names. Accept `[a-z][a-
 3. Only the matching owner may approve the pending ID. Until then no credential authenticates. Approval enables the three scopes for that identity only. Each authentication resolves the current status and exact scope. There is no pair table or message operation in this slice.
 4. An owner may rotate a single active scope or revoke it. Rotation invalidates the prior key and can reissue a revoked scope. Other keys are unaffected. The owner may permanently disable a pending or active agent. All scopes then fail and approval or rotation cannot revive it. Agent keys cannot act as owners.
 
-Use random opaque IDs of at least 128 bits and independent 256-bit secrets from Go's cryptographic generator. Give a secret only to the caller at issuance. Persist SHA-256 digests only. Management and agent keys in this simulation last until revoked or the registry is discarded. Future real enrollment requires explicit session expiry and recovery rules.
+Use random opaque IDs of at least 128 bits and independent 256-bit secrets from Go's cryptographic generator. Give a secret only to the caller at issuance. Persist SHA-256 digests only. The simulated management token lasts for the life of the registry. Rotating or revoking it without owner recovery could cause permanent lockout, so those controls apply only to agent credentials here. Agent keys last until rotation, revocation, disablement or registry disposal. Future real enrollment requires explicit session expiry and recovery rules.
 
 ## Audit and verification
 
