@@ -4,6 +4,13 @@
 
 package dbgen
 
+type Agent struct {
+	ID      string
+	OwnerID string
+	Name    string
+	Status  string
+}
+
 type AuditEvent struct {
 	Sequence int64
 	OwnerID  string
@@ -12,6 +19,19 @@ type AuditEvent struct {
 	AgentID  string
 	Name     string
 	Scope    string
+}
+
+type Credential struct {
+	AgentID     string
+	Scope       string
+	TokenDigest []byte
+}
+
+type Invitation struct {
+	OwnerID     string
+	Name        string
+	TokenDigest []byte
+	ExpiresNs   int64
 }
 
 type Owner struct {

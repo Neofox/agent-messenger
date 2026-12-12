@@ -9,6 +9,38 @@ import (
 	"context"
 )
 
+const activeAgent = `-- name: ActiveAgent :one
+SELECT agents.id, agents.owner_id, agents.name, owners.handle
+FROM credentials
+JOIN agents ON agents.id = credentials.agent_id
+JOIN owners ON owners.id = agents.owner_id
+WHERE credentials.token_digest = ? AND credentials.scope = ? AND agents.status = 'active'
+`
+
+type ActiveAgentParams struct {
+	TokenDigest []byte
+	Scope       string
+}
+
+type ActiveAgentRow struct {
+	ID      string
+	OwnerID string
+	Name    string
+	Handle  string
+}
+
+func (q *Queries) ActiveAgent(ctx context.Context, arg ActiveAgentParams) (ActiveAgentRow, error) {
+	row := q.db.QueryRowContext(ctx, activeAgent, arg.TokenDigest, arg.Scope)
+	var i ActiveAgentRow
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Handle,
+	)
+	return i, err
+}
+
 const appendEvent = `-- name: AppendEvent :exec
 INSERT INTO audit_events (owner_id, at_ns, kind, agent_id, name, scope)
 VALUES (?, ?, ?, ?, ?, ?)
@@ -35,6 +67,46 @@ func (q *Queries) AppendEvent(ctx context.Context, arg AppendEventParams) error 
 	return err
 }
 
+const approveAgent = `-- name: ApproveAgent :one
+UPDATE agents SET status = 'active'
+WHERE owner_id = ? AND id = ? AND status = 'pending'
+RETURNING name
+`
+
+type ApproveAgentParams struct {
+	OwnerID string
+	ID      string
+}
+
+func (q *Queries) ApproveAgent(ctx context.Context, arg ApproveAgentParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, approveAgent, arg.OwnerID, arg.ID)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
+const consumeInvitation = `-- name: ConsumeInvitation :one
+DELETE FROM invitations WHERE token_digest = ?1 AND expires_ns > ?2
+RETURNING owner_id, name
+`
+
+type ConsumeInvitationParams struct {
+	TokenDigest []byte
+	NowNs       int64
+}
+
+type ConsumeInvitationRow struct {
+	OwnerID string
+	Name    string
+}
+
+func (q *Queries) ConsumeInvitation(ctx context.Context, arg ConsumeInvitationParams) (ConsumeInvitationRow, error) {
+	row := q.db.QueryRowContext(ctx, consumeInvitation, arg.TokenDigest, arg.NowNs)
+	var i ConsumeInvitationRow
+	err := row.Scan(&i.OwnerID, &i.Name)
+	return i, err
+}
+
 const countOwners = `-- name: CountOwners :one
 SELECT COUNT(*) FROM owners
 `
@@ -44,6 +116,36 @@ func (q *Queries) CountOwners(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const createAgent = `-- name: CreateAgent :exec
+INSERT INTO agents (id, owner_id, name, status) VALUES (?, ?, ?, 'pending')
+`
+
+type CreateAgentParams struct {
+	ID      string
+	OwnerID string
+	Name    string
+}
+
+func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) error {
+	_, err := q.db.ExecContext(ctx, createAgent, arg.ID, arg.OwnerID, arg.Name)
+	return err
+}
+
+const createCredential = `-- name: CreateCredential :exec
+INSERT INTO credentials (agent_id, scope, token_digest) VALUES (?, ?, ?)
+`
+
+type CreateCredentialParams struct {
+	AgentID     string
+	Scope       string
+	TokenDigest []byte
+}
+
+func (q *Queries) CreateCredential(ctx context.Context, arg CreateCredentialParams) error {
+	_, err := q.db.ExecContext(ctx, createCredential, arg.AgentID, arg.Scope, arg.TokenDigest)
+	return err
 }
 
 const createOwner = `-- name: CreateOwner :exec
@@ -59,6 +161,36 @@ type CreateOwnerParams struct {
 func (q *Queries) CreateOwner(ctx context.Context, arg CreateOwnerParams) error {
 	_, err := q.db.ExecContext(ctx, createOwner, arg.ID, arg.Handle, arg.TokenDigest)
 	return err
+}
+
+const issueInvitation = `-- name: IssueInvitation :execrows
+INSERT INTO invitations (owner_id, name, token_digest, expires_ns)
+SELECT ?1, ?2, ?3, ?4
+WHERE NOT EXISTS (
+    SELECT 1 FROM agents WHERE owner_id = ?1 AND name = ?2
+)
+ON CONFLICT (owner_id, name) DO UPDATE SET
+    token_digest = excluded.token_digest, expires_ns = excluded.expires_ns
+`
+
+type IssueInvitationParams struct {
+	OwnerID     string
+	Name        string
+	TokenDigest []byte
+	ExpiresNs   int64
+}
+
+func (q *Queries) IssueInvitation(ctx context.Context, arg IssueInvitationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, issueInvitation,
+		arg.OwnerID,
+		arg.Name,
+		arg.TokenDigest,
+		arg.ExpiresNs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const ownerByDigest = `-- name: OwnerByDigest :one
@@ -119,4 +251,15 @@ func (q *Queries) OwnerEvents(ctx context.Context, ownerID string) ([]OwnerEvent
 		return nil, err
 	}
 	return items, nil
+}
+
+const ownerHandle = `-- name: OwnerHandle :one
+SELECT handle FROM owners WHERE id = ?
+`
+
+func (q *Queries) OwnerHandle(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, ownerHandle, id)
+	var handle string
+	err := row.Scan(&handle)
+	return handle, err
 }

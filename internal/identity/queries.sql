@@ -14,3 +14,37 @@ VALUES (?, ?, ?, ?, ?, ?);
 -- name: OwnerEvents :many
 SELECT sequence, at_ns, kind, agent_id, name, scope
 FROM audit_events WHERE owner_id = ? ORDER BY sequence;
+
+-- name: IssueInvitation :execrows
+INSERT INTO invitations (owner_id, name, token_digest, expires_ns)
+SELECT sqlc.arg(owner_id), sqlc.arg(name), sqlc.arg(token_digest), sqlc.arg(expires_ns)
+WHERE NOT EXISTS (
+    SELECT 1 FROM agents WHERE owner_id = sqlc.arg(owner_id) AND name = sqlc.arg(name)
+)
+ON CONFLICT (owner_id, name) DO UPDATE SET
+    token_digest = excluded.token_digest, expires_ns = excluded.expires_ns;
+
+-- name: ConsumeInvitation :one
+DELETE FROM invitations WHERE token_digest = sqlc.arg(token_digest) AND expires_ns > sqlc.arg(now_ns)
+RETURNING owner_id, name;
+
+-- name: OwnerHandle :one
+SELECT handle FROM owners WHERE id = ?;
+
+-- name: CreateAgent :exec
+INSERT INTO agents (id, owner_id, name, status) VALUES (?, ?, ?, 'pending');
+
+-- name: CreateCredential :exec
+INSERT INTO credentials (agent_id, scope, token_digest) VALUES (?, ?, ?);
+
+-- name: ApproveAgent :one
+UPDATE agents SET status = 'active'
+WHERE owner_id = ? AND id = ? AND status = 'pending'
+RETURNING name;
+
+-- name: ActiveAgent :one
+SELECT agents.id, agents.owner_id, agents.name, owners.handle
+FROM credentials
+JOIN agents ON agents.id = credentials.agent_id
+JOIN owners ON owners.id = agents.owner_id
+WHERE credentials.token_digest = ? AND credentials.scope = ? AND agents.status = 'active';
