@@ -1,0 +1,154 @@
+//go:build (linux && !android) || (darwin && !ios)
+
+package agentclient
+
+import (
+	"bytes"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func TestProfileBoundary(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "agent.age")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal("fixture setup")
+		}
+	}
+	reject := func(path string) {
+		t.Helper()
+		if s, err := openStore(path); err == nil {
+			s.Close()
+			t.Fatal("accepted unsafe path")
+		}
+	}
+	must(os.Chmod(dir, 0755))
+	reject(file)
+	must(os.Chmod(dir, 0700))
+	reject(filepath.Join(dir, "missing", "file"))
+	reject(dir + "/untrusted/../file")
+	link := filepath.Join(dir, "alias")
+	must(os.Symlink(dir, link))
+	reject(filepath.Join(link, "file"))
+	reject(link)
+	marker := filepath.Join(dir, "registry.db")
+	reject(marker) // Creating this path would make its next open fail as a dashboard tree.
+	must(os.WriteFile(marker, nil, 0600))
+	reject(file)
+	must(os.Remove(marker))
+	s, err := openStore(file)
+	must(err)
+	reject(file)
+	// Creation must not clobber a file placed at the path during enrollment.
+	must(os.WriteFile(file, []byte("existing"), 0600))
+	p, err := newProfile("@alex/nova", 7373)
+	must(err)
+	if s.save(p, "fixture private phrase") == nil {
+		t.Fatal("overwrote enrollment")
+	}
+	s.Close()
+	if data, _ := os.ReadFile(file); string(data) != "existing" {
+		t.Fatal("modified existing file")
+	}
+	must(os.Chmod(file, 0644))
+	reject(file)
+	must(os.Chmod(file, 0600))
+	must(os.Link(file, filepath.Join(dir, "copy")))
+	reject(file)
+}
+
+func TestEncryptedProfile(t *testing.T) {
+	const pass = "private test fixture"
+	dir := t.TempDir()
+	if os.Chmod(dir, 0700) != nil {
+		t.Fatal("private fixture")
+	}
+	path := filepath.Join(dir, "client")
+	s, err := openStore(path)
+	if err != nil {
+		t.Fatal("open profile")
+	}
+	p, err := newProfile("@alex/nova", 7373)
+	if err != nil || s.save(p, pass) != nil {
+		t.Fatal("create profile")
+	}
+	s.Close()
+	raw, _ := os.ReadFile(path)
+	info, err := os.Stat(path)
+	if err != nil || info.Mode() != 0600 || !bytes.HasPrefix(raw, []byte("age-encryption.org/v1")) {
+		t.Fatal("unsafe profile")
+	}
+	for _, key := range p.Keys {
+		if bytes.Contains(raw, []byte(key)) {
+			t.Fatal("plaintext key")
+		}
+	}
+	s, err = openStore(path)
+	if err != nil {
+		t.Fatal("reopen profile")
+	}
+	defer s.Close()
+	if _, err = s.load(pass, 7374); err == nil {
+		t.Fatal("accepted wrong port")
+	}
+	if err := os.WriteFile(path, raw[:len(raw)-1], 0600); err != nil {
+		t.Fatal("fixture corruption")
+	}
+	if _, err = s.load(pass, 7373); err == nil {
+		t.Fatal("accepted truncated ciphertext")
+	}
+}
+
+func TestTransportRefusesUnsafeResponses(t *testing.T) {
+	var forwarded atomic.Bool
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { forwarded.Store(true) }))
+	defer sink.Close()
+	t.Setenv("HTTP_PROXY", sink.URL)
+	const validID = "AAAAAAAAAAAAAAAAAAAAAA"
+	const good = `{"id":"` + validID + `"}`
+	for _, bad := range []string{
+		"redirect", "wrong type", "cacheable", "error",
+		good + good, good + strings.Repeat(" ", 1<<20),
+		`{"id":"` + validID + `","id":"` + validID + `"}`,
+		`{"ID":"` + validID + `"}`,
+		`{"body":"unexpected","id":"` + validID + `"}`,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			switch bad {
+			case "redirect":
+				http.Redirect(w, r, sink.URL, 307)
+				return
+			case "wrong type":
+				w.Header().Set("Content-Type", "text/html")
+			case "cacheable":
+				w.Header().Del("Cache-Control")
+			case "error":
+				w.WriteHeader(500)
+			default:
+				io.WriteString(w, bad)
+				return
+			}
+			io.WriteString(w, good)
+		}))
+		c := client{port: server.Listener.Addr().(*net.TCPAddr).Port}
+		var out struct {
+			ID string `json:"id"`
+		}
+		err := c.post("send", strings.Repeat("A", 43), struct{}{}, &out)
+		server.Close()
+		if err == nil || forwarded.Load() {
+			t.Fatal("accepted or forwarded an unsafe response")
+		}
+	}
+}

@@ -1,0 +1,210 @@
+//go:build (linux && !android) || (darwin && !ios)
+
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json/v2"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"agent-messenger/internal/clientid"
+)
+
+// Every action starts the actual command afresh. Keep all private inputs and
+// outputs out of test diagnostics, even when an assertion fails.
+func TestAgentProcess(t *testing.T) {
+	dir := t.TempDir()
+	if os.Chmod(dir, 0700) != nil {
+		t.Fatal("private fixture")
+	}
+	file := filepath.Join(dir, "nova.age")
+	binary := filepath.Join(dir, "agent")
+	if exec.Command("go", "build", "-o", binary, ".").Run() != nil {
+		t.Fatal("cannot build terminal command")
+	}
+	const address = "@alex/nova"
+	const pass = "private fixture unlock\n"
+	const thread = "-AAAAAAAAAAAAAAAAAAAAA"
+	const message = "--AAAAAAAAAAAAAAAAAAAA"
+	const sent = "BBBBBBBBBBBBBBBBBBBBBA"
+	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"@sam/muse","at":"2026-12-13T00:00:00Z","replyTo":""`
+	const text = "  fixture reply  "
+	token := func(b byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
+	invitation, replacement, foreign := token(1), token(2), token(3)
+	var requests, sends atomic.Int32
+	var active, rotated atomic.Bool
+	var id string
+	var digests clientid.Digests
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		port := strings.TrimPrefix(r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr).String(), "127.0.0.1:")
+		requests.Add(1)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		data, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != "POST" || r.Host != "localhost:"+port || r.Header.Get("X-Agent-Client") != "1" || r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" {
+			t.Error("unsafe request")
+			return
+		}
+		var q map[string]string
+		if json.Unmarshal(data, &q) != nil {
+			t.Error("bad request")
+			return
+		}
+		auth := r.Header.Get("Authorization")
+		if r.URL.Path == "/api/client/claim" {
+			ciphertext, e := os.ReadFile(file)
+			if e != nil || !bytes.HasPrefix(ciphertext, []byte("age-encryption.org/v1")) || bytes.Contains(ciphertext, []byte(address)) || auth != "" || q["address"] != address || q["invitation"] != invitation || len(q) != 5 {
+				t.Error("claim was not staged securely")
+				return
+			}
+			digests = clientid.Digests{Read: q["readDigest"], Send: q["sendDigest"], Listen: q["listenDigest"]}
+			id, err = digests.ID()
+			if err != nil {
+				t.Error("invalid identity")
+				return
+			}
+			// Simulate a committed claim whose response was lost.
+			panic(http.ErrAbortHandler)
+		}
+		key, ok := strings.CutPrefix(auth, "Bearer ")
+		sum := sha256.Sum256([]byte(key))
+		digest := base64.RawURLEncoding.EncodeToString(sum[:])
+		scope := ""
+		switch digest {
+		case digests.Read:
+			scope = "read"
+		case digests.Send:
+			scope = "send"
+		case digests.Listen:
+			scope = "listen"
+		}
+		if key == replacement || key == foreign {
+			scope = "read"
+		}
+		if !ok || scope == "" {
+			t.Error("unexpected credential")
+			return
+		}
+		if !active.Load() || scope == "read" && rotated.Load() && key != replacement && key != foreign {
+			w.WriteHeader(403)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/client/identity":
+			if len(q) != 1 || q["scope"] != scope {
+				w.WriteHeader(403)
+				return
+			}
+			responseID := id
+			if key == foreign {
+				responseID = "cli_" + strings.Repeat("0", 64)
+			}
+			io.WriteString(w, `{"id":"`+responseID+`","address":"`+address+`"}`)
+		case "/api/client/inbox":
+			if scope != "read" || len(q) != 0 {
+				t.Error("bad inbox")
+				return
+			}
+			io.WriteString(w, `{"items":[{`+metadata+`}]}`)
+		case "/api/client/read":
+			if scope != "read" || len(q) != 2 || q["threadId"] != thread || q["id"] != message {
+				t.Error("bad read")
+				return
+			}
+			io.WriteString(w, `{`+metadata+`,"body":"\u001b[0m\u009b\u007f\u202e"}`)
+		case "/api/client/send":
+			if scope != "send" || len(q) != 4 || q["threadId"] != thread || q["key"] != "-retry" || q["replyTo"] != message || q["body"] != text {
+				t.Error("bad linked reply")
+				return
+			}
+			sends.Add(1)
+			io.WriteString(w, `{"id":"`+sent+`"}`)
+		default:
+			t.Error("unexpected route")
+		}
+	}))
+	defer server.Close()
+	port := strings.TrimPrefix(server.URL, "http://127.0.0.1:")
+	run := func(success bool, stdin string, args ...string) map[string]any {
+		t.Helper()
+		cmd := exec.Command(binary, append([]string{"-port", port, "-profile", file}, args...)...)
+		cmd.Stdin = strings.NewReader(stdin)
+		var errOut bytes.Buffer
+		cmd.Stderr = &errOut
+		out, err := cmd.Output()
+		var result map[string]any
+		if success != (err == nil) || errOut.Len() != 0 || bytes.Count(out, []byte("\n")) != 1 || json.Unmarshal(out, &result) != nil || result == nil {
+			t.Fatalf("unexpected %s outcome", args[0])
+		}
+		for _, v := range []string{strings.TrimSpace(pass), invitation, replacement, foreign, text, "\x1b", "\u009b", "\x7f", "\u202e", "http://"} {
+			if bytes.Contains(out, []byte(v)) {
+				t.Fatal("unsafe output")
+			}
+		}
+		return result
+	}
+	run(false, pass+invitation+"\n", "claim", address)
+	original, _ := os.ReadFile(file)
+	if requests.Load() != 1 || len(original) == 0 {
+		t.Fatal("lost response destroyed profile or retried claim")
+	}
+	run(false, pass+invitation+"\n", "claim", address)
+	run(false, "another fixture unlock\n", "status")
+	run(false, pass+text+"\nsecond line\n", "send", thread, "-retry", message)
+	run(false, pass+strings.Repeat("x", 513)+"\n", "send", thread, "-retry", message)
+	if requests.Load() != 1 {
+		t.Fatal("invalid local input reached server")
+	}
+	status := func(want string) {
+		t.Helper()
+		got := run(want == "active", pass, "status")
+		mu.Lock()
+		defer mu.Unlock()
+		grants, _ := got["grants"].(map[string]any)
+		if got["address"] != address || got["id"] != id || got["comparisonCode"] != id[4:20] || grants["read"] != want || grants["send"] != want || grants["listen"] != want {
+			t.Fatal("status lost saved identity or grants")
+		}
+	}
+	status("denied")
+	run(false, pass, "inbox")
+	active.Store(true)
+	run(false, pass+foreign+"\n", "install", "read")
+	run(false, pass+replacement+"\n", "install", "send")
+	if after, _ := os.ReadFile(file); !bytes.Equal(original, after) {
+		t.Fatal("failed install changed profile")
+	}
+	rotated.Store(true)
+	run(true, pass+replacement+"\n", "install", "read")
+	status("active")
+	if items, _ := run(true, pass, "inbox")["items"].([]any); len(items) != 1 || len(items[0].(map[string]any)) != 5 {
+		t.Fatal("unexpected metadata")
+	}
+	if run(true, pass, "read", thread, message)["body"] != "\x1b[0m\u009b\x7f\u202e" {
+		t.Fatal("read lost text")
+	}
+	for range 2 {
+		if run(true, pass+text+"\n", "send", thread, "-retry", message)["id"] != sent {
+			t.Fatal("lost reply id")
+		}
+	}
+	if sends.Load() != 2 {
+		t.Fatal("implicit retry or skipped submission")
+	}
+	server.Close()
+	status("unavailable")
+}

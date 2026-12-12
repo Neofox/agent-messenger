@@ -1,0 +1,139 @@
+package agentclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+var (
+	errDenied      = errors.New("denied")
+	errUnavailable = errors.New("unavailable")
+)
+
+type client struct{ port int }
+
+// RoundTrip makes exactly one request. The numeric destination bypasses
+// DNS, while the server requires the literal localhost authority.
+func (c client) post(route, key string, input, output any) error {
+	data, err := json.Marshal(input)
+	if err != nil || len(data) > 4096 {
+		return errUnavailable
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	port := strconv.Itoa(c.port)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:"+port+"/api/client/"+route, bytes.NewReader(data))
+	if err != nil {
+		return errUnavailable
+	}
+	req.Host = "localhost:" + port
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Agent-Client", "1")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	transport := http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 8192}
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		return errUnavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		return errDenied
+	}
+	if resp.StatusCode != 200 || len(resp.Header.Values("Content-Type")) != 1 || resp.Header.Get("Content-Type") != "application/json" ||
+		len(resp.Header.Values("Cache-Control")) != 1 || resp.Header.Get("Cache-Control") != "no-store" {
+		return errUnavailable
+	}
+	const limit = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(body) > limit || json.Unmarshal(body, output, json.RejectUnknownMembers(true)) != nil {
+		return errUnavailable
+	}
+	return nil
+}
+
+func (c client) verify(want identity, scope, key string) error {
+	var got identity
+	if err := c.post("identity", key, map[string]string{"scope": scope}, &got); err != nil {
+		return err
+	}
+	if got != want {
+		return errDenied
+	}
+	return nil
+}
+
+type metadata struct {
+	ThreadID string    `json:"threadId"`
+	ID       string    `json:"id"`
+	From     string    `json:"from"`
+	At       time.Time `json:"at"`
+	ReplyTo  *string   `json:"replyTo"`
+}
+
+func (m metadata) valid() bool {
+	return encoded(m.ThreadID, 16) && encoded(m.ID, 16) && addressPattern.MatchString(m.From) &&
+		!m.At.IsZero() && m.At.Location() == time.UTC && m.ReplyTo != nil && (*m.ReplyTo == "" || encoded(*m.ReplyTo, 16))
+}
+
+func validText(s string) bool {
+	return len(s) <= 512 && utf8.ValidString(s) && strings.TrimSpace(s) != ""
+}
+
+func (c client) inbox(key string) (any, error) {
+	var out struct {
+		Items []metadata `json:"items"`
+	}
+	if err := c.post("inbox", key, struct{}{}, &out); err != nil {
+		return nil, err
+	}
+	if out.Items == nil {
+		return nil, errUnavailable
+	}
+	for _, m := range out.Items {
+		if !m.valid() {
+			return nil, errUnavailable
+		}
+	}
+	return out, nil
+}
+
+func (c client) read(key, thread, id string) (any, error) {
+	var out struct {
+		metadata
+		Body string `json:"body"`
+	}
+	if err := c.post("read", key, map[string]string{"threadId": thread, "id": id}, &out); err != nil {
+		return nil, err
+	}
+	if !out.valid() || out.ID != id || out.ThreadID != thread || !validText(out.Body) {
+		return nil, errUnavailable
+	}
+	return out, nil
+}
+
+func (c client) send(key string, args []string, text string) (any, error) {
+	in := map[string]string{"threadId": args[0], "key": args[1], "body": text}
+	if len(args) == 3 {
+		in["replyTo"] = args[2]
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := c.post("send", key, in, &out); err != nil {
+		return nil, err
+	}
+	if !encoded(out.ID, 16) {
+		return nil, errUnavailable
+	}
+	return out, nil
+}

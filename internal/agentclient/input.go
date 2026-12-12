@@ -1,0 +1,123 @@
+package agentclient
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/term"
+)
+
+var (
+	errInput = errors.New("invalid input")
+	retryID  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+)
+
+type command struct {
+	client
+	file   string
+	action string
+	args   []string
+}
+
+func parse(args []string) (command, error) {
+	var cmd command
+	flags := flag.NewFlagSet("agent", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.Func("profile", "file", func(path string) error {
+		if cmd.file != "" || path == "" {
+			return errInput
+		}
+		cmd.file = path
+		return nil
+	})
+	flags.Func("port", "port", func(s string) error {
+		n, err := strconv.ParseUint(s, 10, 16)
+		if err != nil || n == 0 || n == 80 || cmd.port != 0 {
+			return errInput
+		}
+		cmd.port = int(n)
+		return nil
+	})
+	// Stop parsing switches at the verb. Random base64url IDs can start with '-'.
+	if flags.Parse(args) != nil || cmd.file == "" || flags.NArg() == 0 {
+		return command{}, errInput
+	}
+	if cmd.port == 0 {
+		cmd.port = 7373
+	}
+	cmd.action = flags.Arg(0)
+	cmd.args = flags.Args()[1:]
+	a := cmd.args
+	var valid bool
+	switch cmd.action {
+	case "claim":
+		valid = len(a) == 1 && addressPattern.MatchString(a[0])
+	case "status", "inbox":
+		valid = len(a) == 0
+	case "install":
+		valid = len(a) == 1 && slices.Contains(scopes, a[0])
+	case "read":
+		valid = len(a) == 2 && encoded(a[0], 16) && encoded(a[1], 16)
+	case "send":
+		valid = (len(a) == 2 || len(a) == 3 && encoded(a[2], 16)) && encoded(a[0], 16) && retryID.MatchString(a[1])
+	}
+	if !valid {
+		return command{}, errInput
+	}
+	return cmd, nil
+}
+
+func readInput(action string, in *os.File, prompt io.Writer) (string, string, error) {
+	second := map[string]string{"claim": "Invitation", "install": "Replacement key", "send": "Message"}[action]
+	var pass, value string
+	if term.IsTerminal(int(in.Fd())) {
+		read := func(label string) (string, error) {
+			fmt.Fprintf(prompt, "%s (hidden): ", label)
+			line, err := term.ReadPassword(int(in.Fd()))
+			fmt.Fprintln(prompt)
+			return string(line), err
+		}
+		var err error
+		pass, err = read("Passphrase")
+		if err == nil && second != "" {
+			value, err = read(second)
+		}
+		if err != nil {
+			return "", "", errInput
+		}
+	} else {
+		// Subprocess stdin can be an anonymous pipe or a Unix socket pair.
+		info, err := in.Stat()
+		if err != nil || info.Mode()&(os.ModeNamedPipe|os.ModeSocket) == 0 {
+			return "", "", errInput
+		}
+		data, err := io.ReadAll(io.LimitReader(in, 2049))
+		if err != nil || len(data) > 2048 || !utf8.Valid(data) {
+			return "", "", errInput
+		}
+		lines := strings.TrimSuffix(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+		var extra bool
+		pass, value, extra = strings.Cut(lines, "\n")
+		if extra != (second != "") || strings.ContainsAny(value, "\r\n") {
+			return "", "", errInput
+		}
+	}
+	trimmed := strings.TrimSpace(pass)
+	first, _ := utf8.DecodeRuneInString(trimmed)
+	if len(pass) > 1024 || len(trimmed) < 12 || !utf8.ValidString(pass) || strings.ContainsAny(pass, "\r\n") ||
+		strings.Trim(trimmed, string(first)) == "" {
+		return "", "", errInput
+	}
+	if action == "send" && !validText(value) || (action == "claim" || action == "install") && !encoded(value, 32) {
+		return "", "", errInput
+	}
+	return pass, value, nil
+}
