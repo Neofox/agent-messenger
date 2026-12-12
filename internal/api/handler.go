@@ -7,7 +7,6 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"path"
 	"regexp"
@@ -33,13 +32,13 @@ type Timing struct {
 
 type handler struct {
 	store  *mailbox.Store
-	tokens map[string]Principal
+	admit  Admit
 	timing Timing
 }
 
-// New constructs a handler with a snapshot of the test credentials.
-func New(store *mailbox.Store, tokens map[string]Principal, timing Timing) http.Handler {
-	h := &handler{store: store, tokens: maps.Clone(tokens), timing: timing}
+// NewAuthorized constructs the mailbox handler with per-request admission.
+func NewAuthorized(store *mailbox.Store, admit Admit, timing Timing) http.Handler {
+	h := &handler{store: store, admit: admit, timing: timing}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/messages", h.route(http.MethodPost, false, h.send))
 	mux.HandleFunc("/v1/inbox", h.route(http.MethodGet, false, h.inbox))
@@ -62,7 +61,7 @@ func paired(agent string) bool { return agent == "a" || agent == "b" }
 
 var bearer = regexp.MustCompile(`^(?i:Bearer) +([A-Za-z0-9._~+/-]+=*)$`)
 
-func (h *handler) route(method string, waitOnly bool, serve func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+func (h *handler) route(method string, waitOnly bool, serve func(http.ResponseWriter, *http.Request, Grant)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		values := r.Header.Values("Authorization")
 		if len(values) != 1 {
@@ -74,21 +73,18 @@ func (h *handler) route(method string, waitOnly bool, serve func(http.ResponseWr
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		principal := h.tokens[match[1]]
-		if !paired(principal.Agent) {
-			w.WriteHeader(http.StatusUnauthorized)
+		grant, status := h.admit(r.Context(), match[1], waitOnly)
+		if status != 0 {
+			w.WriteHeader(status)
 			return
 		}
-		if principal.WaitOnly != waitOnly {
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
+		defer grant.Release()
 		if r.Method != method {
 			w.Header().Set("Allow", method)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		serve(w, r, principal.Agent)
+		serve(w, r, grant)
 	}
 }
 
@@ -127,7 +123,7 @@ func sendFields(data []byte) (map[string]string, bool) {
 	return fields, err == io.EOF
 }
 
-func (h *handler) send(w http.ResponseWriter, r *http.Request, agent string) {
+func (h *handler) send(w http.ResponseWriter, r *http.Request, grant Grant) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
 	if err != nil {
 		var overflow *http.MaxBytesError
@@ -140,11 +136,17 @@ func (h *handler) send(w http.ResponseWriter, r *http.Request, agent string) {
 	}
 	fields, ok := sendFields(data)
 	to, key, body := fields["to"], fields["key"], fields["body"]
-	if !ok || !paired(to) || to == agent || !requestKey.MatchString(key) || len(body) > 4096 || strings.TrimSpace(body) == "" {
+	if !ok || !paired(to) || to == grant.Agent || !requestKey.MatchString(key) || len(body) > 4096 || strings.TrimSpace(body) == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	id, created, err := h.store.Send(r.Context(), agent, to, key, body)
+	var id int64
+	var created bool
+	if !grant.check(w, func() {
+		id, created, err = h.store.Send(grant.Context, grant.Agent, to, key, body)
+	}) {
+		return
+	}
 	if err != nil {
 		storeError(w, err)
 		return
@@ -161,8 +163,12 @@ type header struct {
 	From string `json:"from"`
 }
 
-func (h *handler) inbox(w http.ResponseWriter, r *http.Request, agent string) {
-	rows, err := h.store.Pending(r.Context(), agent)
+func (h *handler) inbox(w http.ResponseWriter, r *http.Request, grant Grant) {
+	var rows []mailbox.Header
+	var err error
+	if !grant.check(w, func() { rows, err = h.store.Pending(grant.Context, grant.Agent) }) {
+		return
+	}
 	if err != nil {
 		storeError(w, err)
 		return
@@ -183,12 +189,16 @@ func messageID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return int64(n), true
 }
 
-func (h *handler) read(w http.ResponseWriter, r *http.Request, agent string) {
+func (h *handler) read(w http.ResponseWriter, r *http.Request, grant Grant) {
 	id, ok := messageID(w, r)
 	if !ok {
 		return
 	}
-	msg, err := h.store.Read(r.Context(), agent, id)
+	var msg mailbox.Message
+	var err error
+	if !grant.check(w, func() { msg, err = h.store.Read(grant.Context, grant.Agent, id) }) {
+		return
+	}
 	if err != nil {
 		storeError(w, err)
 		return
@@ -199,12 +209,16 @@ func (h *handler) read(w http.ResponseWriter, r *http.Request, agent string) {
 	}{header{ID: msg.ID, From: msg.From}, msg.Body})
 }
 
-func (h *handler) ack(w http.ResponseWriter, r *http.Request, agent string) {
+func (h *handler) ack(w http.ResponseWriter, r *http.Request, grant Grant) {
 	id, ok := messageID(w, r)
 	if !ok {
 		return
 	}
-	if err := h.store.Ack(r.Context(), agent, id); err != nil {
+	var err error
+	if !grant.check(w, func() { err = h.store.Ack(grant.Context, grant.Agent, id) }) {
+		return
+	}
+	if err != nil {
 		storeError(w, err)
 		return
 	}

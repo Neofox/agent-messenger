@@ -8,8 +8,12 @@ import (
 	"agent-messenger/internal/mailbox"
 )
 
-func (h *handler) notify(w http.ResponseWriter, r *http.Request, agent string) {
-	pending, err := wait(r.Context(), h.store, agent, h.timing)
+func (h *handler) notify(w http.ResponseWriter, _ *http.Request, grant Grant) {
+	pending, err := wait(grant.Context, h.store, grant.Agent, h.timing)
+	// A ready result and cancellation can race. Recheck before delivering either.
+	if !grant.check(w, func() {}) {
+		return
+	}
 	if err != nil {
 		storeError(w, err)
 		return
