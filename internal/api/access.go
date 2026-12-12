@@ -9,6 +9,7 @@ import (
 )
 
 // Admit acquires a grant for the requested scope or returns an HTTP denial status.
+// An empty token counts a missing or malformed credential against the shared limit.
 type Admit func(ctx context.Context, token string, waitOnly bool) (Grant, int)
 
 // Grant identifies an admitted request. Context follows the request and may

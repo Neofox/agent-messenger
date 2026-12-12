@@ -350,3 +350,45 @@ func TestWithdrawBeforeReadyDelivery(t *testing.T) {
 		checkDenied(t, gateRequest(t, h, b.Wait, "GET", "/v1/wait", nil), 403)
 	})
 }
+
+func TestSharedLimitIncludesInvalidAuthorization(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := testGate(t, time.Minute, time.Minute)
+		a := enroll(t, g, "a")
+		enroll(t, g, "b")
+		h := api.NewAuthorized(gateStore(t), g.Admit, api.Timing{})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		valid := "Bearer " + a.Mailbox
+		routes := []struct{ method, path string }{
+			{"GET", "/v1/inbox"},
+			{"POST", "/v1/messages"},
+			{"GET", "/v1/messages/1"},
+			{"POST", "/v1/messages/1/ack"},
+			{"GET", "/v1/wait"},
+		}
+		// Six rounds of 5 routes and 4 invalid forms consume exactly 120 attempts.
+		for round := range 7 {
+			want := 401
+			if round == 6 {
+				want = 429
+			}
+			for _, route := range routes {
+				for _, values := range [][]string{nil, {"Basic invalid"}, {valid, valid}, {"Bearer unknown"}} {
+					req := httptest.NewRequestWithContext(ctx, route.method, route.path, nil)
+					for _, value := range values {
+						req.Header.Add("Authorization", value)
+					}
+					w := httptest.NewRecorder()
+					h.ServeHTTP(w, req)
+					checkDenied(t, w, want)
+				}
+			}
+		}
+		checkDenied(t, gateRequest(t, h, a.Mailbox, "GET", "/v1/inbox", nil), 429)
+		time.Sleep(time.Second)
+		if w := gateRequest(t, h, a.Mailbox, "GET", "/v1/inbox", nil); w.Code != 200 {
+			t.Fatalf("inbox after window reset returned %d", w.Code)
+		}
+	})
+}

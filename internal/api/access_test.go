@@ -143,3 +143,20 @@ func TestGuardedWait(t *testing.T) {
 		})
 	}
 }
+
+func TestInvalidAuthorizationWithEmptyFixture(t *testing.T) {
+	h := New(fixtureStore(t), map[string]Principal{"": {Agent: "a"}}, Timing{})
+	for _, route := range []string{"/v1/inbox", "/v1/wait"} {
+		for _, values := range [][]string{nil, {"Bearer "}, {"Bearer first", "Bearer second"}} {
+			req := httptest.NewRequest("GET", route, nil)
+			for _, value := range values {
+				req.Header.Add("Authorization", value)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != 401 || w.Body.Len() != 0 || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("invalid authorization returned %d, want empty uncached 401", w.Code)
+			}
+		}
+	}
+}

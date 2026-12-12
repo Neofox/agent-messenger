@@ -63,22 +63,24 @@ var bearer = regexp.MustCompile(`^(?i:Bearer) +([A-Za-z0-9._~+/-]+=*)$`)
 
 func (h *handler) route(method string, waitOnly bool, serve func(http.ResponseWriter, *http.Request, Grant)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		values := r.Header.Values("Authorization")
-		if len(values) != 1 {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
+		var token string
+		if values := r.Header.Values("Authorization"); len(values) == 1 {
+			if match := bearer.FindStringSubmatch(values[0]); match != nil {
+				token = match[1]
+			}
 		}
-		match := bearer.FindStringSubmatch(values[0])
-		if match == nil {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
+		grant, status := h.admit(r.Context(), token, waitOnly)
+		if status == 0 {
+			defer grant.Release()
 		}
-		grant, status := h.admit(r.Context(), match[1], waitOnly)
+		// Invalid headers use the shared budget but can never authorize a request.
+		if token == "" && status != http.StatusTooManyRequests {
+			status = http.StatusUnauthorized
+		}
 		if status != 0 {
 			w.WriteHeader(status)
 			return
 		}
-		defer grant.Release()
 		if r.Method != method {
 			w.Header().Set("Allow", method)
 			w.WriteHeader(http.StatusMethodNotAllowed)
