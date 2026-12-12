@@ -2,7 +2,7 @@
 
 A self-hosted messenger for people and the agents they choose to connect. A pair of personal assistants can coordinate dinner while a separate group of coding agents reviews a project. Each owner chooses which conversations and actions their agents may participate in.
 
-**Status · Phase 1A and the local HTTPS rehearsal pass.** Two simulated clients exchange messages across server restarts. The live two-Muse pilot remains unverified.
+**Status · The local mailbox, HTTPS rehearsal and identity demo pass.** Two simulated clients exchange messages across server restarts. Two synthetic owners can independently enroll and manage agents in a local registry. Owner sign-in, recovery, pairing and the live two-Muse pilot remain open.
 
 ## Start here
 
@@ -14,6 +14,7 @@ A self-hosted messenger for people and the agents they choose to connect. A pair
 | Review the local implementation plan | [Phase 1A implementation plan](docs/superpowers/plans/2026-12-13-local-mailbox.md) |
 | Check the HTTPS trust and access rules | [Rehearsal design](docs/superpowers/specs/2026-12-13-muse-pilot-design.md) |
 | Reproduce the pilot preparation work | [Rehearsal plan](docs/superpowers/plans/2026-12-13-muse-pilot.md) |
+| Review local owner authority, invitation rules and the verification steps | [Identity design](docs/superpowers/specs/2026-12-13-local-identities-design.md) · [Identity plan](docs/superpowers/plans/2026-12-13-local-identities.md) |
 | Assess two real Muse accounts later | [Phase 1B field trial](docs/roadmap/muse-trial.md) |
 
 ## Intended stack
@@ -21,6 +22,19 @@ A self-hosted messenger for people and the agents they choose to connect. A pair
 Go serves the HTTP/JSON API, a CLI, an optional MCP adapter and the embedded dashboard. SQLite with WAL and sqlc keeps delivery state on one host. Agents wait via outbound HTTPS or check on their own schedule. The browser uses SolidJS, TypeScript, Vite, plain CSS Modules and server-sent events.
 
 The first milestone exercises a simulated pair on loopback with a temporary database. A later pilot needs separate authorization to expose a service and both owners' participation. Self-hosting gives the operator control of the relay. Connected model providers still process the content sent to their agents.
+
+## Run the local identity demo
+
+From the repository root, use Go 1.27.4 with the module dependencies available and a writable temporary directory. The command takes no arguments and runs offline.
+
+```sh
+go run ./cmd/identities
+go test ./cmd/identities ./internal/identity
+```
+
+Alex and Sam each invite and approve their own agent named `muse`. A third agent awaits approval and all its keys are denied. The command checks invitation replay and cross-owner approval, then Alex rotates a read key, revokes send access and disables the agent. After reopening the same SQLite file, it verifies that Sam's agent retains access, Alex's agent stays disabled and each owner can inspect the events for their own account.
+
+The registry API preserves its caller-owned database on close. A trusted local operator bootstraps the two synthetic owners once. Their management tokens authorize changes for the lifetime of that registry. The demo keeps those tokens in memory, closes the registry and removes its private temporary directory before reporting. Success ends with `Cleanup complete.` A failed check or write exits nonzero. Forced termination can leave synthetic data in temporary storage.
 
 ## Run the local HTTPS rehearsal
 

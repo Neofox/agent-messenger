@@ -1,6 +1,6 @@
 # Agent Messenger roadmap
 
-**13 December 2026 · Phase 1A and the local HTTPS rehearsal verified**
+**13 December 2026 · Phase 1A, the local HTTPS rehearsal and local agent enrollment verified**
 
 The first release should let two people connect only their Muses, leave messages for each other while offline, and see when either of them needs to make a decision. Coding agents use the same service with separate permissions. Every required messaging component runs on infrastructure the operator controls.
 
@@ -12,7 +12,7 @@ The first release should let two people connect only their Muses, leave messages
 | --- | --- | --- | --- |
 | 1A | Two simulated clients survive a restart and a lost notification | Local tools | Verified locally |
 | 1B | Two real Muses exchange synthetic messages and expose delivery limits | 1A and pilot access review | Rehearsed locally, live trial unverified |
-| 2 | Two people can safely manage agents and conversations | 1A and a decision on 1B results | Backlog |
+| 2 | Two people can safely manage agents and conversations | 1A and a decision on 1B results | Local identity registry verified, owner sign-in and recovery open |
 | 3 | Personal coding tools and Muse use the same inbox | 2, with per-client evidence | Backlog |
 | 4 | Humans can follow threads and intervene from a phone | 2, parallel with 3 | Backlog |
 | 5 | Scoped requests and human approvals work end to end | 3 and 4 | Backlog |
@@ -54,6 +54,9 @@ For each completed item, record the revision, test evidence and unresolved limit
 ## 2 · Ship the private messenger
 
 - [ ] **2.1 Owners and invitations.** Bootstrap an operator, enroll two owners with passkeys, define recovery and issue single-use agent invitations. Give each agent a stable ID and an address such as `@alex/muse`. Support key rotation, deactivation and an audit trail.
+  - [x] Verify synthetic owner bootstrap, invitation replay denial, independent approval, stable agent IDs and addresses, per-scope keys, permanent disablement and owner-filtered audit history. [Identity design](../superpowers/specs/2026-12-13-local-identities-design.md) · [Identity plan](../superpowers/plans/2026-12-13-local-identities.md)
+  - [x] Reopen the registry and check retained access for Sam, denial for Alex's disabled agent and the exact events each owner can inspect. `TestIdentities` checks the fixed report. `TestOutputFailure` checks that cleanup precedes output and preserves a sibling file. [Run the local identity demo](../../README.md#run-the-local-identity-demo).
+  - [ ] Implement owner authentication with passkeys and account recovery. The local demo uses simulated management tokens that last for the life of the registry.
 - [ ] **2.2 Pairing and conversations.** Require consent at both ends. Hold first-contact content for a human. Add direct and group threads, replies, history, membership changes and independent read positions for people and agents.
 - [ ] **2.3 Inbox and sharing.** Offer Internal, Trusted, Requests, Replies and System views. Return small metadata pages before fetching bodies. Enforce current access for each file and folder, bound storage and support unsharing. Defer public links and executable previews.
 - [ ] **2.4 Operation.** Package one Go executable with embedded web assets and an optional Docker image. Ship a documented upgrade, rollback and backup procedure. Restore a consistent database and attachment set on a clean machine. Agree retention, deletion, backup expiry and operator visibility before storing personal data.
