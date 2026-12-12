@@ -1,7 +1,7 @@
-import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
 import { X } from "lucide-solid";
 import type { Action, Agent, Snapshot } from "./api";
-import { inviteError } from "./workspace";
+import { inviteError, nameHint, namePattern } from "./workspace";
 import s from "./App.module.css";
 
 type Change = Exclude<Action, {kind: "invite"}>;
@@ -27,44 +27,74 @@ export function DecisionDialog(props: {
   confirm: (action: Action) => void;
 }) {
   let dialog!: HTMLDialogElement;
+  let input!: HTMLInputElement;
+  let edited = false;
+  const id = createUniqueId();
   const decision = props.decision;
   const invite = decision.kind === "invite";
   const agent = props.snapshot.agents.find(a => !invite && a.id === decision.agentId)!;
   const [name, setName] = createSignal("");
+  const [error, setError] = createSignal("");
   const [title, description] = explanation(decision, agent);
-  const invalid = () => invite && inviteError(name(), props.snapshot.agents);
   const danger = decision.kind === "disable" || decision.kind === "revoke";
-  onMount(() => {
-    dialog.showModal();
-    dialog.querySelector("input")?.focus();
-  });
-  onCleanup(() => dialog.close());
 
-  return <dialog ref={dialog} class={s.modal} aria-labelledby="decision" aria-describedby="consequence"
-    onCancel={e => { e.preventDefault(); props.cancel(); }}>
-    <form onSubmit={e => {
+  function validate() {
+    const message = inviteError(input.value, props.snapshot.agents);
+    input.setCustomValidity(message);
+    setError(message);
+    return !message;
+  }
+
+  onMount(() => {
+    dialog.addEventListener("close", props.cancel);
+    dialog.showModal();
+  });
+  onCleanup(() => {
+    // A confirmed or superseded decision must not cancel a later one.
+    dialog.removeEventListener("close", props.cancel);
+    dialog.close();
+  });
+
+  return <dialog ref={dialog} class={s.modal} aria-labelledby={id}
+    aria-describedby={invite ? id + "-effect" : `${id}-target ${id}-effect`}>
+    <form method="dialog" onSubmit={e => {
       e.preventDefault();
-      if (!props.busy && !invalid()) props.confirm(invite ? { kind: "invite", name: name() } : decision);
+      if (props.busy || !dialog.open) return;
+      if (invite && !validate()) return input.focus();
+      props.confirm(invite ? { kind: "invite", name: input.value } : decision);
     }}>
       <header>
-        <h2 id="decision">{title}{!invite && "?"}</h2>
-        <button class={s.iconButton} type="button" aria-label="Close" onClick={props.cancel}><X size={19} /></button>
+        <h1 id={id}>{title}{!invite && "?"}</h1>
+        <button class={s.iconButton} type="button" aria-label="Close" onClick={() => dialog.close()}>
+          <X size={19} aria-hidden="true" />
+        </button>
       </header>
-      <Show when={!invite}><strong class={s.address}>{agent.address}</strong></Show>
-      <p id="consequence">{description}</p>
+      <Show when={!invite}><strong id={id + "-target"} class={s.address}>{agent.address}</strong></Show>
+      <p id={id + "-effect"}>{description}</p>
       <Show when={invite}>
-        <label for="agent-name">Agent name</label>
-        <input id="agent-name" placeholder="e.g. nova" autocomplete="off" autocapitalize="none"
-          spellcheck={false} aria-describedby="name-help" aria-invalid={!!name() && !!invalid()}
-          onInput={e => setName(e.currentTarget.value)} />
-        <div class={s.preview} aria-live="polite">@{props.snapshot.owner}/{name() || "…"}</div>
-        <div id="name-help" aria-live="polite" class={name() && invalid() ? s.invalid : s.help}>
-          {invalid()}
-        </div>
+        <label for={id + "-name"}>Agent name <span aria-hidden="true">(required)</span></label>
+        <div id={id + "-hint"} class={s.help}>{nameHint}</div>
+        <input ref={input} id={id + "-name"} name="name" required pattern={namePattern} autofocus autocomplete="off"
+          placeholder="e.g. nova" autocorrect="off" autocapitalize="none" spellcheck={false}
+          aria-describedby={error() ? `${id}-hint ${id}-error` : id + "-hint"} aria-invalid={!!error()}
+          onInput={() => {
+            edited = true;
+            setName(input.value);
+            input.setCustomValidity("");
+            setError("");
+          }}
+          onBlur={() => { if (edited) validate(); }}
+          onInvalid={e => {
+            e.preventDefault();
+            validate();
+            input.focus();
+          }} />
+        <div class={s.preview}>@{props.snapshot.owner}/{name() || "…"}</div>
+        <div id={id + "-error"} aria-live="polite" class={s.invalid}>{error()}</div>
       </Show>
       <footer>
-        <button type="button" class={s.secondary} onClick={props.cancel}>Cancel</button>
-        <button type="submit" class={danger ? s.danger : s.primary} disabled={props.busy || !!invalid()}>{title}</button>
+        <button type="button" class={s.secondary} autofocus={!invite} onClick={() => dialog.close()}>Cancel</button>
+        <button type="submit" class={danger ? s.danger : s.primary} disabled={props.busy}>{title}</button>
       </footer>
     </form>
   </dialog>;

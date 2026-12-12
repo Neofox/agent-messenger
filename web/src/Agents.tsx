@@ -23,15 +23,16 @@ export function Roster(props: {
   let input!: HTMLInputElement;
   const matches = createMemo(() => roster(props.agents, props.query));
   return <aside class={s.panel} aria-label="Agent roster">
-    <div class={s.search}>
+    <search class={s.search}>
       <Search size={17} />
-      <input ref={input} placeholder="Search agents" aria-label="Search agents" value={props.query}
+      <input ref={input} type="search" placeholder="Search agents" aria-label="Search agents" value={props.query}
+        autocomplete="off" autocapitalize="none" spellcheck={false}
         onInput={e => props.search(e.currentTarget.value)}
         onKeyDown={e => { if (e.key === "Escape") props.search(""); }} />
       <Show when={props.query}>
         <button aria-label="Clear search" onClick={() => { props.search(""); input.focus(); }}><X size={16} /></button>
       </Show>
-    </div>
+    </search>
     <Show when={matches().length} fallback={
       <p class={s.empty} role="status">{props.agents.length ? "No matching agents." : "Invite your first agent."}</p>
     }>
@@ -40,7 +41,7 @@ export function Roster(props: {
         return <Show when={list().length}>
           <section class={s.group}>
             <h2>{labels[status]} <span>{list().length}</span></h2>
-            <For each={list()}>{agent =>
+            <ul><For each={list()}>{agent => <li>
               <button class={s.row} aria-current={agent.id === props.selected?.id ? "true" : undefined}
                 onClick={() => props.select(agent)}>
                 <Avatar name={agent.name} />
@@ -49,7 +50,7 @@ export function Roster(props: {
                   <span class={s.review}>Review<ChevronRight size={14} /></span>
                 </Show>
               </button>
-            }</For>
+            </li>}</For></ul>
           </section>
         </Show>;
       }}</For>
@@ -75,7 +76,7 @@ export function Profile(props: {
   const pending = () => status() === "pending";
   const granted = () => permissions.filter(([scope]) => props.agent[scope]).length;
   return <article class={s.panel} aria-labelledby="profile-name">
-    <img class={s.banner} src={scene} alt="" />
+    <img class={s.banner} src={scene} width={384} height={88} alt="" />
     <div class={s.profile}>
       <header class={s.identity}>
         <Avatar name={props.agent.name} />
@@ -88,7 +89,7 @@ export function Profile(props: {
         </div>
         <Show when={status() !== "disabled"}>
           <Disclosure label="Agent actions" disabled={props.busy} trigger={<Ellipsis size={21} />}>
-            {close => <button class={s.destructive} onClick={() => {
+            {close => <button class={s.destructive} aria-haspopup="dialog" onClick={() => {
               close();
               props.decide({ kind: "disable", agentId: props.agent.id });
             }}><ShieldBan size={16} />Disable agent</button>}
@@ -103,7 +104,7 @@ export function Profile(props: {
               : "All keys are blocked. This address stays reserved."}</p>
           </div>
           <Show when={pending()}>
-            <button class={s.primary} disabled={props.busy}
+            <button class={s.primary} aria-haspopup="dialog" disabled={props.busy}
               onClick={() => props.decide({ kind: "approve", agentId: props.agent.id })}>Approve agent</button>
           </Show>
         </div>
@@ -119,11 +120,12 @@ export function Profile(props: {
             <span class={s.scopeIcon}><Icon size={18} /></span>
             <div><strong>{display(scope)}</strong><small>{description}</small></div>
             <Show when={active()} fallback={<span class={s.blocked}><LockKeyhole size={14} />Blocked</span>}>
-              <button class={s.rotate} disabled={props.busy} onClick={rotate}
+              <button class={s.rotate} aria-haspopup="dialog" disabled={props.busy} onClick={rotate}
                 aria-label={(on() ? "Rotate " : "Restore ") + scope + " key"}>
                 <RotateCw size={14} />{on() ? "Rotate" : "Restore"}
               </button>
-              <button role="switch" class={s.toggle} aria-checked={on()} disabled={props.busy}
+              {/* The request opens a confirmation. Only the registry can change the switch state. */}
+              <button role="switch" aria-haspopup="dialog" class={s.toggle} aria-checked={on()} disabled={props.busy}
                 aria-label={display(scope) + " key"} title={(on() ? "Revoke " : "Restore ") + scope + " key"}
                 onClick={() => on() ? props.decide({ kind: "revoke", agentId: props.agent.id, scope }) : rotate()} />
             </Show>

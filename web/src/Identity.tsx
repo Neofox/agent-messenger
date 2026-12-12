@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { createEffect, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
 import artMuse from "./art/muse.png";
 import artCodex from "./art/codex.png";
 import artDeepSeek from "./art/deepseek.png";
@@ -46,7 +46,7 @@ function pixelAvatar(name: string) {
 
 export function Avatar(props: { name: string }) {
   return <span class={s.avatar} aria-hidden="true">
-    {art.has(props.name) ? <img src={art.get(props.name)} alt="" /> : pixelAvatar(props.name)}
+    {art.has(props.name) ? <img src={art.get(props.name)} alt="" width={24} height={24} /> : pixelAvatar(props.name)}
   </span>;
 }
 
@@ -56,31 +56,49 @@ export function Disclosure(props: {
   disabled?: boolean;
   children: (close: () => void) => JSX.Element;
 }) {
-  let root!: HTMLDivElement;
+  const id = createUniqueId();
+  const native = Object.hasOwn(HTMLElement.prototype, "popover");
   let trigger!: HTMLButtonElement;
+  let panel!: HTMLDivElement;
   const [open, setOpen] = createSignal(false);
-  function close() {
-    trigger.focus();
+  function dismiss() {
+    if (native && panel.matches(":popover-open")) panel.hidePopover();
     setOpen(false);
   }
-  function outside(event: Event) {
-    if (!root.contains(event.target as Node)) setOpen(false);
+  function close() {
+    dismiss();
+    trigger.focus();
   }
-  onMount(() => {
+  createEffect(() => {
+    if (props.disabled) dismiss();
+  });
+  createEffect(() => {
+    if (native || !open()) return;
+    function outside(event: PointerEvent) {
+      const target = event.target as Node;
+      if (!trigger.contains(target) && !panel.contains(target)) dismiss();
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") close();
+    }
     document.addEventListener("pointerdown", outside);
-    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    });
   });
-  onCleanup(() => {
-    document.removeEventListener("pointerdown", outside);
-    document.removeEventListener("focusin", outside);
-  });
-  return <div ref={root} class={s.disclosure} onKeyDown={e => {
-    if (open() && e.key === "Escape") close();
+  return <div class={s.disclosure} onFocusOut={e => {
+    if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) dismiss();
   }}>
-    <button ref={trigger} class={s.trigger} aria-expanded={open()} aria-label={props.label}
-      title={props.label} disabled={props.disabled} onClick={() => setOpen(!open())}>
+    <button ref={trigger} class={s.trigger} type="button" aria-controls={id} aria-expanded={open()}
+      aria-label={props.label} title={props.label} disabled={props.disabled}
+      popovertarget={native ? id : undefined} onClick={native ? undefined : () => setOpen(value => !value)}>
       {props.trigger}
     </button>
-    {open() && <div class={s.popover}>{props.children(close)}</div>}
+    <div ref={panel} class={s.popover} id={id} popover={native ? "auto" : undefined}
+      hidden={!native && !open()} onToggle={e => setOpen(e.newState === "open")}>
+      {props.children(close)}
+    </div>
   </div>;
 }

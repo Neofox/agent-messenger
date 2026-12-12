@@ -73,8 +73,11 @@ test("invite, approve, rotate and permanently disable an identity", async ({ pag
   const input = page.getByLabel("Agent name");
   await expect(input).toBeFocused();
   await input.fill("Bad name");
+  await expect(input).toHaveAttribute("aria-invalid", "false");
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Invite agent" })).toBeEnabled();
+  await input.press("Enter");
   await expect(input).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByRole("dialog").getByRole("button", { name: "Invite agent" })).toBeDisabled();
+  await expect(input).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(open).toBeFocused();
 
@@ -100,6 +103,7 @@ test("invite, approve, rotate and permanently disable an identity", async ({ pag
   await expect(button(page, "Agent actions")).toHaveCount(0);
   await open.click();
   await input.fill("nova");
+  await input.press("Tab");
   await expect(page.getByRole("dialog")).toContainText("permanently reserved");
   await button(page, "Cancel").click();
   await button(page, "View all").click();

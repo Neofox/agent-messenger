@@ -19,10 +19,15 @@ export function activity(events: AuditEvent[], agent?: Agent) {
     (event.agentId ? event.agentId === agent.id : event.name === agent.name)).reverse();
 }
 
+// HTML pattern uses Unicode sets, where a literal hyphen must be escaped.
+export const namePattern = String.raw`[a-z][a-z0-9_\-]{0,31}`;
+export const nameHint = "Use 1–32 lowercase letters, numbers, hyphens or underscores. Start with a letter.";
+const validName = new RegExp(`^${namePattern}$`);
+
 export function inviteError(name: string, agents: Agent[]) {
-  if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) {
-    return "Use 1–32 lowercase letters, numbers, hyphens or underscores. Start with a letter.";
-  }
+  if (!name) return "Enter an agent name.";
+  if (name.length > 32) return "Shorten the name to 32 characters or fewer.";
+  if (!validName.test(name)) return "Use the name format shown above.";
   const existing = agents.find(agent => agent.name === name);
   if (existing?.status === "disabled") return "This address is permanently reserved.";
   return existing ? "This address is already in use." : "";
@@ -31,7 +36,9 @@ export function inviteError(name: string, agents: Agent[]) {
 export function createWorkspace(initial: Owner) {
   const [owner, setOwner] = createSignal(initial);
   const [snapshot, setSnapshot] = createSignal<Snapshot>();
-  const [busy, setBusy] = createSignal(false);
+  const [requestKind, setRequestKind] = createSignal<"load" | "save">();
+  const busy = () => !!requestKind();
+  const saving = () => requestKind() === "save";
   const [error, setError] = createSignal("");
   let generation = 0;
 
@@ -41,7 +48,7 @@ export function createWorkspace(initial: Owner) {
     if (busy()) return;
     const visit = generation;
     const target = owner();
-    setBusy(true);
+    setRequestKind(action ? "save" : "load");
     setError("");
     try {
       let next: Snapshot;
@@ -69,7 +76,7 @@ export function createWorkspace(initial: Owner) {
       setSnapshot(undefined);
       setError("Couldn’t load the latest data. Check that the local demo is running, then retry.");
     } finally {
-      if (visit === generation) setBusy(false);
+      if (visit === generation) setRequestKind(undefined);
     }
   }
 
@@ -77,7 +84,7 @@ export function createWorkspace(initial: Owner) {
     generation++;
     batch(() => {
       setSnapshot(undefined);
-      setBusy(false);
+      setRequestKind(undefined);
       setOwner(target);
     });
     return load();
@@ -89,7 +96,7 @@ export function createWorkspace(initial: Owner) {
     return load({ ...action, version: before.version });
   }
 
-  return { owner, snapshot, busy, error, visit: () => generation, refresh: () => load(), switchOwner, submit };
+  return { owner, snapshot, busy, saving, error, visit: () => generation, refresh: () => load(), switchOwner, submit };
 }
 
 export function createStatus() {
