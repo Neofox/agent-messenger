@@ -1,0 +1,491 @@
+package dashboard
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
+)
+
+const (
+	authHost    = "localhost:9123"
+	origin      = "http://" + authHost
+	beginPath   = "/api/auth/begin"
+	finishPath  = "/api/auth/finish"
+	logoutPath  = "/api/auth/logout"
+	sessionPath = "/api/session"
+)
+
+func TestDemoSession(t *testing.T) {
+	s := startDemo(t)
+	body := exchange(t, request(t, s, "GET", sessionPath, ""), 200)
+	if strings.TrimSpace(string(body)) != `{"mode":"demo"}` {
+		t.Fatal("unexpected demo session")
+	}
+	exchange(t, request(t, s, "POST", beginPath, "{}"), 404)
+}
+
+func accountHandler(t *testing.T) (handler, map[string]string) {
+	t.Helper()
+	s, _ := demoService(t)
+	if err := s.registry.InitializeProfile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a, codes, err := newAccounts(s.registry, authHost)
+	if err != nil || len(codes) != 2 || codes["alex"] == codes["sam"] {
+		t.Fatal("account setup failed")
+	}
+	return handler{host: authHost, service: s, accounts: a}, codes
+}
+
+type browser struct {
+	cookie *http.Cookie
+	id     string
+}
+
+func (b browser) request(path, body string) *http.Request {
+	method := "GET"
+	if body != "" {
+		method = "POST"
+	}
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Host = authHost
+	if path == beginPath {
+		r.AddCookie(&http.Cookie{Name: "__Host-check-9123", Value: "1"})
+	}
+	if method == "POST" {
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Content-Type", "application/json")
+	}
+	if b.cookie != nil {
+		r.AddCookie(b.cookie)
+	}
+	if b.id != "" {
+		r.Header.Set("X-Owner-Session", b.id)
+	}
+	return r
+}
+
+func checkResponse(t *testing.T, h handler, r *http.Request, want int) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != want || want >= 400 && w.Body.Len() != 0 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%s expected %d, got %d or unsafe response", r.URL.Path, want, w.Code)
+	}
+	return w
+}
+
+func TestAccountsHTTPBoundary(t *testing.T) {
+	h, codes := accountHandler(t)
+	for _, host := range []string{"localhost", "127.0.0.1:9123", "localhost:0", "localhost:65536", "localhost:9123/"} {
+		if _, _, err := newAccounts(h.service.registry, host); err == nil {
+			t.Fatal("accepted invalid host")
+		}
+	}
+	b := browser{}
+	checkSession(t, checkResponse(t, h, b.request(sessionPath, ""), 200), "", "")
+	for _, r := range []*http.Request{b.request(alexPath, ""), b.request(actions, "{}"), b.request(logoutPath, "{}")} {
+		checkResponse(t, h, r, 401)
+	}
+	start := setupBody(codes["alex"])
+	r := b.request(beginPath, start)
+	r.Host = "127.0.0.1:9123"
+	checkResponse(t, h, r, 403)
+	misconfigured := h
+	misconfigured.host = r.Host
+	r.Header.Set("Origin", "http://"+r.Host)
+	checkResponse(t, misconfigured, r, 403)
+	for _, value := range []string{"", "http://localhost:9124", origin + "/"} {
+		r = b.request(beginPath, start)
+		r.Header.Set("Origin", value)
+		checkResponse(t, h, r, 403)
+	}
+	for _, body := range []string{start + "{}", strings.Replace(start, "owner", "Owner", 1), `{"owner":"alex","kind":"login","code":null}`, `{"kind":"setup","kind":"setup"}`, strings.Replace(start, "}", `,"sessionId":"fake"}`, 1)} {
+		checkResponse(t, h, b.request(beginPath, body), 400)
+	}
+	for _, body := range []string{setupBody(codes["sam"]), `{"owner":"alex","kind":"login"}`, strings.Replace(start, "setup", "recover", 1)} {
+		checkResponse(t, h, b.request(beginPath, body), 401)
+	}
+	r = b.request(beginPath, start)
+	r.Header.Set("Content-Type", "text/plain")
+	checkResponse(t, h, r, 415)
+	checkResponse(t, h, b.request(beginPath, start+strings.Repeat(" ", 4096)), 413)
+}
+
+func setupBody(code string) string {
+	return fmt.Sprintf(`{"kind":"setup","owner":"alex","code":%q}`, code)
+}
+
+type options struct {
+	RecoveryCode string
+	PublicKey    struct {
+		Challenge, Attestation, UserVerification, RpID string
+		RP, User                                       struct{ ID string }
+		AuthenticatorSelection                         struct{ ResidentKey, UserVerification string }
+		ExcludeCredentials, AllowCredentials           []struct{ ID string }
+	}
+}
+
+func secureCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	for _, c := range w.Result().Cookies() {
+		if c.MaxAge < 0 {
+			continue
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(c.Value)
+		if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Domain != "" || c.Path != "/" || !strings.Contains(c.Name, "9123") || err != nil || len(raw) != 32 {
+			t.Fatal("unsafe cookie")
+		}
+		return c
+	}
+	t.Fatal("missing cookie")
+	return nil
+}
+
+func startFlow(t *testing.T, h handler, body string) (browser, options) {
+	t.Helper()
+	w := checkResponse(t, h, browser{}.request(beginPath, body), 200)
+	var o options
+	if json.Unmarshal(w.Body.Bytes(), &o) != nil || o.PublicKey.Challenge == "" {
+		t.Fatal("missing challenge")
+	}
+	return browser{cookie: secureCookie(t, w)}, o
+}
+
+func checkSession(t *testing.T, w *httptest.ResponseRecorder, owner, id string) {
+	t.Helper()
+	var fields map[string]string
+	if json.Unmarshal(w.Body.Bytes(), &fields) != nil || len(fields) != 3 || fields["mode"] != "accounts" || fields["owner"] != owner || fields["sessionId"] != id {
+		t.Fatal("unexpected session response")
+	}
+}
+
+func finishFlow(t *testing.T, h handler, flow browser, body string) browser {
+	t.Helper()
+	w := checkResponse(t, h, flow.request(finishPath, body), 200)
+	c := secureCookie(t, w)
+	var view struct{ SessionID string }
+	if json.Unmarshal(w.Body.Bytes(), &view) != nil || view.SessionID == "" || c.Value == view.SessionID || c.Name == flow.cookie.Name {
+		t.Fatal("invalid session binding")
+	}
+	checkSession(t, w, "alex", view.SessionID)
+	return browser{c, view.SessionID}
+}
+
+// An ephemeral test authenticator. Only the verifier receives credential JSON.
+type testKey struct {
+	key ed25519.PrivateKey
+	id  []byte
+}
+
+func newKey(t *testing.T) testKey {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal("key generation failed")
+	}
+	return testKey{key, key.Public().(ed25519.PublicKey)}
+}
+
+func cborData(t *testing.T, v any) []byte {
+	t.Helper()
+	data, err := webauthncbor.Marshal(v)
+	if err != nil {
+		t.Fatal("invalid test fixture")
+	}
+	return data
+}
+
+var encodeID = base64.RawURLEncoding.EncodeToString
+
+func (k testKey) credential(t *testing.T, o options, clientOrigin, userID string, counter uint32) string {
+	t.Helper()
+	create := o.PublicKey.User.ID != ""
+	typ, flags := "webauthn.get", byte(0x05)
+	if create {
+		typ, flags = "webauthn.create", 0x45
+	}
+	client := []byte(fmt.Sprintf(`{"type":%q,"challenge":%q,"origin":%q}`, typ, o.PublicKey.Challenge, clientOrigin))
+	rp := sha256.Sum256([]byte("localhost"))
+	data := binary.BigEndian.AppendUint32(append(rp[:], flags), counter)
+	response := map[string]string{"clientDataJSON": encodeID(client)}
+	extensions := "{}"
+	if create {
+		data = append(data, make([]byte, 16)...)
+		data = binary.BigEndian.AppendUint16(data, uint16(len(k.id)))
+		data = append(data, k.id...)
+		data = append(data, cborData(t, map[int]any{1: 1, 3: -8, -1: 6, -2: k.id})...)
+		response["attestationObject"] = encodeID(cborData(t, map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": data}))
+		extensions = `{"credProps":{"rk":true}}`
+	} else {
+		hash := sha256.Sum256(client)
+		response["userHandle"] = userID
+		response["authenticatorData"] = encodeID(data)
+		response["signature"] = encodeID(ed25519.Sign(k.key, append(data, hash[:]...)))
+	}
+	raw, _ := json.Marshal(response)
+	return fmt.Sprintf(`{"type":"public-key","id":%q,"rawId":%q,"response":%s,"clientExtensionResults":%s}`, encodeID(k.id), encodeID(k.id), raw, extensions)
+}
+
+func TestSecureCookiePreflight(t *testing.T) {
+	h, codes := accountHandler(t)
+	w := checkResponse(t, h, browser{}.request(sessionPath, ""), 200)
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatal("missing anonymous preflight")
+	}
+	c := cookies[0]
+	if c.Value != "1" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.Domain != "" || !strings.Contains(c.Name, "9123") {
+		t.Fatal("invalid preflight")
+	}
+	r := browser{}.request(beginPath, setupBody(codes["alex"]))
+	r.Header.Del("Cookie")
+	checkResponse(t, h, r, 428)
+	r.AddCookie(c)
+	checkResponse(t, h, r, 200)
+	checkResponse(t, h, browser{cookie: c}.request(alexPath, ""), 401)
+}
+
+func TestOneUseFlowAndSetupExpiry(t *testing.T) {
+	h, codes := accountHandler(t)
+	now := time.Now()
+	h.accounts.now = func() time.Time { return now }
+	start := setupBody(codes["alex"])
+	key := newKey(t)
+	for _, failure := range []string{"origin", "oversized", "badJSON", "nonResident", "wrongOperation", "cookie", "expired", "setupExpired"} {
+		if failure == "setupExpired" {
+			now = now.Add(9 * time.Minute)
+		}
+		flow, o := startFlow(t, h, start)
+		valid := key.credential(t, o, origin, "", 0)
+		switch failure {
+		case "origin":
+			checkResponse(t, h, flow.request(finishPath, key.credential(t, o, origin+"/", "", 0)), 401)
+		case "oversized":
+			checkResponse(t, h, flow.request(finishPath, valid+strings.Repeat(" ", 64<<10)), 413)
+		case "badJSON":
+			checkResponse(t, h, flow.request(finishPath, strings.Replace(valid, "{", `{"owner":"alex",`, 1)), 401)
+		case "nonResident":
+			checkResponse(t, h, flow.request(finishPath, strings.Replace(valid, `"rk":true`, `"rk":false`, 1)), 401)
+		case "wrongOperation":
+			id := o.PublicKey.User.ID
+			o.PublicKey.User.ID = ""
+			checkResponse(t, h, flow.request(finishPath, key.credential(t, o, origin, id, 1)), 401)
+		case "cookie":
+			checkResponse(t, h, browser{}.request(finishPath, valid), 401)
+			_, other := startFlow(t, h, start)
+			checkResponse(t, h, flow.request(finishPath, key.credential(t, other, origin, "", 0)), 401)
+		case "expired":
+			now = now.Add(5 * time.Minute)
+		case "setupExpired":
+			now = now.Add(1 * time.Minute)
+		}
+		checkResponse(t, h, flow.request(finishPath, valid), 401)
+	}
+	checkResponse(t, h, browser{}.request(beginPath, start), 401)
+}
+
+func TestBoundedFlows(t *testing.T) {
+	h, codes := accountHandler(t)
+	now := time.Now()
+	h.accounts.now = func() time.Time { return now }
+	body := setupBody(codes["alex"])
+	for range 128 {
+		startFlow(t, h, body)
+	}
+	checkResponse(t, h, browser{}.request(beginPath, body), 429)
+	now = now.Add(5 * time.Minute)
+	startFlow(t, h, body)
+}
+
+func TestOwnerSessionAndLogout(t *testing.T) {
+	h, codes := accountHandler(t)
+	start := setupBody(codes["alex"])
+	flow, o := startFlow(t, h, start)
+	opts := o.PublicKey
+	raw, err := base64.RawURLEncoding.DecodeString(o.RecoveryCode)
+	if err != nil || len(raw) != 32 || o.RecoveryCode == codes["alex"] || opts.User.ID == "" || opts.User.ID == encodeID([]byte("alex")) || opts.RP.ID != "localhost" || opts.Attestation != "none" ||
+		opts.AuthenticatorSelection.UserVerification != "required" || opts.AuthenticatorSelection.ResidentKey != "required" {
+		t.Fatal("missing registration protections")
+	}
+	body := newKey(t).credential(t, o, origin, "", 0)
+	b := finishFlow(t, h, flow, body)
+	checkResponse(t, h, flow.request(finishPath, body), 401)
+	checkResponse(t, h, browser{}.request(beginPath, start), 401)
+	checkSession(t, checkResponse(t, h, browser{cookie: b.cookie}.request(sessionPath, ""), 200), "alex", b.id)
+	checkResponse(t, h, b.request(samPath, ""), 403)
+	checkResponse(t, h, b.request(samPath+"/actions", "{}"), 403)
+	for _, bad := range []browser{{id: b.id}, {cookie: b.cookie}, {b.cookie, "old"}} {
+		checkResponse(t, h, bad.request(alexPath, ""), 401)
+		checkResponse(t, h, bad.request(actions, "{}"), 401)
+		checkResponse(t, h, bad.request(logoutPath, "{}"), 401)
+	}
+	w := checkResponse(t, h, b.request(alexPath, ""), 200)
+	var snap Snapshot
+	if json.Unmarshal(w.Body.Bytes(), &snap) != nil || snap.Owner != "alex" {
+		t.Fatal("missing owner")
+	}
+	action := fmt.Sprintf(`{"version":%d,"kind":"invite","name":"helper"}`, snap.Version)
+	checkResponse(t, h, b.request(actions, action+strings.Repeat(" ", 4096)), 413)
+	checkResponse(t, h, b.request(actions, action), 200)
+	checkResponse(t, h, b.request(logoutPath, "null"), 400)
+	logout := checkResponse(t, h, b.request(logoutPath, "{}"), 200)
+	checkSession(t, logout, "", "")
+	// A persisted session may outlive the browser-session preflight marker.
+	login := browser{}.request(beginPath, `{"kind":"login","owner":"alex"}`)
+	login.Header.Del("Cookie")
+	for _, c := range logout.Result().Cookies() {
+		if c.MaxAge >= 0 {
+			login.AddCookie(c)
+		}
+	}
+	checkResponse(t, h, login, 200)
+	checkSession(t, checkResponse(t, h, b.request(sessionPath, ""), 200), "", "")
+	checkResponse(t, h, b.request(alexPath, ""), 401)
+	checkResponse(t, h, b.request(logoutPath, "{}"), 401)
+}
+
+func TestLoginAndRecovery(t *testing.T) {
+	h, codes := accountHandler(t)
+	key := newKey(t)
+	setup, o := startFlow(t, h, setupBody(codes["alex"]))
+	first := finishFlow(t, h, setup, key.credential(t, o, origin, "", 0))
+	user := o.PublicKey.User.ID
+	const login = `{"kind":"login","owner":"alex"}`
+	auth := func(k testKey, id string, n uint32) (browser, string) {
+		t.Helper()
+		flow, opts := startFlow(t, h, login)
+		pk := opts.PublicKey
+		if opts.RecoveryCode != "" || pk.RpID != "localhost" || pk.UserVerification != "required" || len(pk.AllowCredentials) != 1 || pk.AllowCredentials[0].ID != encodeID(key.id) {
+			t.Fatal("invalid named login options")
+		}
+		return flow, k.credential(t, opts, origin, id, n)
+	}
+	wrong := newKey(t)
+	wrong.id = key.id
+	flow, body := auth(wrong, user, 1)
+	checkResponse(t, h, flow.request(finishPath, body), 401)
+	flow, body = auth(key, encodeID([]byte("sam")), 1)
+	checkResponse(t, h, flow.request(finishPath, body), 401)
+	flow, body = auth(key, user, 1)
+	second := finishFlow(t, h, flow, body)
+	flow, body = auth(key, user, 1)
+	checkResponse(t, h, flow.request(finishPath, body), 401)
+	checkResponse(t, h, browser{first.cookie, second.id}.request(alexPath, ""), 401)
+	recoverBody := strings.Replace(setupBody(o.RecoveryCode), "setup", "recover", 1)
+	checkResponse(t, h, browser{}.request(beginPath, strings.Replace(recoverBody, "alex", "sam", 1)), 401)
+	bad, old := startFlow(t, h, recoverBody)
+	checkResponse(t, h, bad.request(finishPath, key.credential(t, old, origin, "", 0)), 401)
+	checkResponse(t, h, first.request(alexPath, ""), 200)
+	pending, assertion := auth(key, user, 2)
+	replace, next := startFlow(t, h, recoverBody)
+	if next.RecoveryCode == "" || next.RecoveryCode == o.RecoveryCode || next.PublicKey.User.ID != user || len(next.PublicKey.ExcludeCredentials) != 1 || next.PublicKey.ExcludeCredentials[0].ID != encodeID(key.id) {
+		t.Fatal("unsafe recovery options")
+	}
+	current := finishFlow(t, h, replace, newKey(t).credential(t, next, origin, "", 0))
+	checkResponse(t, h, pending.request(finishPath, assertion), 401)
+	checkResponse(t, h, browser{}.request(beginPath, recoverBody), 401)
+	for _, b := range []browser{first, second} {
+		checkResponse(t, h, b.request(alexPath, ""), 401)
+	}
+	checkResponse(t, h, current.request(alexPath, ""), 200)
+	_, fresh, err := newAccounts(h.service.registry, authHost)
+	if err != nil || len(fresh) != 1 || fresh["sam"] == "" || fresh["sam"] == codes["sam"] {
+		t.Fatal("wrong setup codes on restart")
+	}
+}
+
+func TestCompetingSetupsCommitOnce(t *testing.T) {
+	h, codes := accountHandler(t)
+	begin := setupBody(codes["alex"])
+	var reqs []*http.Request
+	for range 2 {
+		flow, o := startFlow(t, h, begin)
+		body := newKey(t).credential(t, o, origin, "", 0)
+		reqs = append(reqs, flow.request(finishPath, body), flow.request(finishPath, body))
+	}
+	results := make(chan int, len(reqs))
+	for _, r := range reqs {
+		go func() {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			results <- w.Code
+		}()
+	}
+	var successes int
+	for range reqs {
+		switch <-results {
+		case 200:
+			successes++
+		case 401:
+		default:
+			t.Error("unexpected completion status")
+		}
+	}
+	if successes != 1 {
+		t.Fatal("expected one winning completion")
+	}
+}
+
+func TestSetupGrantExpiresDuringCompletion(t *testing.T) {
+	h, codes := accountHandler(t)
+	now := time.Now().Add(14 * time.Minute)
+	h.accounts.now = func() time.Time { return now }
+	flow, o := startFlow(t, h, setupBody(codes["alex"]))
+	r := flow.request(finishPath, newKey(t).credential(t, o, origin, "", 0))
+	r.Body = &onFirstRead{ReadCloser: r.Body, run: func() { now = now.Add(time.Minute) }}
+	checkResponse(t, h, r, 401)
+}
+
+type onFirstRead struct {
+	io.ReadCloser
+	run func()
+}
+
+func (b *onFirstRead) Read(p []byte) (int, error) {
+	if b.run != nil {
+		b.run()
+		b.run = nil
+	}
+	return b.ReadCloser.Read(p)
+}
+
+func TestLogoutOvertakesDelayedAction(t *testing.T) {
+	h, codes := accountHandler(t)
+	flow, o := startFlow(t, h, setupBody(codes["alex"]))
+	b := finishFlow(t, h, flow, newKey(t).credential(t, o, origin, "", 0))
+	before := readOwner(t, h.service, "alex")
+	r := b.request(actions, fmt.Sprintf(`{"version":%d,"kind":"invite","name":"late"}`, before.Version))
+	r.Body = &onFirstRead{ReadCloser: r.Body, run: func() {
+		done := make(chan int, 1)
+		go func() {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, b.request(logoutPath, "{}"))
+			done <- w.Code
+		}()
+		select {
+		case status := <-done:
+			if status != 200 {
+				t.Fatal("logout failed")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("logout blocked on action input")
+		}
+	}}
+	checkResponse(t, h, r, 401)
+	if readOwner(t, h.service, "alex").Version != before.Version {
+		t.Fatal("late action committed")
+	}
+}

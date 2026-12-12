@@ -63,7 +63,7 @@ func start(assets fs.FS, listen func(string, string) (net.Listener, error)) (*Se
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.http = &http.Server{
-		Handler:                      handler{host, assets, service},
+		Handler:                      handler{host: host, assets: assets, service: service},
 		DisableGeneralOptionsHandler: true,
 		ErrorLog:                     log.New(io.Discard, "", 0),
 		ReadHeaderTimeout:            3 * time.Second,

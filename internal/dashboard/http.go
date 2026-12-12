@@ -14,9 +14,10 @@ import (
 )
 
 type handler struct {
-	host    string
-	assets  fs.FS
-	service *Service
+	host     string
+	assets   fs.FS
+	service  *Service
+	accounts *accounts
 }
 
 const policy = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; " +
@@ -33,7 +34,7 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	origins := r.Header.Values("Origin")
 	originRequired := r.Method == "POST" || len(origins) != 0
 	sameOrigin := len(origins) == 1 && origins[0] == "http://"+h.host
-	if r.Host != h.host || originRequired && !sameOrigin {
+	if r.Host != h.host || originRequired && !sameOrigin || h.accounts != nil && h.host != "localhost:"+h.accounts.port {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -80,6 +81,22 @@ var assetTypes = map[string]string{
 }
 
 func (h handler) api(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/api/session":
+		if requireMethod(w, r, "GET") {
+			h.accounts.session(w, r)
+		}
+		return
+	case "/api/auth/begin", "/api/auth/finish", "/api/auth/logout":
+		if h.accounts == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if requireMethod(w, r, "POST") {
+			h.accounts.auth(w, r)
+		}
+		return
+	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/api/owners/")
 	owner, suffix, hasSuffix := strings.Cut(rest, "/")
 	if !ok || owner == "" || hasSuffix && suffix != "actions" {
@@ -90,26 +107,23 @@ func (h handler) api(w http.ResponseWriter, r *http.Request) {
 	if hasSuffix {
 		method = "POST"
 	}
-	if r.Method != method {
-		w.Header().Set("Allow", method)
-		w.WriteHeader(http.StatusMethodNotAllowed)
+	if !requireMethod(w, r, method) {
 		return
 	}
-
-	var snap Snapshot
-	var err error
-	if method == "GET" {
-		snap, err = h.service.Snapshot(r.Context(), owner)
-	} else {
-		action, status := readAction(w, r)
+	var action Action
+	if hasSuffix {
+		var status int
+		action, status = readAction(w, r)
 		if status != 0 {
 			w.WriteHeader(status)
 			return
 		}
-		snap, err = h.service.Apply(r.Context(), owner, action)
 	}
+	snap, err := h.ownerOperation(r, owner, action)
 	if err != nil {
 		switch {
+		case errors.Is(err, errSession):
+			w.WriteHeader(http.StatusUnauthorized)
 		case errors.Is(err, ErrUnknownOwner):
 			w.WriteHeader(http.StatusNotFound)
 		case errors.Is(err, ErrInvalidAction):
@@ -123,7 +137,41 @@ func (h handler) api(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	data, err := json.Marshal(snap)
+	writeJSON(w, snap)
+}
+
+func requireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method == method {
+		return true
+	}
+	w.Header().Set("Allow", method)
+	w.WriteHeader(http.StatusMethodNotAllowed)
+	return false
+}
+
+var errSession = errors.New("session required")
+
+func (h handler) ownerOperation(r *http.Request, owner string, action Action) (Snapshot, error) {
+	if a := h.accounts; a != nil {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		s, err := a.boundSession(r)
+		if err != nil {
+			return Snapshot{}, errSession
+		}
+		if owner != s.Handle {
+			return Snapshot{}, identity.ErrDenied
+		}
+		owner = s.Handle
+	}
+	if r.Method == "GET" {
+		return h.service.Snapshot(r.Context(), owner)
+	}
+	return h.service.Apply(r.Context(), owner, action)
+}
+
+func writeJSON(w http.ResponseWriter, value any) {
+	data, err := json.Marshal(value)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -141,20 +189,28 @@ var nonEmptyStrings = json.WithUnmarshalers(json.UnmarshalFunc(func(data []byte,
 	return nil
 }))
 
-func readAction(w http.ResponseWriter, r *http.Request) (Action, int) {
+func readJSON(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, int) {
 	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	validParams := len(params) == 0 || len(params) == 1 && strings.EqualFold(params["charset"], "utf-8")
 	if len(r.Header.Values("Content-Type")) != 1 || len(r.Header.Values("Content-Encoding")) != 0 ||
 		err != nil || media != "application/json" || !validParams {
-		return Action{}, http.StatusUnsupportedMediaType
+		return nil, http.StatusUnsupportedMediaType
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return Action{}, http.StatusRequestEntityTooLarge
+			return nil, http.StatusRequestEntityTooLarge
 		}
-		return Action{}, http.StatusBadRequest
+		return nil, http.StatusBadRequest
+	}
+	return data, 0
+}
+
+func readAction(w http.ResponseWriter, r *http.Request) (Action, int) {
+	data, status := readJSON(w, r, 4<<10)
+	if status != 0 {
+		return Action{}, status
 	}
 	// JSON v2 rejects duplicate keys, invalid UTF-8 and case variants.
 	var action Action
