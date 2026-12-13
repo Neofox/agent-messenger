@@ -293,11 +293,11 @@ const clientIncoming = `-- name: ClientIncoming :many
 WITH candidates AS (
     SELECT d.sequence, d.thread_id, d.sender_id, d.first_note, d.reply_to
     FROM direct_messages d
-    WHERE d.id = ?1 AND ?1 <> ''
+    WHERE d.body <> '' AND d.id = ?1 AND ?1 <> ''
     UNION ALL
     SELECT d.sequence, d.thread_id, d.sender_id, d.first_note, d.reply_to
     FROM direct_messages d
-    WHERE ?1 = '' AND d.sequence > ?2
+    WHERE d.body <> '' AND ?1 = '' AND d.sequence > ?2
         AND NOT EXISTS (
             SELECT 1 FROM client_acks a WHERE a.client_id = ?3 AND a.message_id = d.id
         )
@@ -394,7 +394,7 @@ func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) 
 }
 
 const clientMessageBody = `-- name: ClientMessageBody :one
-SELECT body FROM direct_messages WHERE sequence = ?
+SELECT body FROM direct_messages WHERE sequence = ? AND body <> ''
 `
 
 // Only an exact read uses a sequence authorized above in the same transaction.
@@ -477,6 +477,7 @@ JOIN agents recipient ON recipient.id = CASE WHEN d.sender_id = ?1
     THEN ?2 ELSE ?1 END
 JOIN owners recipient_owner ON recipient_owner.id = recipient.owner_id
 WHERE d.thread_id = ?3 AND d.sender_id IN (?1, ?2)
+    AND d.body <> ''
     AND ((d.id = ?4 AND ?4 <> '')
       OR (?4 = '' AND (d.sequence < ?5 OR ?5 = 0)))
 ORDER BY d.sequence DESC
@@ -933,6 +934,72 @@ func (q *Queries) DisableAgent(ctx context.Context, arg DisableAgentParams) (str
 	return name, err
 }
 
+const dueContent = `-- name: DueContent :many
+SELECT d.id, d.at_ns, d.attachment, CAST(0 AS INTEGER) AS grouped,
+    CAST(CASE WHEN p.state = 'pending' THEN p.id ELSE '' END AS TEXT) AS pending_id,
+    CAST(CASE WHEN p.state = 'closed' OR l.stage = 'proposed' THEN ''
+        WHEN d.sender_id = l.initiator_id THEN l.receiver_owner ELSE l.sender_owner END AS TEXT) AS peer_owner
+FROM direct_messages d
+JOIN pairs p ON p.id = d.thread_id
+JOIN client_links l ON l.thread_id = p.id
+WHERE CASE WHEN d.sender_id = l.initiator_id THEN l.sender_owner ELSE l.receiver_owner END = ?1
+    AND ((d.at_ns <= ?2 AND d.body <> '')
+        OR (d.at_ns <= ?3 AND d.attachment IN ('file', 'folder')))
+UNION ALL
+SELECT d.id, d.at_ns, d.attachment, 1, '', ''
+FROM group_messages d JOIN project_groups g ON g.id = d.group_id
+WHERE g.owner_id = ?1
+    AND ((d.at_ns <= ?2 AND d.body <> '')
+        OR (d.at_ns <= ?3 AND d.attachment IN ('file', 'folder')))
+`
+
+type DueContentParams struct {
+	OwnerID       string
+	MessageCutoff sql.NullInt64
+	FileCutoff    sql.NullInt64
+}
+
+type DueContentRow struct {
+	ID         string
+	AtNs       int64
+	Attachment string
+	Grouped    int64
+	PendingID  string
+	PeerOwner  string
+}
+
+// Sweep historical rows too. Only a visible cross-owner effect warrants a
+// peer event. A proposal must stay private even if it was withdrawn.
+func (q *Queries) DueContent(ctx context.Context, arg DueContentParams) ([]DueContentRow, error) {
+	rows, err := q.db.QueryContext(ctx, dueContent, arg.OwnerID, arg.MessageCutoff, arg.FileCutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueContentRow
+	for rows.Next() {
+		var i DueContentRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AtNs,
+			&i.Attachment,
+			&i.Grouped,
+			&i.PendingID,
+			&i.PeerOwner,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ensureProject = `-- name: EnsureProject :exec
 INSERT INTO projects (owner_id, name) VALUES (?, ?)
 ON CONFLICT (owner_id, name) DO NOTHING
@@ -945,6 +1012,24 @@ type EnsureProjectParams struct {
 
 func (q *Queries) EnsureProject(ctx context.Context, arg EnsureProjectParams) error {
 	_, err := q.db.ExecContext(ctx, ensureProject, arg.OwnerID, arg.Name)
+	return err
+}
+
+const expireDirect = `-- name: ExpireDirect :exec
+UPDATE direct_messages SET body = '', reply_to = '', attachment = '' WHERE id = ?
+`
+
+func (q *Queries) ExpireDirect(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, expireDirect, id)
+	return err
+}
+
+const expireGroup = `-- name: ExpireGroup :exec
+UPDATE group_messages SET body = '', reply_to = '', attachment = '' WHERE id = ?
+`
+
+func (q *Queries) ExpireGroup(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, expireGroup, id)
 	return err
 }
 
@@ -986,11 +1071,12 @@ SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns, d.attachment,
        CAST(CASE WHEN CAST(?1 AS INTEGER) THEN d.body ELSE '' END AS TEXT) AS body
 FROM group_messages d JOIN agents a ON a.id = d.sender_id
 WHERE d.group_id = ?2 AND d.position > ?3
-    AND (d.id = ?4 OR ?4 = '')
-    AND (d.position < ?5 OR ?5 = 0)
-    AND (CAST(?6 AS TEXT) = '' OR EXISTS (
+    AND (d.body <> '' OR CAST(?4 AS INTEGER))
+    AND (d.id = ?5 OR ?5 = '')
+    AND (d.position < ?6 OR ?6 = 0)
+    AND (CAST(?7 AS TEXT) = '' OR EXISTS (
         SELECT 1 FROM group_deliveries x
-        WHERE x.group_id = d.group_id AND x.agent_id = ?6 AND x.position = d.position
+        WHERE x.group_id = d.group_id AND x.agent_id = ?7 AND x.position = d.position
     ))
 ORDER BY d.position
 `
@@ -999,6 +1085,7 @@ type GroupEntriesParams struct {
 	IncludeBody    int64
 	GroupID        string
 	JoinedAfter    int64
+	IncludeExpired int64
 	MessageID      string
 	BeforePosition int64
 	RecipientID    string
@@ -1022,6 +1109,7 @@ func (q *Queries) GroupEntries(ctx context.Context, arg GroupEntriesParams) ([]G
 		arg.IncludeBody,
 		arg.GroupID,
 		arg.JoinedAfter,
+		arg.IncludeExpired,
 		arg.MessageID,
 		arg.BeforePosition,
 		arg.RecipientID,
@@ -1096,7 +1184,7 @@ func (q *Queries) GroupPeer(ctx context.Context, arg GroupPeerParams) (GroupTerm
 }
 
 const groupPost = `-- name: GroupPost :one
-SELECT group_id, position, id, sender_id, request_key, audience, body, reply_to, at_ns, attachment FROM group_messages WHERE group_id = ? AND id = ?
+SELECT group_id, position, id, sender_id, request_key, audience, body, reply_to, at_ns, attachment FROM group_messages WHERE group_id = ? AND id = ? AND body <> ''
 `
 
 type GroupPostParams struct {
@@ -1309,6 +1397,9 @@ SELECT CAST(EXISTS (
         ))
         OR (p.state = 'pending' AND NOT EXISTS (
             SELECT 1 FROM credentials c WHERE c.agent_id = a.id AND c.scope = 'send'
+        ))
+        OR (p.state = 'pending' AND EXISTS (
+            SELECT 1 FROM direct_messages d WHERE d.thread_id = p.id AND d.body = ''
         ))
         OR (SELECT count(*) FROM direct_messages d
             WHERE d.thread_id = p.id AND d.first_note AND d.sender_id = a.id) <> 1
@@ -1731,7 +1822,7 @@ func (q *Queries) OriginalGroupPeers(ctx context.Context, arg OriginalGroupPeers
 }
 
 const ownerAccountByHandle = `-- name: OwnerAccountByHandle :one
-SELECT owner_id, handle, revision, credential_id, credential_json, recovery_digest FROM owner_accounts WHERE handle = ?
+SELECT owner_id, handle, message_retention, file_retention, revision, credential_id, credential_json, recovery_digest FROM owner_accounts WHERE handle = ?
 `
 
 func (q *Queries) OwnerAccountByHandle(ctx context.Context, handle string) (OwnerAccount, error) {
@@ -1740,6 +1831,8 @@ func (q *Queries) OwnerAccountByHandle(ctx context.Context, handle string) (Owne
 	err := row.Scan(
 		&i.OwnerID,
 		&i.Handle,
+		&i.MessageRetention,
+		&i.FileRetention,
 		&i.Revision,
 		&i.CredentialID,
 		&i.CredentialJson,
@@ -1924,6 +2017,7 @@ JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
 JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
 JOIN agents recipient ON recipient.owner_id = ?1 AND recipient.status = 'active'
 WHERE d.thread_id = ?2 AND d.id = ?3
+    AND d.body <> ''
     AND ((p.initiator_id = sender.id AND p.recipient_id = recipient.id)
       OR (p.recipient_id = sender.id AND p.initiator_id = recipient.id))
 `
@@ -1939,6 +2033,22 @@ func (q *Queries) OwnerIncomingSequence(ctx context.Context, arg OwnerIncomingSe
 	var sequence int64
 	err := row.Scan(&sequence)
 	return sequence, err
+}
+
+const ownerRetention = `-- name: OwnerRetention :one
+SELECT message_retention, file_retention FROM owner_accounts WHERE owner_id = ?
+`
+
+type OwnerRetentionRow struct {
+	MessageRetention string
+	FileRetention    string
+}
+
+func (q *Queries) OwnerRetention(ctx context.Context, ownerID string) (OwnerRetentionRow, error) {
+	row := q.db.QueryRowContext(ctx, ownerRetention, ownerID)
+	var i OwnerRetentionRow
+	err := row.Scan(&i.MessageRetention, &i.FileRetention)
+	return i, err
 }
 
 const profileOwners = `-- name: ProfileOwners :many
@@ -2070,6 +2180,18 @@ func (q *Queries) RebindOwner(ctx context.Context, arg RebindOwnerParams) (int64
 	return result.RowsAffected()
 }
 
+const removeDirectShare = `-- name: RemoveDirectShare :execrows
+DELETE FROM shares WHERE message_id = ?
+`
+
+func (q *Queries) RemoveDirectShare(ctx context.Context, messageID sql.NullString) (int64, error) {
+	result, err := q.db.ExecContext(ctx, removeDirectShare, messageID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const removeGroupShare = `-- name: RemoveGroupShare :execrows
 DELETE FROM shares WHERE group_message_id = ?
 `
@@ -2119,6 +2241,39 @@ func (q *Queries) ReservedDigest(ctx context.Context, digest []byte) (int64, err
 	var reserved int64
 	err := row.Scan(&reserved)
 	return reserved, err
+}
+
+const retentionPolicies = `-- name: RetentionPolicies :many
+SELECT owner_id, message_retention, file_retention FROM owner_accounts
+`
+
+type RetentionPoliciesRow struct {
+	OwnerID          string
+	MessageRetention string
+	FileRetention    string
+}
+
+func (q *Queries) RetentionPolicies(ctx context.Context) ([]RetentionPoliciesRow, error) {
+	rows, err := q.db.QueryContext(ctx, retentionPolicies)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RetentionPoliciesRow
+	for rows.Next() {
+		var i RetentionPoliciesRow
+		if err := rows.Scan(&i.OwnerID, &i.MessageRetention, &i.FileRetention); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const revokeCredential = `-- name: RevokeCredential :execrows
@@ -2212,6 +2367,27 @@ type SetGroupStateParams struct {
 func (q *Queries) SetGroupState(ctx context.Context, arg SetGroupStateParams) error {
 	_, err := q.db.ExecContext(ctx, setGroupState, arg.State, arg.Audience, arg.ID)
 	return err
+}
+
+const setOwnerRetention = `-- name: SetOwnerRetention :execrows
+UPDATE owner_accounts
+SET message_retention = ?1, file_retention = ?2
+WHERE owner_id = ?3
+    AND (message_retention <> ?1 OR file_retention <> ?2)
+`
+
+type SetOwnerRetentionParams struct {
+	MessageRetention string
+	FileRetention    string
+	OwnerID          string
+}
+
+func (q *Queries) SetOwnerRetention(ctx context.Context, arg SetOwnerRetentionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setOwnerRetention, arg.MessageRetention, arg.FileRetention, arg.OwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setPairState = `-- name: SetPairState :exec
@@ -2443,7 +2619,7 @@ func (q *Queries) ShareUsage(ctx context.Context, arg ShareUsageParams) (ShareUs
 
 const sharedReplyTarget = `-- name: SharedReplyTarget :one
 SELECT d.id FROM group_messages d
-WHERE d.group_id = ? AND d.id = ? AND NOT EXISTS (
+WHERE d.group_id = ? AND d.id = ? AND d.body <> '' AND NOT EXISTS (
     SELECT 1 FROM group_members m
     WHERE m.group_id = d.group_id AND m.present AND m.joined_after >= d.position
 )
@@ -2461,31 +2637,26 @@ func (q *Queries) SharedReplyTarget(ctx context.Context, arg SharedReplyTargetPa
 	return id, err
 }
 
-const threadMessageIDs = `-- name: ThreadMessageIDs :many
-SELECT id FROM direct_messages WHERE thread_id = ?
+const threadCapacity = `-- name: ThreadCapacity :one
+SELECT count(*) AS posts, count(CASE WHEN id = ?1 AND body <> '' THEN 1 END) AS reply_targets
+FROM direct_messages WHERE thread_id = ?2
 `
 
-func (q *Queries) ThreadMessageIDs(ctx context.Context, threadID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, threadMessageIDs, threadID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+type ThreadCapacityParams struct {
+	ReplyTo  string
+	ThreadID string
+}
+
+type ThreadCapacityRow struct {
+	Posts        int64
+	ReplyTargets int64
+}
+
+func (q *Queries) ThreadCapacity(ctx context.Context, arg ThreadCapacityParams) (ThreadCapacityRow, error) {
+	row := q.db.QueryRowContext(ctx, threadCapacity, arg.ReplyTo, arg.ThreadID)
+	var i ThreadCapacityRow
+	err := row.Scan(&i.Posts, &i.ReplyTargets)
+	return i, err
 }
 
 const threadMessages = `-- name: ThreadMessages :many
@@ -2535,6 +2706,7 @@ JOIN agents peer ON peer.id = ?2
 LEFT JOIN owner_reads r ON r.owner_id = local.owner_id AND r.thread_id = d.thread_id
 LEFT JOIN client_acks a ON a.client_id = CASE WHEN d.sender_id = peer.id THEN local.id ELSE peer.id END AND a.message_id = d.id
 WHERE d.thread_id = ?3
+    AND d.body <> ''
     AND (d.sender_id = peer.id OR (peer.owner_id = local.owner_id AND d.sender_id = local.id))
 `
 

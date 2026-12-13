@@ -111,7 +111,7 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 		}
 	}
 	var version int
-	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
 		return errStore
 	}
 	if err := validateRegistry(tx); err != nil {
@@ -145,6 +145,11 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 	}
 	if err := validateShares(ctx, q); err != nil {
 		return errStore
+	}
+	if marker != nil {
+		if _, err := expireContent(ctx, q, time.Now()); err != nil {
+			return errStore
+		}
 	}
 	return tx.Commit()
 }
@@ -195,13 +200,44 @@ func storeError(err error) error {
 
 // write obtains the SQLite write lock before fn checks any mutable state.
 func (r *Registry) write(ctx context.Context, fn func(*dbgen.Queries) error) error {
+	return r.transaction(ctx, true, fn)
+}
+
+func (r *Registry) transaction(ctx context.Context, sweep bool, fn func(*dbgen.Queries) error) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return storeError(err)
 	}
 	defer tx.Rollback()
-	if err := fn(r.queries.WithTx(tx)); err != nil {
-		return storeError(err)
+	q := r.queries.WithTx(tx)
+	var changed bool
+	if sweep {
+		changed, err = expireContent(ctx, q, r.retentionTime(ctx))
+		if err != nil {
+			return storeError(err)
+		}
+	}
+	if fn == nil {
+		return storeError(tx.Commit())
+	}
+	// A denied read, retry or decision may itself be the first operation
+	// after a deadline. Keep cleanup while rolling back the entire action.
+	if changed {
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT action"); err != nil {
+			return storeError(err)
+		}
+	}
+	if err := fn(q); err != nil {
+		if !changed || !errors.Is(err, ErrDenied) {
+			return storeError(err)
+		}
+		if _, err := tx.ExecContext(ctx, "ROLLBACK TO action"); err != nil {
+			return storeError(err)
+		}
+		if err := tx.Commit(); err != nil {
+			return storeError(err)
+		}
+		return ErrDenied
 	}
 	return storeError(tx.Commit())
 }
@@ -271,13 +307,17 @@ func (r *Registry) Bootstrap(ctx context.Context, first, second string) ([2]Owne
 
 // Audit returns the authenticated owner's events in commit order.
 func (r *Registry) Audit(ctx context.Context, ownerToken string) ([]Event, error) {
-	owner, err := lookupOwner(ctx, r.queries, ownerToken)
+	var rows []dbgen.OwnerEventsRow
+	err := r.write(ctx, func(q *dbgen.Queries) error {
+		owner, err := lookupOwner(ctx, q, ownerToken)
+		if err != nil {
+			return err
+		}
+		rows, err = q.OwnerEvents(ctx, owner.ID)
+		return err
+	})
 	if err != nil {
 		return nil, err
-	}
-	rows, err := r.queries.OwnerEvents(ctx, owner.ID)
-	if err != nil {
-		return nil, storeError(err)
 	}
 	events := make([]Event, len(rows))
 	for i, row := range rows {

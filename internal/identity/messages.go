@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -105,11 +104,11 @@ func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, re
 			return err
 		}
 
-		ids, err := q.ThreadMessageIDs(ctx, threadID)
+		capacity, err := q.ThreadCapacity(ctx, dbgen.ThreadCapacityParams{ThreadID: threadID, ReplyTo: replyTo})
 		if err != nil {
 			return err
 		}
-		if len(ids) >= 50 || (replyTo != "" && !slices.Contains(ids, replyTo)) {
+		if capacity.Posts >= 50 || (replyTo != "" && capacity.ReplyTargets != 1) {
 			return ErrDenied
 		}
 		id = newID()

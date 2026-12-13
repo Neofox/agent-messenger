@@ -55,15 +55,16 @@ WHERE state <> 'closed';
 -- The first note is stored once. Only an active pair releases it to agents.
 CREATE TABLE direct_messages (
     sequence INTEGER PRIMARY KEY,
-    id TEXT NOT NULL UNIQUE,
+    id TEXT NOT NULL UNIQUE CHECK (typeof(id) = 'text'),
     thread_id TEXT NOT NULL REFERENCES pairs(id),
     sender_id TEXT NOT NULL REFERENCES agents(id),
     request_key TEXT NOT NULL CHECK (typeof(request_key) = 'text'),
     first_note BOOLEAN NOT NULL,
-    body TEXT NOT NULL,
-    reply_to TEXT NOT NULL,
-    at_ns INTEGER NOT NULL,
+    body TEXT NOT NULL CHECK (typeof(body) = 'text'),
+    reply_to TEXT NOT NULL CHECK (typeof(reply_to) = 'text'),
+    at_ns INTEGER NOT NULL CHECK (typeof(at_ns) = 'integer'),
     attachment TEXT NOT NULL DEFAULT '' CHECK (attachment IN ('', 'file', 'folder', 'removed')),
+    CHECK (body <> '' OR (reply_to = '' AND attachment = '')),
     CHECK (attachment = '' OR (NOT first_note AND reply_to = '' AND (
         (attachment IN ('file', 'removed') AND body = 'Shared a file.') OR
         (attachment IN ('folder', 'removed') AND body = 'Shared a folder.')
@@ -72,11 +73,15 @@ CREATE TABLE direct_messages (
 );
 
 CREATE INDEX thread_sequence ON direct_messages(thread_id, sequence);
+CREATE INDEX direct_retention ON direct_messages(at_ns) WHERE body <> '';
+CREATE INDEX direct_file_retention ON direct_messages(at_ns) WHERE attachment IN ('file', 'folder');
 
 -- Pin the original owner ID and handle independently of terminal enrollment.
 CREATE TABLE owner_accounts (
     owner_id TEXT PRIMARY KEY NOT NULL REFERENCES owners(id),
     handle TEXT NOT NULL UNIQUE CHECK (handle IN ('alex', 'sam')),
+    message_retention TEXT NOT NULL DEFAULT '30d' CHECK (message_retention IN ('1d','7d','30d','90d','forever')),
+    file_retention TEXT NOT NULL DEFAULT '7d' CHECK (file_retention IN ('1d','7d','30d','90d','forever')),
     revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
     credential_id BLOB UNIQUE,
     credential_json BLOB,
@@ -239,10 +244,11 @@ CREATE TABLE group_messages (
     sender_id TEXT NOT NULL,
     request_key TEXT NOT NULL,
     audience TEXT NOT NULL CHECK (length(audience) = 22),
-    body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) BETWEEN 1 AND 512),
+    body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) <= 512),
     reply_to TEXT NOT NULL,
     at_ns INTEGER NOT NULL,
     attachment TEXT NOT NULL DEFAULT '' CHECK (attachment IN ('', 'file', 'folder', 'removed')),
+    CHECK (body <> '' OR (reply_to = '' AND attachment = '')),
     CHECK (attachment = '' OR (reply_to = '' AND (
         (attachment IN ('file', 'removed') AND body = 'Shared a file.') OR
         (attachment IN ('folder', 'removed') AND body = 'Shared a folder.')
@@ -251,6 +257,9 @@ CREATE TABLE group_messages (
     UNIQUE (sender_id, request_key),
     FOREIGN KEY (group_id, sender_id) REFERENCES group_members(group_id, agent_id)
 ) STRICT;
+
+CREATE INDEX group_retention ON group_messages(at_ns) WHERE body <> '';
+CREATE INDEX group_file_retention ON group_messages(at_ns) WHERE attachment IN ('file', 'folder');
 
 CREATE TABLE group_acks (
     group_id TEXT NOT NULL,
@@ -309,7 +318,7 @@ SELECT m.group_id, m.agent_id, d.position
 FROM group_members m
 JOIN group_messages d ON d.group_id = m.group_id AND d.position > m.joined_after AND d.sender_id <> m.agent_id
 LEFT JOIN group_acks a ON a.group_id = m.group_id AND a.agent_id = m.agent_id AND a.position = d.position
-WHERE m.present AND a.position IS NULL;
+WHERE m.present AND a.position IS NULL AND d.body <> '';
 
 -- Message history keeps only a marker. Removing the root discards all
 -- paths, bytes and hashes and leaves the sender's request key reserved.
@@ -356,4 +365,4 @@ JOIN group_members m ON m.group_id = d.group_id AND m.agent_id = d.sender_id
 JOIN credentials c ON c.agent_id = d.sender_id AND c.scope = 'send'
 WHERE m.present AND d.position > m.joined_after AND d.attachment IN ('file', 'folder');
 
-PRAGMA user_version = 7;
+PRAGMA user_version = 8;

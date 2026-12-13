@@ -159,12 +159,14 @@ type Owner struct {
 }
 
 type OwnerAccount struct {
-	OwnerID        string
-	Handle         string
-	Revision       int64
-	CredentialID   []byte
-	CredentialJson []byte
-	RecoveryDigest []byte
+	OwnerID          string
+	Handle           string
+	MessageRetention string
+	FileRetention    string
+	Revision         int64
+	CredentialID     []byte
+	CredentialJson   []byte
+	RecoveryDigest   []byte
 }
 
 type OwnerRead struct {

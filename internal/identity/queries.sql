@@ -151,8 +151,9 @@ SELECT * FROM direct_messages WHERE id = ?;
 -- name: ThreadMessages :many
 SELECT * FROM direct_messages WHERE thread_id = ? ORDER BY sequence;
 
--- name: ThreadMessageIDs :many
-SELECT id FROM direct_messages WHERE thread_id = ?;
+-- name: ThreadCapacity :one
+SELECT count(*) AS posts, count(CASE WHEN id = sqlc.arg(reply_to) AND body <> '' THEN 1 END) AS reply_targets
+FROM direct_messages WHERE thread_id = sqlc.arg(thread_id);
 
 -- name: CreateShare :one
 INSERT INTO shares (message_id, group_message_id, name, file_count, manifest_sha256)
@@ -232,6 +233,47 @@ ORDER BY p.handle;
 -- name: RebindOwner :execrows
 UPDATE owners SET token_digest = ? WHERE id = ?;
 
+-- name: OwnerRetention :one
+SELECT message_retention, file_retention FROM owner_accounts WHERE owner_id = ?;
+
+-- name: SetOwnerRetention :execrows
+UPDATE owner_accounts
+SET message_retention = sqlc.arg(message_retention), file_retention = sqlc.arg(file_retention)
+WHERE owner_id = sqlc.arg(owner_id)
+    AND (message_retention <> sqlc.arg(message_retention) OR file_retention <> sqlc.arg(file_retention));
+
+-- name: RetentionPolicies :many
+SELECT owner_id, message_retention, file_retention FROM owner_accounts;
+
+-- name: DueContent :many
+-- Sweep historical rows too. Only a visible cross-owner effect warrants a
+-- peer event. A proposal must stay private even if it was withdrawn.
+SELECT d.id, d.at_ns, d.attachment, CAST(0 AS INTEGER) AS grouped,
+    CAST(CASE WHEN p.state = 'pending' THEN p.id ELSE '' END AS TEXT) AS pending_id,
+    CAST(CASE WHEN p.state = 'closed' OR l.stage = 'proposed' THEN ''
+        WHEN d.sender_id = l.initiator_id THEN l.receiver_owner ELSE l.sender_owner END AS TEXT) AS peer_owner
+FROM direct_messages d
+JOIN pairs p ON p.id = d.thread_id
+JOIN client_links l ON l.thread_id = p.id
+WHERE CASE WHEN d.sender_id = l.initiator_id THEN l.sender_owner ELSE l.receiver_owner END = sqlc.arg(owner_id)
+    AND ((d.at_ns <= sqlc.narg(message_cutoff) AND d.body <> '')
+        OR (d.at_ns <= sqlc.narg(file_cutoff) AND d.attachment IN ('file', 'folder')))
+UNION ALL
+SELECT d.id, d.at_ns, d.attachment, 1, '', ''
+FROM group_messages d JOIN project_groups g ON g.id = d.group_id
+WHERE g.owner_id = sqlc.arg(owner_id)
+    AND ((d.at_ns <= sqlc.narg(message_cutoff) AND d.body <> '')
+        OR (d.at_ns <= sqlc.narg(file_cutoff) AND d.attachment IN ('file', 'folder')));
+
+-- name: RemoveDirectShare :execrows
+DELETE FROM shares WHERE message_id = ?;
+
+-- name: ExpireDirect :exec
+UPDATE direct_messages SET body = '', reply_to = '', attachment = '' WHERE id = ?;
+
+-- name: ExpireGroup :exec
+UPDATE group_messages SET body = '', reply_to = '', attachment = '' WHERE id = ?;
+
 -- name: OwnerAccountByHandle :one
 SELECT * FROM owner_accounts WHERE handle = ?;
 
@@ -297,6 +339,9 @@ SELECT CAST(EXISTS (
         OR (p.state = 'pending' AND NOT EXISTS (
             SELECT 1 FROM credentials c WHERE c.agent_id = a.id AND c.scope = 'send'
         ))
+        OR (p.state = 'pending' AND EXISTS (
+            SELECT 1 FROM direct_messages d WHERE d.thread_id = p.id AND d.body = ''
+        ))
         OR (SELECT count(*) FROM direct_messages d
             WHERE d.thread_id = p.id AND d.first_note AND d.sender_id = a.id) <> 1
         OR (SELECT count(*) FROM direct_messages d WHERE d.thread_id = p.id)
@@ -337,11 +382,11 @@ ORDER BY o.handle, peer.name;
 WITH candidates AS (
     SELECT d.sequence, d.thread_id, d.sender_id, d.first_note, d.reply_to
     FROM direct_messages d
-    WHERE d.id = sqlc.arg(message_id) AND sqlc.arg(message_id) <> ''
+    WHERE d.body <> '' AND d.id = sqlc.arg(message_id) AND sqlc.arg(message_id) <> ''
     UNION ALL
     SELECT d.sequence, d.thread_id, d.sender_id, d.first_note, d.reply_to
     FROM direct_messages d
-    WHERE sqlc.arg(message_id) = '' AND d.sequence > sqlc.arg(after_sequence)
+    WHERE d.body <> '' AND sqlc.arg(message_id) = '' AND d.sequence > sqlc.arg(after_sequence)
         AND NOT EXISTS (
             SELECT 1 FROM client_acks a WHERE a.client_id = sqlc.arg(client_id) AND a.message_id = d.id
         )
@@ -389,6 +434,7 @@ JOIN agents recipient ON recipient.id = CASE WHEN d.sender_id = sqlc.arg(client_
     THEN sqlc.arg(peer_id) ELSE sqlc.arg(client_id) END
 JOIN owners recipient_owner ON recipient_owner.id = recipient.owner_id
 WHERE d.thread_id = sqlc.arg(thread_id) AND d.sender_id IN (sqlc.arg(client_id), sqlc.arg(peer_id))
+    AND d.body <> ''
     AND ((d.id = sqlc.arg(message_id) AND sqlc.arg(message_id) <> '')
       OR (sqlc.arg(message_id) = '' AND (d.sequence < sqlc.arg(before_sequence) OR sqlc.arg(before_sequence) = 0)))
 ORDER BY d.sequence DESC
@@ -410,7 +456,7 @@ LIMIT 25;
 
 -- name: ClientMessageBody :one
 -- Only an exact read uses a sequence authorized above in the same transaction.
-SELECT body FROM direct_messages WHERE sequence = ?;
+SELECT body FROM direct_messages WHERE sequence = ? AND body <> '';
 
 -- name: OwnerIncomingSequence :one
 SELECT d.sequence
@@ -419,6 +465,7 @@ JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
 JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
 JOIN agents recipient ON recipient.owner_id = sqlc.arg(owner_id) AND recipient.status = 'active'
 WHERE d.thread_id = sqlc.arg(thread_id) AND d.id = sqlc.arg(message_id)
+    AND d.body <> ''
     AND ((p.initiator_id = sender.id AND p.recipient_id = recipient.id)
       OR (p.recipient_id = sender.id AND p.initiator_id = recipient.id));
 
@@ -468,6 +515,7 @@ JOIN agents peer ON peer.id = sqlc.arg(peer_id)
 LEFT JOIN owner_reads r ON r.owner_id = local.owner_id AND r.thread_id = d.thread_id
 LEFT JOIN client_acks a ON a.client_id = CASE WHEN d.sender_id = peer.id THEN local.id ELSE peer.id END AND a.message_id = d.id
 WHERE d.thread_id = sqlc.arg(thread_id)
+    AND d.body <> ''
     AND (d.sender_id = peer.id OR (peer.owner_id = local.owner_id AND d.sender_id = local.id));
 
 -- name: SenderRequest :one
@@ -548,7 +596,7 @@ INSERT INTO group_messages (group_id, position, id, sender_id, request_key, audi
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GroupPost :one
-SELECT * FROM group_messages WHERE group_id = ? AND id = ?;
+SELECT * FROM group_messages WHERE group_id = ? AND id = ? AND body <> '';
 
 -- name: GroupShareTargets :many
 -- Lifecycle cleanup also runs after the sender loses eligibility.
@@ -562,7 +610,7 @@ DELETE FROM shares WHERE group_message_id = ?;
 
 -- name: SharedReplyTarget :one
 SELECT d.id FROM group_messages d
-WHERE d.group_id = ? AND d.id = ? AND NOT EXISTS (
+WHERE d.group_id = ? AND d.id = ? AND d.body <> '' AND NOT EXISTS (
     SELECT 1 FROM group_members m
     WHERE m.group_id = d.group_id AND m.present AND m.joined_after >= d.position
 );
@@ -574,6 +622,7 @@ SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns, d.attachment,
        CAST(CASE WHEN CAST(sqlc.arg(include_body) AS INTEGER) THEN d.body ELSE '' END AS TEXT) AS body
 FROM group_messages d JOIN agents a ON a.id = d.sender_id
 WHERE d.group_id = sqlc.arg(group_id) AND d.position > sqlc.arg(joined_after)
+    AND (d.body <> '' OR CAST(sqlc.arg(include_expired) AS INTEGER))
     AND (d.id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
     AND (d.position < sqlc.arg(before_position) OR sqlc.arg(before_position) = 0)
     AND (CAST(sqlc.arg(recipient_id) AS TEXT) = '' OR EXISTS (

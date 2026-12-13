@@ -72,7 +72,9 @@ func (r *Registry) CheckRecovery(ctx context.Context, handle, code string) (Acco
 // revision check, credential change and session issuance commit together.
 func (r *Registry) CommitPasskey(ctx context.Context, u PasskeyUpdate) (Session, error) {
 	var s Session
-	err := r.write(ctx, func(q *dbgen.Queries) error {
+	// Account ceremonies run outside the dashboard action lock. They do
+	// not inspect content and must not advance the dashboard audit version.
+	err := r.transaction(ctx, false, func(q *dbgen.Queries) error {
 		row, err := lookupAccount(ctx, q, u.Handle)
 		if err != nil {
 			return err

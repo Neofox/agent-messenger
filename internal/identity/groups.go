@@ -194,17 +194,21 @@ func (r *Registry) OwnerGroups(ctx context.Context, ownerToken string) ([]OwnerG
 			if err != nil {
 				return err
 			}
-			rows, err := q.GroupEntries(ctx, dbgen.GroupEntriesParams{GroupID: g.ID, IncludeBody: 1})
+			rows, err := q.GroupEntries(ctx, dbgen.GroupEntriesParams{GroupID: g.ID, IncludeBody: 1, IncludeExpired: 1})
 			if err != nil {
 				return err
 			}
 			messages := make([]GroupMessage, len(rows))
+			ownerUnread := 0
 			for i, row := range rows {
 				messages[i] = groupMessage(g, row)
+				if row.Position > g.OwnerRead && row.Body != "" {
+					ownerUnread++
+				}
 			}
 			result = append(result, OwnerGroup{
 				GroupID: g.ID, Name: g.Name, Project: g.Project, State: g.State, Proposer: address(g.Handle, g.ProposerName),
-				Members: members, Messages: messages, OwnerUnread: int(g.Posts - g.OwnerRead), AgentUnread: unread,
+				Members: members, Messages: messages, OwnerUnread: ownerUnread, AgentUnread: unread,
 			})
 		}
 		return nil

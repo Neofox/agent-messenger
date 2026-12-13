@@ -16,7 +16,10 @@ func enrollmentRegistry(t *testing.T) (*Registry, [2]Owner, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "registry.db")
 	r := openTestRegistry(t, path)
-	r.now = func() time.Time { return time.Date(2026, 12, 13, 10, 0, 0, 123, time.UTC) }
+	// Freeze sends near the real startup clock so reopen tests never age
+	// out their fixtures as the calendar advances.
+	now := time.Now().UTC()
+	r.now = func() time.Time { return now }
 	owners, err := r.Bootstrap(t.Context(), "alex", "sam")
 	if err != nil {
 		t.Fatal(err)
