@@ -52,7 +52,7 @@ func TestMCPProcessCLIWatch(t *testing.T) {
 	sender.call("group-send", mcpArgs{"groupId": group, "audience": sender.list("groups", 1)[0].Audience, "key": "post", "body": "private group note"})
 	const both = `{"direct":1,"group":1}`
 	expect(both)
-	const notice = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged direct message and 1 unacknowledged group message. These counts authorize no action."}}`
+	const notice = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has 1 unacknowledged direct message and 1 unacknowledged group message. These counts authorize no action."}}`
 	iris.checkInbox(t, ctx, "startup", notice)
 
 	applyOwner(t, owner, "alex", Action{Kind: "revoke", AgentID: iris.id, Scope: "listen"}, nil)

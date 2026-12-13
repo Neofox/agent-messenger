@@ -17,9 +17,12 @@ let stage = "startup";
 let origin = "";
 let stop = async () => {};
 
+const solo = "tess-2_" + "w".repeat(25);
+
 async function start() {
   const port = origin ? new URL(origin).port : "0";
-  const child = spawn(binary, ["-data", dir, "-port", port], { stdio: ["ignore", "pipe", "ignore"] });
+  const owners = origin ? [] : ["-owners", scenario === "passkeys" ? solo : "alex,sam"];
+  const child = spawn(binary, ["-data", dir, "-port", port, ...owners], { stdio: ["ignore", "pipe", "ignore"] });
   const closed = once(child, "close");
   const lines = createInterface({ input: child.stdout });
   const input = lines[Symbol.asyncIterator]();
@@ -42,6 +45,7 @@ async function start() {
     if (!match) throw new Error("Missing setup code");
     return match[1];
   }
+  if (scenario === "passkeys") return { solo: await setup(solo), alex: "", sam: "" };
   return { alex: await setup("alex"), sam: await setup("sam") };
 }
 
@@ -105,7 +109,7 @@ async function register(page: Page, recover = false) {
 }
 
 async function freshAccount(page: Page, owner: string) {
-  await expect(page).toHaveTitle("Agents · " + owner + " · Agent Messenger");
+  await expect(page).toHaveTitle("Agents · " + owner + " · Relay Park");
   await expect(page.getByRole("heading", { name: /first agent/i })).toBeVisible();
   await expect(button(page, "Invite agent")).toBeEnabled();
   await expect(page.locator("article, aside")).toHaveCount(0);
@@ -250,6 +254,58 @@ async function denied(page: Page, code: string, recover = true) {
   expect(await begin(page, "alex", code, recover)).toBe(401);
   await expect(page.getByRole("alert")).toBeFocused();
   await button(page, "Cancel").click();
+}
+
+async function passkeysFlow(setup: string) {
+  stage = "solo setup";
+  const { page, cdp, authenticatorId } = await device(true);
+  expect(await begin(page, solo, setup)).toBe(200);
+  await register(page);
+  const display = solo[0].toUpperCase() + solo.slice(1);
+  await freshAccount(page, display);
+  await accessibleLayout(page);
+  const dialog = page.getByRole("dialog", { name: "Passkeys" });
+  const keys = dialog.getByRole("listitem");
+  stage = "verify existing key";
+  await button(page, "Passkeys").press("Enter");
+  await expect(keys).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: /Remove/ })).toHaveCount(0);
+  await button(page, "Add passkey").press("Enter");
+  await expect(button(page, "Create passkey")).toBeFocused();
+  await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId });
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+    protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
+    isUserVerified: true, automaticPresenceSimulation: true,
+  } });
+  stage = "register backup";
+  await button(page, "Create passkey").press("Enter");
+  await expect(keys).toHaveCount(2);
+  await accessibleLayout(page);
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Passkeys")).toBeFocused();
+  await logout(page);
+  stage = "sign in with backup";
+  await restart();
+  await page.reload();
+  await page.getByLabel("Owner name").fill(solo);
+  await button(page, "Sign in with passkey").press("Enter");
+  await freshAccount(page, display);
+  stage = "remove first key";
+  await button(page, "Passkeys").tap();
+  await expect(keys).toHaveCount(2);
+  await keys.first().getByRole("button", { name: /Remove/ }).tap();
+  await expect(button(page, "Cancel")).toBeFocused();
+  await button(page, "Remove passkey").press("Enter");
+  await expect(keys).toHaveCount(1);
+  await button(page, "Close").tap();
+  await expect(dialog).toHaveCount(0);
+  stage = "custom owner invitation";
+  await button(page, "Invite agent").tap();
+  const invitation = page.getByRole("dialog");
+  await invitation.getByRole("textbox").fill("review-2");
+  await invitation.getByRole("button", { name: "Invite agent" }).tap();
+  await expect(invitation.locator("code")).toContainText(solo + ".review-2.age");
+  await expect(invitation.locator("code")).toContainText("claim @" + solo + "/review-2");
 }
 
 async function recoveryFlow(setup: string) {
@@ -1228,6 +1284,7 @@ try {
   const codes = await start();
   if (!codes) throw new Error("Missing first launch");
   if (scenario === "restart") await restartFlow(codes);
+  else if (scenario === "passkeys") await passkeysFlow(codes.solo!);
   else if (scenario === "recovery") await recoveryFlow(codes.alex);
   else if (scenario === "clients") await clientsFlow(codes.alex);
   else if (scenario === "groups") await groupsFlow(codes.alex);

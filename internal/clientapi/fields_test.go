@@ -20,3 +20,16 @@ func TestCanonicalEncoding(t *testing.T) {
 		}
 	}
 }
+
+func TestAddressHandles(t *testing.T) {
+	for _, handle := range []string{"a", "rhea-2", "test_one", strings.Repeat("x", 32)} {
+		if !ValidAddress("@" + handle + "/dev") {
+			t.Error("rejected valid owner", handle)
+		}
+	}
+	for _, handle := range []string{"", "a/b", "A", "1a", "a\n", "a.b", strings.Repeat("x", 33)} {
+		if ValidAddress("@" + handle + "/dev") {
+			t.Error("accepted invalid owner", handle)
+		}
+	}
+}

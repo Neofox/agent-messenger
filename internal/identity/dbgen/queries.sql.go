@@ -1000,6 +1000,35 @@ func (q *Queries) CreatePair(ctx context.Context, arg CreatePairParams) error {
 	return err
 }
 
+const createPasskey = `-- name: CreatePasskey :execrows
+INSERT INTO owner_passkeys (id, owner_id, credential_id, credential_json, created_ns, used_ns)
+VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (credential_id) DO NOTHING
+`
+
+type CreatePasskeyParams struct {
+	ID             string
+	OwnerID        string
+	CredentialID   []byte
+	CredentialJson []byte
+	CreatedNs      int64
+	UsedNs         int64
+}
+
+func (q *Queries) CreatePasskey(ctx context.Context, arg CreatePasskeyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, createPasskey,
+		arg.ID,
+		arg.OwnerID,
+		arg.CredentialID,
+		arg.CredentialJson,
+		arg.CreatedNs,
+		arg.UsedNs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const createShare = `-- name: CreateShare :one
 INSERT INTO shares (message_id, group_message_id, name, file_count, manifest_sha256)
 VALUES (?, ?, ?, ?, ?) RETURNING id
@@ -1077,13 +1106,50 @@ func (q *Queries) DecideApproval(ctx context.Context, arg DecideApprovalParams) 
 	return err
 }
 
-const deleteOwnerSessions = `-- name: DeleteOwnerSessions :exec
-DELETE FROM owner_sessions WHERE owner_id = ?
+const deleteOtherOwnerSessions = `-- name: DeleteOtherOwnerSessions :exec
+DELETE FROM owner_sessions WHERE owner_id = ? AND id <> ?
 `
 
-func (q *Queries) DeleteOwnerSessions(ctx context.Context, ownerID string) error {
-	_, err := q.db.ExecContext(ctx, deleteOwnerSessions, ownerID)
+type DeleteOtherOwnerSessionsParams struct {
+	OwnerID string
+	ID      string
+}
+
+func (q *Queries) DeleteOtherOwnerSessions(ctx context.Context, arg DeleteOtherOwnerSessionsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteOtherOwnerSessions, arg.OwnerID, arg.ID)
 	return err
+}
+
+const deleteOtherPasskeys = `-- name: DeleteOtherPasskeys :exec
+DELETE FROM owner_passkeys WHERE owner_id = ? AND credential_id <> ?
+`
+
+type DeleteOtherPasskeysParams struct {
+	OwnerID      string
+	CredentialID []byte
+}
+
+func (q *Queries) DeleteOtherPasskeys(ctx context.Context, arg DeleteOtherPasskeysParams) error {
+	_, err := q.db.ExecContext(ctx, deleteOtherPasskeys, arg.OwnerID, arg.CredentialID)
+	return err
+}
+
+const deletePasskey = `-- name: DeletePasskey :execrows
+DELETE FROM owner_passkeys WHERE owner_id = ? AND id = ? AND credential_id <> ?
+`
+
+type DeletePasskeyParams struct {
+	OwnerID      string
+	ID           string
+	CredentialID []byte
+}
+
+func (q *Queries) DeletePasskey(ctx context.Context, arg DeletePasskeyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deletePasskey, arg.OwnerID, arg.ID, arg.CredentialID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteSession = `-- name: DeleteSession :exec
@@ -2152,8 +2218,7 @@ func (q *Queries) MarkGroupRead(ctx context.Context, arg MarkGroupReadParams) er
 const markProfile = `-- name: MarkProfile :execrows
 INSERT INTO owner_accounts (owner_id, handle)
 SELECT id, handle FROM owners
-WHERE handle IN ('alex', 'sam') AND (SELECT count(*) FROM owners) = 2
-    AND NOT EXISTS (SELECT 1 FROM owner_accounts)
+WHERE NOT EXISTS (SELECT 1 FROM owner_accounts)
     AND NOT EXISTS (SELECT 1 FROM agents)
 `
 
@@ -2387,7 +2452,7 @@ func (q *Queries) OriginalGroupPeers(ctx context.Context, arg OriginalGroupPeers
 }
 
 const ownerAccountByHandle = `-- name: OwnerAccountByHandle :one
-SELECT owner_id, handle, message_retention, file_retention, revision, credential_id, credential_json, recovery_digest FROM owner_accounts WHERE handle = ?
+SELECT owner_id, handle, message_retention, file_retention, revision, recovery_digest FROM owner_accounts WHERE handle = ?
 `
 
 func (q *Queries) OwnerAccountByHandle(ctx context.Context, handle string) (OwnerAccount, error) {
@@ -2399,8 +2464,6 @@ func (q *Queries) OwnerAccountByHandle(ctx context.Context, handle string) (Owne
 		&i.MessageRetention,
 		&i.FileRetention,
 		&i.Revision,
-		&i.CredentialID,
-		&i.CredentialJson,
 		&i.RecoveryDigest,
 	)
 	return i, err
@@ -2735,6 +2798,40 @@ func (q *Queries) OwnerIncomingSequence(ctx context.Context, arg OwnerIncomingSe
 	return sequence, err
 }
 
+const ownerPasskeys = `-- name: OwnerPasskeys :many
+SELECT id, owner_id, credential_id, credential_json, created_ns, used_ns FROM owner_passkeys WHERE owner_id = ? ORDER BY rowid
+`
+
+func (q *Queries) OwnerPasskeys(ctx context.Context, ownerID string) ([]OwnerPasskey, error) {
+	rows, err := q.db.QueryContext(ctx, ownerPasskeys, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OwnerPasskey
+	for rows.Next() {
+		var i OwnerPasskey
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.CredentialID,
+			&i.CredentialJson,
+			&i.CreatedNs,
+			&i.UsedNs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ownerRetention = `-- name: OwnerRetention :one
 SELECT message_retention, file_retention FROM owner_accounts WHERE owner_id = ?
 `
@@ -2807,8 +2904,9 @@ const profileOwners = `-- name: ProfileOwners :many
 SELECT p.owner_id, p.handle
 FROM owner_accounts p
 JOIN owners o ON o.id = p.owner_id AND o.handle = p.handle
-WHERE (SELECT count(*) FROM owners) = 2
-    AND NOT EXISTS (SELECT 1 FROM pair_endpoints WHERE NOT terminal)
+WHERE NOT EXISTS (SELECT 1 FROM pair_endpoints WHERE NOT terminal)
+    AND (p.revision = 0) = NOT EXISTS (SELECT 1 FROM owner_passkeys k WHERE k.owner_id = p.owner_id)
+    AND (SELECT count(*) FROM owner_passkeys k WHERE k.owner_id = p.owner_id) <= CAST(?1 AS INTEGER)
 ORDER BY p.handle
 `
 
@@ -2817,8 +2915,8 @@ type ProfileOwnersRow struct {
 	Handle  string
 }
 
-func (q *Queries) ProfileOwners(ctx context.Context) ([]ProfileOwnersRow, error) {
-	rows, err := q.db.QueryContext(ctx, profileOwners)
+func (q *Queries) ProfileOwners(ctx context.Context, maxKeys int64) ([]ProfileOwnersRow, error) {
+	rows, err := q.db.QueryContext(ctx, profileOwners, maxKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -3762,34 +3860,44 @@ func (q *Queries) ThreadUnread(ctx context.Context, arg ThreadUnreadParams) (Thr
 	return i, err
 }
 
-const updatePasskey = `-- name: UpdatePasskey :execrows
+const updateAccountRevision = `-- name: UpdateAccountRevision :execrows
 UPDATE owner_accounts
-SET credential_id = ?1,
-    credential_json = ?2,
-    recovery_digest = ?3,
-    revision = revision + 1
-WHERE owner_accounts.owner_id = ?4 AND owner_accounts.revision = ?5
-AND NOT EXISTS (
-    SELECT 1 FROM owner_accounts other
-    WHERE other.credential_id = ?1 AND other.owner_id <> ?4
-)
+SET recovery_digest = ?1, revision = revision + 1
+WHERE owner_id = ?2 AND revision = ?3
 `
 
-type UpdatePasskeyParams struct {
-	CredentialID   []byte
-	CredentialJson []byte
+type UpdateAccountRevisionParams struct {
 	RecoveryDigest []byte
 	OwnerID        string
 	Revision       int64
 }
 
+func (q *Queries) UpdateAccountRevision(ctx context.Context, arg UpdateAccountRevisionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateAccountRevision, arg.RecoveryDigest, arg.OwnerID, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updatePasskey = `-- name: UpdatePasskey :execrows
+UPDATE owner_passkeys SET credential_json = ?, used_ns = ?
+WHERE owner_id = ? AND credential_id = ?
+`
+
+type UpdatePasskeyParams struct {
+	CredentialJson []byte
+	UsedNs         int64
+	OwnerID        string
+	CredentialID   []byte
+}
+
 func (q *Queries) UpdatePasskey(ctx context.Context, arg UpdatePasskeyParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updatePasskey,
-		arg.CredentialID,
 		arg.CredentialJson,
-		arg.RecoveryDigest,
+		arg.UsedNs,
 		arg.OwnerID,
-		arg.Revision,
+		arg.CredentialID,
 	)
 	if err != nil {
 		return 0, err

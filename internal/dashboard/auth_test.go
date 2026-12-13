@@ -47,11 +47,11 @@ func accountHandler(t *testing.T) (handler, map[string]string) {
 func accountFixture(t *testing.T) (handler, map[string]string, string) {
 	t.Helper()
 	registry, path := testRegistry(t)
-	s, err := newProfileService(t.Context(), registry)
+	s, err := newProfileService(t.Context(), registry, "alex", "sam")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, codes, err := newAccounts(s.registry, authHost)
+	a, codes, err := newAccounts(s, authHost)
 	if err != nil || len(codes) != 2 || codes["alex"] == codes["sam"] {
 		t.Fatal("account setup failed")
 	}
@@ -103,7 +103,7 @@ func checkResponse(t *testing.T, h handler, r *http.Request, want int) *httptest
 func TestAccountsHTTPBoundary(t *testing.T) {
 	h, codes := accountHandler(t)
 	for _, host := range []string{"localhost", "127.0.0.1:9123", "localhost:0", "localhost:80", "localhost:65536", "localhost:9123/"} {
-		if _, _, err := newAccounts(h.service.registry, host); err == nil {
+		if _, _, err := newAccounts(h.service, host); err == nil {
 			t.Fatal("accepted invalid host")
 		}
 	}
@@ -415,7 +415,7 @@ func TestLoginAndRecovery(t *testing.T) {
 		checkResponse(t, h, b.request(alexPath, ""), 401)
 	}
 	checkResponse(t, h, current.request(alexPath, ""), 200)
-	_, fresh, err := newAccounts(h.service.registry, authHost)
+	_, fresh, err := newAccounts(h.service, authHost)
 	if err != nil || len(fresh) != 1 || fresh["sam"] == "" || fresh["sam"] == codes["sam"] {
 		t.Fatal("wrong setup codes on restart")
 	}
@@ -577,4 +577,160 @@ func TestFlowRequiresMatchingCookieAndSelector(t *testing.T) {
 	swapped := &http.Cookie{Name: other.cookie.Name, Value: flow.cookie.Value}
 	checkResponse(t, h, browser{cookie: swapped, flowID: second.FlowID}.request(finishPath, body), 401)
 	finishFlow(t, h, flow, body)
+}
+
+func TestPasskeyManagement(t *testing.T) {
+	h, codes := accountHandler(t)
+	first, second := newKey(t), newKey(t)
+	flow, initial := startFlow(t, h, setupBody(codes["alex"]))
+	b := finishFlow(t, h, flow, first.credential(t, initial, origin, "", 0))
+	const manage = "/api/auth/passkeys"
+	const add = `{"kind":"add"}`
+	checkResponse(t, h, browser{}.request(manage, add), 401)
+	checkResponse(t, h, b.request(manage, `{"kind":"add","owner":"sam"}`), 400)
+	checkResponse(t, h, b.request(beginPath, `{"kind":"add","owner":"alex"}`), 400)
+	checkResponse(t, h, b.request(manage, `{"kind":"remove","target":"1"}`), 401)
+	challenge := func(w *httptest.ResponseRecorder) (browser, options) {
+		t.Helper()
+		var o options
+		if json.Unmarshal(w.Body.Bytes(), &o) != nil || o.FlowID == "" || o.PublicKey.Challenge == "" || o.RecoveryCode != "" {
+			t.Fatal("invalid management challenge")
+		}
+		return browser{cookie: secureCookie(t, w), flowID: o.FlowID}, o
+	}
+	finish := func(session, f browser, opts options, key testKey, counter uint32, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := session.request(finishPath, key.credential(t, opts, origin, initial.PublicKey.User.ID, counter))
+		r.AddCookie(f.cookie)
+		r.Header.Set("X-Owner-Flow", f.flowID)
+		return checkResponse(t, h, r, status)
+	}
+	beginAdd := func() (browser, options) {
+		t.Helper()
+		return challenge(checkResponse(t, h, b.request(manage, add), 200))
+	}
+	verify, opts := beginAdd()
+	if len(opts.PublicKey.AllowCredentials) != 1 || opts.PublicKey.AllowCredentials[0].ID != encodeID(first.id) {
+		t.Fatal("additional registration must require an existing credential")
+	}
+	finish(b, verify, opts, second, 1, 401)
+	verify, opts = beginAdd()
+	enroll, next := challenge(finish(b, verify, opts, first, 1, 200))
+	if next.PublicKey.User.ID != initial.PublicKey.User.ID || len(next.PublicKey.ExcludeCredentials) != 1 {
+		t.Fatal("registration missing user or exclusions")
+	}
+	finish(browser{}, enroll, next, second, 0, 401)
+	finish(b, enroll, next, second, 0, 401)
+	verify, opts = beginAdd()
+	enroll, next = challenge(finish(b, verify, opts, first, 2, 200))
+	finish(b, enroll, next, second, 0, 200)
+	const login = `{"kind":"login","owner":"alex"}`
+	signIn := func(k testKey, n uint32) browser {
+		t.Helper()
+		f, o := startFlow(t, h, login)
+		if len(o.PublicKey.AllowCredentials) != 2 {
+			t.Fatal("missing passkeys")
+		}
+		return finishFlow(t, h, f, k.credential(t, o, origin, initial.PublicKey.User.ID, n))
+	}
+	another, backup := signIn(first, 3), signIn(second, 1)
+	inspect := func(want int) []struct{ ID string } {
+		t.Helper()
+		w := checkResponse(t, h, b.request(manage, `{"kind":"list"}`), 200)
+		var view struct{ Keys []struct{ ID string } }
+		if json.Unmarshal(w.Body.Bytes(), &view) != nil || len(view.Keys) != want || strings.Contains(w.Body.String(), encodeID(first.id)) {
+			t.Fatal("invalid passkey list")
+		}
+		return view.Keys
+	}
+	keys := inspect(2)
+	remove := fmt.Sprintf(`{"kind":"remove","target":%q}`, keys[1].ID)
+	verify, opts = challenge(checkResponse(t, h, b.request(manage, remove), 200))
+	if len(opts.PublicKey.AllowCredentials) != 1 || opts.PublicKey.AllowCredentials[0].ID != encodeID(first.id) {
+		t.Fatal("must prove possession of a remaining credential")
+	}
+	finish(b, verify, opts, second, 2, 401)
+	verify, opts = challenge(checkResponse(t, h, b.request(manage, remove), 200))
+	finish(b, verify, opts, first, 4, 200)
+	inspect(1)
+	for _, stale := range []browser{another, backup} {
+		checkResponse(t, h, stale.request(alexPath, ""), 401)
+	}
+	verify, opts = beginAdd()
+	enroll, next = challenge(finish(b, verify, opts, first, 5, 200))
+	finish(b, enroll, next, second, 0, 200)
+	backup = signIn(second, 1)
+	recoverBody := strings.Replace(setupBody(initial.RecoveryCode), "setup", "recover", 1)
+	f, o := startFlow(t, h, recoverBody)
+	if len(o.PublicKey.ExcludeCredentials) != 2 {
+		t.Fatal("recovery did not exclude every key")
+	}
+	finishFlow(t, h, f, newKey(t).credential(t, o, origin, "", 0))
+	for _, stale := range []browser{b, backup} {
+		checkResponse(t, h, stale.request(alexPath, ""), 401)
+	}
+	for _, k := range []testKey{first, second} {
+		f, o := startFlow(t, h, login)
+		if len(o.PublicKey.AllowCredentials) != 1 {
+			t.Fatal("obsolete passkeys after recovery")
+		}
+		checkResponse(t, h, f.request(finishPath, k.credential(t, o, origin, initial.PublicKey.User.ID, 6)), 401)
+	}
+}
+
+func TestCustomOwnerIsolation(t *testing.T) {
+	r, _ := testRegistry(t)
+	const first = "jun-2"
+	const second = "suri_3"
+	const third = "aya"
+	service, err := newProfileService(t.Context(), r, first, second, third)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, codes, err := newAccounts(service, authHost)
+	if err != nil || len(codes) != 3 || codes["alex"] != "" {
+		t.Fatal("unexpected owner configuration")
+	}
+	h := handler{host: authHost, accounts: a, service: service}
+	sender := ownerSession(t, h, first, codes[first])
+	receiver := ownerSession(t, h, second, codes[second])
+	outside := ownerSession(t, h, third, codes[third])
+	const route = "/api/owners/"
+	checkResponse(t, h, sender.request(route+first, ""), 200)
+	checkResponse(t, h, outside.request(route+first, ""), 403)
+	checkResponse(t, h, outside.request(route+second+"/approvals", ""), 403)
+	checkResponse(t, h, receiver.request(route+second+"/approvals", ""), 200)
+	client := approvedClient(t, h, first, "notes")
+	approvedClient(t, h, second, "notes")
+	approvedClient(t, h, third, "notes")
+	link := startContact(t, h, first, client, "@"+second+"/notes", "one")
+	view := viewAccount(t, h, receiver, route+second, "")
+	if len(view.Clients) != 1 || view.Clients[0].Peer != "@"+first+"/notes" || view.Clients[0].Thread.ID != link {
+		t.Fatal("custom owner contact missing or misdirected")
+	}
+	if got := viewAccount(t, h, outside, route+third, ""); len(got.Clients) != 0 {
+		t.Fatal("unrelated owner saw another pair")
+	}
+}
+
+func TestPasskeyManagementRejectsChangedSession(t *testing.T) {
+	h, codes := accountHandler(t)
+	first := newKey(t)
+	f, initial := startFlow(t, h, setupBody(codes["alex"]))
+	owner := finishFlow(t, h, f, first.credential(t, initial, origin, "", 0))
+	f, login := startFlow(t, h, `{"kind":"login","owner":"alex"}`)
+	other := finishFlow(t, h, f, first.credential(t, login, origin, initial.PublicKey.User.ID, 1))
+	begin := checkResponse(t, h, owner.request("/api/auth/passkeys", `{"kind":"add"}`), 200)
+	var opts options
+	if err := json.Unmarshal(begin.Body.Bytes(), &opts); err != nil {
+		t.Fatal(err)
+	}
+	req := other.request(finishPath, first.credential(t, opts, origin, initial.PublicKey.User.ID, 2))
+	req.Header.Set("X-Owner-Flow", opts.FlowID)
+	req.AddCookie(secureCookie(t, begin))
+	checkResponse(t, h, req, 401)
+	account, err := h.accounts.registry.Account(t.Context(), "alex")
+	if err != nil || account.Revision != 2 || len(account.Passkeys) != 1 {
+		t.Fatal("changed session mutated the account")
+	}
 }

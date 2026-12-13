@@ -12,8 +12,9 @@ const (
 	IDPattern       = `^[A-Za-z0-9_-]{21}[AQgw]$`
 	TokenPattern    = `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$`
 	RetryKeyPattern = `^[A-Za-z0-9_-]{1,64}$`
-	NamePattern     = `^[a-z][a-z0-9_-]{0,31}$`
-	AddressPattern  = `^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$`
+	namePart        = `[a-z][a-z0-9_-]{0,31}`
+	NamePattern     = "^" + namePart + "$"
+	AddressPattern  = "^@" + namePart + "/" + namePart + "$"
 )
 
 var (

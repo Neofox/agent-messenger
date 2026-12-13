@@ -81,20 +81,27 @@ CREATE INDEX direct_file_retention ON direct_messages(at_ns) WHERE attachment IN
 -- Pin the original owner ID and handle independently of terminal enrollment.
 CREATE TABLE owner_accounts (
     owner_id TEXT PRIMARY KEY NOT NULL REFERENCES owners(id),
-    handle TEXT NOT NULL UNIQUE CHECK (handle IN ('alex', 'sam')),
+    handle TEXT NOT NULL UNIQUE,
     message_retention TEXT NOT NULL DEFAULT '30d' CHECK (message_retention IN ('1d','7d','30d','90d','forever')),
     file_retention TEXT NOT NULL DEFAULT '7d' CHECK (file_retention IN ('1d','7d','30d','90d','forever')),
     revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
-    credential_id BLOB UNIQUE,
-    credential_json BLOB,
     recovery_digest BLOB,
     CHECK (
-        (revision = 0 AND credential_id IS NULL AND credential_json IS NULL AND recovery_digest IS NULL)
-        OR (revision > 0 AND credential_id IS NOT NULL AND length(credential_id) > 0
-            AND credential_json IS NOT NULL AND length(credential_json) > 0
-            AND recovery_digest IS NOT NULL AND length(recovery_digest) = 32)
+        (revision = 0 AND recovery_digest IS NULL)
+        OR (revision > 0 AND recovery_digest IS NOT NULL AND length(recovery_digest) = 32)
     )
 );
+
+CREATE TABLE owner_passkeys (
+    id TEXT PRIMARY KEY NOT NULL,
+    owner_id TEXT NOT NULL REFERENCES owner_accounts(owner_id),
+    credential_id BLOB NOT NULL UNIQUE CHECK (length(credential_id) BETWEEN 1 AND 1023),
+    credential_json BLOB NOT NULL CHECK (length(credential_json) > 0),
+    created_ns INTEGER NOT NULL,
+    used_ns INTEGER NOT NULL
+);
+
+CREATE INDEX owner_passkeys_by_owner ON owner_passkeys(owner_id);
 
 CREATE TABLE owner_sessions (
     id TEXT PRIMARY KEY NOT NULL,

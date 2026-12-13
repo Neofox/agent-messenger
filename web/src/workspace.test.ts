@@ -3,7 +3,7 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   activity, attention, compose, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
 } from "./workspace";
-import { comparisonCode, type Agent, type OwnerGroup, type Snapshot, type Thread } from "./api";
+import { comparisonCode, parseSession, request as requestOwner, type Agent, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
 function agent(name: string, status: Agent["status"], owner = "alex"): Agent {
   const active = status === "active";
@@ -405,6 +405,21 @@ function ownerTransport(initial: unknown = account) {
   vi.stubGlobal("fetch", requests);
   return requests;
 }
+
+it("binds account sessions and household links to canonical custom handles", async () => {
+  const owner = "rhea-2";
+  expect(parseSession({ ...signedIn, owner }).mode).toBe("accounts");
+  for (const invalid of ["a.b", "../alex", "A", "a/agent", "x".repeat(33), "x\n"]) {
+    expect(() => parseSession({ ...signedIn, owner: invalid })).toThrow();
+  }
+  const local = "@" + owner + "/muse";
+  const link = { local, peer: "@sue_1/notes", thread: { ...idle, id: "one", state: "incoming", note: "Check it" } };
+  const snapshot = { ...emptyAccount, owner, agents: [{ ...registeredMuse, address: local }], clients: [link] };
+  ownerTransport(snapshot);
+  expect((await requestOwner(owner, undefined, "session")).snapshot).toEqual(snapshot);
+  ownerTransport({ ...snapshot, clients: [{ ...link, peer: "@sue.1/notes" }] });
+  await expect(requestOwner(owner, undefined, "session")).rejects.toThrow();
+});
 
 it("opens a fresh account with no agents, demo thread, or authoring", async () => {
   ownerTransport(emptyAccount);

@@ -29,6 +29,10 @@ test("owner isolation, pending and active messages and revoked grants survive re
   await rehearse(binary, "restart", buildAgent(binary));
 });
 
+test("custom owner adds a backup passkey, restarts and retires the first one", async ({ binary }) => {
+  await rehearse(binary, "passkeys");
+});
+
 test("cancel keeps the old key, recovery rejects replays, stale sessions and the old key", async ({ binary }) => {
   await rehearse(binary, "recovery");
 });

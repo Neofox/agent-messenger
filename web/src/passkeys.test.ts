@@ -3,7 +3,7 @@ import { createPasskeys } from "./passkeys";
 
 const request = { timeout: 300000, challenge: "AQI", rpId: "localhost", allowCredentials: [{ type: "public-key", id: "AwQ" }] };
 const creation = {
-  timeout: 300000, challenge: "AQI", rp: { id: "localhost", name: "Agent Messenger" },
+  timeout: 300000, challenge: "AQI", rp: { id: "localhost", name: "Relay Park" },
   user: { name: "alex", displayName: "alex", id: "BQY" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }],
   excludeCredentials: [{ type: "public-key", id: "AwQ" }],
 };

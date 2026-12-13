@@ -150,7 +150,7 @@ func (p testProfile) reopen(t *testing.T) *Registry {
 	return r
 }
 
-func profileRegistry(t *testing.T) (*Registry, [2]Owner, testProfile) {
+func profileRegistry(t *testing.T) (*Registry, []Owner, testProfile) {
 	t.Helper()
 	r, owners, path := enrollmentRegistry(t)
 	if err := r.InitializeProfile(t.Context()); err != nil {

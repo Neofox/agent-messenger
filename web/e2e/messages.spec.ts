@@ -22,7 +22,7 @@ test("the first note explains who can read it before consent", async ({ page }) 
 async function switchOwner(page: Page, name: "Alex" | "Sam") {
   await page.getByRole("button", { name: /Switch owner/ }).click();
   await button(page, name).click();
-  await expect(page).toHaveTitle("Messages · " + name + " · Agent Messenger");
+  await expect(page).toHaveTitle("Messages · " + name + " · Relay Park");
   await expect(page.getByRole("region", { name: "Pairing", exact: true })).toBeVisible();
 }
 

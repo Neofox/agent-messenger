@@ -35,7 +35,7 @@ func TestBootstrap(t *testing.T) {
 		{"same", "same"}, {"", "sam"}, {"alex", "Sam"}, {"1alex", "sam"},
 		{" alex", "sam"}, {"alex", "sam\n"}, {"é", "sam"}, {"alex", strings.Repeat("x", 33)},
 	} {
-		if got, err := r.Bootstrap(ctx, pair[0], pair[1]); err == nil || got != ([2]Owner{}) {
+		if got, err := r.Bootstrap(ctx, pair[0], pair[1]); err == nil || got != nil {
 			t.Fatal("invalid bootstrap succeeded or returned owner data")
 		}
 	}
@@ -62,7 +62,7 @@ func TestBootstrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := openTestRegistry(t, path)
-	if got, err := reopened.Bootstrap(ctx, "other", "pair"); err == nil || got != ([2]Owner{}) {
+	if got, err := reopened.Bootstrap(ctx, "other", "pair"); err == nil || got != nil {
 		t.Fatal("bootstrap replaced existing owners or returned credentials")
 	}
 	for _, owner := range owners {
@@ -82,7 +82,7 @@ func TestBootstrapConcurrent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	type result struct {
-		owners [2]Owner
+		owners []Owner
 		err    error
 	}
 	start := make(chan struct{})
@@ -101,7 +101,7 @@ func TestBootstrapConcurrent(t *testing.T) {
 		select {
 		case result := <-done:
 			if result.err != nil {
-				if !errors.Is(result.err, ErrDenied) || result.owners != ([2]Owner{}) {
+				if !errors.Is(result.err, ErrDenied) || result.owners != nil {
 					t.Fatal("losing bootstrap must deny and return no owners")
 				}
 				continue
@@ -210,7 +210,7 @@ func TestBootstrapRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	owners, err := r.Bootstrap(ctx, "alex", "sam")
-	if err == nil || strings.Contains(err.Error(), "private trigger detail") || owners != ([2]Owner{}) {
+	if err == nil || strings.Contains(err.Error(), "private trigger detail") || owners != nil {
 		t.Fatal("failed commit exposed data or diagnostics")
 	}
 	var n int
@@ -282,5 +282,15 @@ func TestOpenProfileDoesNotCreateOrRepair(t *testing.T) {
 	}
 	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
 		t.Fatal("changed incomplete database")
+	}
+}
+
+func TestOwnerHandleLimits(t *testing.T) {
+	handles := make([]string, MaxOwners)
+	for i := range handles {
+		handles[i] = strings.Repeat("a", i+1)
+	}
+	if !ValidOwners(handles) || ValidOwners(nil) || ValidOwners(append(handles, "b")) || ValidOwners([]string{"a", "b", "a"}) {
+		t.Fatal("unexpected owner count or duplicate check")
 	}
 }

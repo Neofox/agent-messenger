@@ -24,7 +24,7 @@ import (
 
 func openPersistent(t *testing.T, dir string) (*Server, map[string]string) {
 	t.Helper()
-	s, codes, err := StartPersistent(demoAssets(), dir, 0)
+	s, codes, err := StartPersistent(demoAssets(), dir, 0, "alex", "sam")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestPersistentRejectsUnsafePaths(t *testing.T) {
 // The helper exits without Close to leave SQLite's actual WAL on disk.
 func TestPersistentAfterInterruption(t *testing.T) {
 	if dir := os.Getenv("DASHBOARD_INTERRUPTION_TEST_DIR"); dir != "" {
-		s, _, err := StartPersistent(demoAssets(), dir, 0)
+		s, _, err := StartPersistent(demoAssets(), dir, 0, "alex", "sam")
 		if err != nil {
 			t.Fatal(err)
 		}

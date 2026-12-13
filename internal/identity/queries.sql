@@ -435,16 +435,16 @@ SELECT CAST(EXISTS (SELECT 1 FROM owner_accounts) AS INTEGER) AS marked;
 -- name: MarkProfile :execrows
 INSERT INTO owner_accounts (owner_id, handle)
 SELECT id, handle FROM owners
-WHERE handle IN ('alex', 'sam') AND (SELECT count(*) FROM owners) = 2
-    AND NOT EXISTS (SELECT 1 FROM owner_accounts)
+WHERE NOT EXISTS (SELECT 1 FROM owner_accounts)
     AND NOT EXISTS (SELECT 1 FROM agents);
 
 -- name: ProfileOwners :many
 SELECT p.owner_id, p.handle
 FROM owner_accounts p
 JOIN owners o ON o.id = p.owner_id AND o.handle = p.handle
-WHERE (SELECT count(*) FROM owners) = 2
-    AND NOT EXISTS (SELECT 1 FROM pair_endpoints WHERE NOT terminal)
+WHERE NOT EXISTS (SELECT 1 FROM pair_endpoints WHERE NOT terminal)
+    AND (p.revision = 0) = NOT EXISTS (SELECT 1 FROM owner_passkeys k WHERE k.owner_id = p.owner_id)
+    AND (SELECT count(*) FROM owner_passkeys k WHERE k.owner_id = p.owner_id) <= CAST(sqlc.arg(max_keys) AS INTEGER)
 ORDER BY p.handle;
 
 -- name: RebindOwner :execrows
@@ -494,20 +494,30 @@ UPDATE group_messages SET body = '', reply_to = '', attachment = '' WHERE id = ?
 -- name: OwnerAccountByHandle :one
 SELECT * FROM owner_accounts WHERE handle = ?;
 
--- name: UpdatePasskey :execrows
-UPDATE owner_accounts
-SET credential_id = sqlc.arg(credential_id),
-    credential_json = sqlc.arg(credential_json),
-    recovery_digest = sqlc.arg(recovery_digest),
-    revision = revision + 1
-WHERE owner_accounts.owner_id = sqlc.arg(owner_id) AND owner_accounts.revision = sqlc.arg(revision)
-AND NOT EXISTS (
-    SELECT 1 FROM owner_accounts other
-    WHERE other.credential_id = sqlc.arg(credential_id) AND other.owner_id <> sqlc.arg(owner_id)
-);
+-- name: OwnerPasskeys :many
+SELECT * FROM owner_passkeys WHERE owner_id = ? ORDER BY rowid;
 
--- name: DeleteOwnerSessions :exec
-DELETE FROM owner_sessions WHERE owner_id = ?;
+-- name: UpdateAccountRevision :execrows
+UPDATE owner_accounts
+SET recovery_digest = sqlc.arg(recovery_digest), revision = revision + 1
+WHERE owner_id = sqlc.arg(owner_id) AND revision = sqlc.arg(revision);
+
+-- name: CreatePasskey :execrows
+INSERT INTO owner_passkeys (id, owner_id, credential_id, credential_json, created_ns, used_ns)
+VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (credential_id) DO NOTHING;
+
+-- name: UpdatePasskey :execrows
+UPDATE owner_passkeys SET credential_json = ?, used_ns = ?
+WHERE owner_id = ? AND credential_id = ?;
+
+-- name: DeleteOtherPasskeys :exec
+DELETE FROM owner_passkeys WHERE owner_id = ? AND credential_id <> ?;
+
+-- name: DeletePasskey :execrows
+DELETE FROM owner_passkeys WHERE owner_id = ? AND id = ? AND credential_id <> ?;
+
+-- name: DeleteOtherOwnerSessions :exec
+DELETE FROM owner_sessions WHERE owner_id = ? AND id <> ?;
 
 -- name: PurgeExpiredSessions :exec
 DELETE FROM owner_sessions WHERE expires_ns <= ?;

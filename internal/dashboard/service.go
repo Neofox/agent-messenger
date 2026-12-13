@@ -13,7 +13,8 @@ import (
 )
 
 var (
-	ErrUnknownOwner  = errors.New("unknown demo owner")
+	ErrOwners        = errors.New("use -owners with 1–32 unique handles for a new profile, or omit it to reopen an existing profile")
+	ErrUnknownOwner  = errors.New("unknown owner")
 	ErrInvalidAction = errors.New("invalid dashboard action")
 	ErrStale         = errors.New("stale dashboard version")
 )
@@ -146,7 +147,7 @@ func (a Action) valid(persistent bool) bool {
 	return valid && a == want
 }
 
-// Service serializes all registry access for the two simulated owners.
+// Service serializes all registry access for the configured owners.
 type Service struct {
 	persistent   bool
 	mu           sync.Mutex
@@ -156,8 +157,8 @@ type Service struct {
 	muses        map[string]*muse
 }
 
-func bootstrapService(ctx context.Context, registry *identity.Registry) (*Service, error) {
-	owners, err := registry.Bootstrap(ctx, "alex", "sam")
+func bootstrapService(ctx context.Context, registry *identity.Registry, handles ...string) (*Service, error) {
+	owners, err := registry.Bootstrap(ctx, handles...)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +170,7 @@ func bootstrapService(ctx context.Context, registry *identity.Registry) (*Servic
 }
 
 func newDemoService(ctx context.Context, registry *identity.Registry) (*Service, error) {
-	s, err := bootstrapService(ctx, registry)
+	s, err := bootstrapService(ctx, registry, "alex", "sam")
 	if err != nil {
 		return nil, err
 	}
@@ -206,9 +207,9 @@ func newDemoService(ctx context.Context, registry *identity.Registry) (*Service,
 	return s, nil
 }
 
-// Persistent profiles begin with two owners and no agent credentials.
-func newProfileService(ctx context.Context, registry *identity.Registry) (*Service, error) {
-	s, err := bootstrapService(ctx, registry)
+// Persistent profiles begin with the configured owners and no agent credentials.
+func newProfileService(ctx context.Context, registry *identity.Registry, handles ...string) (*Service, error) {
+	s, err := bootstrapService(ctx, registry, handles...)
 	if err != nil {
 		return nil, err
 	}

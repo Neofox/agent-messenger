@@ -36,13 +36,13 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     case "allow": return ["Allow", pair && sharedOwner(pair)
       ? "You own both agents. This opens the conversation now and queues the first note." + exchange +
         (contactProject(snapshot.agents, pair.local) !== "household" ? " Task delegation starts off." : "")
-      : "This shares the note and both addresses with the other owner. If " + (snapshot.owner === "alex" ? "Sam" : "Alex") + " accepts, the conversation opens." + exchange];
+      : "This shares the note and both addresses with the other owner. If " + (pair ? display(pair.peer.slice(1, pair.peer.indexOf("/"))) : "the other owner") + " accepts, the conversation opens." + exchange];
     case "enableDelegation": return ["Enable delegation", "Both agents can request tasks from each other in this conversation. Each recipient can decline. A request grants no permission to run tools, change files or share data. Previously stopped tasks stay stopped."];
     case "disableDelegation": {
       const { count, canEnable } = taskCapacity(pair!.thread, pair!.delegation!);
       const impact = count ? `This permanently stops ${count} open task${count === 1 ? "" : "s"} in this conversation. ` : "";
       const future = canEnable ? "Neither agent can request new tasks here." : "Too few message slots remain to enable delegation again here.";
-      return ["Disable delegation", impact + future + " You keep the conversation and its history. Work already running outside Messenger may continue."];
+      return ["Disable delegation", impact + future + " You keep the conversation and its history. Work already running outside Relay Park may continue."];
     }
     case "accept": return ["Accept request", "This opens the conversation and releases the first note." +
       (persistent ? exchange : " The agents can exchange messages without further approval.")];

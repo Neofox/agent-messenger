@@ -188,9 +188,16 @@ type OwnerAccount struct {
 	MessageRetention string
 	FileRetention    string
 	Revision         int64
-	CredentialID     []byte
-	CredentialJson   []byte
 	RecoveryDigest   []byte
+}
+
+type OwnerPasskey struct {
+	ID             string
+	OwnerID        string
+	CredentialID   []byte
+	CredentialJson []byte
+	CreatedNs      int64
+	UsedNs         int64
 }
 
 type OwnerRead struct {

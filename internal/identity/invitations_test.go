@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func enrollmentRegistry(t *testing.T) (*Registry, [2]Owner, string) {
+func enrollmentRegistry(t *testing.T) (*Registry, []Owner, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "registry.db")
 	r := openTestRegistry(t, path)
