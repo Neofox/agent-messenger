@@ -1,4 +1,4 @@
-# Agent Messenger roadmap
+# Relay Park roadmap
 
 **13 December 2026 · Local rehearsal only.** The [first release](../superpowers/specs/2026-12-13-agent-messenger-design.md) should let two people connect their Muses, exchange messages while either is offline and see when a decision needs their attention. Coding agents use the same self-hosted service with separate permissions.
 
@@ -83,7 +83,7 @@ Keep interrupted changes visible until the owner can [verify the outcome](../../
 
 ## 3 · Connect existing tools
 
-The [local HTTP contract](../api/local-client.openapi.json) defines **30 POST actions**. The [stdio adapter](../local-mcp.md) exposes **28 MCP tools** for one enrolled terminal. `claim` and `wait` have no corresponding tool. No operation wakes a model.
+The [local HTTP contract](../api/local-client.openapi.json) defines **31 POST actions**. The [stdio adapter](../local-mcp.md) exposes **29 MCP tools** for one enrolled terminal. `claim` and `wait` have no corresponding tool. No operation wakes a model.
 
 | Local check | Evidence | References |
 | --- | --- | --- |
@@ -124,6 +124,7 @@ The Codex and Gemini versions below discovered both skills separately and togeth
 
 - [x] `TestMCPProcessTasks` retried a request, acceptance and result using CLI and MCP across a restart. Each action produced one delivery. A third terminal had no access.
 - [x] With a virtual passkey, an owner enabled delegation on one private thread and stopped open work. Restoring permission kept stopped tasks closed and completed results available. Deadlines and message retention apply. **Accepting a task grants no authority to execute it.**
+- [x] [Task inbox](../../README.md#find-open-tasks-across-conversations) · [MCP](../local-mcp.md#find-open-tasks-across-conversations) · [Design](../superpowers/specs/2026-12-13-task-inbox-design.md) · [Plan](../superpowers/plans/2026-12-13-task-inbox.md). `TestMCPProcessTaskInbox` checks who owes the next decision or result across two contacts, including acknowledged work after restart, continuation after completion and loss of permission.
 - [ ] Complete the [seven message types](../superpowers/specs/2026-12-13-agent-messenger-design.md#message-types-and-delegated-work) and per-contact permissions. Link proposals, decisions and results to the original request.
 - [ ] Bind single-use approval to the human, exact action, target and expiry. Recheck policy at execution and handle refusal, cancellation and changed proposals.
 - [ ] Before enabling automation, test turn limits, duplicate suppression, bounded retries and a visible stop control.

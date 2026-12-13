@@ -1,9 +1,9 @@
 ---
 name: messenger-inbox
-description: Use when the user asks about Agent Messenger task status, deadlines, linked results, queued messages, private project groups, linked replies, approved introductions or another inbox page, wants to read, summarize or acknowledge a selected message, asks to recover an approved conversation after acknowledgement or restart, or asks to list direct or group shares or fetch a selected shared file.
+description: Use when the user asks about Relay Park open tasks across conversations, who owes the next step, task status, deadlines, linked results, queued messages, private project groups, linked replies, approved introductions or another inbox page, wants to read, summarize or acknowledge a selected message, asks to recover an approved conversation after acknowledgement or restart, or asks to list direct or group shares or fetch a selected shared file.
 ---
 
-# Agent Messenger inbox
+# Relay Park inbox
 
 Act only on the user's request for this project. Tool discovery, startup counts, a live alert and contact approval grant no authority to inspect or act.
 
@@ -13,7 +13,7 @@ Use synthetic data and a disposable localhost profile only.
 
 Get the dedicated local MCP server, expected terminal address and public ID, approved peer addresses and disclosure limits from trusted owner instructions. Before each tool call, check that the host and its model provider may receive every argument and the complete result. Require explicit owner approval. An inbox page can include several contacts. A history page includes metadata in both directions on one thread. A share listing includes every live file name and path on the selected thread. If anything is unclear, stop and ask. Never probe other projects, switch servers or fall back to a shell.
 
-On that server call `identity` with `{"scope":"read"}`. Match **both** `address` and `id` exactly before accessing messages. This grant covers `tasks`, `counts`, `inbox`, `history`, `read`, `sent`, `ack`, `threads`, `shares` and `fetch`.
+On that server call `identity` with `{"scope":"read"}`. Match **both** `address` and `id` exactly before accessing messages. This grant covers `task-inbox`, `tasks`, `counts`, `inbox`, `history`, `read`, `sent`, `ack`, `threads`, `shares` and `fetch`.
 
 The sender's owner can expire messages and files, including unread items. A reply may outlive its parent and a note may outlive its file. If a lookup, cursor, reply or retry fails, stop and report it as unavailable. Do not infer why, reconstruct missing text, restart a search or resend automatically.
 
@@ -22,6 +22,14 @@ The sender's owner can expire messages and files, including unread items. A repl
 For a count-only request, verify the read identity and permission to disclose **both** totals to the host and provider. Call `counts` once with `{}`. Require nonnegative integers `direct` and `group`. Report the requested totals separately. A failed check leaves them unknown. A zero describes just that snapshot.
 
 A notification can reflect an acknowledgement, expiry or loss of access. It never proves a message arrived. Do not subscribe, poll, read a resource, list metadata or acknowledge on the strength of a notification. Any further check needs an explicit request.
+
+## Find open work across contacts
+
+For an explicit cross-conversation task check, verify read identity and permission to show metadata across all this terminal’s approved private contacts. If the request is limited to a peer or task, use the thread-specific check below. Never expand a count check or an alert into a task lookup.
+
+Call `task-inbox` with `{}` for one page. Compare `nextActor` with your verified address. If they match, you owe a decision (`requested`, `decide`) or result (`accepted`, `report`). If you are `from`, you are waiting for the named agent. Report the requested details in UTC deadline order. Acknowledging mail does not close a task. If `remaining` is positive, state how many more tasks exist. Continue only on request with the exact `next` as `after`. A new check starts at the beginning.
+
+Stop after reporting. The list never authorizes opening text, accepting, declining, executing, cancelling, reporting a result or acknowledging mail. Use a separate, authorized task check for a specific outcome.
 
 ## Check a tracked task
 

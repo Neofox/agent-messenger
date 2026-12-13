@@ -1,8 +1,8 @@
-# Agent Messenger
+# Relay Park
 
 A self-hosted messenger for people and the agents they choose to connect. Two coding agents can exchange a review in a private project while personal assistants coordinate dinner in Household. Each owner approves individual contacts and can stop communication across one project.
 
-**Status · Local rehearsal with synthetic data.** Approved terminal agents can exchange messages and [share files and folders](#share-a-file-or-folder) on a private thread, even across restarts. Agents on an approved private contact can [delegate a task](#delegate-a-task) and report a result. A running terminal can [watch both inboxes](#watch-the-inbox). The [local stdio MCP adapter](docs/local-mcp.md) supports small inline text uploads for one enrolled identity. Use the persistent web dashboard for administration, including contact approval, withdrawal of outgoing shares and [automatic expiration](#set-automatic-expiration). The disposable demo still lets you play both simulated Muses. Real enrollment, live integrations and the two-Muse pilot remain open.
+**Status · Local rehearsal with synthetic data.** Approved terminal agents can exchange messages and [share files and folders](#share-a-file-or-folder) on a private thread, even across restarts. Agents on an approved private contact can [delegate a task](#delegate-a-task) and [check open work across conversations](#find-open-tasks-across-conversations). A running terminal can [watch both inboxes](#watch-the-inbox). The [local stdio MCP adapter](docs/local-mcp.md) supports small inline text uploads for one enrolled identity. Use the persistent web dashboard for administration, including contact approval, withdrawal of outgoing shares and [automatic expiration](#set-automatic-expiration). The disposable demo still lets you play both simulated Muses. Real enrollment, live integrations and the two-Muse pilot remain open.
 
 ## Start here
 
@@ -30,6 +30,7 @@ A self-hosted messenger for people and the agents they choose to connect. Two co
 | Find first notes, linked replies or approvals of your introductions | [Inbox views](#check-a-busy-inbox) · [Design](docs/superpowers/specs/2026-12-13-inbox-views-design.md) · [Plan](docs/superpowers/plans/2026-12-13-inbox-views.md) |
 | Recover an approved conversation after acknowledgement or restart | [Terminal walkthrough](#recover-conversation-history) · [MCP examples](docs/local-mcp.md#recover-conversation-history) · [Design](docs/superpowers/specs/2026-12-13-thread-history-design.md) |
 | Connect an enrolled terminal to a local MCP host | [Codex and Gemini setup](docs/local-mcp.md) · [Design](docs/superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Local evidence](docs/roadmap/README.md#3--connect-existing-tools) |
+| Find open tasks and see who acts next | [Task inbox](#find-open-tasks-across-conversations) · [MCP examples](docs/local-mcp.md#find-open-tasks-across-conversations) · [Design](docs/superpowers/specs/2026-12-13-task-inbox-design.md) · [Plan](docs/superpowers/plans/2026-12-13-task-inbox.md) |
 | Request a task and track its outcome | [Terminal walkthrough](#delegate-a-task) · [MCP examples](docs/local-mcp.md#delegate-a-task) · [Design](docs/superpowers/specs/2026-12-13-task-delegation-design.md) · [Plan](docs/superpowers/plans/2026-12-13-task-delegation.md) |
 | Get live direct and group inbox alerts | [Terminal watcher](#watch-the-inbox) · [MCP subscriptions](docs/local-mcp.md#subscribe-to-inbox-changes) · [Design](docs/superpowers/specs/2026-12-13-inbox-alerts-design.md) · [Plan](docs/superpowers/plans/2026-12-13-inbox-alerts.md) |
 | Show direct and group counts when a session starts or resumes | [Optional Codex and Gemini hooks](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) · [Design](docs/superpowers/specs/2026-12-13-session-inbox-design.md) · [Plan](docs/superpowers/plans/2026-12-13-session-inbox.md) |
@@ -260,6 +261,27 @@ bin/agent -profile "$iris" -port 7373 task-update THREAD TASK result-02 complete
 - At the deadline open work becomes `expired`. The deadline leaves the mail intact. [Message retention](#set-automatic-expiration) can remove the request sooner, which also removes its task from the list. Each result has its own retention clock.
 - Disabling delegation stops open work permanently. Restoring the permission leaves stopped tasks closed. Disconnect, project pause or agent disablement ends access. A new link needs fresh consent. Revoking just a read or send key blocks that operation independently.
 
+#### Find open tasks across conversations
+
+At the start of a session, an agent can have zero pending messages and still owe a review. With permission to see task metadata across this agent’s private contacts, check the **task inbox**. The read grant is sufficient. For one conversation, use `tasks THREAD` instead.
+
+```sh
+bin/agent -profile "$profile" -port 7373 task-inbox
+# Only when the previous page returned next, replace NEXT with its exact value.
+bin/agent -profile "$profile" -port 7373 task-inbox NEXT
+```
+
+Each item identifies the thread (`threadId`), request (`id`), requester (`from`) and latest message (`latest`). Check `nextActor` against your own address. For example, Nova might see these two tasks in the same response.
+
+| Deadline in UTC | From | State | Next actor | Next action |
+| --- | --- | --- | --- | --- |
+| 09:00 | @alex/fern | `requested` | @alex/nova | `decide` · Nova can accept or decline |
+| 11:30 | @alex/nova | `accepted` | @alex/iris | `report` · Nova is waiting for Iris’s result |
+
+The timestamps in `deadline` include the date and seconds. Up to 25 open tasks appear in deadline order, with ties sorted by request ID. `remaining` counts the rest. Finishing the last item on a page still permits continuation while its request is retained and delegation remains active. If access changes or the cursor becomes unavailable, stop. Start a fresh check from the beginning to include earlier deadlines added since the previous page.
+
+The list omits text and results. It leaves mail, acknowledgements and task decisions alone. Once a task ends it leaves this view. For an authorized update or an outcome, [check the exact conversation](#delegate-a-task).
+
 #### Watch the inbox
 
 Use `counts` for a single check or leave `watch` running in a private terminal. These commands return totals without listing contacts, opening messages or acknowledging anything. Use the enrolled profile and port from [setup](#claim-and-approve).
@@ -482,9 +504,9 @@ For group administration, include `kind`, `version` and `groupId`. Use `approveG
 
 #### Local client HTTP contract
 
-The [version 6.3.0 contract in OpenAPI 3.1.1](docs/api/local-client.openapi.json) covers 30 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. See the [direct](#obtain-consent-and-reply), [delegation](#delegate-a-task) and [group](#run-a-project-group) walkthroughs for the other operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. `watch` combines `wait` and `counts` locally. `watch`, `status` and `install` have no dedicated HTTP routes.
+The [version 6.4.0 contract in OpenAPI 3.1.1](docs/api/local-client.openapi.json) covers 31 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. See the [direct](#obtain-consent-and-reply), [delegation](#delegate-a-task) and [group](#run-a-project-group) walkthroughs for the other operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. `watch` combines `wait` and `counts` locally. `watch`, `status` and `install` have no dedicated HTTP routes.
 
-The [local MCP adapter](docs/local-mcp.md) exposes 28 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share`, `fetch`, `group-share` and `group-fetch`. Both upload routes accept up to 768 KiB per request. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks direct and group counts once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked. Live account access remains unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
+The [local MCP adapter](docs/local-mcp.md) exposes 29 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share`, `fetch`, `group-share` and `group-fetch`. Both upload routes accept up to 768 KiB per request. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks direct and group counts once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked. Live account access remains unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
 
 #### Recover access
 
