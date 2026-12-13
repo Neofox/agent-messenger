@@ -112,7 +112,7 @@ func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mc
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"ack", "fetch", "history", "identity", "inbox", "read", "send", "sent", "share", "shares", "start", "threads", "unshare"}) {
+	if !slices.Equal(names, []string{"ack", "fetch", "group-ack", "group-history", "group-inbox", "group-read", "group-send", "group-start", "groups", "history", "identity", "inbox", "read", "send", "sent", "share", "shares", "start", "threads", "unshare"}) {
 		t.Fatal("unexpected tool set")
 	}
 	h := mcpHost{t, ctx, session, stop}
@@ -127,6 +127,9 @@ func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mc
 
 type mcpArgs map[string]string
 type mcpResult struct {
+	GroupID, Audience, Project                                  string
+	Members                                                     []string
+	Unread                                                      int
 	Kind, Origin                                                string
 	Next                                                        string
 	Remaining                                                   int
@@ -174,7 +177,7 @@ func (h mcpHost) call(name string, args any) mcpResult {
 		json.Unmarshal([]byte(text.Text), &result) != nil {
 		h.t.Fatalf("inconsistent %s content", name)
 	}
-	if name != "read" && name != "sent" && strings.Contains(text.Text, "synthetic ") {
+	if name != "read" && name != "sent" && name != "group-read" && strings.Contains(text.Text, "synthetic ") {
 		h.t.Fatalf("%s leaked message content", name)
 	}
 	return result
@@ -666,4 +669,76 @@ func TestMCPProcessPrivateShares(t *testing.T) {
 	}
 	reader.denied("fetch", get)
 	reader.denied("share", upload)
+}
+
+func TestMCPProcessGroups(t *testing.T) {
+	ctx, s, dir, enroll := prepareMCPProcess(t)
+	nova := enroll("alex", "nova", "kite")
+	iris := enroll("alex", "iris", "kite")
+	fern := enroll("alex", "fern", "kite")
+	sender := nova.launch(t, ctx, "")
+	reader := iris.launch(t, ctx, "")
+	joiner := fern.launch(t, ctx, "")
+	manage := func(kind, id, member string) {
+		t.Helper()
+		applyOwner(t, s.http.Handler.(handler).service, "alex", Action{Kind: kind, GroupID: id, Member: member}, nil)
+	}
+	proposal := map[string]any{"name": "review", "key": "start", "peers": []string{iris.address}}
+	id := sender.call("group-start", proposal).ID
+	var cli mcpResult
+	if id == "" || json.Unmarshal(nova.transfer(t, ctx, "", "group-start", "review", "start", iris.address), &cli) != nil || cli.ID != id {
+		t.Fatal("proposal retry across adapters")
+	}
+	reader.list("groups", 0)
+	if g := sender.list("groups", 1)[0]; g.GroupID != id || g.Audience != "" || g.State != "pending" {
+		t.Fatal("unexpected proposal")
+	}
+	manage("approveGroup", id, "")
+	g := reader.list("groups", 1)[0]
+	if g.Project != "kite" || g.GroupID != id || g.Audience == "" || !slices.Equal(g.Members, []string{iris.address, nova.address}) {
+		t.Fatal("unexpected membership")
+	}
+	post := mcpArgs{"groupId": id, "audience": g.Audience, "key": "first", "body": "synthetic early post"}
+	first := sender.call("group-send", post).ID
+	target := mcpArgs{"groupId": id, "id": first}
+	manage("addMember", id, fern.address)
+	sender.denied("group-send", post)
+	joiner.denied("group-read", target)
+	group := mcpArgs{"groupId": id}
+	if len(joiner.call("group-history", group).Items) != 0 {
+		t.Fatal("new agent saw older history")
+	}
+	audience := joiner.list("groups", 1)[0].Audience
+	post = mcpArgs{"groupId": id, "audience": audience, "key": "second", "body": "synthetic new post", "replyTo": first}
+	sender.denied("group-send", post)
+	delete(post, "replyTo")
+	second := sender.call("group-send", post).ID
+	next := mcpArgs{"groupId": id, "id": second}
+	if item := joiner.call("group-inbox", group); len(item.Items) != 1 || item.Items[0].ID != second || joiner.call("group-read", next).Body != post["body"] {
+		t.Fatal("new delivery failed")
+	}
+	joiner.call("group-ack", next)
+	if reader.list("groups", 1)[0].Unread != 2 || joiner.list("groups", 1)[0].Unread != 0 {
+		t.Fatal("acknowledgement affected other recipients")
+	}
+	s = restartMCPDashboard(t, s, dir, nova.port)
+	if got := joiner.call("group-history", group); len(got.Items) != 1 || got.Items[0].ID != second || joiner.list("groups", 1)[0].Unread != 0 {
+		t.Fatal("restart lost join or read position")
+	}
+	var page mcpResult
+	if json.Unmarshal(iris.transfer(t, ctx, "", "group-inbox", id), &page) != nil || !reflect.DeepEqual(page, reader.call("group-inbox", group)) || len(page.Items) != 2 || page.Items[0].ID != first {
+		t.Fatal("inconsistent inbox after restart")
+	}
+	reply := reader.call("group-send", mcpArgs{"groupId": id, "audience": audience, "key": "reply", "body": "synthetic reply", "replyTo": second})
+	if got := sender.call("group-read", mcpArgs{"groupId": id, "id": reply.ID}); got.ReplyTo != second || got.From != iris.address {
+		t.Fatal("reply lost its link")
+	}
+	manage("removeMember", id, fern.address)
+	joiner.denied("group-inbox", group)
+	manage("addMember", id, fern.address)
+	joiner.denied("group-read", next)
+	sender.denied("group-send", post)
+	applyOwner(t, s.http.Handler.(handler).service, "alex", Action{Kind: "pauseProject", Project: "kite"}, nil)
+	reader.denied("group-read", target)
+	sender.denied("group-history", group)
 }

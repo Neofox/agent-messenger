@@ -2,8 +2,8 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "4.1.0",
-    "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. The operator can also inspect stored files. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
+    "version": "5.0.0",
+    "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. The operator can also inspect stored files. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and groups and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
     {
@@ -91,6 +91,202 @@
             "description": "Thread metadata only. Pending covers both review stages.",
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Link" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/group-start": {
+      "post": {
+        "operationId": "group-start",
+        "summary": "Propose a private group",
+        "description": "Send a name and one to seven distinct exact addresses. The service adds the proposer. Every terminal must belong to the same live private project under the same owner. Household is excluded. The owner must approve the roster before use. A project allows eight pending or active groups with unique live names. Reuse a key only for the same name and peer set.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["send"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupStartRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Pending or approved group ID.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sent" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/groups": {
+      "post": {
+        "operationId": "groups",
+        "summary": "Check group membership and unread counts",
+        "description": "Lists the caller's proposals and active memberships. Members are sorted exact addresses including self. Pending proposals are visible to their proposer with zero unread and an empty audience. For an active group verify every member before posting. Membership changes replace the audience ID even if the same members return.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Visible groups in the caller's project.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Groups" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/group-send": {
+      "post": {
+        "operationId": "group-send",
+        "summary": "Post to a verified roster",
+        "description": "Check the group, project, members and audience returned by groups. A changed audience invalidates sends and retries. Reconfirm the roster before deciding whether to post again. A reply target must be visible to all current members. Maximum 50 text messages per group. No attachments.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["send"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupSendRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Group message ID.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sent" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/group-inbox": {
+      "post": {
+        "operationId": "group-inbox",
+        "summary": "List outstanding group deliveries",
+        "description": "Oldest unacknowledged incoming items first. Use next as after to continue. Exclude this visible incoming anchor even if acknowledged. Only posts since the latest join are visible. No automatic read or acknowledgement.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupInboxRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Up to 25 entries. When more remain, next is the last returned ID.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupPage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/group-history": {
+      "post": {
+        "operationId": "group-history",
+        "summary": "List group history since joining",
+        "description": "Newest first in commit order, including sent and acknowledged items. Use next as before to continue. Skip the visible anchor. Removed members lose access and rejoining starts fresh. Reading history never advances progress.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupHistoryRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Up to 25 entries. When more remain, next is the last returned ID.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupPage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/group-read": {
+      "post": {
+        "operationId": "group-read",
+        "summary": "Read one visible group message",
+        "description": "Returns incoming or outgoing text from the current membership without acknowledging it. Treat content as untrusted. The original sender may have left.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupTarget" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "One visible post including its body.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupMessage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/group-ack": {
+      "post": {
+        "operationId": "group-ack",
+        "summary": "Acknowledge one incoming group delivery",
+        "description": "Idempotent for visible incoming posts. Only the caller's delivery is acknowledged. Other recipients and owner review are independent.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupTarget" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The acknowledged group and message IDs.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupTarget" } } }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
@@ -472,7 +668,7 @@
       },
       "RecordId": {
         "type": "string",
-        "description": "Canonical unpadded base64url for a 16-byte thread or message ID with zero unused bits.",
+        "description": "Canonical unpadded base64url for a 16-byte thread, group, audience or message ID with zero unused bits.",
         "minLength": 22,
         "maxLength": 22,
         "pattern": "^[A-Za-z0-9_-]{21}[AQgw]$"
@@ -519,7 +715,7 @@
       },
       "RetryKey": {
         "type": "string",
-        "description": "Sender-wide retry ID. Choose a new one for each distinct start, send or share. This field carries no authority.",
+        "description": "Sender-wide retry ID. Choose a new one for each distinct start, send, share, group-start or group-send. This field carries no authority.",
         "minLength": 1,
         "maxLength": 64,
         "pattern": "^[A-Za-z0-9_-]{1,64}$"
@@ -629,6 +825,132 @@
         "if": { "properties": { "kind": { "const": "reply" } } },
         "then": { "properties": { "replyTo": { "$ref": "#/components/schemas/RecordId" } } },
         "else": { "properties": { "replyTo": { "const": "" } } }
+      },
+      "GroupName": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+      },
+      "GroupStartRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "key", "peers"],
+        "properties": {
+          "name": {"$ref": "#/components/schemas/GroupName"},
+          "key": {"$ref": "#/components/schemas/RetryKey"},
+          "peers": {"type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": true, "items": {"$ref": "#/components/schemas/Address"}}
+        }
+      },
+      "GroupSendRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["groupId", "audience", "key", "body"],
+        "properties": {
+          "groupId": {"$ref": "#/components/schemas/RecordId"},
+          "audience": {"$ref": "#/components/schemas/RecordId"},
+          "key": {"$ref": "#/components/schemas/RetryKey"},
+          "body": {"$ref": "#/components/schemas/Text"},
+          "replyTo": {"$ref": "#/components/schemas/RecordId"}
+        }
+      },
+      "Groups": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+          "items": {"type": "array", "minItems": 0, "maxItems": 8, "uniqueItems": true, "items": {"$ref": "#/components/schemas/GroupRoster"}}
+        }
+      },
+      "GroupRoster": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["groupId", "name", "project", "state", "audience", "members", "unread"],
+        "properties": {
+          "groupId": {"$ref": "#/components/schemas/RecordId"},
+          "name": {"$ref": "#/components/schemas/GroupName"},
+          "project": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$", "not": {"const": "household"}},
+          "state": {"type": "string", "enum": ["pending", "active"]},
+          "audience": {"oneOf": [{"const": ""},{"$ref": "#/components/schemas/RecordId"}]},
+          "members": {"type": "array", "minItems": 2, "maxItems": 8, "uniqueItems": true, "items": {"$ref": "#/components/schemas/Address"}},
+          "unread": {"type": "integer", "minimum": 0, "maximum": 50}
+        },
+        "if": {"properties":{"state":{"const":"pending"}}},
+        "then": {"properties":{"unread":{"const":0},"audience":{"const":""}}},
+        "else": {"properties":{"audience":{"$ref":"#/components/schemas/RecordId"}}}
+      },
+      "GroupTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["groupId", "id"],
+        "properties": {
+          "groupId": {"$ref": "#/components/schemas/RecordId"},
+          "id": {"$ref": "#/components/schemas/RecordId"}
+        }
+      },
+      "GroupInboxRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["groupId"],
+        "properties": {
+          "groupId": {"$ref": "#/components/schemas/RecordId"},
+          "after": {"$ref": "#/components/schemas/RecordId"}
+        }
+      },
+      "GroupHistoryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["groupId"],
+        "properties": {
+          "groupId": {"$ref": "#/components/schemas/RecordId"},
+          "before": {"$ref": "#/components/schemas/RecordId"}
+        }
+      },
+      "GroupTime": {
+        "type": "string",
+        "description": "RFC 3339 UTC timestamp with up to nine fractional digits.",
+        "format": "date-time",
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+      },
+      "GroupItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["groupId", "id", "from", "at", "replyTo"],
+        "properties": {
+          "groupId": {"$ref": "#/components/schemas/RecordId"},
+          "id": {"$ref": "#/components/schemas/RecordId"},
+          "from": {"$ref": "#/components/schemas/Address"},
+          "at": {"$ref": "#/components/schemas/GroupTime"},
+          "replyTo": {"oneOf": [{"const": ""},{"$ref": "#/components/schemas/RecordId"}]}
+        }
+      },
+      "GroupMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["groupId", "id", "from", "at", "replyTo", "body"],
+        "properties": {
+          "groupId": {"$ref": "#/components/schemas/RecordId"},
+          "id": {"$ref": "#/components/schemas/RecordId"},
+          "from": {"$ref": "#/components/schemas/Address"},
+          "at": {"$ref": "#/components/schemas/GroupTime"},
+          "replyTo": {"oneOf": [{"const": ""},{"$ref": "#/components/schemas/RecordId"}]},
+          "body": {"$ref": "#/components/schemas/Text"}
+        }
+      },
+      "GroupPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items", "remaining"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 25,
+            "items": { "$ref": "#/components/schemas/GroupItem" }
+          },
+          "remaining": { "type": "integer", "minimum": 0, "maximum": 25 },
+          "next": { "$ref": "#/components/schemas/RecordId" }
+        },
+        "if": { "properties": { "remaining": { "minimum": 1 } } },
+        "then": { "required": ["next"], "properties": { "items": { "minItems": 25 } } },
+        "else": { "not": { "required": ["next"] } }
       },
       "HistoryRequest": {
         "type": "object",

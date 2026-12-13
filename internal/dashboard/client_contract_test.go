@@ -50,6 +50,8 @@ func TestClientContract(t *testing.T) {
 	scopes := map[string][]any{
 		"share": {"send"}, "shares": {"read"}, "fetch": {"read"}, "unshare": {"send"},
 		"history": {"read"}, "sent": {"read"},
+		"groups": {"read"}, "group-start": {"send"}, "group-send": {"send"},
+		"group-inbox": {"read"}, "group-history": {"read"}, "group-read": {"read"}, "group-ack": {"read"},
 		"start": {"send"}, "threads": {"read"},
 		"claim": {}, "identity": {"read", "send", "listen"},
 		"inbox": {"read"}, "read": {"read"}, "ack": {"read"}, "send": {"send"},
@@ -229,10 +231,10 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 		if _, ok := field["$ref"]; ok {
 			field = contractRef(t, doc, field, "schemas")
 		}
-		if name == "replyTo" && !slices.Contains(optional, "replyTo") {
+		if name == "replyTo" && !slices.Contains(optional, "replyTo") || name == "audience" && data["state"] != nil {
 			choices := []any{contractObject{"const": ""}, contractObject{"$ref": "#/components/schemas/RecordId"}}
 			if !reflect.DeepEqual(field["oneOf"], choices) {
-				t.Fatal("unexpected incoming replyTo schema")
+				t.Fatal("unexpected nullable ID alternatives")
 			}
 			if value == "" {
 				continue
@@ -240,7 +242,13 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			field = contractAt(t, doc, "components", "schemas", "RecordId")
 		}
 		switch {
-		case name == "remaining":
+		case name == "members" || name == "peers":
+			addresses, ok := value.([]any)
+			address := contractRef(t, doc, contractAt(t, field, "items"), "schemas")
+			if !ok || len(addresses) == 0 || field["type"] != "array" || field["uniqueItems"] != true || !reflect.DeepEqual(address, contractAt(t, doc, "components", "schemas", "Address")) {
+				t.Fatal("expected unique address array")
+			}
+		case name == "remaining" || name == "unread":
 			n, ok := value.(float64)
 			if !ok || n < 0 || float64(int(n)) != n || field["type"] != "integer" || field["minimum"] != float64(0) {
 				t.Fatal("expected a nonnegative integer count")
@@ -258,6 +266,8 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			if itemSchema, ok := field["items"].(contractObject); ok && itemSchema["$ref"] == "#/components/schemas/HistoryItem" {
 				record = contractRef(t, doc, itemSchema, "schemas")
 				optionalFields = []string{"attachment"}
+			} else if itemSchema["$ref"] == "#/components/schemas/GroupItem" {
+				record = contractRef(t, doc, itemSchema, "schemas")
 			} else if slices.Contains(optional, "next") {
 				choices := []any{
 					contractObject{"items": contractObject{"$ref": "#/components/schemas/Metadata"}},
@@ -330,11 +340,13 @@ func contractExchange(t *testing.T, h handler) func(*http.Request) contractObjec
 		requestSchema := clientContractSchema(t, doc, contractAt(t, op, "requestBody"))
 		var optionalRequest, optionalResponse []string
 		switch r.URL.Path {
-		case "/api/client/history":
+		case "/api/client/group-inbox":
+			optionalRequest, optionalResponse = []string{"after"}, []string{"next"}
+		case "/api/client/history", "/api/client/group-history":
 			optionalRequest, optionalResponse = []string{"before"}, []string{"next"}
 		case "/api/client/read", "/api/client/sent":
 			optionalResponse = []string{"attachment"}
-		case "/api/client/send":
+		case "/api/client/send", "/api/client/group-send":
 			optionalRequest = []string{"replyTo"}
 		case "/api/client/inbox":
 			optionalRequest, optionalResponse = []string{"view", "after"}, []string{"next"}

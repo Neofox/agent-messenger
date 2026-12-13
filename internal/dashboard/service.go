@@ -24,6 +24,7 @@ type Snapshot struct {
 	Events  []Event              `json:"events"`
 	Thread  Thread               `json:"thread,omitzero"`
 	Clients []ClientConversation `json:"clients,omitzero"`
+	Groups  []ownerGroup         `json:"groups,omitzero"`
 	Handoff *Handoff             `json:"handoff,omitempty"`
 }
 
@@ -67,6 +68,8 @@ type Action struct {
 	Project   string `json:"project,omitempty"`
 	AgentID   string `json:"agentId,omitempty"`
 	Scope     string `json:"scope,omitempty"`
+	GroupID   string `json:"groupId,omitempty"`
+	Member    string `json:"member,omitempty"`
 	ThreadID  string `json:"threadId,omitempty"`
 	MessageID string `json:"messageId,omitempty"`
 	Key       string `json:"key,omitempty"`
@@ -79,6 +82,9 @@ var uuidKey = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 func (a Action) valid(persistent bool) bool {
 	if a.Version <= 0 || !persistent && (a.Kind == "allow" || a.Kind == "unshare") {
 		return false
+	}
+	if a.GroupID != "" || a.Member != "" {
+		return persistent && a.validGroupAction()
 	}
 	if (a.Kind == "markRead" || a.Kind == "unshare") != (a.MessageID != "") {
 		return false
@@ -242,6 +248,9 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 	}
 	if s.persistent {
 		snap.Clients, err = s.clientConversations(ctx, owner)
+		if err == nil {
+			snap.Groups, err = s.ownerGroups(ctx, token)
+		}
 	} else {
 		snap.Thread, err = s.conversation(ctx, owner)
 	}
@@ -291,6 +300,12 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 		} else {
 			err = s.registry.Approve(ctx, token, action.AgentID)
 		}
+	case "approveGroup", "declineGroup", "closeGroup", "addMember", "removeMember", "markGroupRead":
+		target := action.Member
+		if action.Kind == "markGroupRead" {
+			target = action.MessageID
+		}
+		err = s.registry.ManageGroup(ctx, token, action.Kind, action.GroupID, target)
 	case "pauseProject", "resumeProject":
 		err = s.registry.SetProjectPaused(ctx, token, action.Project, action.Kind == "pauseProject")
 	case "disable":

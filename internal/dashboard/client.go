@@ -49,7 +49,8 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch route {
-	case "claim", "identity", "start", "threads", "inbox", "history", "sent", "read", "ack", "send", "share", "shares", "fetch", "unshare":
+	case "claim", "identity", "start", "threads", "inbox", "history", "sent", "read", "ack", "send", "share", "shares", "fetch", "unshare",
+		"groups", "group-start", "group-send", "group-inbox", "group-history", "group-read", "group-ack":
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -104,6 +105,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 
 type clientCommand struct {
 	route string
+	group groupCommand
 	claim struct {
 		Address    string `json:"address"`
 		Invitation string `json:"invitation"`
@@ -172,7 +174,7 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 			c.inbox.View = "all"
 		}
 		return inbox.ValidView(c.inbox.View) && (c.inbox.After == "" || canonicalBase64(c.inbox.After, 16))
-	case "threads":
+	case "threads", "groups":
 		var empty *struct{}
 		return decode(&empty) && empty != nil
 	case "share":
@@ -193,7 +195,7 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 	case "send":
 		return decode(&c.send) && c.send.ThreadID != "" && validClientMessage(c.send.Key, c.send.Body)
 	}
-	return false
+	return c.group.decode(route, decode)
 }
 
 func validClientMessage(key, body string) bool {
@@ -299,7 +301,7 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 	switch c.route {
 	case "identity":
 		scope = c.identity.Scope
-	case "send", "start", "share", "unshare":
+	case "send", "start", "share", "unshare", "group-start", "group-send":
 		scope = "send"
 	}
 	agent, err := s.registry.Authenticate(ctx, token, scope)
@@ -389,5 +391,5 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 		}
 		return map[string]string{"id": id}, nil
 	}
-	return nil, identity.ErrDenied
+	return s.runGroup(ctx, token, c.route, c.group)
 }

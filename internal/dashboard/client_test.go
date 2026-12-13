@@ -308,6 +308,11 @@ func TestPersistentClientHandoff(t *testing.T) {
 
 func approvedClient(t *testing.T, h handler, owner, name string) testClient {
 	t.Helper()
+	return approvedProjectClient(t, h, owner, name, "household")
+}
+
+func approvedProjectClient(t *testing.T, h handler, owner, name, project string) testClient {
+	t.Helper()
 	s := h.service
 	invite, err := s.registry.Invite(t.Context(), s.tokens[owner], name)
 	if err != nil {
@@ -317,7 +322,7 @@ func approvedClient(t *testing.T, h handler, owner, name string) testClient {
 	r := c.claim("@"+owner+"/"+name, invite)
 	r.Host = h.host
 	id := responseFields(t, checkResponse(t, h, r, 200), 2)["id"]
-	if s.registry.ApproveClient(t.Context(), s.tokens[owner], id, "household") != nil {
+	if s.registry.ApproveClient(t.Context(), s.tokens[owner], id, project) != nil {
 		t.Fatal("approval failed")
 	}
 	return c
