@@ -263,6 +263,19 @@ func TestSessionOperations(t *testing.T) {
 	const fields = `"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"`
 	const sendResult = `{"id":"` + messageID + `"}`
 	for _, tc := range []struct{ name, scope, args, result string }{
+		{"group-start", "send", groupProposalJSON, `{"id":"` + groupID + `"}`},
+		{"group-send", "send", groupSendJSON, sendResult},
+		{"group-send", "send", strings.Replace(groupSendJSON, "}", `,"replyTo":"`+historyOutgoingID+`"}`, 1), sendResult},
+		{"groups", "read", "", `{"items":[]}`},
+		{"groups", "read", "{}", `{"items":[` + groupPending + `]}`},
+		{"groups", "read", "{}", `{"items":[` + groupActive + `]}`},
+		{"group-inbox", "read", groupQuery, groupPageJSON},
+		{"group-inbox", "read", `{` + groupRef + `,"after":"` + messageID + `"}`, `{"items":[],"remaining":0}`},
+		{"group-history", "read", groupQuery, strings.Replace(groupPageJSON, "@alex/one", "@alex/nova", 1)},
+		{"group-history", "read", `{` + groupRef + `,"before":"` + messageID + `"}`, `{"items":[],"remaining":0}`},
+		{"group-read", "read", groupTargetJSON, groupBody},
+		{"group-read", "read", groupTargetJSON, strings.Replace(groupBody, "@alex/one", "@alex/nova", 1)},
+		{"group-ack", "read", groupTargetJSON, groupTargetJSON},
 		{"identity", "read", `{"scope":"read"}`, ""},
 		{"identity", "send", `{"scope":"send"}`, ""},
 		{"start", "send", `{"peer":"@sam/muse","key":"first","body":"hello"}`, linkJSON},
@@ -582,8 +595,12 @@ func TestSessionRejectsSubstitutedIdentity(t *testing.T) {
 				}
 				json.MarshalWrite(w, p.identity)
 			})
-			if got, err := s.Call(t.Context(), "send", []byte(sendJSON)); got != nil || err != errDenied {
-				t.Fatal("accepted substituted identity")
+			for _, op := range []struct{ name, args string }{
+				{"send", sendJSON}, {"group-start", groupProposalJSON}, {"group-send", groupSendJSON}, {"group-read", groupTargetJSON}, {"group-ack", groupTargetJSON},
+			} {
+				if got, err := s.Call(t.Context(), op.name, []byte(op.args)); got != nil || err != errDenied {
+					t.Fatalf("%s accepted substituted identity", op.name)
+				}
 			}
 		})
 	}

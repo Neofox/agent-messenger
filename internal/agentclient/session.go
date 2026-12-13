@@ -79,7 +79,8 @@ func (s *Session) InboxCount(ctx context.Context) (int, error) {
 func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any, error) {
 	var a map[string]string
 	var upload sharing.Upload
-	if name != "share" && len(arguments) != 0 {
+	var proposal groupProposal
+	if name != "share" && name != "group-start" && len(arguments) != 0 {
 		if json.Unmarshal(arguments, &a) != nil || a == nil {
 			return nil, errInput
 		}
@@ -95,8 +96,31 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if !validInboxArgs(a) {
 			return nil, errInput
 		}
-	case "threads":
+	case "threads", "groups":
 		if len(a) != 0 {
+			return nil, errInput
+		}
+	case "group-start":
+		scope = "send"
+		if json.Unmarshal(arguments, &proposal, json.RejectUnknownMembers(true)) != nil || !proposal.valid() || !s.client.validGroupPeers(proposal.Peers) {
+			return nil, errInput
+		}
+	case "group-send":
+		scope = "send"
+		validShape := len(a) == 4 || len(a) == 5 && encoded(a["replyTo"], 16)
+		if !validShape || !encoded(a["groupId"], 16) || !encoded(a["audience"], 16) || !retryID.MatchString(a["key"]) || !validText(a["body"]) {
+			return nil, errInput
+		}
+	case "group-history", "group-inbox":
+		cursor := "before"
+		if name == "group-inbox" {
+			cursor = "after"
+		}
+		if !encoded(a["groupId"], 16) || !(len(a) == 1 || len(a) == 2 && encoded(a[cursor], 16)) {
+			return nil, errInput
+		}
+	case "group-ack", "group-read":
+		if len(a) != 2 || !encoded(a["groupId"], 16) || !encoded(a["id"], 16) {
 			return nil, errInput
 		}
 	case "history":
@@ -161,6 +185,20 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		return s.who, nil
 	case "threads":
 		return c.threads(ctx, key)
+	case "groups":
+		return c.groups(ctx, key)
+	case "group-start":
+		return c.appendMessage(ctx, name, key, proposal)
+	case "group-send":
+		return c.appendMessage(ctx, name, key, a)
+	case "group-inbox":
+		return c.groupPage(ctx, name, key, a["groupId"], a["after"])
+	case "group-history":
+		return c.groupPage(ctx, name, key, a["groupId"], a["before"])
+	case "group-read":
+		return c.groupRead(ctx, key, a["groupId"], a["id"])
+	case "group-ack":
+		return c.groupAck(ctx, key, a["groupId"], a["id"])
 	case "inbox":
 		return c.inbox(ctx, key, a)
 	case "history":

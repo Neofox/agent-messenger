@@ -44,6 +44,8 @@ func TestAgentProcess(t *testing.T) {
 	const digestABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 	const shared = `"threadId":"` + thread + `","id":"` + sent + `"`
 	const peer = "@alex/muse"
+	const audience = "CCCCCCCCCCCCCCCCCCCCCA"
+	const groupEntry = `"groupId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":""`
 	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"internal","kind":"note"`
 	const earlier = `"threadId":"` + thread + `","id":"` + sent + `","from":"` + address + `","to":"` + peer + `","at":"2026-12-12T23:59:00Z","replyTo":"","kind":"request"`
 	page := make([]string, 25)
@@ -74,7 +76,7 @@ func TestAgentProcess(t *testing.T) {
 			return
 		}
 		var q map[string]string
-		if r.URL.Path != "/api/client/share" && json.Unmarshal(data, &q) != nil {
+		if r.URL.Path != "/api/client/share" && r.URL.Path != "/api/client/group-start" && json.Unmarshal(data, &q) != nil {
 			t.Error("bad request")
 			return
 		}
@@ -139,6 +141,44 @@ func TestAgentProcess(t *testing.T) {
 				responseID = "cli_" + strings.Repeat("0", 64)
 			}
 			io.WriteString(w, `{"id":"`+responseID+`","address":"`+address+`"}`)
+		case "/api/client/group-start":
+			var proposal struct {
+				Name  string   `json:"name"`
+				Key   string   `json:"key"`
+				Peers []string `json:"peers"`
+			}
+			if scope != "send" || json.Unmarshal(data, &proposal, json.RejectUnknownMembers(true)) != nil || proposal.Name != "team" || proposal.Key != "-first" || strings.Join(proposal.Peers, ",") != "@alex/muse,@alex/agent" {
+				t.Error("unexpected proposal")
+			}
+			io.WriteString(w, `{"id":"`+thread+`"}`)
+		case "/api/client/groups":
+			if scope != "read" || string(data) != "{}" {
+				t.Error("unexpected group list request")
+			}
+			io.WriteString(w, `{"items":[{"groupId":"`+thread+`","name":"team","project":"lab","state":"active","members":["@alex/agent","@alex/muse","@alex/nova"],"unread":1,"audience":"`+audience+`"}]}`)
+		case "/api/client/group-send":
+			if scope != "send" || len(q) != 5 || q["groupId"] != thread || q["audience"] != audience || q["key"] != "-retry" || q["body"] != text || q["replyTo"] != message {
+				t.Error("unexpected group send")
+			}
+			io.WriteString(w, `{"id":"`+sent+`"}`)
+		case "/api/client/group-inbox", "/api/client/group-history":
+			cursor := "after"
+			if r.URL.Path == "/api/client/group-history" {
+				cursor = "before"
+			}
+			if scope != "read" || len(q) != 2 || q["groupId"] != thread || q[cursor] != sent {
+				t.Error("unexpected group page query")
+			}
+			io.WriteString(w, `{"items":[{`+groupEntry+`}],"remaining":0}`)
+		case "/api/client/group-read", "/api/client/group-ack":
+			if scope != "read" || len(q) != 2 || q["groupId"] != thread || q["id"] != message {
+				t.Error("unexpected group message target")
+			}
+			if r.URL.Path == "/api/client/group-read" {
+				io.WriteString(w, `{`+groupEntry+`,"body":"\u001b[0m\u202e"}`)
+			} else {
+				io.WriteString(w, `{"groupId":"`+thread+`","id":"`+message+`"}`)
+			}
 		case "/api/client/start":
 			if scope != "send" || len(q) != 3 || q["peer"] != peer || q["key"] != "-first" || q["body"] != text {
 				t.Error("invalid start request")
@@ -281,6 +321,10 @@ func TestAgentProcess(t *testing.T) {
 		run(false, input, "start", peer, "-first")
 	}
 	run(false, pass+text+"\n", "threads")
+	run(false, pass+text+"\n", "group-start", "team", "-first", peer)
+	run(false, pass, "group-start", "team", "-first", address)
+	run(false, pass, "group-start", "team", "-first", "@sam/one")
+	run(false, pass, "group-send", thread, audience, "-retry")
 	run(false, pass, "inbox", invitation)
 	run(false, pass, "inbox", message, sent)
 	if got := run(false, pass+text+"\n", "start", address, "-first"); got["error"] != "invalid input" {
@@ -310,6 +354,34 @@ func TestAgentProcess(t *testing.T) {
 	rotated.Store(true)
 	run(true, pass+replacement+"\n", "install", "read")
 	status("active")
+	beforeGroups := requests.Load()
+	if got := run(true, pass, "group-start", "team", "-first", peer, "@alex/agent"); got["id"] != thread {
+		t.Fatal("group proposal missing ID")
+	}
+	groups, _ := run(true, pass, "groups")["items"].([]any)
+	if len(groups) != 1 {
+		t.Fatal("expected one group")
+	}
+	group, _ := groups[0].(map[string]any)
+	if group["audience"] != audience {
+		t.Fatal("missing current audience")
+	}
+	if got := run(true, pass+text+"\n", "group-send", thread, audience, "-retry", message); got["id"] != sent {
+		t.Fatal("group post missing ID")
+	}
+	for _, verb := range []string{"group-history", "group-inbox"} {
+		page := run(true, pass, verb, thread, sent)
+		items, _ := page["items"].([]any)
+		if len(items) != 1 || page["remaining"] != float64(0) {
+			t.Fatal("wrong group page")
+		}
+	}
+	if got := run(true, pass, "group-read", thread, message); got["body"] != "\x1b[0m\u202e" {
+		t.Fatal("group read lost text")
+	}
+	if got := run(true, pass, "group-ack", thread, message); got["groupId"] != thread || got["id"] != message || requests.Load() != beforeGroups+14 {
+		t.Fatal("wrong acknowledgement or missing identity verification")
+	}
 	prior := requests.Load()
 	first := run(true, pass, "inbox")
 	items, _ := first["items"].([]any)

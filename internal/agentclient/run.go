@@ -101,9 +101,12 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	if c.action == "start" && !c.validPeer(c.args[0]) {
 		return nil, errInput
 	}
+	if c.action == "group-start" && !c.validGroupPeers(c.args[2:]) {
+		return nil, errInput
+	}
 	scope := "read"
 	switch c.action {
-	case "send", "start", "share", "unshare":
+	case "send", "start", "share", "unshare", "group-start", "group-send":
 		scope = "send"
 	}
 	key := p.Keys[scope]
@@ -113,16 +116,33 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	switch c.action {
 	case "threads":
 		return c.threads(ctx, key)
+	case "groups":
+		return c.groups(ctx, key)
+	case "group-start":
+		return c.appendMessage(ctx, c.action, key, groupProposal{c.args[0], c.args[1], c.args[2:]})
+	case "group-send":
+		request := map[string]string{"groupId": c.args[0], "audience": c.args[1], "key": c.args[2], "body": value}
+		if len(c.args) == 4 {
+			request["replyTo"] = c.args[3]
+		}
+		return c.appendMessage(ctx, c.action, key, request)
+	case "group-read":
+		return c.groupRead(ctx, key, c.args[0], c.args[1])
+	case "group-ack":
+		return c.groupAck(ctx, key, c.args[0], c.args[1])
 	case "start":
 		return c.start(ctx, key, c.args[0], c.args[1], value)
 	case "inbox":
 		return c.inbox(ctx, key, c.inboxArgs)
-	case "history":
-		var before string
+	case "history", "group-inbox", "group-history":
+		var anchor string
 		if len(c.args) == 2 {
-			before = c.args[1]
+			anchor = c.args[1]
 		}
-		return c.history(ctx, key, c.args[0], before)
+		if c.action == "history" {
+			return c.history(ctx, key, c.args[0], anchor)
+		}
+		return c.groupPage(ctx, c.action, key, c.args[0], anchor)
 	case "ack":
 		return c.ack(ctx, key, c.args[0], c.args[1])
 	case "read":

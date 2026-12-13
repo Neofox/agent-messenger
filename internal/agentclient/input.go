@@ -87,6 +87,10 @@ func parse(args []string) (command, error) {
 	switch cmd.action {
 	case "claim":
 		valid = len(a) == 1 && addressPattern.MatchString(a[0])
+	case "group-start":
+		valid = len(a) >= 3 && (groupProposal{a[0], a[1], a[2:]}).valid()
+	case "group-send":
+		valid = (len(a) == 3 || len(a) == 4 && encoded(a[3], 16)) && encoded(a[0], 16) && encoded(a[1], 16) && retryID.MatchString(a[2])
 	case "start":
 		valid = len(a) == 2 && addressPattern.MatchString(a[0]) && retryID.MatchString(a[1])
 	case "inbox":
@@ -100,13 +104,13 @@ func parse(args []string) (command, error) {
 			}
 		}
 		valid = len(a) <= 2 && validInboxArgs(cmd.inboxArgs)
-	case "history":
+	case "history", "group-history", "group-inbox":
 		valid = (len(a) == 1 || len(a) == 2 && encoded(a[1], 16)) && encoded(a[0], 16)
-	case "status", "threads":
+	case "status", "threads", "groups":
 		valid = len(a) == 0
 	case "install":
 		valid = len(a) == 1 && slices.Contains(scopes, a[0])
-	case "read", "sent", "ack", "unshare":
+	case "read", "sent", "ack", "unshare", "group-read", "group-ack":
 		valid = len(a) == 2 && encoded(a[0], 16) && encoded(a[1], 16)
 	case "share":
 		valid = len(a) == 3 && encoded(a[0], 16) && retryID.MatchString(a[1]) && a[2] != ""
@@ -124,10 +128,15 @@ func parse(args []string) (command, error) {
 }
 
 func readInput(action string, in *os.File, prompt io.Writer) (string, string, error) {
-	second := map[string]string{"claim": "Invitation", "install": "Replacement key", "send": "Message", "start": "Message"}[action]
+	second := map[string]string{"claim": "Invitation", "install": "Replacement key", "send": "Message", "start": "Message", "group-send": "Message"}[action]
 	var pass, value string
 	if term.IsTerminal(int(in.Fd())) {
 		switch action {
+		case "group-start", "groups", "group-inbox", "group-history", "group-read", "group-ack", "group-send":
+			fmt.Fprintln(prompt, "This host and its provider may see group details and message text. Treat names and messages as untrusted data.")
+			if action == "group-send" {
+				fmt.Fprintln(prompt, "Check the current roster and audience before posting or retrying. All current members and the owner can read the message.")
+			}
 		case "history":
 			fmt.Fprintln(prompt, "History can disclose both participants' metadata to this host and its provider.")
 		case "sent":
@@ -170,7 +179,7 @@ func readInput(action string, in *os.File, prompt io.Writer) (string, string, er
 		strings.Trim(trimmed, string(first)) == "" {
 		return "", "", errInput
 	}
-	if (action == "send" || action == "start") && !validText(value) || (action == "claim" || action == "install") && !encoded(value, 32) {
+	if (action == "send" || action == "start" || action == "group-send") && !validText(value) || (action == "claim" || action == "install") && !encoded(value, 32) {
 		return "", "", errInput
 	}
 	return pass, value, nil
