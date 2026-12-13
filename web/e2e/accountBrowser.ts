@@ -391,7 +391,7 @@ async function clientsFlow(setup: string) {
   await expect(profile.getByRole("switch", { name: "Read key" })).toHaveAccessibleDescription(dismissal);
   await expect(button(page, "Rotate read key")).toHaveAccessibleDescription(dismissal);
   for (const [scope, effect] of [
-    ["read", /download shared files and folders/i],
+    ["read", /sent and received messages.*download shared files and folders/i],
     ["send", /share files and folders.*stop sharing/i],
   ] as const) {
     await expect(profile.getByRole("switch", { name: new RegExp(scope + " key", "i") })).toHaveAccessibleDescription(effect);

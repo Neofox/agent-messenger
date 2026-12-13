@@ -87,7 +87,7 @@ const permissions = [
 ] as const;
 
 const terminalPermissions = {
-  read: "Read messages and download shared files and folders. The client can also dismiss a queued message without fetching it first.",
+  read: "Review sent and received messages in active conversations and download shared files and folders. The client can dismiss queued messages without fetching them.",
   send: "Send messages, share files and folders, and stop sharing items this agent sent.",
   listen: "The status command verifies this key. No notifications. Run inbox with the read key to check for messages.",
 };
