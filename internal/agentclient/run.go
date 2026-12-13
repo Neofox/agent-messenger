@@ -142,7 +142,7 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	case "group-read":
 		return c.groupRead(ctx, key, c.args[0], c.args[1])
 	case "group-ack", "group-unshare":
-		return c.groupConfirm(ctx, c.action, key, c.args[0], c.args[1])
+		return confirm(ctx, c.client, c.action, key, groupTarget{c.args[0], c.args[1]})
 	case "group-shares":
 		return c.groupShares(ctx, key, c.args[0])
 	case "group-fetch":
@@ -161,7 +161,7 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		}
 		return c.groupPage(ctx, c.action, key, c.args[0], anchor)
 	case "ack", "unshare":
-		return c.confirm(ctx, c.action, key, c.args[0], c.args[1])
+		return confirm(ctx, c.client, c.action, key, messageTarget{c.args[0], c.args[1]})
 	case "read":
 		return c.read(ctx, key, c.args[0], c.args[1])
 	case "sent":

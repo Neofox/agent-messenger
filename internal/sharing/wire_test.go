@@ -32,10 +32,21 @@ func TestFetchRequiresCanonicalIDs(t *testing.T) {
 }
 
 func TestWire(t *testing.T) {
-	for _, wire := range []string{`{"data":null}`, `{"data":"AB=="}`, `{"data":"YQ==\n"}`, `{"data":"","extra":1}`, `{"data":"","data":""}`} {
-		wire = `{"path":"a",` + wire[1:]
-		if json.Unmarshal([]byte(wire), new(File)) == nil || json.Unmarshal([]byte(wire), new(Content)) == nil {
-			t.Error("accepted missing or noncanonical file bytes")
+	for _, tt := range []struct{ fields, digest string }{
+		{`"data":null`, emptySHA},
+		{`"data":"AB=="`, Digest([]byte{0})},
+		{`"data":"YQ==\n"`, Digest([]byte("a"))},
+		{`"data":"","extra":1`, emptySHA},
+		{`"data":"","data":""`, emptySHA},
+	} {
+		file := `"path":"a",` + tt.fields + "}"
+		content := `"id":"` + message + `","sha256":"` + tt.digest + `",` + file
+		direct := `{"threadId":"` + thread + `",` + content
+		group := `{"groupId":"` + thread + `",` + content
+		if json.Unmarshal([]byte("{"+file), new(File)) == nil ||
+			json.Unmarshal([]byte(direct), new(Content)) == nil ||
+			json.Unmarshal([]byte(group), new(GroupContent)) == nil {
+			t.Errorf("accepted invalid file fields %s", tt.fields)
 		}
 	}
 	for _, wire := range []string{`{}`, `{"size":null}`, `{"size":0,"ignored":0}`, `{"size":0,"size":0}`} {

@@ -4,18 +4,12 @@ import (
 	"context"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"agent-messenger/internal/clientapi"
 )
 
 const groupMessageLimit = 50
-
-func (c client) sameOwner(address string) bool {
-	owner, _, _ := strings.Cut(c.local, "/")
-	return strings.HasPrefix(address, owner+"/")
-}
 
 // Check the proposed audience against the unlocked profile before verification.
 func (c client) validGroupPeers(peers []string) bool {
@@ -132,18 +126,6 @@ func (c client) groupRead(ctx context.Context, key, group, id string) (any, erro
 		return nil, err
 	}
 	if !c.validGroupItem(out.groupItem, group) || out.ID != id || !out.Attachment.validBody(out.Body) {
-		return nil, errUnavailable
-	}
-	return out, nil
-}
-
-func (c client) groupConfirm(ctx context.Context, route, key, group, id string) (any, error) {
-	in := groupTarget{group, id}
-	var out groupTarget
-	if err := c.post(ctx, route, key, in, &out); err != nil {
-		return nil, err
-	}
-	if out != in {
 		return nil, errUnavailable
 	}
 	return out, nil

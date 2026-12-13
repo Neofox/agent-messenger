@@ -288,7 +288,7 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 	case "group-read":
 		return c.groupRead(ctx, key, a["groupId"], a["id"])
 	case "group-ack", "group-unshare":
-		return c.groupConfirm(ctx, name, key, a["groupId"], a["id"])
+		return confirm(ctx, c, name, key, groupTarget{a["groupId"], a["id"]})
 	case "group-shares":
 		return c.groupShares(ctx, key, a["groupId"])
 	case "group-fetch":
@@ -298,7 +298,7 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 	case "history":
 		return c.history(ctx, key, a["threadId"], a["before"])
 	case "ack", "unshare":
-		return c.confirm(ctx, name, key, a["threadId"], a["id"])
+		return confirm(ctx, c, name, key, messageTarget{a["threadId"], a["id"]})
 	case "read":
 		return c.read(ctx, key, a["threadId"], a["id"])
 	case "sent":

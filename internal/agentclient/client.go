@@ -147,6 +147,11 @@ type metadata struct {
 	Origin string `json:"origin"`
 }
 
+func (c client) sameOwner(address string) bool {
+	owner, _, _ := strings.Cut(c.local, "/")
+	return strings.HasPrefix(address, owner+"/")
+}
+
 func (c client) validPeer(peer string) bool {
 	return peer != c.local && clientapi.ValidAddress(peer)
 }
@@ -155,10 +160,8 @@ func (c client) validMetadata(m metadata) bool {
 	if !m.messageMetadata.valid() || !c.validPeer(m.From) {
 		return false
 	}
-	owner, _, _ := strings.Cut(c.local, "/")
-	sender, _, _ := strings.Cut(m.From, "/")
 	origin := "trusted"
-	if sender == owner {
+	if c.sameOwner(m.From) {
 		origin = "internal"
 	}
 	return m.Origin == origin
@@ -299,9 +302,10 @@ type messageTarget struct {
 	ID       string `json:"id"`
 }
 
-func (c client) confirm(ctx context.Context, route, key, thread, id string) (any, error) {
-	in := messageTarget{ThreadID: thread, ID: id}
-	var out messageTarget
+// Acknowledgements and withdrawals must echo the exact target. Keep the
+// direct and group wire formats distinct when rejecting unexpected fields.
+func confirm[T messageTarget | groupTarget](ctx context.Context, c client, route, key string, in T) (any, error) {
+	var out T
 	if err := c.post(ctx, route, key, in, &out); err != nil {
 		return nil, err
 	}
