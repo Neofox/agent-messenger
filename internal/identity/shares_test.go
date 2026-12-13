@@ -2,6 +2,7 @@ package identity
 
 import (
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -470,6 +471,116 @@ func TestShareStorageIntegrity(t *testing.T) {
 					got.Close()
 				}
 				t.Fatal("opened damaged share storage")
+			}
+		})
+	}
+}
+
+func TestShareCustomOwnerHandles(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "registry.db")
+	r := openTestRegistry(t, path)
+	owners, err := r.Bootstrap(ctx, "lisa", "eric")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := approvedClient(t, r, owners[0], "writer")
+	b := approvedClient(t, r, owners[1], "reviewer")
+	thread := shareThread(t, r, a, b, "start")
+	u := fileUpload(thread, "file", []byte("a"))
+	id := mustShare(t, r, a, u)
+	check := func() {
+		t.Helper()
+		items, err := r.Shares(ctx, b.Keys.Read, thread)
+		if err != nil || len(items) != 1 || items[0].ID != id || items[0].From != "@lisa/writer" {
+			t.Error("canonical owner handle rejected", err)
+		}
+	}
+	check()
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r = openTestRegistry(t, path)
+	check()
+	if mustShare(t, r, a, u) != id {
+		t.Fatal("changed share ID after restart")
+	}
+}
+
+func TestShareClosureAuditsEachSender(t *testing.T) {
+	for _, action := range []string{"disconnect", "pause"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			r, a, b, _ := linkClients(t, true)
+			thread := shareThread(t, r, a, b, "start")
+			mustShare(t, r, b, fileUpload(thread, "b1", []byte{}))
+			mustShare(t, r, a, fileUpload(thread, "a1", []byte{}))
+			mustShare(t, r, b, fileUpload(thread, "b2", []byte{}))
+			var err error
+			if action == "disconnect" {
+				err = r.DecidePair(ctx, a.Owner.Token, thread, action)
+			} else {
+				err = r.SetProjectPaused(ctx, a.Owner.Token, "household", true)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			events, err := r.Audit(ctx, a.Owner.Token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			counts := map[string]int{}
+			for _, event := range events {
+				if event.Kind == "share_removed" {
+					counts[event.AgentID]++
+				}
+			}
+			if counts[a.Agent.ID] != 1 || counts[b.Agent.ID] != 2 || len(counts) != 2 {
+				t.Error("withdrawals attributed to the wrong terminal")
+			}
+			checkNoShares(t, r)
+		})
+	}
+}
+
+func TestShareCorruptFolder(t *testing.T) {
+	for name, damage := range map[string]string{
+		"truncated": "DELETE FROM share_files WHERE path='b'",
+		"renamed":   "UPDATE share_files SET path='c' WHERE path='b'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			r, a, b, profile := linkClients(t, false)
+			thread := shareThread(t, r, a, b, "start")
+			u := sharing.Upload{ThreadID: thread, Key: "folder", Kind: "folder", Name: "docs", Files: []sharing.File{
+				{Path: "a", Data: []byte("known")}, {Path: "b", Data: []byte{}},
+			}}
+			id := mustShare(t, r, a, u)
+			if _, err := r.db.Exec(damage); err != nil {
+				t.Fatal(err)
+			}
+			if items, err := r.Shares(ctx, b.Keys.Read, thread); err == nil || len(items) > 0 {
+				t.Error("published altered manifest")
+			}
+			if got, err := r.Fetch(ctx, b.Keys.Read, thread, id, "a"); err == nil || got.Data != nil {
+				t.Error("released file from damaged folder")
+			}
+			if name == "truncated" {
+				u.Files = u.Files[:1]
+			} else {
+				u.Files[1].Path = "c"
+			}
+			if got, err := r.Share(ctx, a.Keys.Send, u); err == nil || got != "" {
+				t.Error("accepted changed retry")
+			}
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := OpenProfile(profile.path, profile.marker); err != errStore || got != nil {
+				if got != nil {
+					got.Close()
+				}
+				t.Fatal("reopened altered folder")
 			}
 		})
 	}

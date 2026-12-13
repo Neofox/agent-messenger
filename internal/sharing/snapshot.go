@@ -62,7 +62,7 @@ var (
 	device    = regexp.MustCompile(`^(con|prn|aux|nul|com[0-9]|lpt[0-9])$`)
 	recordID  = regexp.MustCompile(`^[A-Za-z0-9_-]{21}[AQgw]$`)
 	retryKey  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	address   = regexp.MustCompile(`^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$`)
+	address   = regexp.MustCompile(`^@[a-z][a-z0-9_-]{0,31}/[a-z][a-z0-9_-]{0,31}$`)
 	digest    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 

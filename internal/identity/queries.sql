@@ -155,7 +155,7 @@ SELECT * FROM direct_messages WHERE thread_id = ? ORDER BY sequence;
 SELECT id FROM direct_messages WHERE thread_id = ?;
 
 -- name: CreateShare :exec
-INSERT INTO shares (message_id, name) VALUES (?, ?);
+INSERT INTO shares (message_id, name, file_count, manifest_sha256) VALUES (?, ?, ?, ?);
 
 -- name: CreateShareFile :exec
 INSERT INTO share_files (message_id, path, data, sha256) VALUES (?, ?, ?, ?);
@@ -167,13 +167,14 @@ SELECT COUNT(*) AS profile_count,
 FROM shares s JOIN direct_messages d ON d.id = s.message_id;
 
 -- name: ShareManifestRows :many
-SELECT s.id, s.attachment, s.name, a.name AS sender_name, o.handle,
+SELECT s.id, s.attachment, s.name, s.file_count, s.manifest_sha256, a.name AS sender_name, o.handle,
        f.path, CAST(length(f.data) AS INTEGER) AS size, f.sha256
 FROM live_shares s
 JOIN share_files f ON f.message_id = s.id
 JOIN agents a ON a.id = s.sender_id
 JOIN owners o ON o.id = a.owner_id
-WHERE s.thread_id = ?
+WHERE s.thread_id = sqlc.arg(thread_id)
+    AND (s.id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
 ORDER BY s.sequence, f.path;
 
 -- name: FetchShareFile :one
@@ -198,7 +199,7 @@ WHERE thread_id = ? AND id = ? AND attachment <> '';
 DELETE FROM shares WHERE message_id IN (
     SELECT id FROM direct_messages
     WHERE thread_id = sqlc.arg(thread_id)
-        AND (sender_id = sqlc.arg(sender_id) OR sqlc.arg(sender_id) = '')
+        AND sender_id = sqlc.arg(sender_id)
         AND (id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
 );
 

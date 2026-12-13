@@ -145,8 +145,11 @@ func (r *Registry) startPair(ctx context.Context, q *dbgen.Queries, p participan
 
 func (r *Registry) transition(ctx context.Context, q *dbgen.Queries, p participants, pair dbgen.VerifiedPair, state, kind string) error {
 	if state == "closed" && pair.State == "active" && p.terminals() {
-		if err := r.removeShares(ctx, q, p, dbgen.RemoveSharesParams{ThreadID: pair.ID}); err != nil {
-			return err
+		// Each removal belongs to its sender even when one owner controls both terminals.
+		for _, direction := range []participants{p, {from: p.to, to: p.from}} {
+			if err := r.removeShares(ctx, q, direction, pair.ID, ""); err != nil {
+				return err
+			}
 		}
 	}
 	if err := q.SetPairState(ctx, dbgen.SetPairStateParams{ID: pair.ID, State: state}); err != nil {
@@ -228,8 +231,7 @@ func (r *Registry) closeAgentPairs(ctx context.Context, q *dbgen.Queries, agentI
 			if p.to.ID == agentID {
 				p.from, p.to = p.to, p.from
 			}
-			filter := dbgen.RemoveSharesParams{ThreadID: pair.ID, SenderID: agentID}
-			if err := r.removeShares(ctx, q, p, filter); err != nil {
+			if err := r.removeShares(ctx, q, p, pair.ID, ""); err != nil {
 				return err
 			}
 			continue

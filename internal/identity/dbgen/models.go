@@ -79,12 +79,14 @@ type LiveRoute struct {
 }
 
 type LiveShare struct {
-	ID         string
-	Sequence   int64
-	ThreadID   string
-	SenderID   string
-	Attachment string
-	Name       string
+	ID             string
+	Sequence       int64
+	ThreadID       string
+	SenderID       string
+	Attachment     string
+	Name           string
+	FileCount      int64
+	ManifestSha256 string
 }
 
 type Owner struct {
@@ -137,8 +139,10 @@ type Project struct {
 }
 
 type Share struct {
-	MessageID string
-	Name      string
+	MessageID      string
+	Name           string
+	FileCount      int64
+	ManifestSha256 string
 }
 
 type ShareFile struct {

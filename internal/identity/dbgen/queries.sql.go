@@ -619,16 +619,23 @@ func (q *Queries) CreatePair(ctx context.Context, arg CreatePairParams) error {
 }
 
 const createShare = `-- name: CreateShare :exec
-INSERT INTO shares (message_id, name) VALUES (?, ?)
+INSERT INTO shares (message_id, name, file_count, manifest_sha256) VALUES (?, ?, ?, ?)
 `
 
 type CreateShareParams struct {
-	MessageID string
-	Name      string
+	MessageID      string
+	Name           string
+	FileCount      int64
+	ManifestSha256 string
 }
 
 func (q *Queries) CreateShare(ctx context.Context, arg CreateShareParams) error {
-	_, err := q.db.ExecContext(ctx, createShare, arg.MessageID, arg.Name)
+	_, err := q.db.ExecContext(ctx, createShare,
+		arg.MessageID,
+		arg.Name,
+		arg.FileCount,
+		arg.ManifestSha256,
+	)
 	return err
 }
 
@@ -1302,7 +1309,7 @@ const removeShares = `-- name: RemoveShares :execrows
 DELETE FROM shares WHERE message_id IN (
     SELECT id FROM direct_messages
     WHERE thread_id = ?1
-        AND (sender_id = ?2 OR ?2 = '')
+        AND sender_id = ?2
         AND (id = ?3 OR ?3 = '')
 )
 `
@@ -1461,29 +1468,37 @@ func (q *Queries) ShareDigests(ctx context.Context) ([]ShareDigestsRow, error) {
 }
 
 const shareManifestRows = `-- name: ShareManifestRows :many
-SELECT s.id, s.attachment, s.name, a.name AS sender_name, o.handle,
+SELECT s.id, s.attachment, s.name, s.file_count, s.manifest_sha256, a.name AS sender_name, o.handle,
        f.path, CAST(length(f.data) AS INTEGER) AS size, f.sha256
 FROM live_shares s
 JOIN share_files f ON f.message_id = s.id
 JOIN agents a ON a.id = s.sender_id
 JOIN owners o ON o.id = a.owner_id
-WHERE s.thread_id = ?
+WHERE s.thread_id = ?1
+    AND (s.id = ?2 OR ?2 = '')
 ORDER BY s.sequence, f.path
 `
 
-type ShareManifestRowsRow struct {
-	ID         string
-	Attachment string
-	Name       string
-	SenderName string
-	Handle     string
-	Path       string
-	Size       int64
-	Sha256     string
+type ShareManifestRowsParams struct {
+	ThreadID  string
+	MessageID string
 }
 
-func (q *Queries) ShareManifestRows(ctx context.Context, threadID string) ([]ShareManifestRowsRow, error) {
-	rows, err := q.db.QueryContext(ctx, shareManifestRows, threadID)
+type ShareManifestRowsRow struct {
+	ID             string
+	Attachment     string
+	Name           string
+	FileCount      int64
+	ManifestSha256 string
+	SenderName     string
+	Handle         string
+	Path           string
+	Size           int64
+	Sha256         string
+}
+
+func (q *Queries) ShareManifestRows(ctx context.Context, arg ShareManifestRowsParams) ([]ShareManifestRowsRow, error) {
+	rows, err := q.db.QueryContext(ctx, shareManifestRows, arg.ThreadID, arg.MessageID)
 	if err != nil {
 		return nil, err
 	}
@@ -1495,6 +1510,8 @@ func (q *Queries) ShareManifestRows(ctx context.Context, threadID string) ([]Sha
 			&i.ID,
 			&i.Attachment,
 			&i.Name,
+			&i.FileCount,
+			&i.ManifestSha256,
 			&i.SenderName,
 			&i.Handle,
 			&i.Path,

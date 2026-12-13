@@ -76,7 +76,9 @@ CREATE INDEX thread_sequence ON direct_messages(thread_id, sequence);
 -- paths, bytes and hashes and leaves the sender's request key reserved.
 CREATE TABLE shares (
     message_id TEXT PRIMARY KEY NOT NULL REFERENCES direct_messages(id),
-    name TEXT NOT NULL
+    name TEXT NOT NULL,
+    file_count INTEGER NOT NULL CHECK (file_count BETWEEN 1 AND 32),
+    manifest_sha256 TEXT NOT NULL CHECK (length(manifest_sha256) = 64)
 );
 
 CREATE TABLE share_files (
@@ -225,7 +227,7 @@ WHERE v.state <> 'closed';
 -- Missing sender authority or a tombstone must block both metadata and
 -- exact file reads, even if inconsistent payload rows survived on disk.
 CREATE VIEW live_shares AS
-SELECT d.id, d.sequence, d.thread_id, d.sender_id, d.attachment, s.name
+SELECT d.id, d.sequence, d.thread_id, d.sender_id, d.attachment, s.name, s.file_count, s.manifest_sha256
 FROM shares s
 JOIN direct_messages d ON d.id = s.message_id
 JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
