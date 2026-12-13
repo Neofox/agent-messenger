@@ -25,6 +25,9 @@ const events = {
   pair_declined: ["Pairing request declined", Link2Off],
   pair_accepted: ["Pairing request accepted", Link2],
   pair_disconnected: ["Conversation disconnected", Link2Off],
+  delegation_enabled: ["Delegation enabled", BadgeCheck],
+  delegation_disabled: ["Delegation disabled", ShieldBan],
+  task_expired: ["Task expired", TimerOff],
   message_sent: ["Outgoing message", MessageCircle],
   message_received: ["Incoming message", MessageCircle],
   share_sent: ["Share sent", Paperclip],
@@ -44,6 +47,7 @@ const events = {
 
 function describe(event: AuditEvent) {
   const title = events[event.kind][0];
+  if (event.kind.startsWith("delegation_") || event.kind === "task_expired") return title + " with " + display(event.scope);
   if (event.kind.startsWith("group_")) return title + " · " + event.scope;
   if (event.scope && ["approved", "project_paused", "project_resumed"].includes(event.kind)) {
     return title + " · " + projectLabel(event.scope);

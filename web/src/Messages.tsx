@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch } from "solid-js";
-import { Check, Clock3, Link2Off, MailOpen, Paperclip, Reply, Send, Terminal, Unlink, X } from "lucide-solid";
-import { canUnshare, sharedOwner, type ClientConversation, type ConversationAction, type DirectMessage, type LinkDecision, type Snapshot, type Thread, type Unshare } from "./api";
+import { ArrowDown, Check, ClipboardList, Clock3, Link2Off, MailOpen, Paperclip, Reply, Send, Terminal, Unlink, X } from "lucide-solid";
+import { canUnshare, openTask, sharedOwner, type ClientConversation, type ConversationAction, type DirectMessage, type LinkDecision, type Snapshot, type Task, type Thread, type Unshare } from "./api";
 import type { Decision } from "./Decision";
 import { Avatar, display } from "./Identity";
 import { Timestamp } from "./Activity";
@@ -181,6 +181,27 @@ export function ShareNotice(props: {
   }</Show>;
 }
 
+const deadlineFormat = new Intl.DateTimeFormat("en", {
+  month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short",
+});
+
+function TaskStatus(props: { task: Task; prefix: string; position: number }) {
+  return <div class={m.task}>
+    <strong data-open={openTask(props.task)}>
+      <ClipboardList size={16} aria-hidden="true" />Task · {display(props.task.state)}
+    </strong>
+    <span>Deadline <time dateTime={props.task.deadline} title={props.task.deadline}>
+      {deadlineFormat.format(new Date(props.task.deadline))}
+    </time></span>
+    <Show when={props.task.latest !== props.task.id}>
+      <button class={s.link} type="button" aria-label={"Latest update for task in message " + props.position}
+        onClick={() => document.getElementById(props.prefix + "-" + props.task.latest)?.focus()}>
+        Latest update<ArrowDown size={14} aria-hidden="true" />
+      </button>
+    </Show>
+  </div>;
+}
+
 function Conversation(props: Props & { link: ClientConversation }) {
   const local = props.link.local;
   const remote = props.link.peer;
@@ -197,6 +218,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
   const [draft, setDraft] = createSignal("");
   const [reply, setReply] = createSignal("");
   const byId = createMemo(() => new Map(messages().map(message => [message.id, message])));
+  const tasks = createMemo(() => new Map(props.link.delegation?.items.map(task => [task.id, task])));
   const find = (id: string) => byId().get(id);
   const measure = createMemo(() => measureMessage(draft()));
   const [composing, setComposing] = createSignal(false);
@@ -327,6 +349,21 @@ function Conversation(props: Props & { link: ClientConversation }) {
           </Show>
           <Show when={active}>{disconnect()}</Show>
         </div>
+        <Show when={props.link.delegation} keyed>{delegation => {
+          const count = delegation.items.filter(openTask).length;
+          const action = delegation.enabled ? "disableDelegation" : "enableDelegation";
+          return <section class={m.delegation}>
+            <div>
+              <h3>Task delegation</h3>
+              <small>{delegation.enabled ? "On" : "Off"} · {count} open task{count !== 1 && "s"}</small>
+            </div>
+            <button ref={focusOnRemoval} class={s.secondary} type="button" aria-disabled={props.busy}
+              data-focus-fallback="conversation-title" aria-haspopup="dialog"
+              onClick={event => review({ kind: action, threadId }, event.currentTarget)}>
+              {delegation.enabled ? "Disable delegation" : "Enable delegation"}
+            </button>
+          </section>;
+        }}</Show>
       </Show>
       <Switch>
         <Match when={state === "unavailable"}>
@@ -365,6 +402,9 @@ function Conversation(props: Props & { link: ClientConversation }) {
                   <Timestamp at={message().at} />
                 </div>
                 <div class={m.bubble}>
+                  <Show when={tasks().get(key)}>{task =>
+                    <TaskStatus task={task()} prefix={id} position={index() + 1} />
+                  }</Show>
                   <MessageText message={message()} original={find(message().replyTo)} prefix={id} />
                   <ShareNotice message={message()} position={index() + 1} canStop={canUnshare(props.link, message())}
                     busy={props.busy} fallback="conversation-title"

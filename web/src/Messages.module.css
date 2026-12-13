@@ -139,6 +139,31 @@
 .participants > div { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .participants strong { color: var(--violet); }
 .participants button { margin-inline-start: auto; padding-inline: 6px; }
+.delegation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-inline: var(--pad);
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 12px;
+}
+.delegation h3 { font-size: .9375rem; }
+.task, .task strong { display: flex; align-items: center; gap: 6px; }
+.task {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-block-end: 8px;
+  font-size: .8125rem;
+}
+.task strong { color: var(--muted); }
+.task strong[data-open=true] { color: var(--violet); }
+.task time { color: inherit; font-variant-numeric: tabular-nums; }
+.task button { padding-inline: 6px; }
+@container (max-width: 23rem) {
+  .delegation button { inline-size: 100%; }
+}
 .empty {
   grid-column: 1 / -1;
   inline-size: min(100%, 40rem);

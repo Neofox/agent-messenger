@@ -851,7 +851,8 @@ it.each([
 ])("reviews the exact terminal pair %s and %s in %s once", async (local, peer, project) => {
   const agents = terminals.map(agent => ({ ...agent, project }));
   const before = { ...account, agents, clients: [{ local, peer, thread: proposal }] };
-  const after = { ...before, version: 4, clients: [{ local, peer, thread: peer === "@alex/orbit"
+  const after = { ...before, version: 4, clients: [{ local, peer,
+    delegation: project === "kite" ? { enabled: false, items: [] } : undefined, thread: peer === "@alex/orbit"
     ? { ...pair, id: proposal.id, agentUnread: 1, messages: [{ ...received, from: local }] }
     : { ...proposal, state: "outgoing" } }] };
   const requests = vi.fn<typeof fetch>()
@@ -963,6 +964,93 @@ const activeGroup: OwnerGroup = {
   messages: [post], ownerUnread: 1, agentUnread: 2,
 };
 const teamAccount = { ...account, agents: [...team, registeredMuse], groups: [pending] };
+
+const taskNote = { ...received, from: codex, id: "C".repeat(21) + "A", body: "Review the headings." };
+const taskReply = { ...received, from: deepseekTeam, id: "D".repeat(21) + "g", replyTo: taskNote.id, body: "Accepted" };
+const task = { id: taskNote.id, from: codex, deadline: "2026-12-14T00:00:00Z", state: "requested", latest: taskNote.id };
+const privateLink = { local: codex, peer: deepseekTeam,
+  thread: { ...pair, messages: [{ ...received, from: codex }, taskNote, taskReply] } };
+const enable = { kind: "enableDelegation", threadId: pair.id } as const;
+const disable = { ...enable, kind: "disableDelegation" } as const;
+const off = { enabled: false, items: [] };
+const withTasks = (delegation: unknown) => ({ ...teamAccount, clients: [{ ...privateLink, delegation }] });
+
+it("allows delegation decisions only for the exact private contact and permission shown", async () => {
+  const requests = ownerTransport(withTasks(off))
+    .mockResolvedValueOnce(Response.json({ ...withTasks({ enabled: true, items: [] }), version: 4 }))
+    .mockResolvedValueOnce(Response.json(signedIn))
+    .mockRejectedValueOnce(new Error("lost response"));
+  const { app, auth } = bound();
+  await app.refresh();
+  const original = app.snapshot()!;
+  await app.submit(original, { ...enable, threadId: "another" });
+  await app.submit(original, disable);
+  await app.submit(original, enable);
+  await app.submit(original, enable);
+  await app.submit(app.snapshot()!, enable);
+  expect(app.snapshot()?.clients?.[0].delegation?.enabled).toBe(true);
+  await app.submit(app.snapshot()!, disable);
+  expect(auth.error()).toMatch(/check Messages/i);
+  expect(requests.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(String(init?.body))))
+    .toEqual([{ ...enable, version: 3 }, { ...disable, version: 4 }]);
+});
+
+it("keeps task delegation out of the demo, pending contacts and Household", async () => {
+  const shared = { ...link, thread: { ...pair, messages: [{ ...received, from: link.local }] } };
+  for (const contact of [shared, { ...shared, peer: received.from }, link]) {
+    const before = { ...proposalSnapshot, clients: [contact] };
+    const requests = ownerTransport(before)
+      .mockResolvedValueOnce(Response.json({ ...before, clients: [{ ...contact, delegation: off }] }))
+      .mockResolvedValueOnce(Response.json(signedIn));
+    const { app } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toEqual(before);
+    await app.submit(app.snapshot()!, { ...enable, threadId: contact.thread.id });
+    expect(requests).toHaveBeenCalledTimes(2);
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+  }
+  const requests = transport();
+  const demo = createWorkspace("alex");
+  await demo.refresh();
+  await demo.submit(demo.snapshot()!, enable);
+  expect(requests).toHaveBeenCalledTimes(1);
+});
+
+it("rejects missing, malformed or unbound delegation metadata and embedded content", async () => {
+  const invalid = [
+    undefined, null, { ...off, enabled: "false" }, { ...off, items: null }, { ...off, body: "extra" },
+    { enabled: false, items: [task] }, { enabled: true, items: [task, task] },
+    ...[
+      { id: received.id }, { latest: "missing" }, { latest: taskReply.id }, { state: "accepted" },
+      { from: deepseekTeam }, { from: gemini }, { state: "unknown" }, { body: "extra" },
+      { deadline: "2026-12-13" }, { deadline: "2026-02-30T00:00:00Z" }, { deadline: "2026-12-16T00:00:00.000Z" },
+      { state: "cancelled", latest: taskReply.id },
+    ].map(change => ({ enabled: true, items: [{ ...task, ...change }] })),
+  ];
+  for (const delegation of invalid) {
+    ownerTransport(withTasks(delegation));
+    const { app } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+  }
+});
+
+it("updates task status on deadline expiry without an event or a new message", async () => {
+  const current = { ...task, state: "accepted", latest: taskReply.id };
+  const before = withTasks({ enabled: true, items: [current] });
+  const after = withTasks({ enabled: true, items: [{ ...current, state: "expired" }] });
+  ownerTransport(before).mockResolvedValueOnce(Response.json(after)).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  expect(app.snapshot()).toEqual(before);
+  const pending = app.snapshot()!;
+  await app.refresh(true);
+  expect(app.snapshot()).toEqual(after);
+  await app.submit(pending, disable);
+  expect(app.snapshot()).toEqual(after);
+});
+
 const groupFile = { ...post, attachment: "file", body: "Shared a file." } as const;
 const stopGroupShare = { kind: "unshareGroup", groupId, messageId: groupFile.id } as const;
 function withGroupMessages(...messages: unknown[]) {

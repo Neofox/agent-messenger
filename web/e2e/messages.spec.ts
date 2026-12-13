@@ -209,7 +209,8 @@ test("a shared owner can review either agent’s shares and a refresh invalidate
   const file = { ...first, id: "two", attachment: "file", from: peer };
   const folder = { ...first, id: "three", attachment: "folder", body: "Shared a folder." };
   const thread = { id: "pair", state: "active", note: "", messages: [first, file, folder], ownerUnread: 0, agentUnread: 0 };
-  const snapshot = { owner: "alex", agents, events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" }, clients: [{ local, peer, thread }] };
+  const snapshot = { owner: "alex", agents, events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" },
+    clients: [{ local, peer, thread, delegation: { enabled: false, items: [] } }] };
   const writes: unknown[] = [];
   await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
   await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));
@@ -243,9 +244,71 @@ test("a shared owner can review either agent’s shares and a refresh invalidate
   expect(writes).toEqual([{ version: 6, kind: "unshare", threadId: "pair", messageId: "two" }]);
 });
 
+test("task delegation binds confirmation to the current pair and status on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const agents = ["writer", "reviewer"].map((name, i) => ({
+    id: "cli_" + String(i).repeat(64), name, address: "@alex/" + name, project: "garden",
+    projectPaused: false, status: "active", read: true, send: true, listen: true,
+  }));
+  const [local, peer] = agents.map(a => a.address);
+  const note = { id: "A".repeat(22), from: local, body: "Welcome", replyTo: "", at: "2026-12-13T00:00:00Z" };
+  const request = { ...note, id: "B".repeat(21) + "Q", from: peer, body: "<b>Review</b> " + "w".repeat(450) };
+  const update = { ...note, id: "C".repeat(21) + "A", replyTo: request.id, body: "Accepted" };
+  const thread = { id: "pair", state: "active", note: "", messages: [note, request, update], ownerUnread: 2, agentUnread: 3 };
+  const task = { id: request.id, from: peer, deadline: "2026-12-16T14:30:15Z", state: "accepted", latest: update.id };
+  const delegation = { enabled: true, items: [task] };
+  const snapshot = { owner: "alex", agents, events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" },
+    clients: [{ local, peer, thread, delegation }] };
+  const writes: unknown[] = [];
+  await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
+  await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));
+  await page.route("**/api/owners/alex/actions", route => {
+    writes.push(route.request().postDataJSON());
+    snapshot.version++;
+    delegation.enabled = false;
+    return route.fulfill({ json: snapshot });
+  });
+  await page.reload();
+  await button(page, "Messages").press("Enter");
+  const original = items(page).nth(1);
+  await expect(original).toContainText(/Task.*Accepted/);
+  await expect(original.locator("time[datetime='" + task.deadline + "']")).toBeVisible();
+  await expect(original.locator("p")).toHaveText(request.body);
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await original.getByRole("button", { name: /latest update/i }).press("Enter");
+  await expect(items(page).last()).toBeFocused();
+  const stop = button(page, "Disable delegation");
+  const dialog = page.getByRole("dialog");
+  await stop.press("Enter");
+  await expect(dialog).toContainText(/@alex\/writer.*@alex\/reviewer.*garden/i);
+  await expect(dialog).toContainText(/1 open task/);
+  await expect(button(page, "Cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(stop).toBeFocused();
+  await stop.press("Space");
+  task.state = "expired";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(dialog).toHaveCount(0);
+  await expect(original).toContainText(/Task.*Expired/);
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeFocused();
+  await stop.press("Enter");
+  await dialog.getByRole("button", { name: "Disable delegation" }).press("Enter");
+  await expect(button(page, "Enable delegation")).toBeVisible();
+  await expect(page.getByRole("status")).toContainText(/delegation disabled/i);
+  await expect(page.getByRole("heading", { name: "Conversation", exact: true })).toBeFocused();
+  expect(writes).toEqual([{ version: 5, kind: "disableDelegation", threadId: "pair" }]);
+  await expect(original).toContainText(/Task.*Expired/);
+  await expect(page.getByText("Needs you 2", { exact: true })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([]);
+  expect(await page.locator("html, main section, main ol, main li, button")
+    .evaluateAll(nodes => nodes.some(el => el.scrollWidth > el.clientWidth + 1))).toBe(false);
+});
+
 test("the owner can mark a conversation when sending is off", async ({ page }) => {
   await request(page, "A drawing");
   await accept(page, "Sam");
+  await expect(page.getByText(/task delegation/i)).toHaveCount(0);
   await button(page, "Agents").click();
   const send = page.getByRole("switch", { name: "Send key" });
   await send.press("Space");

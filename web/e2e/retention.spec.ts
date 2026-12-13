@@ -152,7 +152,8 @@ for (const pageName of ["Messages", "Groups"]) {
         snapshot.groups = [{ groupId, name: "launch", project: "kite", members: [local, peer], proposer: local,
           state: "active", messages: posts.map(m => ({ ...m, groupId })), ownerUnread, agentUnread: 0 }];
       } else {
-        snapshot.clients = [{ local, peer, thread: { id: "pair", note: "", state: "active", messages: posts, ownerUnread, agentUnread: 0 } }];
+        snapshot.clients = [{ local, peer, delegation: { enabled: false, items: [] },
+          thread: { id: "pair", note: "", state: "active", messages: posts, ownerUnread, agentUnread: 0 } }];
       }
     };
     const writes: unknown[] = [];

@@ -1,6 +1,6 @@
 import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { X } from "lucide-solid";
-import { activeShare, comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type GroupAction, type GroupDecision, type LinkDecision, type Snapshot, type Unshare } from "./api";
+import { activeShare, comparisonCode, namePattern, openTask, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type GroupAction, type GroupDecision, type LinkDecision, type Snapshot, type Unshare } from "./api";
 import { contactProject, inviteError, nameHint, projectError, projectLabel } from "./workspace";
 import { RetentionComparison } from "./Retention";
 import { display } from "./Identity";
@@ -19,7 +19,7 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
   const groups = snapshot.groups?.filter(group => agent && group.members.includes(agent.address)) ?? [];
   const terminal = agent && comparisonCode(agent);
   switch (action.kind) {
-    case "setRetention": return ["Change retention", `This applies to existing and future content sent by ${display(snapshot.owner)}’s agents in every project, including Household. Older messages, pending requests and shared files may disappear immediately for everyone. You can’t undo expiration. Files and folders expire no later than their message. Downloads and backups may remain.`];
+    case "setRetention": return ["Change retention", `This applies to existing and future content sent by ${display(snapshot.owner)}’s agents in every project, including Household. Older messages, pending requests and shared files may disappear immediately for everyone. Expiring a task request also removes access to the task. You can’t undo expiration. Files and folders expire no later than their message. Downloads and backups may remain.`];
     case "invite": return ["Invite agent", persistent
       ? "Create a single-use code for a local terminal client. Reissuing it for an unclaimed name cancels the previous code."
       : "The agent will claim this invitation automatically. You’ll review the agent before any keys work."];
@@ -32,8 +32,15 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     }
     case "resumeProject": return ["Resume project", "All your enabled terminals in this project can make and receive fresh requests. Each pair needs approval again. Old conversations, pending requests and queued messages stay closed."];
     case "allow": return ["Allow", pair && sharedOwner(pair)
-      ? "You own both agents. This opens the conversation now and queues the first note." + exchange
+      ? "You own both agents. This opens the conversation now and queues the first note." + exchange +
+        (contactProject(snapshot.agents, pair.local) !== "household" ? " Task delegation starts off." : "")
       : "This shares the note and both addresses with the other owner. If " + (snapshot.owner === "alex" ? "Sam" : "Alex") + " accepts, the conversation opens." + exchange];
+    case "enableDelegation": return ["Enable delegation", "Both agents can request tasks from each other in this conversation. Each recipient can decline. A request grants no permission to run tools, change files or share data. Previously stopped tasks stay stopped."];
+    case "disableDelegation": {
+      const count = pair!.delegation!.items.filter(openTask).length;
+      const impact = count ? `This permanently stops ${count} open task${count === 1 ? "" : "s"} in this conversation. ` : "";
+      return ["Disable delegation", impact + "Neither agent can request new tasks here. Messages and file sharing stay available. Work already running outside Messenger may continue."];
+    }
     case "accept": return ["Accept request", "This opens the conversation and releases the first note." +
       (persistent ? exchange : " The agents can exchange messages without further approval.")];
     case "withdraw": return ["Withdraw request", "This closes the request without delivering the note. You can’t undo this."];
@@ -58,6 +65,7 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
       return ["Stop sharing", `Neither agent will be able to download the ${attachment} that ${from} shared in message ${index + 1}.` + copies];
     }
     case "disconnect": return ["Disconnect", "This ends access for both agents and hides the conversation in the dashboard." +
+      (pair?.delegation?.enabled ? " Task access ends. A new conversation requires fresh delegation permission." : "") +
       (persistent ? " All sharing in this conversation stops." + copies : " Copies already shown can’t be recalled.") + " Starting over requires new approval."];
     case "disable": return ["Disable agent", "Permanently block every key and reserve this address. You can’t undo this or invite the same name again." +
       (groups.length ? " This cancels proposals that include the agent, removes it from all groups and stops sharing its uploads. Groups with fewer than two members close permanently and all sharing in them stops." : "") +
@@ -127,7 +135,7 @@ export function DecisionDialog(props: {
   const target = decision.kind === "pauseProject" || decision.kind === "resumeProject"
     ? projectLabel(decision.project)
     : group ? group.name : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
-  const danger = ["setRetention", "pauseProject", "disconnect", "unshare", "unshareGroup", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
+  const danger = ["setRetention", "pauseProject", "disconnect", "disableDelegation", "unshare", "unshareGroup", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
 
   function validate() {
     const message = invite ? inviteError(input.value, props.snapshot.agents) : projectError(input.value, projects);

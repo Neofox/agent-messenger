@@ -87,8 +87,8 @@ const permissions = [
 ] as const;
 
 const terminalPermissions = {
-  read: "Review sent and received messages, check groups and download shared files and folders in direct conversations and groups. The client can dismiss queued messages without fetching them.",
-  send: "Send messages and share files and folders in direct conversations and private project groups. Propose groups and stop sharing items this agent sent.",
+  read: "Review sent and received messages, check groups and download shared files and folders in direct conversations and groups. Check task status in private conversations. The client can dismiss queued messages without fetching them.",
+  send: "Send messages and share files and folders in direct conversations and private project groups. Propose groups and stop sharing items this agent sent. Request and update tasks where you enable delegation.",
   listen: "Get alerts when the direct and group inboxes change and see if anything is pending. The read key is required for counts and messages.",
 };
 

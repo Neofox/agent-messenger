@@ -1,6 +1,6 @@
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
-import { activeShare, canUnshare, validName, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
+import { activeShare, canUnshare, validName, json, parseSession, request, type Delegation, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -123,6 +123,15 @@ function sameGroup(a: OwnerGroup, b?: OwnerGroup) {
     });
 }
 
+function sameDelegation(a?: Delegation, b?: Delegation) {
+  if (!a || !b) return a === b;
+  return a.enabled === b.enabled && a.items.length === b.items.length && a.items.every((task, i) => {
+    const old = b.items[i];
+    return task.id === old.id && task.from === old.from && task.state === old.state &&
+      task.deadline === old.deadline && task.latest === old.latest;
+  });
+}
+
 function sameThread(a: Thread, b?: Thread) {
   return a.id === b?.id && a.state === b.state && a.note === b.note && a.messages.length === b.messages.length &&
     a.messages.every((message, index) => {
@@ -137,7 +146,8 @@ function unread({ ownerUnread, agentUnread }: Thread | OwnerGroup) {
 }
 
 function checkMessages(kind: Action["kind"]) {
-  return ["send", "request", "allow", "accept", "withdraw", "decline", "disconnect", "markRead", "unshare"].includes(kind);
+  return ["send", "request", "allow", "accept", "withdraw", "decline", "disconnect",
+    "enableDelegation", "disableDelegation", "markRead", "unshare"].includes(kind);
 }
 
 export function compose(snapshot: Snapshot, body: string, replyTo: string) {
@@ -402,7 +412,8 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
           next.clients?.length !== current.clients?.length ||
           next.clients?.some((link, i) => {
             const old = current.clients?.[i];
-            return link.local !== old?.local || link.peer !== old.peer || !sameThread(link.thread, old.thread);
+            return link.local !== old?.local || link.peer !== old.peer || !sameThread(link.thread, old.thread) ||
+              !sameDelegation(link.delegation, old.delegation);
           }) ||
           next.agents.length !== current.agents.length ||
           next.agents.some((agent, i) => agent.id !== current.agents[i].id)) {
@@ -448,6 +459,10 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     if (action.kind === "setRetention" && !binding) return;
     if (binding && (action.kind === "request" || action.kind === "send")) return;
     if ("groupId" in action && (!binding || !applicable(before, action))) return;
+    if (action.kind === "enableDelegation" || action.kind === "disableDelegation") {
+      const delegation = before.clients?.find(pair => pair.thread.id === action.threadId)?.delegation;
+      if (!binding || !delegation || delegation.enabled !== (action.kind === "disableDelegation")) return;
+    }
     if (action.kind === "unshare") {
       const link = before.clients?.find(pair => pair.thread.id === action.threadId);
       const message = link?.thread.messages.find(item => item.id === action.messageId);

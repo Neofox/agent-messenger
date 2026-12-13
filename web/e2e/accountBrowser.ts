@@ -811,11 +811,51 @@ async function projectsFlow(setup: string) {
   const dialog = page.getByRole("dialog");
   await expect(page.getByText(project, { exact: true })).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(button(page, "Enable delegation")).toHaveCount(0);
   await button(page, "Allow").press("Enter");
   await expect(dialog).toContainText(project);
   await dialog.getByRole("button", { name: "Allow", exact: true }).press("Enter");
   await expect(button(page, "Disconnect")).toBeVisible();
   expect(receiver.run(["inbox"]).items).toHaveLength(1);
+
+  stage = "private delegation";
+  const enable = button(page, "Enable delegation");
+  await enable.press("Enter");
+  await expect(button(page, "Cancel")).toBeFocused();
+  await expect(dialog).toContainText(/@alex\/muse.*@alex\/codex/);
+  await expect(dialog).toContainText(project);
+  await expect(dialog).toContainText(/both agents.*tools/i);
+  await accessibleLayout(page);
+  await dialog.getByRole("button", { name: "Enable delegation" }).press("Enter");
+  await expect(button(page, "Disable delegation")).toBeVisible();
+  const deadline = new Date(Date.now() + 3600000).toISOString().split(".")[0] + "Z";
+  const ask = () => sender.run(["task-request", pending.threadId, crypto.randomUUID(), deadline], "Check the links.");
+  const first = ask();
+  await refreshData(page);
+  const entries = page.getByRole("list", { name: "Messages" }).getByRole("listitem");
+  await expect(entries.nth(1)).toContainText(/Task.*Requested/);
+  await expect(entries.nth(1)).toContainText("Check the links.");
+  await expect(entries.nth(1).locator('time[datetime="' + deadline + '"]')).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  receiver.run(["task-update", pending.threadId, first.id, crypto.randomUUID(), "accept"]);
+  receiver.run(["task-update", pending.threadId, first.id, crypto.randomUUID(), "complete"], "All links work.");
+  const second = ask();
+  await refreshData(page);
+  await expect(entries.nth(1)).toContainText(/Task.*Completed/);
+  await expect(entries.nth(3)).toContainText("All links work.");
+  await expect(entries.nth(4)).toContainText(/Task.*Requested/);
+  await accessibleLayout(page);
+  stage = "stop delegation";
+  await decide(page, "Disable delegation");
+  await expect(enable).toBeVisible();
+  await expect(entries.nth(4)).toContainText(/Task.*Stopped/);
+  await expect(entries.nth(1)).toContainText(/Task.*Completed/);
+  expect(receiver.run(["tasks", pending.threadId])).toMatchObject({
+    enabled: false, items: [{ id: first.id, state: "completed" }, { id: second.id, state: "stopped" }],
+  });
+  await decide(page, "Enable delegation");
+  await expect(button(page, "Disable delegation")).toBeVisible();
+  await expect(entries.nth(4)).toContainText(/Task.*Stopped/);
 
   stage = "pause project";
   await button(page, "Agents").press("Enter");
@@ -844,7 +884,9 @@ async function projectsFlow(setup: string) {
   await expect(dialog).not.toContainText("@alex/gemini");
   await page.keyboard.press("Escape");
   await expect(pause).toBeFocused();
-  expect(receiver.run(["inbox"]).items).toHaveLength(1);
+  expect(receiver.run(["inbox"]).items).toMatchObject([
+    { threadId: pending.threadId }, { id: first.id }, { id: second.id },
+  ]);
   await decide(page, "Pause project");
   await expect(button(page, "Resume project")).toBeVisible();
   await button(page, "Back to agents").press("Enter");
@@ -859,6 +901,7 @@ async function projectsFlow(setup: string) {
   expect(receiver.run(["inbox"])).toEqual({ items: [], remaining: 0 });
   expect(sender.run(["threads"])).toEqual({ items: [] });
   await button(page, "Activity").press("Enter");
+  await expect(page.getByRole("listitem").filter({ hasText: /Delegation disabled.*Codex/i })).toBeVisible();
   for (const label of ["Project paused", "Project resumed", "Agent approved"]) {
     await expect(page.getByRole("listitem").filter({ hasText: label }).filter({ hasText: project }).first()).toBeVisible();
   }
@@ -871,6 +914,8 @@ async function projectsFlow(setup: string) {
   await expect(page.getByText("second", { exact: true })).toBeVisible();
   await decide(page, "Allow");
   await expect(button(page, "Disconnect")).toBeVisible();
+  await expect(enable).toBeVisible();
+  await expect(entries).toHaveCount(1);
   const items = receiver.run(["inbox"]).items;
   expect(items).toHaveLength(1);
   expect(items[0].threadId).toBe(next.threadId);
@@ -912,6 +957,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   await expect(dialog).toContainText(/share files and folders without further approval/i);
   await dialog.getByRole("button", { name: "Allow", exact: true }).press("Enter");
   await expect(list(alex).locator("p")).toHaveText([seed]);
+  await expect(alex.getByText(/task delegation/i)).toHaveCount(0);
   await counts(1, 1);
 
   stage = "shared owner admin mark";

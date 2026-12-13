@@ -16,13 +16,14 @@ export interface AuditEvent {
     | "project_paused" | "project_resumed" | "retention_changed" | "content_expired"
     | "pair_proposed" | "pair_allowed" | "pair_requested" | "pair_received" | "pair_withdrawn" | "pair_declined" | "pair_accepted"
     | "pair_disconnected" | "message_sent" | "message_received"
+    | "delegation_enabled" | "delegation_disabled" | "task_expired"
     | "share_sent" | "share_received" | "share_removed"
     | "group_proposed" | "group_approved" | "group_declined" | "group_closed"
     | "group_joined" | "group_removed" | "group_message" | "group_read"
     | "group_share_sent" | "group_share_removed";
   agentId: string;
   name: string;
-  scope: string; // A key permission, project name, group name, or empty.
+  scope: string; // A key permission, project, group, peer name or empty.
 }
 
 export interface DirectMessage {
@@ -48,6 +49,23 @@ export interface ClientConversation {
   local: string;
   peer: string;
   thread: Thread;
+  delegation?: Delegation;
+}
+
+const taskStates = ["requested", "accepted", "declined", "completed", "failed", "cancelled", "expired", "stopped"] as const;
+
+export interface Task {
+  id: string;
+  from: string;
+  deadline: string;
+  state: typeof taskStates[number];
+  latest: string;
+}
+
+export type Delegation = { enabled: boolean; items: Task[] };
+
+export function openTask(task: Task) {
+  return task.state === "requested" || task.state === "accepted";
 }
 
 export type GroupMessage = DirectMessage & { groupId: string };
@@ -100,7 +118,10 @@ export type Snapshot = {
   | { thread: Thread; clients?: never; groups?: never; retention?: never }
 );
 
-export type LinkDecision = { kind: "allow" | "accept" | "decline" | "withdraw" | "disconnect"; threadId: string };
+export type LinkDecision = {
+  kind: "allow" | "accept" | "decline" | "withdraw" | "disconnect" | "enableDelegation" | "disableDelegation";
+  threadId: string;
+};
 export type Unshare = { kind: "unshare"; threadId: string; messageId: string };
 
 export type ConversationAction =
@@ -216,6 +237,37 @@ export function canUnshare(link: ClientConversation, message: DirectMessage) {
 const recordId = /^[A-Za-z0-9_-]{21}[AQgw]$/;
 const encoder = new TextEncoder();
 
+function validDelegation({ delegation, thread }: ClientConversation) {
+  if (!delegation || Object.keys(delegation).length !== 2 || typeof delegation.enabled !== "boolean" ||
+      !Array.isArray(delegation.items) || delegation.items.length >= thread.messages.length) return false;
+  const { messages } = thread;
+  // Requests are standalone posts in commit order, never the first contact note.
+  let previous = 0;
+  for (const task of delegation.items) {
+    const { id, from, deadline, state, latest } = task;
+    const index = messages.findIndex(message => message.id === id);
+    const request = messages[index];
+    if (Object.keys(task).length !== 5 || !recordId.test(id) || index <= previous ||
+        request.from !== from || request.replyTo !== "" || request.expired || request.attachment ||
+        !taskStates.includes(state) || (openTask(task) && !delegation.enabled)) return false;
+    previous = index;
+    const due = Date.parse(deadline);
+    if (typeof deadline !== "string" || !Number.isFinite(due) ||
+        new Date(due).toISOString().replace(".000Z", "Z") !== deadline || deadline.length !== 20) return false;
+    // Stopping and expiring leave the last agent message intact.
+    if (latest === id) {
+      if (state !== "requested" && state !== "expired" && state !== "stopped") return false;
+    } else {
+      const last = messages.findIndex(message => message.id === latest);
+      const update = messages[last];
+      if (state === "requested" || !recordId.test(latest) || last <= index ||
+          update.expired || update.attachment || update.replyTo !== id ||
+          (update.from === from) !== (state === "cancelled")) return false;
+    }
+  }
+  return true;
+}
+
 function validGroups(groups: OwnerGroup[], agents: Agent[], projects: Map<string, string | undefined>) {
   if (!Array.isArray(groups)) return false;
   const ids = new Set<string>();
@@ -289,6 +341,9 @@ function validConversations(snapshot: Snapshot, persistent: boolean) {
     if (!project || !agentAddress.test(peer) || local === peer ||
         !validThread(thread, local, peer, persistent) || !thread.id || threadIds.has(thread.id)) return false;
     threadIds.add(thread.id);
+    if (project !== "household" && thread.state === "active") {
+      if (!validDelegation(link)) return false;
+    } else if (link.delegation !== undefined) return false;
     return sharedOwner(link)
       ? projects.get(peer) === project && (thread.state === "proposed" || thread.state === "active")
       : project === "household";
