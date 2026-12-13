@@ -51,9 +51,6 @@ func TestPairConsent(t *testing.T) {
 		t.Fatal("owner could inspect a different agent")
 	}
 	for _, e := range []enrollment{a, b} {
-		if got, err := r.Incoming(ctx, e.Keys.Read, id); err != ErrDenied || got != nil {
-			t.Fatal("agent saw pending request")
-		}
 		if _, err := r.SendDirect(ctx, e.Keys.Send, id, "early", "early", ""); err != ErrDenied {
 			t.Fatal("sent before consent")
 		}
@@ -86,17 +83,14 @@ func TestPairConsent(t *testing.T) {
 	if first.ID == "" || first.ID == id || first.SenderID != a.Agent.ID || first.Body != firstNote || first.At != r.now() || first.ReplyTo != "" {
 		t.Fatal("incorrect first message")
 	}
-	if got, err := r.Incoming(ctx, b.Keys.Read, id); err != ErrDenied || got != nil {
-		t.Fatal("revoked key worked")
-	}
+	checkAccess(t, r, b.Keys.Read, "read", Agent{})
 	read, err := r.Rotate(ctx, b.Owner.Token, b.Agent.ID, "read")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		if got, err := r.Incoming(ctx, read, id); err != nil || len(got) != 1 || got[0] != first {
-			t.Fatal("release was not stable")
-		}
+	checkAccess(t, r, read, "read", b.Agent)
+	if got, err := r.ClientInbox(ctx, read); err != ErrDenied || got != nil {
+		t.Fatal("simulated agent obtained terminal access")
 	}
 }
 
@@ -167,7 +161,7 @@ func TestPairRaceAndReopen(t *testing.T) {
 		t.Fatal("close")
 	}
 	r = openTestRegistry(t, path)
-	if got, err := r.Incoming(ctx, win.to.Keys.Read, win.id); err != nil || len(got) != 1 || got[0] != first {
+	if got := checkView(t, r, win.to, win.from, win.id, "active", "", 1); got.Messages[0] != first {
 		t.Fatal("reopen lost release")
 	}
 	if request(t, r, win.from, win.to, "start") != win.id {

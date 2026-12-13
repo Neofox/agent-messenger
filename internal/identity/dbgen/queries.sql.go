@@ -73,20 +73,15 @@ func (q *Queries) ActiveAgentName(ctx context.Context, arg ActiveAgentNameParams
 }
 
 const activeByAddress = `-- name: ActiveByAddress :one
-SELECT a.id, a.owner_id FROM agents a JOIN owners o ON o.id = a.owner_id
+SELECT a.id FROM agents a JOIN owners o ON o.id = a.owner_id
 WHERE a.status = 'active' AND '@' || o.handle || '/' || a.name = ?1
 `
 
-type ActiveByAddressRow struct {
-	ID      string
-	OwnerID string
-}
-
-func (q *Queries) ActiveByAddress(ctx context.Context, address string) (ActiveByAddressRow, error) {
+func (q *Queries) ActiveByAddress(ctx context.Context, address string) (string, error) {
 	row := q.db.QueryRowContext(ctx, activeByAddress, address)
-	var i ActiveByAddressRow
-	err := row.Scan(&i.ID, &i.OwnerID)
-	return i, err
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const advanceClientLink = `-- name: AdvanceClientLink :execrows
@@ -303,8 +298,7 @@ JOIN agents peer ON peer.id = CASE WHEN p.initiator_id = ?1 THEN p.recipient_id 
 JOIN owners o ON o.id = peer.owner_id
 WHERE peer.status = 'active'
     AND ((p.state = 'active' AND (p.initiator_id = ?1 OR p.recipient_id = ?1))
-        OR (p.state IN ('pending', 'proposed') AND p.initiator_id = ?1
-            AND EXISTS (SELECT 1 FROM client_links l WHERE l.thread_id = p.id)))
+        OR (p.state IN ('pending', 'proposed') AND p.initiator_id = ?1))
 ORDER BY o.handle, peer.name
 `
 
@@ -588,6 +582,17 @@ func (q *Queries) EnsureProject(ctx context.Context, arg EnsureProjectParams) er
 	return err
 }
 
+const hasProfile = `-- name: HasProfile :one
+SELECT CAST(EXISTS (SELECT 1 FROM owner_accounts) AS INTEGER) AS marked
+`
+
+func (q *Queries) HasProfile(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasProfile)
+	var marked int64
+	err := row.Scan(&marked)
+	return marked, err
+}
+
 const invalidMemberships = `-- name: InvalidMemberships :one
 SELECT CAST(EXISTS (
     SELECT 1 FROM approved_terminals a
@@ -599,7 +604,7 @@ SELECT CAST(EXISTS (
     WHERE a.id IS NULL OR NOT EXISTS (
         SELECT 1 FROM audit_events e
         WHERE e.owner_id = t.owner_id AND e.agent_id = t.agent_id AND e.kind = 'approved'
-            AND coalesce(nullif(e.scope, ''), 'household') = t.project
+            AND e.scope = t.project
     )
 ) AS INTEGER) AS invalid
 `
@@ -726,12 +731,11 @@ func (q *Queries) LiveRoute(ctx context.Context, arg LiveRouteParams) (int64, er
 }
 
 const markProfile = `-- name: MarkProfile :execrows
-INSERT INTO owner_accounts (owner_id, handle, muse_id)
-SELECT o.id, o.handle, a.id
-FROM owners o
-JOIN agents a ON a.owner_id = o.id AND a.name = 'muse' AND a.status = 'active'
-JOIN credentials c ON c.agent_id = a.id AND c.scope = 'send'
-WHERE o.handle IN ('alex', 'sam') AND NOT EXISTS (SELECT 1 FROM owner_accounts)
+INSERT INTO owner_accounts (owner_id, handle)
+SELECT id, handle FROM owners
+WHERE handle IN ('alex', 'sam') AND (SELECT count(*) FROM owners) = 2
+    AND NOT EXISTS (SELECT 1 FROM owner_accounts)
+    AND NOT EXISTS (SELECT 1 FROM agents)
 `
 
 func (q *Queries) MarkProfile(ctx context.Context) (int64, error) {
@@ -752,7 +756,7 @@ JOIN pair_endpoints b ON b.id = p.recipient_id AND b.status = 'active'
 JOIN owners ao ON ao.id = a.owner_id
 JOIN owners bo ON bo.id = b.owner_id
 WHERE p.state <> 'closed'
-    AND (a.terminal OR b.terminal)
+    AND a.terminal AND b.terminal
     AND (a.owner_id = ?1 OR (b.owner_id = ?1 AND p.state <> 'proposed'))
 ORDER BY ao.handle, a.name, bo.handle, b.name
 `
@@ -846,7 +850,7 @@ func (q *Queries) OpenPairByID(ctx context.Context, id string) (LivePair, error)
 }
 
 const ownerAccountByHandle = `-- name: OwnerAccountByHandle :one
-SELECT owner_id, handle, muse_id, revision, credential_id, credential_json, recovery_digest FROM owner_accounts WHERE handle = ?
+SELECT owner_id, handle, revision, credential_id, credential_json, recovery_digest FROM owner_accounts WHERE handle = ?
 `
 
 func (q *Queries) OwnerAccountByHandle(ctx context.Context, handle string) (OwnerAccount, error) {
@@ -855,7 +859,6 @@ func (q *Queries) OwnerAccountByHandle(ctx context.Context, handle string) (Owne
 	err := row.Scan(
 		&i.OwnerID,
 		&i.Handle,
-		&i.MuseID,
 		&i.Revision,
 		&i.CredentialID,
 		&i.CredentialJson,
@@ -1017,18 +1020,17 @@ func (q *Queries) OwnerIncomingSequence(ctx context.Context, arg OwnerIncomingSe
 }
 
 const profileOwners = `-- name: ProfileOwners :many
-SELECT p.owner_id, p.handle, p.muse_id
+SELECT p.owner_id, p.handle
 FROM owner_accounts p
 JOIN owners o ON o.id = p.owner_id AND o.handle = p.handle
-JOIN agents a ON a.id = p.muse_id AND a.owner_id = o.id AND a.name = 'muse'
-WHERE a.status IN ('active', 'disabled')
+WHERE (SELECT count(*) FROM owners) = 2
+    AND NOT EXISTS (SELECT 1 FROM pair_endpoints WHERE NOT terminal)
 ORDER BY p.handle
 `
 
 type ProfileOwnersRow struct {
 	OwnerID string
 	Handle  string
-	MuseID  string
 }
 
 func (q *Queries) ProfileOwners(ctx context.Context) ([]ProfileOwnersRow, error) {
@@ -1040,7 +1042,7 @@ func (q *Queries) ProfileOwners(ctx context.Context) ([]ProfileOwnersRow, error)
 	var items []ProfileOwnersRow
 	for rows.Next() {
 		var i ProfileOwnersRow
-		if err := rows.Scan(&i.OwnerID, &i.Handle, &i.MuseID); err != nil {
+		if err := rows.Scan(&i.OwnerID, &i.Handle); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1104,25 +1106,6 @@ DELETE FROM owner_sessions WHERE expires_ns <= ?
 func (q *Queries) PurgeExpiredSessions(ctx context.Context, expiresNs int64) error {
 	_, err := q.db.ExecContext(ctx, purgeExpiredSessions, expiresNs)
 	return err
-}
-
-const rebindMuseSend = `-- name: RebindMuseSend :execrows
-UPDATE credentials SET token_digest = ?
-WHERE agent_id = ? AND scope = 'send'
-AND EXISTS (SELECT 1 FROM agents WHERE agents.id = credentials.agent_id AND status = 'active')
-`
-
-type RebindMuseSendParams struct {
-	TokenDigest []byte
-	AgentID     string
-}
-
-func (q *Queries) RebindMuseSend(ctx context.Context, arg RebindMuseSendParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, rebindMuseSend, arg.TokenDigest, arg.AgentID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
 }
 
 const rebindOwner = `-- name: RebindOwner :execrows

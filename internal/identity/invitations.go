@@ -54,11 +54,25 @@ func (r *Registry) Invite(ctx context.Context, ownerToken, name string) (string,
 	return invitation, nil
 }
 
-// Claim consumes an invitation and enrolls a pending agent in one transaction.
+func requireDemo(ctx context.Context, q *dbgen.Queries) error {
+	marked, err := q.HasProfile(ctx)
+	if err != nil {
+		return err
+	}
+	if marked != 0 {
+		return ErrDenied
+	}
+	return nil
+}
+
+// Claim consumes a demo invitation and enrolls a pending simulated agent.
 func (r *Registry) Claim(ctx context.Context, invitation string) (Agent, Keys, error) {
 	keys := Keys{Read: newToken(), Send: newToken(), Listen: newToken()}
 	var agent Agent
 	err := r.write(ctx, func(q *dbgen.Queries) error {
+		if err := requireDemo(ctx, q); err != nil {
+			return err
+		}
 		var err error
 		agent, err = r.enroll(ctx, q, invitation, newID(), nil, map[string][]byte{
 			"read": tokenDigest(keys.Read), "send": tokenDigest(keys.Send), "listen": tokenDigest(keys.Listen),
@@ -71,7 +85,7 @@ func (r *Registry) Claim(ctx context.Context, invitation string) (Agent, Keys, e
 	return agent, keys, nil
 }
 
-// enroll runs inside the claim transaction. Only legacy claims omit the address check.
+// enroll runs inside the claim transaction. Only simulated claims omit the address check.
 func (r *Registry) enroll(ctx context.Context, q *dbgen.Queries, invitation, id string, expected *string, digests map[string][]byte) (Agent, error) {
 	invite, err := q.ConsumeInvitation(ctx, dbgen.ConsumeInvitationParams{
 		TokenDigest: tokenDigest(invitation), NowNs: r.now().UnixNano(),
@@ -123,6 +137,11 @@ func (r *Registry) approve(ctx context.Context, ownerToken, agentID, project str
 		owner, err := lookupOwner(ctx, q, ownerToken)
 		if err != nil {
 			return err
+		}
+		if project == "" {
+			if err := requireDemo(ctx, q); err != nil {
+				return err
+			}
 		}
 		name, err := q.ApproveAgent(ctx, dbgen.ApproveAgentParams{OwnerID: owner.ID, ID: agentID})
 		if errors.Is(err, sql.ErrNoRows) {

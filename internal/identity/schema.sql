@@ -1,10 +1,10 @@
-CREATE TABLE IF NOT EXISTS owners (
+CREATE TABLE owners (
     id TEXT PRIMARY KEY NOT NULL,
     handle TEXT NOT NULL UNIQUE,
     token_digest BLOB NOT NULL UNIQUE CHECK (length(token_digest) = 32)
 );
 
-CREATE TABLE IF NOT EXISTS audit_events (
+CREATE TABLE audit_events (
     sequence INTEGER PRIMARY KEY,
     owner_id TEXT NOT NULL REFERENCES owners(id),
     at_ns INTEGER NOT NULL,
@@ -14,9 +14,9 @@ CREATE TABLE IF NOT EXISTS audit_events (
     scope TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS audit_owner_sequence ON audit_events(owner_id, sequence);
+CREATE INDEX audit_owner_sequence ON audit_events(owner_id, sequence);
 
-CREATE TABLE IF NOT EXISTS invitations (
+CREATE TABLE invitations (
     owner_id TEXT NOT NULL REFERENCES owners(id),
     name TEXT NOT NULL,
     token_digest BLOB NOT NULL UNIQUE CHECK (length(token_digest) = 32),
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS invitations (
     PRIMARY KEY (owner_id, name)
 );
 
-CREATE TABLE IF NOT EXISTS agents (
+CREATE TABLE agents (
     id TEXT PRIMARY KEY NOT NULL,
     owner_id TEXT NOT NULL REFERENCES owners(id),
     name TEXT NOT NULL,
@@ -32,14 +32,14 @@ CREATE TABLE IF NOT EXISTS agents (
     UNIQUE (owner_id, name)
 );
 
-CREATE TABLE IF NOT EXISTS credentials (
+CREATE TABLE credentials (
     agent_id TEXT NOT NULL REFERENCES agents(id),
     scope TEXT NOT NULL CHECK (scope IN ('read', 'send', 'listen')),
     token_digest BLOB NOT NULL UNIQUE CHECK (length(token_digest) = 32),
     PRIMARY KEY (agent_id, scope)
 );
 
-CREATE TABLE IF NOT EXISTS pairs (
+CREATE TABLE pairs (
     id TEXT PRIMARY KEY NOT NULL,
     initiator_id TEXT NOT NULL REFERENCES agents(id),
     recipient_id TEXT NOT NULL REFERENCES agents(id),
@@ -47,12 +47,12 @@ CREATE TABLE IF NOT EXISTS pairs (
     CHECK (initiator_id <> recipient_id)
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS one_open_pair
+CREATE UNIQUE INDEX one_open_pair
 ON pairs(min(initiator_id, recipient_id), max(initiator_id, recipient_id))
 WHERE state <> 'closed';
 
 -- The first note is stored once. Only an active pair releases it to agents.
-CREATE TABLE IF NOT EXISTS direct_messages (
+CREATE TABLE direct_messages (
     sequence INTEGER PRIMARY KEY,
     id TEXT NOT NULL UNIQUE,
     thread_id TEXT NOT NULL REFERENCES pairs(id),
@@ -65,13 +65,12 @@ CREATE TABLE IF NOT EXISTS direct_messages (
     UNIQUE (sender_id, request_key)
 );
 
-CREATE INDEX IF NOT EXISTS thread_sequence ON direct_messages(thread_id, sequence);
+CREATE INDEX thread_sequence ON direct_messages(thread_id, sequence);
 
--- Pin the original owner and Muse even if a handle or agent name is reused.
-CREATE TABLE IF NOT EXISTS owner_accounts (
+-- Pin the original owner ID and handle independently of terminal enrollment.
+CREATE TABLE owner_accounts (
     owner_id TEXT PRIMARY KEY NOT NULL REFERENCES owners(id),
     handle TEXT NOT NULL UNIQUE CHECK (handle IN ('alex', 'sam')),
-    muse_id TEXT NOT NULL UNIQUE REFERENCES agents(id),
     revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
     credential_id BLOB UNIQUE,
     credential_json BLOB,
@@ -84,11 +83,119 @@ CREATE TABLE IF NOT EXISTS owner_accounts (
     )
 );
 
-CREATE TABLE IF NOT EXISTS owner_sessions (
+CREATE TABLE owner_sessions (
     id TEXT PRIMARY KEY NOT NULL,
     owner_id TEXT NOT NULL REFERENCES owner_accounts(owner_id),
     token_digest BLOB NOT NULL UNIQUE CHECK (length(token_digest) = 32),
     expires_ns INTEGER NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS session_expiry ON owner_sessions(expires_ns);
+CREATE INDEX session_expiry ON owner_sessions(expires_ns);
+
+CREATE TABLE owner_reads (
+    owner_id TEXT NOT NULL REFERENCES owners(id),
+    thread_id TEXT NOT NULL REFERENCES pairs(id),
+    through_sequence INTEGER NOT NULL REFERENCES direct_messages(sequence),
+    PRIMARY KEY (owner_id, thread_id)
+);
+
+CREATE TABLE client_acks (
+    client_id TEXT NOT NULL REFERENCES agents(id),
+    message_id TEXT NOT NULL REFERENCES direct_messages(id),
+    PRIMARY KEY (client_id, message_id)
+);
+
+-- Consent binds the thread to its original endpoints and owners. Retain the
+-- last decision on closure so historical read targets remain verifiable.
+CREATE TABLE client_links (
+    thread_id TEXT PRIMARY KEY NOT NULL REFERENCES pairs(id),
+    initiator_id TEXT NOT NULL REFERENCES agents(id),
+    recipient_id TEXT NOT NULL REFERENCES agents(id),
+    sender_owner TEXT NOT NULL REFERENCES owners(id),
+    receiver_owner TEXT NOT NULL REFERENCES owners(id),
+    stage TEXT NOT NULL CHECK (stage IN ('proposed', 'released', 'approved')),
+    CHECK (initiator_id <> recipient_id),
+    CHECK (stage <> 'released' OR sender_owner <> receiver_owner)
+);
+
+-- Match clientid.Valid exactly, including the byte length for embedded NULs.
+CREATE VIEW pair_endpoints AS
+SELECT a.id, a.owner_id, a.name, a.status,
+       CAST(length(CAST(a.id AS BLOB)) = 68 AND length(a.id) = 68 AND a.id GLOB 'cli_*'
+           AND substr(a.id, 5) NOT GLOB '*[^0-9a-f]*' AS INTEGER) AS terminal
+FROM agents a;
+
+-- Used by live operations and history validation alike. A raw 'active'
+-- pair is insufficient to authorize a terminal conversation.
+CREATE VIEW verified_pairs AS
+SELECT p.id, p.initiator_id, p.recipient_id,
+       CAST(CASE WHEN p.state = 'pending' AND l.stage = 'proposed'
+                 THEN 'proposed' ELSE p.state END AS TEXT) AS state
+FROM pairs p
+JOIN pair_endpoints a ON a.id = p.initiator_id
+JOIN pair_endpoints b ON b.id = p.recipient_id
+LEFT JOIN client_links l ON l.thread_id = p.id
+WHERE (
+    l.initiator_id = a.id AND l.recipient_id = b.id
+    AND l.sender_owner = a.owner_id AND l.receiver_owner = b.owner_id
+    AND a.terminal AND b.terminal
+    AND ((p.state = 'pending' AND l.stage IN ('proposed','released'))
+        OR (p.state = 'active' AND l.stage = 'approved') OR p.state = 'closed')
+) OR (
+    l.thread_id IS NULL AND a.owner_id <> b.owner_id
+    AND NOT a.terminal AND NOT b.terminal
+    AND NOT EXISTS (SELECT 1 FROM owner_accounts)
+);
+
+CREATE TABLE projects (
+    owner_id TEXT NOT NULL REFERENCES owners(id),
+    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 32
+        AND length(CAST(name AS BLOB)) = length(name)
+        AND name GLOB '[a-z]*' AND name NOT GLOB '*[^a-z0-9_-]*'),
+    paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    PRIMARY KEY (owner_id, name)
+);
+
+CREATE UNIQUE INDEX agent_owner ON agents(id, owner_id);
+CREATE TABLE terminal_projects (
+    agent_id TEXT PRIMARY KEY NOT NULL,
+    owner_id TEXT NOT NULL,
+    project TEXT NOT NULL,
+    FOREIGN KEY (agent_id, owner_id) REFERENCES agents(id, owner_id),
+    FOREIGN KEY (owner_id, project) REFERENCES projects(owner_id, name)
+);
+
+-- A disabled terminal may have been disabled while still pending.
+CREATE VIEW approved_terminals AS
+SELECT a.id, a.owner_id
+FROM pair_endpoints a
+WHERE a.terminal AND (a.status = 'active' OR (a.status = 'disabled' AND EXISTS (
+    SELECT 1 FROM audit_events e
+    WHERE e.owner_id = a.owner_id AND e.agent_id = a.id AND e.kind = 'approved'
+)));
+
+-- Only terminals in a shared, unpaused project can contact each other.
+-- A disposable demo can also connect its two simulated agents.
+CREATE VIEW live_routes AS
+SELECT a.id AS initiator_id, b.id AS recipient_id
+FROM pair_endpoints a
+JOIN pair_endpoints b ON a.id <> b.id
+LEFT JOIN terminal_projects x ON x.agent_id = a.id AND x.owner_id = a.owner_id
+LEFT JOIN terminal_projects y ON y.agent_id = b.id AND y.owner_id = b.owner_id
+LEFT JOIN projects px ON px.owner_id = a.owner_id AND px.name = x.project AND NOT px.paused
+LEFT JOIN projects py ON py.owner_id = b.owner_id AND py.name = y.project AND NOT py.paused
+WHERE a.status = 'active' AND b.status = 'active' AND (
+    (a.terminal AND b.terminal AND px.name = py.name
+        AND (a.owner_id = b.owner_id OR px.name = 'household'))
+    OR (NOT a.terminal AND NOT b.terminal AND a.owner_id <> b.owner_id
+        AND NOT EXISTS (SELECT 1 FROM owner_accounts))
+);
+
+-- Consent is historical evidence. Eligibility is required only while live.
+CREATE VIEW live_pairs AS
+SELECT v.id, v.initiator_id, v.recipient_id, v.state
+FROM verified_pairs v
+JOIN live_routes r ON r.initiator_id = v.initiator_id AND r.recipient_id = v.recipient_id
+WHERE v.state <> 'closed';
+
+PRAGMA user_version = 4;

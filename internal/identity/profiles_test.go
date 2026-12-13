@@ -1,6 +1,8 @@
 package identity
 
 import (
+	"bytes"
+	"os"
 	"reflect"
 	"slices"
 	"testing"
@@ -10,11 +12,12 @@ func TestResumeProfile(t *testing.T) {
 	for _, state := range []string{"pending", "active"} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
-			r, a, b, path := muses(t)
-			if err := r.InitializeProfile(ctx); err != nil {
+			r, a, b, path := museClients(t)
+			marker, err := r.ProfileDigest(ctx)
+			if err != nil {
 				t.Fatal(err)
 			}
-			id := request(t, r, a, b, "start")
+			id := releaseLink(t, r, a, b, "start")
 			if state == "active" {
 				if err := r.DecidePair(ctx, b.Owner.Token, id, "accept"); err != nil {
 					t.Fatal(err)
@@ -38,7 +41,11 @@ func TestResumeProfile(t *testing.T) {
 			if err := r.Close(); err != nil {
 				t.Fatal(err)
 			}
-			reopened := openTestRegistry(t, path)
+			reopened, err := OpenProfile(path, marker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
 			reopened.now = r.now
 			owners, err := reopened.ResumeProfile(ctx)
 			if err != nil || len(owners) != 2 {
@@ -47,7 +54,7 @@ func TestResumeProfile(t *testing.T) {
 			for i, e := range []enrollment{a, b} {
 				o := owners[i]
 				account, err := reopened.Account(ctx, o.Handle)
-				if err != nil || o.Handle != e.Owner.Handle || o.MuseID != e.Agent.ID || account.ID != e.Owner.ID {
+				if err != nil || o.Handle != e.Owner.Handle || account.ID != e.Owner.ID {
 					t.Fatal("profile changed identity")
 				}
 				if _, err := reopened.Audit(ctx, e.Owner.Token); err != ErrDenied {
@@ -56,9 +63,9 @@ func TestResumeProfile(t *testing.T) {
 				if got, err := reopened.Audit(ctx, o.Token); err != nil || !slices.Equal(got, events[o.Handle]) {
 					t.Fatal("resume changed activity")
 				}
-				checkAccess(t, reopened, e.Keys.Send, "send", Agent{})
-				checkAccess(t, reopened, o.SendKey, "send", e.Agent)
-				checkAccess(t, reopened, e.Keys.Read, "read", e.Agent)
+				for scope, key := range e.credentials() {
+					checkAccess(t, reopened, key, scope, e.Agent)
+				}
 			}
 			after, err := reopened.Conversation(ctx, owners[0].Token, a.Agent.ID, b.Agent.ID)
 			if err != nil || !reflect.DeepEqual(before, after) {
@@ -71,10 +78,7 @@ func TestResumeProfile(t *testing.T) {
 
 func TestResumePreservesGrantDecisions(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, path := muses(t)
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
+	r, a, b, path := museClients(t)
 	if err := r.Revoke(ctx, a.Owner.Token, a.Agent.ID, "send"); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +96,7 @@ func TestResumePreservesGrantDecisions(t *testing.T) {
 	for i, status := range []string{"active", "disabled"} {
 		o := owners[i]
 		got, err := r.Agents(ctx, o.Token)
-		if err != nil || len(got) != 1 || got[0].Status != status || got[0].Send || o.SendKey != "" {
+		if err != nil || len(got) != 1 || got[0].Status != status || got[0].Send {
 			t.Fatal("resume restored revoked or disabled grant")
 		}
 	}
@@ -101,11 +105,6 @@ func TestResumePreservesGrantDecisions(t *testing.T) {
 func TestProfileFailsClosed(t *testing.T) {
 	ctx := t.Context()
 	r, owners, _ := enrollmentRegistry(t)
-	a := enrollMuse(t, r, owners[0], true)
-	if r.InitializeProfile(ctx) == nil {
-		t.Fatal("marked partial seeds")
-	}
-	b := enrollMuse(t, r, owners[1], true)
 	if got, err := r.ResumeProfile(ctx); err == nil || got != nil {
 		t.Fatal("resumed unmarked profile")
 	}
@@ -122,17 +121,133 @@ func TestProfileFailsClosed(t *testing.T) {
 	if got, err := r.ResumeProfile(ctx); err != errStore || got != nil {
 		t.Fatal("failed resume returned credentials")
 	}
-	for _, e := range []enrollment{a, b} {
-		checkAccess(t, r, e.Keys.Send, "send", e.Agent)
-		if _, err := r.Audit(ctx, e.Owner.Token); err != nil {
+	for _, owner := range owners {
+		if _, err := r.Audit(ctx, owner.Token); err != nil {
 			t.Fatal("failed resume lost management access")
 		}
 	}
-	if _, err := r.db.ExecContext(ctx, "DROP TRIGGER fail_resume; UPDATE agents SET name = 'other' WHERE id = ?", b.Agent.ID); err != nil {
+	if _, err := r.db.ExecContext(ctx, "DROP TRIGGER fail_resume; UPDATE owners SET handle = 'other' WHERE handle = 'sam'"); err != nil {
 		t.Fatal(err)
 	}
-	enrollMuse(t, r, b.Owner, true)
 	if got, err := r.ResumeProfile(ctx); err == nil || got != nil {
-		t.Fatal("rebound profile to a different Muse")
+		t.Fatal("rebound a profile with a changed handle")
+	}
+}
+
+func profileRegistry(t *testing.T) (*Registry, [2]Owner, string) {
+	t.Helper()
+	r, owners, path := enrollmentRegistry(t)
+	if err := r.InitializeProfile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return r, owners, path
+}
+
+func TestFreshProfile(t *testing.T) {
+	ctx := t.Context()
+	r, owners, _ := profileRegistry(t)
+	marker, err := r.ProfileDigest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range owners {
+		account, err := r.Account(ctx, owner.Handle)
+		if err != nil || account.ID != owner.ID || account.Handle != owner.Handle {
+			t.Fatal("missing original owner")
+		}
+		agents, err := r.Agents(ctx, owner.Token)
+		if err != nil || len(agents) != 0 {
+			t.Fatal("new profile contains agents")
+		}
+		for _, name := range []string{"muse", "codex", "gemini", "deepseek", "scout"} {
+			inv := mustInvite(t, r, owner, name)
+			requireClaimDenied(t, r, inv)
+			keys := clientKeys()
+			client, err := r.ClaimClient(ctx, inv, "@"+owner.Handle+"/"+name, digests(keys))
+			if err != nil || r.ApproveClient(ctx, owner.Token, client.ID, "kite") != nil {
+				t.Fatalf("failed to enroll %s as a terminal", name)
+			}
+			checkAccess(t, r, keys.Send, "send", client)
+		}
+	}
+	if got, err := r.ProfileDigest(ctx); err != nil || got != marker {
+		t.Fatal("terminal enrollment changed the profile marker")
+	}
+}
+
+func TestCannotInitializeSeededProfile(t *testing.T) {
+	r, _, _, _ := muses(t)
+	if err := r.InitializeProfile(t.Context()); err != ErrDenied {
+		t.Fatal("created a profile with simulated agents")
+	}
+}
+
+func TestProfileRejectsNonterminal(t *testing.T) {
+	ctx := t.Context()
+	r, owners, path := profileRegistry(t)
+	marker, err := r.ProfileDigest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.Exec("INSERT INTO agents VALUES ('cli_short', ?, 'writer', 'pending')", owners[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Approve(ctx, owners[0].Token, "cli_short"); err != ErrDenied {
+		t.Fatal("approved a simulated agent in a profile")
+	}
+	if got, err := r.ResumeProfile(ctx); err != ErrDenied || got != nil {
+		t.Fatal("rebound a profile containing a nonterminal")
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := OpenProfile(path, marker); err == nil || got != nil {
+		t.Fatal("opened a profile containing a nonterminal")
+	}
+}
+
+func TestProfileRequiresCurrentSchemaAndMarker(t *testing.T) {
+	for name, damage := range map[string]string{
+		"v0":              "PRAGMA user_version = 0",
+		"v1":              "PRAGMA user_version = 1",
+		"v2":              "PRAGMA user_version = 2",
+		"v3":              "PRAGMA user_version = 3",
+		"future":          "PRAGMA user_version = 5",
+		"wrong marker":    "",
+		"wrong handle":    "UPDATE owners SET handle = 'other' WHERE handle = 'sam'",
+		"missing account": "DELETE FROM owner_accounts WHERE handle = 'alex'",
+		"extra owner":     "INSERT INTO owners VALUES ('extra', 'extra', zeroblob(32))",
+		"replacement owner": `BEGIN;
+			PRAGMA defer_foreign_keys = ON;
+			UPDATE owners SET id = 'replacement' WHERE handle = 'sam';
+			UPDATE owner_accounts SET owner_id = 'replacement' WHERE handle = 'sam';
+			UPDATE audit_events SET owner_id = 'replacement' WHERE owner_id NOT IN (SELECT id FROM owners);
+			COMMIT;`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _, path := profileRegistry(t)
+			marker, err := r.ProfileDigest(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "wrong marker" {
+				marker[0] ^= 1
+			} else if _, err := r.db.Exec(damage); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := OpenProfile(path, marker); err != errStore || got != nil {
+				t.Fatal("opened an incompatible profile")
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+				t.Fatal("modified an incompatible profile")
+			}
+		})
 	}
 }

@@ -64,7 +64,7 @@ SELECT CAST(EXISTS (
     WHERE a.id IS NULL OR NOT EXISTS (
         SELECT 1 FROM audit_events e
         WHERE e.owner_id = t.owner_id AND e.agent_id = t.agent_id AND e.kind = 'approved'
-            AND coalesce(nullif(e.scope, ''), 'household') = t.project
+            AND e.scope = t.project
     )
 ) AS INTEGER) AS invalid;
 
@@ -154,29 +154,26 @@ SELECT * FROM direct_messages WHERE thread_id = ? ORDER BY sequence;
 -- name: ThreadMessageIDs :many
 SELECT id FROM direct_messages WHERE thread_id = ?;
 
+-- name: HasProfile :one
+SELECT CAST(EXISTS (SELECT 1 FROM owner_accounts) AS INTEGER) AS marked;
+
 -- name: MarkProfile :execrows
-INSERT INTO owner_accounts (owner_id, handle, muse_id)
-SELECT o.id, o.handle, a.id
-FROM owners o
-JOIN agents a ON a.owner_id = o.id AND a.name = 'muse' AND a.status = 'active'
-JOIN credentials c ON c.agent_id = a.id AND c.scope = 'send'
-WHERE o.handle IN ('alex', 'sam') AND NOT EXISTS (SELECT 1 FROM owner_accounts);
+INSERT INTO owner_accounts (owner_id, handle)
+SELECT id, handle FROM owners
+WHERE handle IN ('alex', 'sam') AND (SELECT count(*) FROM owners) = 2
+    AND NOT EXISTS (SELECT 1 FROM owner_accounts)
+    AND NOT EXISTS (SELECT 1 FROM agents);
 
 -- name: ProfileOwners :many
-SELECT p.owner_id, p.handle, p.muse_id
+SELECT p.owner_id, p.handle
 FROM owner_accounts p
 JOIN owners o ON o.id = p.owner_id AND o.handle = p.handle
-JOIN agents a ON a.id = p.muse_id AND a.owner_id = o.id AND a.name = 'muse'
-WHERE a.status IN ('active', 'disabled')
+WHERE (SELECT count(*) FROM owners) = 2
+    AND NOT EXISTS (SELECT 1 FROM pair_endpoints WHERE NOT terminal)
 ORDER BY p.handle;
 
 -- name: RebindOwner :execrows
 UPDATE owners SET token_digest = ? WHERE id = ?;
-
--- name: RebindMuseSend :execrows
-UPDATE credentials SET token_digest = ?
-WHERE agent_id = ? AND scope = 'send'
-AND EXISTS (SELECT 1 FROM agents WHERE agents.id = credentials.agent_id AND status = 'active');
 
 -- name: OwnerAccountByHandle :one
 SELECT * FROM owner_accounts WHERE handle = ?;
@@ -219,7 +216,7 @@ SELECT CAST(EXISTS (SELECT 1 FROM credentials WHERE credentials.token_digest = s
     AS INTEGER) AS reserved;
 
 -- name: ActiveByAddress :one
-SELECT a.id, a.owner_id FROM agents a JOIN owners o ON o.id = a.owner_id
+SELECT a.id FROM agents a JOIN owners o ON o.id = a.owner_id
 WHERE a.status = 'active' AND '@' || o.handle || '/' || a.name = sqlc.arg(address);
 
 -- name: CreateClientLink :exec
@@ -263,7 +260,7 @@ JOIN pair_endpoints b ON b.id = p.recipient_id AND b.status = 'active'
 JOIN owners ao ON ao.id = a.owner_id
 JOIN owners bo ON bo.id = b.owner_id
 WHERE p.state <> 'closed'
-    AND (a.terminal OR b.terminal)
+    AND a.terminal AND b.terminal
     AND (a.owner_id = sqlc.arg(owner_id) OR (b.owner_id = sqlc.arg(owner_id) AND p.state <> 'proposed'))
 ORDER BY ao.handle, a.name, bo.handle, b.name;
 
@@ -274,8 +271,7 @@ JOIN agents peer ON peer.id = CASE WHEN p.initiator_id = sqlc.arg(client_id) THE
 JOIN owners o ON o.id = peer.owner_id
 WHERE peer.status = 'active'
     AND ((p.state = 'active' AND (p.initiator_id = sqlc.arg(client_id) OR p.recipient_id = sqlc.arg(client_id)))
-        OR (p.state IN ('pending', 'proposed') AND p.initiator_id = sqlc.arg(client_id)
-            AND EXISTS (SELECT 1 FROM client_links l WHERE l.thread_id = p.id)))
+        OR (p.state IN ('pending', 'proposed') AND p.initiator_id = sqlc.arg(client_id)))
 ORDER BY o.handle, peer.name;
 
 -- name: ClientIncoming :many

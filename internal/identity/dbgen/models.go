@@ -86,7 +86,6 @@ type Owner struct {
 type OwnerAccount struct {
 	OwnerID        string
 	Handle         string
-	MuseID         string
 	Revision       int64
 	CredentialID   []byte
 	CredentialJson []byte
@@ -119,7 +118,6 @@ type PairEndpoint struct {
 	Name     string
 	Status   string
 	Terminal int64
-	Pinned   int64
 }
 
 type Project struct {

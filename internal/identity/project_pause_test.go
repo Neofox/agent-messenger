@@ -7,13 +7,10 @@ import (
 
 func TestProjectPauseClosesOpenLinks(t *testing.T) {
 	ctx := t.Context()
-	r, alex, sam, path := muses(t)
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	a := approvedClient(t, r, alex.Owner, "writer")
-	b := approvedClient(t, r, sam.Owner, "reviewer")
-	other := approvedClient(t, r, alex.Owner, "other")
+	r, a, b, path := linkClients(t, false)
+	other := approvedClient(t, r, a.Owner, "other")
+	writer := projectClient(t, r, a.Owner, "author", "kite")
+	reviewer := projectClient(t, r, a.Owner, "reader", "kite")
 	active := startLink(t, r, a, b, "first")
 	if r.DecidePair(ctx, a.Owner.Token, active, "allow") != nil || r.DecidePair(ctx, b.Owner.Token, active, "accept") != nil {
 		t.Fatal("consent")
@@ -26,16 +23,13 @@ func TestProjectPauseClosesOpenLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	released := startLink(t, r, b, other, "released")
-	if err := r.DecidePair(ctx, b.Owner.Token, released, "allow"); err != nil {
+	released := releaseLink(t, r, b, other, "released")
+	proposed := startLink(t, r, a, other, "proposed")
+	unrelated := startLink(t, r, writer, reviewer, "unrelated")
+	if err := r.SetProjectPaused(ctx, a.Owner.Token, "household", true); err != nil {
 		t.Fatal(err)
 	}
-	legacy := request(t, r, sam, a, "legacy")
-	unrelated := request(t, r, alex, sam, "muses")
-	if err := r.SetProjectPaused(ctx, alex.Owner.Token, "household", true); err != nil {
-		t.Fatal(err)
-	}
-	next := approvedClient(t, r, alex.Owner, "next")
+	next := approvedClient(t, r, a.Owner, "next")
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -61,21 +55,16 @@ func TestProjectPauseClosesOpenLinks(t *testing.T) {
 			t.Fatal("paused project accepted a new request")
 		}
 	}
-	if _, err := r.RequestPair(ctx, sam.Owner.Token, sam.Keys.Send, next.Agent.ID, "new", "note"); err != ErrDenied {
-		t.Fatal("paused project allowed Muse")
-	}
 	var rejected int
-	if err := r.db.QueryRow("SELECT count(*) FROM direct_messages WHERE request_key IN ('new','fresh')").Scan(&rejected); err != nil || rejected != 0 {
+	if err := r.db.QueryRow("SELECT count(*) FROM direct_messages WHERE request_key='fresh'").Scan(&rejected); err != nil || rejected != 0 {
 		t.Fatal("stored rejected note")
 	}
-	if err := r.SetProjectPaused(ctx, alex.Owner.Token, "household", false); err != nil {
+	if err := r.SetProjectPaused(ctx, a.Owner.Token, "household", false); err != nil {
 		t.Fatal(err)
 	}
-	checkView(t, r, alex, sam, unrelated, "outgoing", firstNote, 0)
-	for _, id := range []string{released, legacy} {
-		if r.DecidePair(ctx, alex.Owner.Token, id, "accept") != ErrDenied {
-			t.Fatal("restored released request")
-		}
+	checkView(t, r, writer, reviewer, unrelated, "proposed", firstNote, 0)
+	if r.DecidePair(ctx, a.Owner.Token, released, "accept") != ErrDenied || r.DecidePair(ctx, a.Owner.Token, proposed, "allow") != ErrDenied {
+		t.Fatal("restored a request from the paused project")
 	}
 	if _, err := r.ClientStart(ctx, a.Keys.Send, b.Agent.Address, "first", firstNote); err != ErrDenied {
 		t.Fatal("reused old key")

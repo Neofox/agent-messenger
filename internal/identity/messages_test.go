@@ -8,27 +8,24 @@ import (
 
 func TestDirectAccess(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, _ := muses(t)
-	third, keys, err := r.Claim(ctx, mustInvite(t, r, b.Owner, "scout"))
-	if err != nil || r.Approve(ctx, b.Owner.Token, third.ID) != nil {
-		t.Fatal("enroll third agent")
-	}
-	id := request(t, r, a, b, "start")
+	r, a, b, _ := museClients(t)
+	third := approvedClient(t, r, b.Owner, "scout")
+	id := releaseLink(t, r, a, b, "start")
 	if r.DecidePair(ctx, b.Owner.Token, id, "accept") != nil {
 		t.Fatal("accept")
 	}
 	first := checkView(t, r, a, b, id, "active", "", 1).Messages[0]
-	for _, bad := range []string{a.Owner.Token, b.Keys.Listen, b.Keys.Send, keys.Read} {
-		if got, err := r.Incoming(ctx, bad, id); err != ErrDenied || got != nil {
+	for _, bad := range []string{a.Owner.Token, b.Keys.Listen, b.Keys.Send, third.Keys.Read} {
+		if got, err := r.ClientRead(ctx, bad, id, first.ID); err != ErrDenied || got != (ClientMessage{}) {
 			t.Fatal("read isolation failed")
 		}
 	}
-	for _, bad := range []string{b.Owner.Token, b.Keys.Listen, b.Keys.Read, keys.Send} {
+	for _, bad := range []string{b.Owner.Token, b.Keys.Listen, b.Keys.Read, third.Keys.Send} {
 		if got, err := r.SendDirect(ctx, bad, id, "start", "reply", first.ID); err != ErrDenied || got != "" {
 			t.Fatal("send isolation failed")
 		}
 	}
-	if _, err := r.RequestPair(ctx, a.Owner.Token, a.Keys.Send, third.ID, "start", firstNote); err != ErrDenied {
+	if _, err := r.ClientStart(ctx, a.Keys.Send, third.Agent.Address, "start", firstNote); err != ErrDenied {
 		t.Fatal("request retry changed destination")
 	}
 	if _, err := r.SendDirect(ctx, a.Keys.Send, id, "start", firstNote, ""); err != ErrDenied {
@@ -58,16 +55,16 @@ func TestDirectAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := checkView(t, r, b, a, id, "active", "", 3)
-	got, err := r.Incoming(ctx, a.Keys.Read, id)
-	want := DirectMessage{ID: reply, SenderID: b.Agent.ID, Body: "reply", ReplyTo: first.ID, At: r.now()}
-	if err != nil || len(got) != 1 || got[0] != want || view.Messages[1] != want {
+	got, err := r.ClientRead(ctx, a.Keys.Read, id, reply)
+	want := ClientMessage{ThreadID: id, ID: reply, From: b.Agent.Address, Body: "reply", ReplyTo: first.ID, At: r.now()}
+	if err != nil || got != want || view.Messages[1].ID != reply || view.Messages[1].SenderID != b.Agent.ID {
 		t.Fatal("reply not delivered to initiator")
 	}
-	got, err = r.Incoming(ctx, b.Keys.Read, id)
-	if err != nil || len(got) != 2 || got[0] != first || got[1].ID != last || got[1] != view.Messages[2] {
+	inbox, err := r.ClientInbox(ctx, b.Keys.Read)
+	if err != nil || len(inbox) != 2 || inbox[0].ID != first.ID || inbox[1].ID != last || view.Messages[2].ID != last {
 		t.Fatal("recipient order or isolation failed")
 	}
-	checkPairEvents(t, r, a, "pair_requested", "pair_accepted", "message_received", "message_sent")
+	checkPairEvents(t, r, a, "pair_proposed", "pair_allowed", "pair_accepted", "message_received", "message_sent")
 	checkPairEvents(t, r, b, "pair_received", "pair_accepted", "message_sent", "message_received")
 }
 
@@ -109,8 +106,8 @@ func TestDirectLimits(t *testing.T) {
 
 func TestDirectRePair(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, _ := muses(t)
-	id := request(t, r, a, b, "start")
+	r, a, b, _ := museClients(t)
+	id := releaseLink(t, r, a, b, "start")
 	if r.DecidePair(ctx, b.Owner.Token, id, "accept") != nil {
 		t.Fatal("accept")
 	}
@@ -127,11 +124,11 @@ func TestDirectRePair(t *testing.T) {
 		t.Fatal("disconnect")
 	}
 	checkView(t, r, a, b, "", "idle", "", 0)
-	fresh := request(t, r, b, a, "fresh")
+	fresh := releaseLink(t, r, b, a, "fresh")
 	if fresh == id || r.DecidePair(ctx, a.Owner.Token, fresh, "accept") != nil {
 		t.Fatal("fresh request failed")
 	}
-	if got, err := r.Incoming(ctx, b.Keys.Read, id); err != ErrDenied || got != nil {
+	if got, err := r.ClientRead(ctx, b.Keys.Read, id, old); err != ErrDenied || got != (ClientMessage{}) {
 		t.Fatal("closed mail accessible")
 	}
 	for _, bad := range [][3]string{{id, "mail", ""}, {fresh, "mail", ""}, {fresh, "new", old}} {
@@ -139,13 +136,13 @@ func TestDirectRePair(t *testing.T) {
 			t.Fatal("old authorization reused")
 		}
 	}
-	checkView(t, r, b, a, fresh, "active", "", 1)
+	first := checkView(t, r, b, a, fresh, "active", "", 1).Messages[0]
 	if r.Disable(ctx, b.Owner.Token, b.Agent.ID) != nil {
 		t.Fatal("disable")
 	}
-	if got, err := r.Incoming(ctx, a.Keys.Read, fresh); err != ErrDenied || got != nil {
+	if got, err := r.ClientRead(ctx, a.Keys.Read, fresh, first.ID); err != ErrDenied || got != (ClientMessage{}) {
 		t.Fatal("disabled thread still readable")
 	}
-	checkPairEvents(t, r, a, "pair_requested", "pair_accepted", "message_sent", "pair_disconnected", "pair_received", "pair_accepted", "pair_disconnected")
-	checkPairEvents(t, r, b, "pair_received", "pair_accepted", "message_received", "pair_disconnected", "pair_requested", "pair_accepted", "pair_disconnected")
+	checkPairEvents(t, r, a, "pair_proposed", "pair_allowed", "pair_accepted", "message_sent", "pair_disconnected", "pair_received", "pair_accepted", "pair_disconnected")
+	checkPairEvents(t, r, b, "pair_received", "pair_accepted", "message_received", "pair_disconnected", "pair_proposed", "pair_allowed", "pair_accepted", "pair_disconnected")
 }

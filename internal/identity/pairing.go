@@ -44,11 +44,11 @@ func lookupParticipants(ctx context.Context, q *dbgen.Queries, fromID, toID stri
 	if err != nil {
 		return participants{}, requiredRow(err)
 	}
-	p := participants{from, to}
-	if from.ID == to.ID || (from.OwnerID == to.OwnerID && !p.terminals()) {
+	terminal := clientid.Valid(from.ID)
+	if from.ID == to.ID || terminal != clientid.Valid(to.ID) || (from.OwnerID == to.OwnerID && !terminal) {
 		return participants{}, ErrDenied
 	}
-	return p, nil
+	return participants{from, to}, nil
 }
 
 func (r *Registry) pairEvents(ctx context.Context, q *dbgen.Queries, p participants, fromKind, toKind string) error {
@@ -61,7 +61,7 @@ func (r *Registry) pairEvents(ctx context.Context, q *dbgen.Queries, p participa
 	return r.appendEvent(ctx, q, p.to.OwnerID, Event{Kind: toKind, AgentID: p.to.ID, Name: p.to.Name})
 }
 
-// RequestPair binds the owner's consent and a held note to one exact peer.
+// RequestPair binds a demo owner's consent and a held note to one simulated peer.
 func (r *Registry) RequestPair(ctx context.Context, ownerToken, sendKey, peerID, key, body string) (string, error) {
 	if !validMessage(key, body) {
 		return "", ErrDenied
@@ -80,7 +80,7 @@ func (r *Registry) RequestPair(ctx context.Context, ownerToken, sendKey, peerID,
 		if err != nil {
 			return err
 		}
-		if owner.ID != sender.OwnerID || !p.active() || p.from.OwnerID == p.to.OwnerID || p.terminals() {
+		if owner.ID != sender.OwnerID || !p.active() || p.terminals() {
 			return ErrDenied
 		}
 
@@ -139,9 +139,6 @@ func (r *Registry) startPair(ctx context.Context, q *dbgen.Queries, p participan
 			return ClientLink{}, err
 		}
 		fromKind, toKind = "pair_proposed", ""
-	} else if _, err := q.OpenPairByID(ctx, id); err != nil {
-		// Apply the same pinned Muse requirements as reads and restart.
-		return ClientLink{}, requiredRow(err)
 	}
 	return ClientLink{ThreadID: id, State: "pending"}, r.pairEvents(ctx, q, p, fromKind, toKind)
 }

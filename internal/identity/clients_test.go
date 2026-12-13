@@ -21,7 +21,7 @@ func digests(keys Keys) clientid.Digests {
 }
 
 func TestClaimClient(t *testing.T) {
-	r, a, b, path := muses(t)
+	r, a, b, path := museClients(t)
 	ctx := t.Context()
 	keys := clientKeys()
 	d := digests(keys)
@@ -46,9 +46,6 @@ func TestClaimClient(t *testing.T) {
 		invalid := d
 		invalid.Read = value
 		deny(inv, target, invalid)
-	}
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
 	}
 	recovery := newToken()
 	session := mustCommit(t, r, registration("alex", "first", recovery))
@@ -88,9 +85,6 @@ func TestClaimClient(t *testing.T) {
 	for scope, key := range (enrollment{Keys: keys}).credentials() {
 		checkAccess(t, r, key, scope, Agent{})
 	}
-	if got, err := r.ClientTarget(ctx, target); err != ErrDenied || got != (Agent{}) {
-		t.Fatal("pending target exposed")
-	}
 	if _, err := r.ClientInbox(ctx, keys.Read); err != ErrDenied {
 		t.Fatal("pending inbox exposed")
 	}
@@ -107,14 +101,6 @@ func TestClaimClient(t *testing.T) {
 	}
 	if r.ApproveClient(ctx, a.Owner.Token, id, "household") != ErrDenied {
 		t.Fatal("moved active client")
-	}
-	if got, err := r.ClientTarget(ctx, target); err != nil || got != client {
-		t.Fatal("unresolvable client")
-	}
-	for _, addr := range []string{"@sam/nova", "@Alex/nova", target + " ", "@alex/nov", "@alex/muse"} {
-		if got, err := r.ClientTarget(ctx, addr); err != ErrDenied || got != (Agent{}) {
-			t.Fatal("wrong target resolved")
-		}
 	}
 	for scope, key := range (enrollment{Keys: keys}).credentials() {
 		checkAccess(t, r, key, scope, client)
@@ -145,6 +131,13 @@ func TestClaimClient(t *testing.T) {
 	}
 }
 
+// These names belong to ordinary enrolled terminals, just like any other name.
+func museClients(t *testing.T) (*Registry, enrollment, enrollment, string) {
+	t.Helper()
+	r, owners, path := profileRegistry(t)
+	return r, approvedClient(t, r, owners[0], "muse"), approvedClient(t, r, owners[1], "muse"), path
+}
+
 func approvedClient(t *testing.T, r *Registry, owner Owner, name string) enrollment {
 	t.Helper()
 	return projectClient(t, r, owner, name, "household")
@@ -162,19 +155,12 @@ func projectClient(t *testing.T, r *Registry, owner Owner, name, project string)
 }
 
 func TestClientConversations(t *testing.T) {
-	r, a, b, _ := muses(t)
+	r, a, b, _ := museClients(t)
 	ctx := t.Context()
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
 	nova := approvedClient(t, r, a.Owner, "nova")
 	other := approvedClient(t, r, b.Owner, "nova")
-	original := request(t, r, a, b, "original")
-	if err := r.DecidePair(ctx, b.Owner.Token, original, "accept"); err != nil {
-		t.Fatal(err)
-	}
-	first := request(t, r, b, nova, "one")
-	second := request(t, r, a, other, "two")
+	first := releaseLink(t, r, b, nova, "one")
+	second := releaseLink(t, r, a, other, "two")
 	if r.DecidePair(ctx, b.Owner.Token, second, "accept") != nil {
 		t.Fatal("accept")
 	}
@@ -220,16 +206,13 @@ func TestClientConversations(t *testing.T) {
 
 func TestClientInbox(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, path := muses(t)
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
+	r, a, b, path := museClients(t)
 	nova := approvedClient(t, r, a.Owner, "nova")
 	other := approvedClient(t, r, a.Owner, "other")
-	id := request(t, r, b, nova, "one")
-	unrelated := request(t, r, b, other, "two")
-	seeded := request(t, r, b, a, "original")
-	if err := r.DecidePair(ctx, a.Owner.Token, seeded, "accept"); err != nil {
+	id := releaseLink(t, r, b, nova, "one")
+	unrelated := releaseLink(t, r, b, other, "two")
+	third := releaseLink(t, r, b, a, "original")
+	if err := r.DecidePair(ctx, a.Owner.Token, third, "accept"); err != nil {
 		t.Fatal(err)
 	}
 	var first string
@@ -262,11 +245,12 @@ func TestClientInbox(t *testing.T) {
 		r.DecidePair(ctx, a.Owner.Token, unrelated, "accept") != nil {
 		t.Fatal("consent")
 	}
-	for _, key := range []string{nova.Keys.Send, nova.Keys.Listen, b.Keys.Read, a.Owner.Token, nova.Agent.ID} {
+	for _, key := range []string{nova.Keys.Send, nova.Keys.Listen, a.Owner.Token, nova.Agent.ID} {
 		denyInbox(key)
 	}
 	foreign := checkView(t, r, b, other, unrelated, "active", "", 1).Messages[0].ID
-	denyRead(nova.Keys.Read, seeded, checkView(t, r, b, a, seeded, "active", "", 1).Messages[0].ID)
+	denyRead(b.Keys.Read, id, first)
+	denyRead(nova.Keys.Read, third, checkView(t, r, b, a, third, "active", "", 1).Messages[0].ID)
 	denyRead(nova.Keys.Read, id, "")
 	denyRead(nova.Keys.Read, "", first)
 	denyRead(nova.Keys.Read, unrelated, foreign)
@@ -351,7 +335,4 @@ func TestClientInbox(t *testing.T) {
 	}
 	denyInbox(other.Keys.Read)
 	denyRead(other.Keys.Read, unrelated, foreign)
-	if got, err := r.ClientTarget(ctx, other.Agent.Address); err != ErrDenied || got != (Agent{}) {
-		t.Fatal("disabled target")
-	}
 }

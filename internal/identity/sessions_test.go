@@ -49,12 +49,9 @@ func denySession(t *testing.T, r *Registry, token string) {
 
 func TestPasskeySessions(t *testing.T) {
 	ctx := t.Context()
-	r, a, _, _ := muses(t)
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
+	r, owners, _ := profileRegistry(t)
 	account, err := r.Account(ctx, "alex")
-	if err != nil || account.ID != a.Owner.ID || account.Handle != "alex" || account.Revision != 0 || len(account.CredentialID)+len(account.CredentialJSON) != 0 {
+	if err != nil || account.ID != owners[0].ID || account.Handle != "alex" || account.Revision != 0 || len(account.CredentialID)+len(account.CredentialJSON) != 0 {
 		t.Fatal("missing or already enrolled account")
 	}
 	denyCommit := func(u PasskeyUpdate) {
@@ -88,7 +85,7 @@ func TestPasskeySessions(t *testing.T) {
 	second := mustCommit(t, r, login)
 	denyCommit(login)
 	got, err := r.CheckRecovery(ctx, "alex", code)
-	if err != nil || got.Revision != 2 || got.ID != a.Owner.ID || !bytes.Equal(got.CredentialJSON, login.CredentialJSON) {
+	if err != nil || got.Revision != 2 || got.ID != owners[0].ID || !bytes.Equal(got.CredentialJSON, login.CredentialJSON) {
 		t.Fatal("login lost recovery or credential changes")
 	}
 	recovery := registration("alex", "third", replacement)
@@ -142,10 +139,7 @@ func TestPasskeySessions(t *testing.T) {
 
 func TestProfileSecrets(t *testing.T) {
 	ctx := t.Context()
-	r, _, _, path := muses(t)
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
+	r, _, path := profileRegistry(t)
 	owners, err := r.ResumeProfile(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +157,7 @@ func TestProfileSecrets(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, o := range owners {
-			for _, secret := range []string{o.Token, o.SendKey, code, session.Token} {
+			for _, secret := range []string{o.Token, code, session.Token} {
 				if bytes.Contains(data, []byte(secret)) {
 					t.Fatal("plaintext secret in profile")
 				}
@@ -174,10 +168,7 @@ func TestProfileSecrets(t *testing.T) {
 
 func TestPasskeyRace(t *testing.T) {
 	ctx := t.Context()
-	r, _, _, path := muses(t)
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
+	r, _, path := profileRegistry(t)
 	other := openTestRegistry(t, path)
 	other.now = r.now
 	mustCommit(t, r, registration("alex", "current", newToken()))
@@ -207,10 +198,7 @@ func TestPasskeyRace(t *testing.T) {
 
 func TestPasskeyRollback(t *testing.T) {
 	ctx := t.Context()
-	r, _, _, _ := muses(t)
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
+	r, _, _ := profileRegistry(t)
 	code := newToken()
 	s := mustCommit(t, r, registration("alex", "original", code))
 	if _, err := r.db.ExecContext(ctx, `CREATE TRIGGER fail_session BEFORE INSERT ON owner_sessions

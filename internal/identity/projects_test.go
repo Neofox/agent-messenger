@@ -5,104 +5,19 @@ import (
 	"testing"
 )
 
-// Remove only additions from v3. Old approval events had no scope.
-const versionTwo = `
-DROP VIEW live_pairs;
-DROP VIEW live_routes;
-DROP VIEW approved_terminals;
-DROP TABLE terminal_projects;
-DROP TABLE projects;
-DROP INDEX agent_owner;
-UPDATE audit_events SET scope='' WHERE kind='approved';
-PRAGMA user_version=2;`
-
-func TestProjectUpgrade(t *testing.T) {
-	ctx := t.Context()
-	r, a, b, path := linkClients(t, false)
-	pending, err := r.ClaimClient(ctx, mustInvite(t, r, a.Owner, "pending"), "@alex/pending", digests(clientKeys()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := startLink(t, r, a, b, "first")
-	if r.DecidePair(ctx, a.Owner.Token, id, "allow") != nil || r.DecidePair(ctx, b.Owner.Token, id, "accept") != nil {
-		t.Fatal("consent")
-	}
-	msg := expectReview(t, r, b, a, id, "active").Messages[0].ID
-	if r.ClientAck(ctx, b.Keys.Read, id, msg) != nil || r.MarkOwnerRead(ctx, b.Owner.Token, id, msg) != nil {
-		t.Fatal("read history")
-	}
-	marker, err := r.ProfileDigest(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.db.Exec(versionTwo); err != nil {
-		t.Fatal(err)
-	}
-	before, err := r.Audit(ctx, a.Owner.Token)
-	if err != nil || r.Close() != nil {
-		t.Fatal("close")
-	}
-	if got, err := OpenExisting(path); err == nil {
-		got.Close()
-		t.Fatal("unverified upgrade")
-	}
-	wrong := marker
-	wrong[0] ^= 1
-	if got, err := OpenProfile(path, wrong); err == nil {
-		got.Close()
-		t.Fatal("wrong marker")
-	}
-	for range 2 {
-		r, err = OpenProfile(path, marker)
-		if err != nil {
-			t.Fatal(err)
-		}
-		after, err := r.Audit(ctx, a.Owner.Token)
-		if err != nil || !slices.Equal(before, after) {
-			t.Fatal("changed audit")
-		}
-		for _, client := range []enrollment{a, b} {
-			agents, err := r.Agents(ctx, client.Owner.Token)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.ContainsFunc(agents, func(s AgentState) bool {
-				return s.ID == client.Agent.ID && s.Project == "household" && !s.ProjectPaused
-			}) {
-				t.Fatal("existing client not assigned to Household")
-			}
-			for _, s := range agents {
-				if s.ID != client.Agent.ID && (s.Project != "" || s.ProjectPaused) {
-					t.Fatal("assigned pending or nonterminal")
-				}
-			}
-		}
-		checkUnread(t, expectReview(t, r, b, a, id, "active"), 0, 0)
-		if m, err := r.ClientRead(ctx, b.Keys.Read, id, msg); err != nil || m.Body != firstNote {
-			t.Fatal("lost consent or history")
-		}
-		if err := r.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	r = openTestRegistry(t, path)
-	if err := r.ApproveClient(ctx, a.Owner.Token, pending.ID, "kite"); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestProjectApprovalRollback(t *testing.T) {
 	ctx := t.Context()
-	r, a, _, _ := muses(t)
+	r, owners, _ := profileRegistry(t)
+	a := owners[0]
 	keys := clientKeys()
-	pending, err := r.ClaimClient(ctx, mustInvite(t, r, a.Owner, "writer"), "@alex/writer", digests(keys))
+	pending, err := r.ClaimClient(ctx, mustInvite(t, r, a, "writer"), "@alex/writer", digests(keys))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.db.Exec("CREATE TRIGGER fail_approval BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'error'); END"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.ApproveClient(ctx, a.Owner.Token, pending.ID, "kite"); err != errStore {
+	if err := r.ApproveClient(ctx, a.Token, pending.ID, "kite"); err != errStore {
 		t.Fatal("approval succeeded without audit")
 	}
 	checkAccess(t, r, keys.Read, "read", Agent{})
@@ -113,7 +28,7 @@ func TestProjectApprovalRollback(t *testing.T) {
 	if _, err := r.db.Exec("DROP TRIGGER fail_approval"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.ApproveClient(ctx, a.Owner.Token, pending.ID, "kite"); err != nil {
+	if err := r.ApproveClient(ctx, a.Token, pending.ID, "kite"); err != nil {
 		t.Fatal(err)
 	}
 	checkAccess(t, r, keys.Read, "read", pending)
@@ -121,16 +36,14 @@ func TestProjectApprovalRollback(t *testing.T) {
 
 func TestPrivateProjectConsent(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, path := muses(t)
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	writer := projectClient(t, r, a.Owner, "writer", "kite")
-	reviewer := projectClient(t, r, a.Owner, "reviewer", "kite")
-	other := projectClient(t, r, a.Owner, "other", "kite")
-	different := projectClient(t, r, a.Owner, "different", "saturn")
-	collision := projectClient(t, r, b.Owner, "collision", "kite")
-	household := approvedClient(t, r, a.Owner, "shared")
+	r, owners, path := profileRegistry(t)
+	a, b := owners[0], owners[1]
+	writer := projectClient(t, r, a, "writer", "kite")
+	reviewer := projectClient(t, r, a, "reviewer", "kite")
+	other := projectClient(t, r, a, "other", "kite")
+	different := projectClient(t, r, a, "different", "saturn")
+	collision := projectClient(t, r, b, "collision", "kite")
+	household := approvedClient(t, r, a, "shared")
 	var before, after int
 	if err := r.db.QueryRow("SELECT count(*) FROM audit_events").Scan(&before); err != nil {
 		t.Fatal(err)
@@ -142,11 +55,6 @@ func TestPrivateProjectConsent(t *testing.T) {
 			}
 		}
 	}
-	for _, pair := range [][2]enrollment{{writer, b}, {b, writer}} {
-		if id, err := r.RequestPair(ctx, pair[0].Owner.Token, pair[0].Keys.Send, pair[1].Agent.ID, "muse", firstNote); err != ErrDenied || id != "" {
-			t.Error("Muse bypassed private project")
-		}
-	}
 	if err := r.db.QueryRow("SELECT (SELECT count(*) FROM audit_events)+(SELECT count(*) FROM pairs)+(SELECT count(*) FROM direct_messages)").Scan(&after); err != nil || after != before {
 		t.Fatal("denied starts left residue")
 	}
@@ -154,7 +62,7 @@ func TestPrivateProjectConsent(t *testing.T) {
 	if inbox, err := r.ClientInbox(ctx, reviewer.Keys.Read); err != nil || len(inbox) != 0 {
 		t.Fatal("project implied consent")
 	}
-	if r.DecidePair(ctx, b.Owner.Token, id, "allow") != ErrDenied || r.DecidePair(ctx, a.Owner.Token, id, "allow") != nil {
+	if r.DecidePair(ctx, b.Token, id, "allow") != ErrDenied || r.DecidePair(ctx, a.Token, id, "allow") != nil {
 		t.Fatal("wrong approving owner")
 	}
 	if err := r.Close(); err != nil {
@@ -209,9 +117,6 @@ func TestLiveProjectEligibility(t *testing.T) {
 			if m, err := r.ClientRead(ctx, b.Keys.Read, id, msg); err != ErrDenied || m != (ClientMessage{}) {
 				t.Error("read body")
 			}
-			if _, err := r.Incoming(ctx, b.Keys.Read, id); err != ErrDenied {
-				t.Error("read history")
-			}
 			if r.ClientAck(ctx, b.Keys.Read, id, msg) != ErrDenied || r.MarkOwnerRead(ctx, b.Owner.Token, id, msg) != ErrDenied {
 				t.Error("advanced read state")
 			}
@@ -235,12 +140,8 @@ func TestLiveProjectEligibility(t *testing.T) {
 
 func TestApprovalKeepsProjectPaused(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, _ := muses(t)
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	c := approvedClient(t, r, a.Owner, "writer")
-	id := request(t, r, b, c, "muse")
+	r, a, b, _ := museClients(t)
+	id := releaseLink(t, r, b, a, "first")
 	if _, err := r.db.Exec("UPDATE projects SET paused=1"); err != nil {
 		t.Fatal(err)
 	}
@@ -250,34 +151,32 @@ func TestApprovalKeepsProjectPaused(t *testing.T) {
 		t.Fatal("approval reset paused project")
 	}
 	if r.DecidePair(ctx, a.Owner.Token, id, "accept") != ErrDenied {
-		t.Error("accepted paused Muse link")
+		t.Error("accepted paused link")
 	}
-	if got, err := r.RequestPair(ctx, b.Owner.Token, b.Keys.Send, c.Agent.ID, "muse", firstNote); err != ErrDenied || got != "" {
-		t.Error("retried paused Muse link")
+	if got, err := r.ClientStart(ctx, b.Keys.Send, a.Agent.Address, "first", firstNote); err != ErrDenied || got != (ClientLink{}) {
+		t.Error("retried paused link")
 	}
-	if _, err := r.ClientStart(ctx, c.Keys.Send, next.Agent.Address, "first", firstNote); err != ErrDenied {
+	if _, err := r.ClientStart(ctx, a.Keys.Send, next.Agent.Address, "first", firstNote); err != ErrDenied {
 		t.Fatal("started paused link")
 	}
 }
 
-func TestPinnedTerminalStillRequiresProject(t *testing.T) {
+func TestMuseRequiresSameProject(t *testing.T) {
 	ctx := t.Context()
-	r, owners, _ := enrollmentRegistry(t)
+	r, owners, _ := profileRegistry(t)
 	a := projectClient(t, r, owners[0], "muse", "kite")
 	b := approvedClient(t, r, owners[1], "muse")
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := r.ClientStart(ctx, b.Keys.Send, a.Agent.Address, "first", firstNote); err != ErrDenied {
-		t.Fatal("pin bypassed terminal project")
+		t.Fatal("name bypassed terminal project")
 	}
 }
 
 func TestProjectIntegrityWithoutOpenContacts(t *testing.T) {
 	for name, damage := range map[string]string{
-		"missing":     "DELETE FROM terminal_projects WHERE agent_id=?",
-		"changed":     "UPDATE terminal_projects SET project='kite' WHERE agent_id=?",
-		"nonterminal": "INSERT INTO terminal_projects SELECT id,owner_id,'kite' FROM agents WHERE name='muse' AND owner_id=(SELECT owner_id FROM agents WHERE id=?)",
+		"missing":       "DELETE FROM terminal_projects WHERE agent_id=?",
+		"missing scope": "UPDATE audit_events SET scope='' WHERE kind='approved' AND agent_id=?",
+		"changed":       "UPDATE terminal_projects SET project='kite' WHERE agent_id=?",
+		"nonterminal":   "INSERT INTO terminal_projects SELECT id,owner_id,'kite' FROM agents WHERE name='muse' AND owner_id=(SELECT owner_id FROM agents WHERE id=?)",
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, a, _, path := muses(t)

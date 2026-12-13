@@ -8,17 +8,15 @@ import (
 
 func linkClients(t *testing.T, shared bool) (*Registry, enrollment, enrollment, string) {
 	t.Helper()
-	r, a, b, path := muses(t)
-	if err := r.InitializeProfile(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	r, owners, path := profileRegistry(t)
+	a, b := owners[0], owners[1]
 	if shared {
 		b = a
 	}
-	return r, approvedClient(t, r, a.Owner, "writer"), approvedClient(t, r, b.Owner, "reviewer"), path
+	return r, approvedClient(t, r, a, "writer"), approvedClient(t, r, b, "reviewer"), path
 }
 
-func TestLegacyRequestCannotBypassClientApproval(t *testing.T) {
+func TestDemoRequestCannotBypassClientApproval(t *testing.T) {
 	r, a, b, _ := linkClients(t, false)
 	if id, err := r.RequestPair(t.Context(), a.Owner.Token, a.Keys.Send, b.Agent.ID, "start", firstNote); err != ErrDenied || id != "" {
 		t.Fatal("owner bypassed terminal proposal")
@@ -34,7 +32,10 @@ func TestRequirePositiveConsent(t *testing.T) {
 	if _, err := r.SendDirect(ctx, b.Keys.Send, "forged", "send", firstNote, ""); err != ErrDenied {
 		t.Error("sent without consent")
 	}
-	if _, err := r.Incoming(ctx, a.Keys.Read, "forged"); err != ErrDenied {
+	if _, err := r.db.Exec("INSERT INTO direct_messages VALUES (1,'note','forged',?,'first',1,'secret','',1)", a.Agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ClientRead(ctx, b.Keys.Read, "forged", "note"); err != ErrDenied {
 		t.Error("read without consent")
 	}
 	if err := r.Close(); err != nil {
@@ -53,6 +54,15 @@ func startLink(t *testing.T, r *Registry, a, b enrollment, key string) string {
 		t.Fatal("failed to propose pair", err)
 	}
 	return link.ThreadID
+}
+
+func releaseLink(t *testing.T, r *Registry, a, b enrollment, key string) string {
+	t.Helper()
+	id := startLink(t, r, a, b, key)
+	if err := r.DecidePair(t.Context(), a.Owner.Token, id, "allow"); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 func expectLinks(t *testing.T, r *Registry, e enrollment, want ...ClientLink) {
@@ -265,9 +275,6 @@ func TestSharedOwnerTerminalTraffic(t *testing.T) {
 func TestClientStartScopeAndTarget(t *testing.T) {
 	ctx := t.Context()
 	r, m, n, _ := muses(t)
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
 	a, b := approvedClient(t, r, m.Owner, "writer"), approvedClient(t, r, n.Owner, "reviewer")
 	pending := clientKeys()
 	if _, err := r.ClaimClient(ctx, mustInvite(t, r, m.Owner, "pending"), "@alex/pending", digests(pending)); err != nil {
@@ -287,38 +294,34 @@ func TestClientStartScopeAndTarget(t *testing.T) {
 	for _, key := range []string{a.Keys.Read, m.Keys.Send, a.Owner.Token, a.Keys.Listen, pending.Send} {
 		deny(key, b.Agent.Address, "id", firstNote)
 	}
-	for _, peer := range []string{a.Agent.Address, m.Agent.Address, n.Agent.Address, "@alex/pending", "@sam/Reviewer", b.Agent.Address + " ", b.Agent.ID} {
+	for _, peer := range []string{a.Agent.Address, m.Agent.Address, n.Agent.Address, "@alex/pending", "@alex/reviewer", "@sam/review", "@sam/Reviewer", b.Agent.Address + " ", b.Agent.ID} {
 		deny(a.Keys.Send, peer, "id", firstNote)
 	}
 	deny(a.Keys.Send, b.Agent.Address, "!", firstNote)
 	deny(a.Keys.Send, b.Agent.Address, "id", strings.Repeat("a", 513))
-	id := request(t, r, m, b, "legacy")
+	id := releaseLink(t, r, a, b, "start")
 	expectLinks(t, r, b)
 	if err := r.DecidePair(ctx, b.Owner.Token, id, "accept"); err != nil {
 		t.Fatal(err)
 	}
-	expectLinks(t, r, b, ClientLink{id, m.Agent.Address, "active"})
+	expectLinks(t, r, b, ClientLink{id, a.Agent.Address, "active"})
 	if err := r.Disable(ctx, b.Owner.Token, b.Agent.ID); err != nil {
 		t.Fatal(err)
 	}
 	deny(a.Keys.Send, b.Agent.Address, "id", firstNote)
 }
 
-func TestClientThreadsHidesPendingLegacyStart(t *testing.T) {
+func TestClientThreadsHidesIncomingRequest(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, _ := muses(t)
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	client := approvedClient(t, r, a.Owner, "writer")
-	peer := approvedClient(t, r, a.Owner, "reviewer")
+	r, client, b, _ := linkClients(t, false)
+	peer := approvedClient(t, r, client.Owner, "reviewer")
 	pending := ClientLink{startLink(t, r, client, peer, "terminal"), peer.Agent.Address, "pending"}
-	legacy := request(t, r, client, b, "legacy")
+	incoming := releaseLink(t, r, b, client, "incoming")
 	expectLinks(t, r, client, pending)
-	if err := r.DecidePair(ctx, b.Owner.Token, legacy, "accept"); err != nil {
+	if err := r.DecidePair(ctx, client.Owner.Token, incoming, "accept"); err != nil {
 		t.Fatal(err)
 	}
-	expectLinks(t, r, client, pending, ClientLink{legacy, b.Agent.Address, "active"})
+	expectLinks(t, r, client, pending, ClientLink{incoming, b.Agent.Address, "active"})
 }
 
 func TestConcurrentClientStarts(t *testing.T) {
@@ -413,55 +416,6 @@ func TestClientCancellation(t *testing.T) {
 	}
 }
 
-func TestMuseIDWithClientPrefix(t *testing.T) {
-	ctx := t.Context()
-	r, a, b, path := muses(t)
-	const prefixID = "cli_abcdefghijklmnopqr"
-	if _, err := r.db.Exec("BEGIN; PRAGMA defer_foreign_keys=ON; UPDATE credentials SET agent_id=?1 WHERE agent_id=?2; UPDATE agents SET id=?1 WHERE id=?2; COMMIT", prefixID, a.Agent.ID); err != nil {
-		t.Fatal(err)
-	}
-	a.Agent.ID = prefixID
-	if err := r.InitializeProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	c := approvedClient(t, r, b.Owner, "client")
-	id := request(t, r, a, c, "legacy")
-	if err := r.DecidePair(ctx, c.Owner.Token, id, "accept"); err != nil {
-		t.Fatal("misclassified Muse", err)
-	}
-	expectLinks(t, r, c, ClientLink{id, a.Agent.Address, "active"})
-	v := expectReview(t, r, c, a, id, "active")
-	if r.ClientAck(ctx, c.Keys.Read, id, v.Messages[0].ID) != nil || r.MarkOwnerRead(ctx, c.Owner.Token, id, v.Messages[0].ID) != nil {
-		t.Fatal("legacy read failed")
-	}
-	marker, err := r.ProfileDigest(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.db.Exec(versionTwo + "DROP VIEW verified_pairs; DROP VIEW IF EXISTS pair_endpoints; DROP TABLE client_links; PRAGMA user_version=1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := OpenExisting(path); err == nil {
-		got.Close()
-		t.Fatal("upgraded without marker")
-	}
-	r, err = OpenProfile(path, marker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	checkUnread(t, expectReview(t, r, c, a, id, "active"), 0, 0)
-	if inbox, err := r.ClientInbox(ctx, c.Keys.Read); err != nil || len(inbox) != 0 {
-		t.Fatal("legacy acknowledgement lost")
-	}
-	if msg, err := r.ClientRead(ctx, c.Keys.Read, id, v.Messages[0].ID); err != nil || msg.Body != firstNote || msg.From != a.Agent.Address {
-		t.Fatal("legacy history lost")
-	}
-}
-
 func TestRejectMismatchedLinkEvidence(t *testing.T) {
 	for name, damage := range map[string]string{
 		"missing":     "DELETE FROM client_links",
@@ -502,22 +456,6 @@ func TestRejectMismatchedLinkEvidence(t *testing.T) {
 	}
 }
 
-func TestLegacyRequestRequiresPinnedMuse(t *testing.T) {
-	r, a, b, path := linkClients(t, false)
-	ctx := t.Context()
-	agent, keys, err := r.Claim(ctx, mustInvite(t, r, a.Owner, "unpinned"))
-	if err != nil || r.Approve(ctx, a.Owner.Token, agent.ID) != nil {
-		t.Fatal("legacy agent")
-	}
-	if _, err := r.RequestPair(ctx, a.Owner.Token, keys.Send, b.Agent.ID, "legacy", firstNote); err != ErrDenied {
-		t.Fatal("unpinned contact accepted")
-	}
-	if err := r.Close(); err != nil {
-		t.Fatal(err)
-	}
-	openTestRegistry(t, path)
-}
-
 func TestClosedReplyRequiresApproval(t *testing.T) {
 	for _, stage := range []string{"approved", "proposed", "released"} {
 		t.Run(stage, func(t *testing.T) {
@@ -554,5 +492,35 @@ func TestClosedReplyRequiresApproval(t *testing.T) {
 				t.Fatal("reopened closed reply without approval")
 			}
 		})
+	}
+}
+
+func TestRejectMixedEndpoints(t *testing.T) {
+	ctx := t.Context()
+	r, a, b, path := muses(t)
+	c := approvedClient(t, r, a.Owner, "writer")
+	d := approvedClient(t, r, b.Owner, "reviewer")
+	for _, pair := range [][2]enrollment{{a, d}, {c, b}} {
+		from, to := pair[0], pair[1]
+		if id, err := r.RequestPair(ctx, from.Owner.Token, from.Keys.Send, to.Agent.ID, "start", firstNote); err != ErrDenied || id != "" {
+			t.Error("started a mixed pair")
+		}
+		if _, err := r.Conversation(ctx, from.Owner.Token, from.Agent.ID, to.Agent.ID); err != ErrDenied {
+			t.Error("returned a mixed conversation")
+		}
+	}
+	// A closed pair is still checked for endpoint integrity on reopen.
+	id := request(t, r, a, b, "demo")
+	if err := r.DecidePair(ctx, b.Owner.Token, id, "decline"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.Exec("UPDATE pairs SET recipient_id = ? WHERE id = ?", d.Agent.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := OpenExisting(path); err != errStore || got != nil {
+		t.Fatal("reopened a mixed pair")
 	}
 }

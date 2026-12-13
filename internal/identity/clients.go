@@ -53,18 +53,6 @@ func (r *Registry) ClaimClient(ctx context.Context, invitation, claimedAddress s
 	return agent, nil
 }
 
-// ClientTarget resolves an exact address only for an approved, active client.
-func (r *Registry) ClientTarget(ctx context.Context, target string) (Agent, error) {
-	row, err := r.queries.ActiveByAddress(ctx, target)
-	if err != nil {
-		return Agent{}, storeError(requiredRow(err))
-	}
-	if !clientid.Valid(row.ID) {
-		return Agent{}, ErrDenied
-	}
-	return Agent{ID: row.ID, OwnerID: row.OwnerID, Address: target}, nil
-}
-
 // ClientConversation orients one open terminal link toward the viewing owner.
 type ClientConversation struct {
 	Local, Peer     string

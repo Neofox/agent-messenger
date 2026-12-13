@@ -32,9 +32,9 @@ func validMessage(key, body string) bool {
 	return senderKey.MatchString(key) && len(body) <= 512 && utf8.ValidString(body) && strings.TrimSpace(body) != ""
 }
 
-// authorizedPair orients the active pair with the credential holder first.
-func authorizedPair(ctx context.Context, q *dbgen.Queries, token, scope, threadID string) (participants, error) {
-	agent, err := q.ActiveAgent(ctx, dbgen.ActiveAgentParams{TokenDigest: tokenDigest(token), Scope: scope})
+// authorizedSender orients the active pair with the sender first.
+func authorizedSender(ctx context.Context, q *dbgen.Queries, token, threadID string) (participants, error) {
+	agent, err := q.ActiveAgent(ctx, dbgen.ActiveAgentParams{TokenDigest: tokenDigest(token), Scope: "send"})
 	if err != nil {
 		return participants{}, requiredRow(err)
 	}
@@ -69,7 +69,7 @@ func (r *Registry) SendDirect(ctx context.Context, sendKey, threadID, key, body,
 	}
 	var id string
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		p, err := authorizedPair(ctx, q, sendKey, "send", threadID)
+		p, err := authorizedSender(ctx, q, sendKey, threadID)
 		if err != nil {
 			return err
 		}
@@ -104,29 +104,4 @@ func (r *Registry) SendDirect(ctx context.Context, sendKey, threadID, key, body,
 		return "", err
 	}
 	return id, nil
-}
-
-// Incoming returns received messages in commit order without acknowledging them.
-func (r *Registry) Incoming(ctx context.Context, readKey, threadID string) ([]DirectMessage, error) {
-	var messages []DirectMessage
-	err := r.write(ctx, func(q *dbgen.Queries) error {
-		p, err := authorizedPair(ctx, q, readKey, "read", threadID)
-		if err != nil {
-			return err
-		}
-		rows, err := q.ThreadMessages(ctx, threadID)
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			if row.SenderID == p.to.ID {
-				messages = append(messages, directMessage(row))
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return messages, nil
 }

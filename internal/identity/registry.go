@@ -24,16 +24,7 @@ var ErrDenied = errors.New("identity operation denied")
 var errStore = errors.New("identity storage unavailable")
 
 //go:embed schema.sql
-var legacySchema string
-
-//go:embed read_state.sql
-var readSchema string
-
-//go:embed links.sql
-var linkSchema string
-
-//go:embed projects.sql
-var projectSchema string
+var schema string
 
 var canonicalName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
@@ -110,55 +101,45 @@ func openRegistry(path string, create bool, marker *[sha256.Size]byte) (*Registr
 	return &Registry{db: db, queries: dbgen.New(db), now: time.Now}, nil
 }
 
-// Only a verified dashboard profile may upgrade. Hold the SQLite write lock
-// across schema inspection, marker verification and installation.
+// Install the schema only in an empty database. Validate every registry
+// under the write lock before any owner credentials can be rebound.
 func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
+	ctx := context.Background()
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var version int
-	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	schema := legacySchema + readSchema + linkSchema + projectSchema
-	var upgrade string
-	switch {
-	case fresh && version == 0:
+	if fresh {
 		if _, err := tx.Exec(schema); err != nil {
 			return err
 		}
-	case marker != nil && version == 0:
-		schema, upgrade = legacySchema, readSchema+linkSchema+projectSchema
-	case marker != nil && version == 1:
-		schema, upgrade = legacySchema+readSchema, linkSchema+projectSchema
-	case marker != nil && version == 2:
-		schema, upgrade = legacySchema+readSchema+linkSchema, projectSchema
-	case version != 3:
+	}
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
 		return errStore
 	}
-	if err := validateRegistry(tx, schema); err != nil {
+	if err := validateRegistry(tx); err != nil {
 		return err
 	}
-	if marker != nil {
-		actual, err := profileDigest(context.Background(), dbgen.New(tx))
-		if err != nil || actual != *marker {
+	q := dbgen.New(tx)
+	marked, err := q.HasProfile(ctx)
+	if err != nil {
+		return err
+	}
+	if marked != 0 || marker != nil {
+		actual, err := profileDigest(ctx, q)
+		if err != nil || (marker != nil && actual != *marker) {
 			return errStore
 		}
 	}
-	if upgrade != "" {
-		if _, err := tx.Exec(upgrade); err != nil {
-			return err
-		}
-	}
-	if invalid, err := dbgen.New(tx).InvalidMemberships(context.Background()); err != nil || invalid != 0 {
+	if invalid, err := q.InvalidMemberships(ctx); err != nil || invalid != 0 {
 		return errStore
 	}
-	if invalid, err := dbgen.New(tx).InvalidPairs(context.Background()); err != nil || invalid != 0 {
+	if invalid, err := q.InvalidPairs(ctx); err != nil || invalid != 0 {
 		return errStore
 	}
-	if invalid, err := dbgen.New(tx).InvalidReadState(context.Background()); err != nil || invalid != 0 {
+	if invalid, err := q.InvalidReadState(ctx); err != nil || invalid != 0 {
 		return errStore
 	}
 	return tx.Commit()
@@ -166,7 +147,7 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 
 // Compare SQLite's normalized definitions against a clean installation of
 // the embedded schema, including indexes, constraints and any extra triggers.
-func validateRegistry(db *sql.Tx, schema string) error {
+func validateRegistry(db *sql.Tx) error {
 	reference, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		return errStore

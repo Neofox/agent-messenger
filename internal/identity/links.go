@@ -34,14 +34,14 @@ func (r *Registry) ClientStart(ctx context.Context, sendKey, peer, key, body str
 		if err != nil {
 			return err
 		}
-		target, err := q.ActiveByAddress(ctx, peer)
+		targetID, err := q.ActiveByAddress(ctx, peer)
 		if err != nil {
 			return requiredRow(err)
 		}
-		if !clientid.Valid(target.ID) || target.ID == sender {
+		if !clientid.Valid(targetID) || targetID == sender {
 			return ErrDenied
 		}
-		p, err := lookupParticipants(ctx, q, sender, target.ID)
+		p, err := lookupParticipants(ctx, q, sender, targetID)
 		if err != nil {
 			return err
 		}
