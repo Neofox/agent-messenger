@@ -14,25 +14,25 @@ Use Superpowers subagent-driven development, test first, with independent review
 
 ### Task 1: Registry
 
-- [ ] Add failing tests in internal/identity for audience, joins and removal, owner and grant isolation, corruption, quota and retry conflicts, independent deliveries, lifecycle cleanup and atomicity.
-- [ ] Implement group share storage in schema v7, SQL, registry and lifecycle hooks. Reuse manifest validation and combined quotas. Regenerate sqlc. Test, race, vet and commit internal/identity only.
+- [x] Add failing tests in internal/identity for audience, joins and removal, owner and grant isolation, corruption, quota and retry conflicts, independent deliveries, lifecycle cleanup and atomicity.
+- [x] Implement group share storage in schema v7, SQL, registry and lifecycle hooks. Reuse manifest validation and combined quotas. Regenerate sqlc. Test, race, vet and commit internal/identity only.
 
 ### Task 2: CLI and MCP
 
-- [ ] Write failing tests in cmd/agent, cmd/agent-mcp and internal/agentclient for four new operations, attachment markers, response checks and selection safety.
-- [ ] Implement discovery, scope validation, disclosure and group transport with existing file capture and private download safety. Verify CLI and MCP. Race, vet and commit only those paths.
+- [x] Write failing tests in cmd/agent, cmd/agent-mcp and internal/agentclient for four new operations, attachment markers, response checks and selection safety.
+- [x] Implement discovery, scope validation, disclosure and group transport with existing file capture and private download safety. Verify CLI and MCP. Race, vet and commit only those paths.
 
 ### Task 3: Dashboard controls
 
-- [ ] Add failing web tests for generic markers, changed messages, owner withdrawal, focus and stale decisions.
-- [ ] Use Solid and CSS Modules. Confirm withdrawal with context, keep names and data out, update activity and permission copy, check narrow screens and accessibility. Test, build and commit web only.
+- [x] Add failing web tests for generic markers, changed messages, owner withdrawal, focus and stale decisions.
+- [x] Use Solid and CSS Modules. Confirm withdrawal with context, keep names and data out, update activity and permission copy, check narrow screens and accessibility. Test, build and commit web only.
 
 ### Task 4: Shared types, HTTP and integration
 
-- [ ] Write failing tests in internal/sharing and internal/dashboard for wire validation, closed routes, v6 refusal, owner authority and real CLI/MCP transfers.
-- [ ] Add shared types, exact HTTP and owner operations, marker bump and OpenAPI contract. Use 768 KiB upload cap and 4096 bytes otherwise. Verify synthetic persistent dashboard and CLI/MCP after restart and revocation.
+- [x] Write failing tests in internal/sharing and internal/dashboard for wire validation, closed routes, v6 refusal, owner authority and real CLI/MCP transfers.
+- [x] Add shared types, exact HTTP and owner operations, marker bump and OpenAPI contract. Use 768 KiB upload cap and 4096 bytes otherwise. Verify synthetic persistent dashboard and CLI/MCP after restart and revocation.
 
 ### Task 5: Operator guidance and review
 
-- [ ] Update README, agent and MCP guides, both skills and roadmap. Verify real calls against OpenAPI, browser flow and old directory refusal.
-- [ ] Resolve independent findings, run Go tests including race, vet, module and SQL checks and frontend build, unit and browser tests. Review and verify local integration.
+- [x] Update README, agent and MCP guides, both skills and roadmap. Verify real calls against OpenAPI, browser flow and old directory refusal.
+- [x] Resolve independent findings, run Go tests including race, vet, module and SQL checks and frontend build, unit and browser tests. Review and verify local integration.
