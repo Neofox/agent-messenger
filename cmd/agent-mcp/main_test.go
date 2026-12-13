@@ -405,6 +405,12 @@ func TestDiscovery(t *testing.T) {
 		if tool.Name == "send" {
 			names = append(names, "replyTo")
 		}
+		if tool.Name == "inbox" {
+			names = append(names, "after")
+			if p := s.Properties["after"]; p.MaxLength != 22 || p.Pattern != "^[A-Za-z0-9_-]{21}[AQgw]$" {
+				t.Fatal("missing canonical inbox cursor constraint")
+			}
+		}
 		if len(names) != len(s.Properties) {
 			t.Fatal("extra property")
 		}
@@ -462,6 +468,10 @@ func TestCalls(t *testing.T) {
 		`{"name":"identity","arguments":{"scope":"PRIVATE_CANARY","scope":"send"}}`,
 		`{"name":"send","arguments":{"body":"PRIVATE_CANARY"}}`,
 		`{"name":"inbox","arguments":null}`,
+		`{"name":"inbox","arguments":{"after":"PRIVATE_CANARY"}}`,
+		`{"name":"inbox","arguments":{"after":null}}`,
+		`{"name":"inbox","arguments":{"after":"--AAAAAAAAAAAAAAAAAAAB"}}`,
+		`{"name":"inbox","arguments":{"after":"--AAAAAAAAAAAAAAAAAAAA","limit":1}}`,
 		`{"name":"inbox","arguments":["PRIVATE_CANARY"]}`,
 		`{"name":{"PRIVATE_CANARY":1}}`,
 	} {
@@ -505,5 +515,71 @@ func TestCalls(t *testing.T) {
 	h.request("ping", "{}", &struct{}{})
 	if count.Load() != 4 {
 		t.Fatal("missing verification or unexpected retry")
+	}
+}
+
+func inboxPage() string {
+	items := make([]string, 25)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"%021dA","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":""}`, i)
+	}
+	return `{"items":[` + strings.Join(items, ",") + `],"next":"000000000000000000024A","remaining":38}`
+}
+
+func TestInboxPages(t *testing.T) {
+	const after = `{"after":"000000000000000000024A"}`
+	const last = `{"items":[],"remaining":0}`
+	first := inboxPage()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("A", 43) {
+			t.Error("expected read grant")
+		}
+		n := requests.Add(1)
+		if n%2 == 1 {
+			if r.URL.RequestURI() != "/api/client/identity" || string(body) != `{"scope":"read"}` {
+				t.Error("expected identity check")
+			}
+			io.WriteString(w, `{"id":"`+publicID+`","address":"`+address+`"}`)
+			return
+		}
+		if r.URL.RequestURI() != "/api/client/inbox" {
+			t.Error("unexpected operation")
+		}
+		switch {
+		case n == 2 && string(body) == "{}":
+			io.WriteString(w, first)
+		case n == 4 && string(body) == after:
+			io.WriteString(w, last)
+		case n == 6 && string(body) == "{}":
+			io.WriteString(w, `{"items":[],"remaining":0,"next":"PRIVATE_CANARY"}`)
+		default:
+			t.Error("unexpected inbox request")
+		}
+	}))
+	t.Cleanup(server.Close)
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	h := connect(t, append(fixture(t, port), "-port", strconv.Itoa(port)), "2025-06-18")
+	for i, tc := range []struct{ params, page string }{
+		{`{"name":"inbox"}`, first},
+		{`{"name":"inbox","arguments":` + after + `}`, last},
+	} {
+		var got struct {
+			Content           []struct{ Type, Text string }
+			StructuredContent map[string]any
+		}
+		h.request("tools/call", tc.params, &got)
+		var want, decoded map[string]any
+		if requests.Load() != int32(2*(i+1)) || len(got.Content) != 1 || got.Content[0].Type != "text" ||
+			json.Unmarshal([]byte(tc.page), &want) != nil || json.Unmarshal([]byte(got.Content[0].Text), &decoded) != nil ||
+			!reflect.DeepEqual(decoded, want) || !reflect.DeepEqual(got.StructuredContent, want) {
+			t.Fatal("unexpected request count or inconsistent page")
+		}
+	}
+	if h.request("tools/call", `{"name":"inbox","arguments":{}}`, nil) != "Operation unavailable" || requests.Load() != 6 {
+		t.Fatal("expected controlled error for invalid page")
 	}
 }

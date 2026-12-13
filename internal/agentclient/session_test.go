@@ -8,7 +8,9 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -219,6 +221,10 @@ func TestSessionRejectsArgumentsBeforeContact(t *testing.T) {
 		{"install", "{}"}, {"claim", "{}"}, {"identity", `{"scope":"listen"}`}, {"identity", `{"scope":"READ"}`}, {"identity", `{"Scope":"read"}`},
 		{"identity", `{"scope":"send","scope":"read"}`}, {"identity", `{"scope":"read","\u0073cope":"read"}`},
 		{"threads", "null"}, {"inbox", "[]"}, {"inbox", " "}, {"threads", `{"key":null}`}, {"inbox", "{}{}"}, {"Inbox", "{}"},
+		{"inbox", `{"after":null}`}, {"inbox", `{"after":""}`}, {"inbox", `{"after":1}`},
+		{"inbox", `{"after":"` + messageID[:21] + `B"}`}, {"inbox", `{"after":"` + messageID + `="}`},
+		{"inbox", `{"After":"` + messageID + `"}`}, {"inbox", `{"offset":"0"}`},
+		{"inbox", `{"after":"` + messageID + `","limit":"1"}`}, {"inbox", `{"after":"` + messageID + `","after":"` + threadID + `"}`},
 		{"read", ""}, {"read", `{"threadId":"` + threadID + `"}`}, {"ack", strings.Replace(targetJSON, "threadId", "threadID", 1)},
 		{"ack", strings.Replace(targetJSON, messageID, messageID[:21]+"B", 1)},
 		{"start", `{"peer":"@sam/Muse","key":"one","body":"test"}`}, {"start", `{"peer":"@alex/nova","key":"one","body":"test"}`},
@@ -247,7 +253,8 @@ func TestSessionOperations(t *testing.T) {
 		{"identity", "send", `{"scope":"send"}`, ""},
 		{"start", "send", `{"peer":"@sam/muse","key":"first","body":"hello"}`, linkJSON},
 		{"threads", "read", "", `{"items":[` + linkJSON + `]}`},
-		{"inbox", "read", "{}", `{"items":[{` + fields + `}]}`},
+		{"inbox", "read", "{}", `{"items":[{` + fields + `}],"remaining":0}`},
+		{"inbox", "read", `{"after":"` + messageID + `"}`, `{"items":[],"remaining":0}`},
 		{"read", "read", targetJSON, `{` + fields + `,"body":"private fixture"}`},
 		{"ack", "read", targetJSON, targetJSON},
 		{"send", "send", sendJSON, sendResult},
@@ -293,6 +300,12 @@ func TestSessionOperations(t *testing.T) {
 func TestInboxCount(t *testing.T) {
 	const first = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":""}`
 	const reply = `{"threadId":"` + threadID + `","id":"AAAAAAAAAAAAAAAAAAAAAA","from":"@sam/nova","at":"2026-12-13T00:01:00Z","replyTo":"` + messageID + `"}`
+	items := make([]string, 25)
+	for i := range items {
+		items[i] = strings.Replace(first, messageID, fmt.Sprintf("%021dA", i), 1)
+	}
+	full := `{"items":[` + strings.Join(items, ",") + `]`
+	more := full + `,"next":"000000000000000000024A","remaining":`
 	for _, tc := range []struct {
 		name    string
 		status  int
@@ -300,14 +313,33 @@ func TestInboxCount(t *testing.T) {
 		want    int
 		wantErr error
 	}{
-		{"empty", 200, `{"items":[]}`, 0, nil},
-		{"messages", 200, `{"items":[` + first + `,` + reply + `]}`, 2, nil},
-		{"revoked after verification", 403, `{"items":[]}`, 0, errDenied},
-		{"unavailable", 503, `{"items":[]}`, 0, errUnavailable},
-		{"missing", 200, `{}`, 0, errUnavailable},
-		{"null", 200, `{"items":null}`, 0, errUnavailable},
-		{"invalid second item", 200, `{"items":[` + first + `,{}]}`, 0, errUnavailable},
-		{"unexpected body", 200, `{"items":[],"body":"private"}`, 0, errUnavailable},
+		{"empty", 200, `{"items":[],"remaining":0}`, 0, nil},
+		{"messages", 200, `{"items":[` + first + `,` + reply + `],"remaining":0}`, 2, nil},
+		{"full final page", 200, full + `,"remaining":0}`, 25, nil},
+		{"more", 200, more + `36}`, 61, nil},
+		{"maximum", 200, more + strconv.Itoa(math.MaxInt-25) + `}`, math.MaxInt, nil},
+		{"overflow", 200, more + strconv.Itoa(math.MaxInt-24) + `}`, 0, errUnavailable},
+		{"revoked after verification", 403, `{"items":[],"remaining":0}`, 0, errDenied},
+		{"unavailable", 503, `{"items":[],"remaining":0}`, 0, errUnavailable},
+		{"missing items", 200, `{"remaining":0}`, 0, errUnavailable},
+		{"null items", 200, `{"items":null,"remaining":0}`, 0, errUnavailable},
+		{"missing remaining", 200, `{"items":[]}`, 0, errUnavailable},
+		{"null remaining", 200, `{"items":[],"remaining":null}`, 0, errUnavailable},
+		{"negative remaining", 200, `{"items":[],"remaining":-1}`, 0, errUnavailable},
+		{"fractional remaining", 200, more + `1.5}`, 0, errUnavailable},
+		{"string remaining", 200, more + `"1"}`, 0, errUnavailable},
+		{"duplicate field", 200, `{"items":[],"remaining":0,"remaining":0}`, 0, errUnavailable},
+		{"empty next", 200, `{"items":[],"remaining":0,"next":""}`, 0, errUnavailable},
+		{"null next", 200, `{"items":[],"remaining":0,"next":null}`, 0, errUnavailable},
+		{"next on final page", 200, more + `0}`, 0, errUnavailable},
+		{"missing next", 200, full + `,"remaining":1}`, 0, errUnavailable},
+		{"wrong next", 200, full + `,"remaining":1,"next":"000000000000000000023A"}`, 0, errUnavailable},
+		{"short page with next", 200, `{"items":[` + first + `],"remaining":1,"next":"` + messageID + `"}`, 0, errUnavailable},
+		{"overfull", 200, `{"items":[` + first + `,` + strings.Join(items, ",") + `],"remaining":0}`, 0, errUnavailable},
+		{"duplicate message", 200, `{"items":[` + first + `,` + reply + `,` + first + `],"remaining":0}`, 0, errUnavailable},
+		{"noncanonical ID", 200, `{"items":[` + strings.Replace(first, messageID, messageID[:21]+"B", 1) + `],"remaining":0}`, 0, errUnavailable},
+		{"invalid second item", 200, `{"items":[` + first + `,{}],"remaining":0}`, 0, errUnavailable},
+		{"unexpected body", 200, `{"items":[],"remaining":0,"body":"private"}`, 0, errUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
@@ -335,6 +367,21 @@ func TestInboxCount(t *testing.T) {
 				t.Fatalf("count %d, error %v, requests %d", got, err, requests.Load())
 			}
 		})
+	}
+}
+
+func TestInboxRejectsEchoedAnchor(t *testing.T) {
+	const item = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":""}`
+	s := openTestSession(t, func(w http.ResponseWriter, r *http.Request, p profile) {
+		if r.URL.Path == "/api/client/identity" {
+			json.MarshalWrite(w, p.identity)
+			return
+		}
+		other := strings.Replace(item, messageID, "AAAAAAAAAAAAAAAAAAAAAA", 1)
+		io.WriteString(w, `{"items":[`+other+`,`+item+`],"remaining":0}`)
+	})
+	if got, err := s.Call(t.Context(), "inbox", []byte(`{"after":"`+messageID+`"}`)); err != errUnavailable || got != nil {
+		t.Fatal("accepted echoed inbox anchor or returned an uncontrolled error")
 	}
 }
 
@@ -414,7 +461,7 @@ func TestSessionRechecksGrantsConcurrently(t *testing.T) {
 			writes.Add(1)
 			io.WriteString(w, `{"id":"`+messageID+`"}`)
 		case "/api/client/inbox":
-			io.WriteString(w, `{"items":[]}`)
+			io.WriteString(w, `{"items":[],"remaining":0}`)
 		default:
 			t.Error("unexpected route")
 		}

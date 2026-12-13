@@ -3,9 +3,11 @@ package agentclient
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -148,21 +150,43 @@ func (c client) threads(ctx context.Context, key string) (any, error) {
 }
 
 type inboxResult struct {
-	Items []metadata `json:"items"`
+	Items     []metadata `json:"items"`
+	Next      string     `json:"next,omitzero"`
+	Remaining int        `json:"remaining"`
 }
 
-func (c client) inbox(ctx context.Context, key string) (any, error) {
-	var out inboxResult
-	if err := c.post(ctx, "inbox", key, struct{}{}, &out); err != nil {
+func (c client) inbox(ctx context.Context, key, after string) (any, error) {
+	const pageSize = 25
+	in := map[string]string{}
+	if after != "" {
+		in["after"] = after
+	}
+	var page struct {
+		Items     []metadata     `json:"items"`
+		Next      jsontext.Value `json:"next"` // Distinguish omission from explicit null.
+		Remaining *int           `json:"remaining"`
+	}
+	if err := c.post(ctx, "inbox", key, in, &page); err != nil {
 		return nil, err
 	}
-	if out.Items == nil {
+	n := len(page.Items)
+	if page.Items == nil || n > pageSize || page.Remaining == nil || *page.Remaining < 0 || *page.Remaining > math.MaxInt-n {
 		return nil, errUnavailable
 	}
-	for _, m := range out.Items {
-		if !c.validMetadata(m) {
+	seen := map[string]bool{after: true}
+	for _, m := range page.Items {
+		if !c.validMetadata(m) || seen[m.ID] {
 			return nil, errUnavailable
 		}
+		seen[m.ID] = true
+	}
+	out := inboxResult{Items: page.Items, Remaining: *page.Remaining}
+	if out.Remaining > 0 {
+		if n != pageSize || json.Unmarshal(page.Next, &out.Next) != nil || out.Next != page.Items[n-1].ID {
+			return nil, errUnavailable
+		}
+	} else if page.Next != nil {
+		return nil, errUnavailable
 	}
 	return out, nil
 }

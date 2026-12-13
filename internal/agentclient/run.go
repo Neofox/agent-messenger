@@ -112,7 +112,11 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	case "start":
 		return c.start(ctx, key, c.args[0], c.args[1], value)
 	case "inbox":
-		return c.inbox(ctx, key)
+		var after string
+		if len(c.args) == 1 {
+			after = c.args[0]
+		}
+		return c.inbox(ctx, key, after)
 	case "ack":
 		return c.ack(ctx, key, c.args[0], c.args[1])
 	case "read":

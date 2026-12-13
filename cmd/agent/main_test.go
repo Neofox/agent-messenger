@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -41,6 +42,11 @@ func TestAgentProcess(t *testing.T) {
 	const sent = "BBBBBBBBBBBBBBBBBBBBBA"
 	const peer = "@alex/muse"
 	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":""`
+	page := make([]string, 25)
+	for i := range page {
+		page[i] = "{" + strings.Replace(metadata, message, fmt.Sprintf("%021dA", i), 1) + "}"
+	}
+	page[24] = "{" + metadata + "}"
 	const text = "  fixture reply  "
 	token := func(b byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 	invitation, replacement, foreign := token(1), token(2), token(3)
@@ -150,11 +156,20 @@ func TestAgentProcess(t *testing.T) {
 			}
 			io.WriteString(w, `{"items":[{"threadId":"`+thread+`","peer":"`+peer+`","state":"`+state+`"}]}`)
 		case "/api/client/inbox":
-			if scope != "read" || len(q) != 0 {
-				t.Error("bad inbox")
+			if scope != "read" {
+				t.Error("wrong inbox grant")
 				return
 			}
-			io.WriteString(w, `{"items":[{`+metadata+`}]}`)
+			switch string(data) {
+			case "{}":
+				io.WriteString(w, `{"items":[`+strings.Join(page, ",")+`],"remaining":1,"next":"`+message+`"}`)
+			case `{"after":"` + message + `"}`:
+				io.WriteString(w, `{"items":[{`+strings.Replace(metadata, message, sent, 1)+`}],"remaining":0}`)
+			case `{"after":"` + sent + `"}`:
+				io.WriteString(w, `{"items":[],"remaining":0,"next":"`+invitation+`"}`)
+			default:
+				t.Error("bad inbox request")
+			}
 		case "/api/client/read":
 			if scope != "read" || len(q) != 2 || q["threadId"] != thread || q["id"] != message {
 				t.Error("bad read")
@@ -212,6 +227,8 @@ func TestAgentProcess(t *testing.T) {
 		run(false, input, "start", peer, "-first")
 	}
 	run(false, pass+text+"\n", "threads")
+	run(false, pass, "inbox", invitation)
+	run(false, pass, "inbox", message, sent)
 	if got := run(false, pass+text+"\n", "start", address, "-first"); got["error"] != "invalid input" {
 		t.Fatal("self-contact must fail locally")
 	}
@@ -239,8 +256,23 @@ func TestAgentProcess(t *testing.T) {
 	rotated.Store(true)
 	run(true, pass+replacement+"\n", "install", "read")
 	status("active")
-	if items, _ := run(true, pass, "inbox")["items"].([]any); len(items) != 1 || len(items[0].(map[string]any)) != 5 || items[0].(map[string]any)["from"] != peer {
+	prior := requests.Load()
+	first := run(true, pass, "inbox")
+	items, _ := first["items"].([]any)
+	if len(first) != 3 || first["remaining"] != float64(1) || first["next"] != message || len(items) != 25 || requests.Load() != prior+2 {
+		t.Fatal("wrong first page or unexpected request count")
+	}
+	last := run(true, pass, "inbox", message)
+	items, _ = last["items"].([]any)
+	if len(last) != 2 || last["remaining"] != float64(0) || len(items) != 1 || requests.Load() != prior+4 {
+		t.Fatal("wrong final page or unexpected request count")
+	}
+	entry, _ := items[0].(map[string]any)
+	if len(entry) != 5 || entry["from"] != peer || entry["id"] != sent {
 		t.Fatal("unexpected metadata")
+	}
+	if got := run(false, pass, "inbox", sent); len(got) != 1 || got["error"] != "unavailable" {
+		t.Fatal("unexpected output for invalid page")
 	}
 	if got := run(true, pass, "read", thread, message); got["from"] != peer || got["body"] != "\x1b[0m\u009b\x7f\u202e" {
 		t.Fatal("read lost text")

@@ -195,10 +195,10 @@ func TestIncomingPeerAddresses(t *testing.T) {
 				io.WriteString(w, `{`+fields+`,"body":"fixture"}`)
 				return
 			}
-			io.WriteString(w, `{"items":[{`+fields+`}]}`)
+			io.WriteString(w, `{"items":[{`+fields+`}],"remaining":0}`)
 		}))
 		c := client{port: server.Listener.Addr().(*net.TCPAddr).Port, local: "@alex/local"}
-		_, inboxErr := c.inbox(t.Context(), "key")
+		_, inboxErr := c.inbox(t.Context(), "key", "")
 		_, readErr := c.read(t.Context(), "key", thread, message)
 		server.Close()
 		if (inboxErr == nil) != valid || (readErr == nil) != valid {

@@ -68,7 +68,7 @@ func (s *Session) InboxCount(ctx context.Context) (int, error) {
 	if !ok {
 		return 0, errUnavailable
 	}
-	return len(inbox.Items), nil
+	return len(inbox.Items) + inbox.Remaining, nil
 }
 
 // Call validates the entire operation before contacting the dashboard.
@@ -88,7 +88,11 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if len(a) != 1 || scope != "read" && scope != "send" {
 			return nil, errInput
 		}
-	case "threads", "inbox":
+	case "inbox":
+		if len(a) != 0 && (len(a) != 1 || !encoded(a["after"], 16)) {
+			return nil, errInput
+		}
+	case "threads":
 		if len(a) != 0 {
 			return nil, errInput
 		}
@@ -131,7 +135,7 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 	case "threads":
 		return c.threads(ctx, key)
 	case "inbox":
-		return c.inbox(ctx, key)
+		return c.inbox(ctx, key, a["after"])
 	case "ack":
 		return c.ack(ctx, key, a["threadId"], a["id"])
 	case "read":

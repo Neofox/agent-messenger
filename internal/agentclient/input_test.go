@@ -63,6 +63,22 @@ func TestArgumentsAndPipe(t *testing.T) {
 	}
 }
 
+func TestInboxArguments(t *testing.T) {
+	const after = "--AAAAAAAAAAAAAAAAAAAA"
+	parseInbox := func(args ...string) error {
+		_, err := parse(append([]string{"-profile", "a", "inbox"}, args...))
+		return err
+	}
+	if parseInbox() != nil || parseInbox(after) != nil {
+		t.Fatal("refused inbox query or leading dash in cursor")
+	}
+	for _, bad := range [][]string{{""}, {"1"}, {after + "="}, {after[:21] + "B"}, {after, after}} {
+		if parseInbox(bad...) == nil {
+			t.Fatal("accepted invalid inbox arguments")
+		}
+	}
+}
+
 func TestAckArguments(t *testing.T) {
 	const thread, message = "-AAAAAAAAAAAAAAAAAAAAA", "--AAAAAAAAAAAAAAAAAAAA"
 	parseAck := func(args ...string) error {

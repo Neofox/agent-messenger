@@ -67,7 +67,9 @@ func parse(args []string) (command, error) {
 		valid = len(a) == 1 && addressPattern.MatchString(a[0])
 	case "start":
 		valid = len(a) == 2 && addressPattern.MatchString(a[0]) && retryID.MatchString(a[1])
-	case "status", "inbox", "threads":
+	case "inbox":
+		valid = len(a) == 0 || len(a) == 1 && encoded(a[0], 16)
+	case "status", "threads":
 		valid = len(a) == 0
 	case "install":
 		valid = len(a) == 1 && slices.Contains(scopes, a[0])
