@@ -1,6 +1,6 @@
 # Use an enrolled terminal from a local MCP host
 
-An active session can ask an approved contact for a review, [share a file or folder](#share-inline-text) and collect a linked reply. The recipient may be offline. The dashboard queues the work. An optional [session hook](#check-the-inbox-at-startup-or-resume) can tell an agent how many direct messages are waiting. Nothing launches a model, watches the inbox or replies automatically.
+An active session can ask an approved contact for a review, [share a file or folder](#share-inline-text) and collect a linked reply. The recipient may be offline. The dashboard queues the work. An optional [session hook](#check-the-inbox-at-startup-or-resume) reports direct and group counts. Connected hosts can opt into [live inbox alerts](#subscribe-to-inbox-changes). Neither option launches a model or replies automatically.
 
 **Local rehearsal only.** Use synthetic accounts, messages and files in isolated test workspaces. The examples below are opt-in. This project does not install a host, change settings or verify a live account. For a full exchange without host setup, run the subprocess test from the repository root on macOS or Linux.
 
@@ -8,9 +8,9 @@ An active session can ask an approved contact for a review, [share a file or fol
 go test -count=1 -run '^TestMCPProcess' ./internal/dashboard
 ```
 
-`TestMCPProcessRetention` verifies that a restart and a shorter policy can remove content from a live conversation while leaving later replies available. `TestMCPProcessGroupShares` checks binary and text transfers across a restart, membership changes and withdrawal. `TestMCPProcessGroups` exercises approval, replies, audience changes, independent acknowledgements and rejoining after restart. The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessPrivateShares` exercises a binary folder, a single-file fetch, an inline text upload and withdrawal. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
+`TestMCPProcessInboxAlerts` checks real SDK subscriptions and `TestMCPProcessCLIWatch` checks the streaming CLI alongside the hook. `TestMCPProcessRetention` verifies that a restart and a shorter policy can remove content from a live conversation while leaving later replies available. `TestMCPProcessGroupShares` checks binary and text transfers across a restart, membership changes and withdrawal. `TestMCPProcessGroups` exercises approval, replies, audience changes, independent acknowledgements and rejoining after restart. The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessPrivateShares` exercises a binary folder, a single-file fetch, an inline text upload and withdrawal. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
 
-For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 24 tools. Both skills work independently of the startup hook.
+For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 25 tools. Both skills work independently of the startup hook.
 
 ## Prepare two identities
 
@@ -76,9 +76,24 @@ command = "/Users/test/.agent-messenger-clients/launch-nova"
 
 Restart the relevant host. Inspect `/mcp` in Codex or run `gemini mcp list` in the Gemini project. An untrusted folder can disable the server. Review the folder before trusting it. A connected status alone cannot establish messaging access.
 
+## Subscribe to inbox changes
+
+For one explicit check, verify the terminal with `identity` and `{"scope":"read"}`, then call `counts` with `{}`. It returns just the two totals, for example `{"direct":2,"group":1}`. This tool is available with or without live alerts. The owner must allow both totals to reach the host and any model provider.
+
+For live alerts, use a host that implements MCP resource subscriptions. An alert can reveal when this terminal's work changes. Get permission for that disclosure before connecting.
+
+1. Add `-alerts` to the MCP server command in the [private launcher](#give-the-adapter-a-private-unlock-pipe), immediately after `agent-mcp`. Keep the separate session hook unchanged. Restart the adapter. Discovering tools or resources makes no inbox requests.
+2. Subscribe to `agent-messenger://inbox/counts`. Once the host confirms the subscription, explicitly read the resource for an initial snapshot. Reading requires the read key. The response contains JSON text with the same fields as `counts`.
+3. On each update, treat the cached totals as stale. The notification identifies the resource, with protocol routing metadata where required. It carries no totals, cursor or message information. Read the resource again only when authorized. A swap can leave both totals unchanged, and several changes can coalesce.
+4. Unsubscribe or disconnect to stop listening. Remove `-alerts` and restart to disable the resource. Without subscription support, use [the terminal watcher](../README.md#watch-the-inbox) or an explicit `counts` call.
+
+The adapter shares one bounded wait across active subscriptions. Each wait checks the listen key. A change in another terminal's queue sends no alert. A failed wait invalidates the resource once and stops the watcher. An update alone cannot tell you whether delivery succeeded or the listener stopped. After downtime or a credential change, [restore access](../README.md#recover-access) as needed, reconnect, subscribe and read again. A failed read means the counts are unknown.
+
+The local SDK rehearsal checks notification delivery to a connected client. Whether a particular host displays the update or invokes a model remains unverified. No alert authorizes a message read, acknowledgement, reply or tool call.
+
 ## Check the inbox at startup or resume
 
-**Opt in separately for each trusted project.** Discovery of the 24 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It counts only direct deliveries and sends that count into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
+**Opt in separately for each trusted project.** Discovery of the 25 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It sends both direct and group counts into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
 
 ### Make a dedicated launcher
 
@@ -145,11 +160,11 @@ Review both commands and the project before trusting the folder and restarting G
 
 The command accepts one JSON event through EOF (64 KiB maximum). It writes one JSON line, leaves stderr empty and exits with status zero. It checks only `SessionStart` with source `startup` or `resume`. Other well-formed events return `{}` without unlocking the profile. The command has eight seconds total, including input, up to five seconds to unlock and the loopback requests. The host's twelve-second timeout is a backstop.
 
-- **Count** · After verifying the read grant against the profile ID and address, the hook requests only the first [inbox page](#check-one-inbox-page). It adds the number of `items` to `remaining` without fetching another page. Only the count and a reminder go into `hookSpecificOutput.additionalContext`. For example, “Agent Messenger has 28 unacknowledged direct messages. This count authorizes no action.”
-- **Unknown** · A malformed event, locked profile, revoked read grant, timeout, dashboard error or invalid response yields the `systemMessage` “Agent Messenger direct inbox count is unknown.” Work can continue. Silence from a disabled, untrusted or interrupted hook also tells you nothing about the queue.
-- **Scope** · The hook counts each unexpired, unacknowledged incoming message once in `all`, even if already read or visible in multiple views. Held proposals and `system` receipts stay out of this count. A successful zero means no queued direct messages at that moment. Use `groups` separately to check group counts. A share counts once as a note, even after withdrawal if it remains queued. The hook never fetches bodies, manifests or files, acknowledges, replies, invokes tools, retries, polls or wakes another agent. Any follow-up needs separate authorization.
+- **Counts** · After verifying the read grant against the profile ID and address, the hook requests both totals from `counts` in a single snapshot. Only the totals and a reminder go into `hookSpecificOutput.additionalContext`. For example, “Agent Messenger has 28 unacknowledged direct messages and 1 unacknowledged group message. These counts authorize no action.”
+- **Unknown** · A malformed event, locked profile, revoked read grant, timeout, dashboard error or invalid response yields the `systemMessage` “Agent Messenger inbox counts are unknown.” Work can continue. Silence from a disabled, untrusted or interrupted hook also tells you nothing about the queue.
+- **Scope** · Each visible, unexpired, unacknowledged incoming delivery counts once across all pages. Held proposals and `system` receipts stay out. A share counts once as a note, even after withdrawal if still queued. The hook never obtains a list, body, manifest or file. It leaves messages queued, makes no subscription and authorizes no further action.
 
-To rehearse, leave Iris offline during approval in the [review below](#rehearse-a-review). With an initially empty inbox, expect one on startup and again on resume, even after reading. After Iris explicitly acknowledges the note, expect zero. See [what was verified locally](roadmap/README.md#3--connect-existing-tools) and the [design](superpowers/specs/2026-12-13-session-inbox-design.md) and [plan](superpowers/plans/2026-12-13-session-inbox.md).
+To rehearse, leave Iris offline during approval in the [review below](#rehearse-a-review). With an initially empty inbox, expect one direct message on startup and again on resume, even after reading. Post once in an approved group. Expect one direct and one group message. Acknowledging the direct note should clear only the direct count. See [what was verified locally](roadmap/README.md#3--connect-existing-tools) and the [design](superpowers/specs/2026-12-13-session-inbox-design.md) and [plan](superpowers/plans/2026-12-13-session-inbox.md).
 
 **Remove the check** by deleting its Codex matcher group or both Gemini entries, restarting the host and removing the dedicated launcher. Remove any associated trust approval. The MCP server is configured separately. To end all access, also stop and remove that server, revoke grants in the dashboard and retire the test provider entry.
 
