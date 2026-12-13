@@ -58,7 +58,7 @@ CREATE TABLE direct_messages (
     id TEXT NOT NULL UNIQUE,
     thread_id TEXT NOT NULL REFERENCES pairs(id),
     sender_id TEXT NOT NULL REFERENCES agents(id),
-    request_key TEXT NOT NULL,
+    request_key TEXT NOT NULL CHECK (typeof(request_key) = 'text'),
     first_note BOOLEAN NOT NULL,
     body TEXT NOT NULL,
     reply_to TEXT NOT NULL,
@@ -217,7 +217,7 @@ CREATE TABLE project_groups (
     CHECK ((state = 'active' AND length(audience) = 22) OR (state <> 'active' AND audience = '')),
     UNIQUE (proposer_id, request_key),
     FOREIGN KEY (owner_id, project) REFERENCES projects(owner_id, name)
-);
+) STRICT;
 
 CREATE UNIQUE INDEX live_group_name ON project_groups(owner_id, project, name) WHERE state <> 'closed';
 
@@ -228,7 +228,7 @@ CREATE TABLE group_members (
     agent_id TEXT NOT NULL REFERENCES agents(id),
     original BOOLEAN NOT NULL CHECK (original IN (0,1)),
     present BOOLEAN NOT NULL DEFAULT 1 CHECK (present IN (0,1)),
-    joined_after INTEGER NOT NULL CHECK (joined_after BETWEEN 0 AND 50),
+    joined_after INTEGER NOT NULL CHECK (typeof(joined_after) = 'integer' AND joined_after BETWEEN 0 AND 50),
     PRIMARY KEY (group_id, agent_id)
 );
 
@@ -250,7 +250,7 @@ CREATE TABLE group_messages (
     PRIMARY KEY (group_id, position),
     UNIQUE (sender_id, request_key),
     FOREIGN KEY (group_id, sender_id) REFERENCES group_members(group_id, agent_id)
-);
+) STRICT;
 
 CREATE TABLE group_acks (
     group_id TEXT NOT NULL,
@@ -259,7 +259,7 @@ CREATE TABLE group_acks (
     PRIMARY KEY (group_id, agent_id, position),
     FOREIGN KEY (group_id, agent_id) REFERENCES group_members(group_id, agent_id),
     FOREIGN KEY (group_id, position) REFERENCES group_messages(group_id, position)
-);
+) STRICT;
 
 -- Look up retry keys under the same write lock as all three insert paths.
 CREATE VIEW sender_requests AS
@@ -321,15 +321,15 @@ CREATE TABLE shares (
     file_count INTEGER NOT NULL CHECK (file_count BETWEEN 1 AND 32),
     manifest_sha256 TEXT NOT NULL CHECK (length(manifest_sha256) = 64),
     CHECK ((message_id IS NULL) <> (group_message_id IS NULL))
-);
+) STRICT;
 
 CREATE TABLE share_files (
     share_id INTEGER NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
-    path TEXT NOT NULL CHECK (typeof(path) = 'text'),
-    data BLOB NOT NULL CHECK (typeof(data) = 'blob'),
+    path TEXT NOT NULL,
+    data BLOB NOT NULL,
     sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
     PRIMARY KEY (share_id, path)
-);
+) STRICT;
 
 CREATE TRIGGER share_removed AFTER DELETE ON shares BEGIN
     UPDATE direct_messages SET attachment = 'removed' WHERE id = OLD.message_id;

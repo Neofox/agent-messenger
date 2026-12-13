@@ -472,17 +472,49 @@ func TestGroupShareIntegrity(t *testing.T) {
 	}
 }
 
-// SQLite sorts and compares BLOBs separately from TEXT. A BLOB path can
-// decode to the same Go string yet fail an exact fetch by that string.
-func TestGroupShareRejectsBlobPath(t *testing.T) {
-	r, a, b, _, _ := groupClients(t)
+// SQLite compares BLOBs separately from TEXT. A BLOB can decode to the same
+// Go string yet fail an exact fetch or withdrawal using that string.
+// A fractional position could also move an earlier post past a join boundary.
+func TestGroupShareStorageTypes(t *testing.T) {
+	r, a, b, c, _ := groupClients(t)
 	g := activeGroup(t, r, a, b)
 	upload := groupFile(g, "snapshot", []byte("data"))
 	id := mustGroupShare(t, r, a, upload)
-	if _, err := r.db.Exec("UPDATE share_files SET path=CAST(path AS BLOB)"); err == nil {
-		t.Fatal("accepted a non-text manifest path")
+	manageGroup(t, r, a, "addMember", g.GroupID, c.Agent.Address)
+	postGroup(t, r, a, oneGroup(t, r, a), "second", "Second post", "")
+	if err := r.GroupAck(t.Context(), b.Keys.Read, g.GroupID, id); err != nil {
+		t.Fatal(err)
+	}
+	direct := shareThread(t, r, a, b, "direct")
+	mustShare(t, r, b, fileUpload(direct, "attachment", []byte("sample")))
+	for name, statement := range map[string]string{
+		"position":       "UPDATE group_messages SET position=1.5 WHERE position=1",
+		"join boundary":  "UPDATE group_members SET joined_after=0.5 WHERE joined_after=1",
+		"receipt":        "UPDATE group_acks SET position=1.5",
+		"proposal retry": "UPDATE project_groups SET request_key=CAST(request_key AS BLOB)",
+		"group retry":    "UPDATE group_messages SET request_key=CAST(request_key AS BLOB)",
+		"direct retry":   "UPDATE direct_messages SET request_key=CAST(request_key AS BLOB)",
+		"path":           "UPDATE share_files SET path=CAST(path AS BLOB)",
+		"group":          "UPDATE shares SET group_message_id=CAST(group_message_id AS BLOB) WHERE group_message_id IS NOT NULL",
+		"direct":         "UPDATE shares SET message_id=CAST(message_id AS BLOB) WHERE message_id IS NOT NULL",
+	} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := r.db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			// Test the type check independently of parent row references.
+			if _, err := tx.Exec("PRAGMA defer_foreign_keys = ON"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(statement); err == nil {
+				t.Fatal("accepted the wrong storage type")
+			}
+		})
 	}
 	if _, err := r.GroupFetch(t.Context(), b.Keys.Read, g.GroupID, id, upload.Files[0].Path); err != nil {
 		t.Fatal("failed update should leave the original snapshot intact")
 	}
+	denyGroupFetch(t, r, c.Keys.Read, g.GroupID, id, upload.Files[0].Path)
 }
