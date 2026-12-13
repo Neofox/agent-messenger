@@ -53,11 +53,16 @@ func TestWatchUsesIndependentGrantsAndReleasesLock(t *testing.T) {
 		totals  = `{"direct":0,"group":16}`
 		after   = `{"cursor":"` + firstCursor + `"}`
 	)
-	// Reconciliation can return the same cursor, and a replacement can keep the same totals.
+	// The first count catches a transient 17th post, acknowledged before
+	// the next wait. Reconcile even when the pending set returns to its
+	// previous state. A later replacement should emit even at equal totals.
 	steps := []struct{ scope, route, request, response string }{
 		{"listen", "wait", "{}", initial},
+		{"read", "counts", "{}", `{"direct":0,"group":17}`},
+		{"listen", "wait", after, initial},
 		{"read", "counts", "{}", totals},
 		{"listen", "wait", after, initial},
+		{"read", "counts", "{}", totals},
 		{"listen", "wait", after, changed},
 		{"read", "counts", "{}", totals},
 		{"listen", "wait", `{"cursor":"` + nextCursor + `"}`, ""},
@@ -109,7 +114,7 @@ func TestWatchUsesIndependentGrantsAndReleasesLock(t *testing.T) {
 	var out bytes.Buffer
 	args := []string{"-profile", path, "-port", strconv.Itoa(port), "watch"}
 	code := Run(args, passPipe(t, sessionPass), &out, io.Discard)
-	want := strings.Repeat(totals+"\n", 2) + `{"error":"denied"}` + "\n"
+	want := `{"direct":0,"group":17}` + "\n" + strings.Repeat(totals+"\n", 2) + `{"error":"denied"}` + "\n"
 	if code != 1 || out.String() != want || int(requests.Load()) != 2*len(steps) {
 		t.Fatalf("watch produced %d bytes, exit %d after %d requests", out.Len(), code, requests.Load())
 	}

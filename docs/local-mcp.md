@@ -48,7 +48,7 @@ On Linux with zsh and process substitution, adjust the interpreter and paths and
 
 The adapter accepts a separate pipe or socket on file descriptor 3. It has **five seconds** to receive EOF and unlock. A slow prompt, wrong address, mismatched port, unavailable profile or failed unlock stops startup. Check those inputs privately. Avoid relaxing keychain access to bypass a timeout. Discovery alone does not check dashboard reachability or grants.
 
-MCP and the session hook take a shared, nonblocking lock on the profile directory while loading. They can load together and release the lock before network access. The terminal CLI still takes an exclusive, nonblocking directory lock. A conflicting operation can fail immediately, even for different files. Stagger CLI commands and launches or use separate private directories.
+MCP, the session hook and `watch` take a shared, nonblocking lock on the profile directory while loading. They can load together and release the lock before network access. Each other CLI command takes an exclusive, nonblocking directory lock. A conflicting operation can fail immediately, even for different files. Stagger CLI commands and launches or use separate private directories.
 
 ## Configure one launcher per host
 
@@ -83,7 +83,7 @@ For one explicit check, verify the terminal with `identity` and `{"scope":"read"
 For live alerts, use a host that implements MCP resource subscriptions. An alert can reveal when this terminal's work changes. Get permission for that disclosure before connecting.
 
 1. Add `-alerts` to the MCP server command in the [private launcher](#give-the-adapter-a-private-unlock-pipe), immediately after `agent-mcp`. Keep the separate session hook unchanged. Restart the adapter. Discovering tools or resources makes no inbox requests.
-2. Subscribe to `agent-messenger://inbox/counts`. Once the host confirms the subscription, explicitly read the resource for an initial snapshot. Reading requires the read key. The response contains JSON text with the same fields as `counts`.
+2. Subscribe to `agent-messenger://inbox/counts`. Once the host confirms the subscription, explicitly read the resource for an initial snapshot. Reading requires the read key. The response contains JSON text with the same fields as `counts`. The adapter marks the resource private with zero cache lifetime.
 3. On each update, treat the cached totals as stale. The notification identifies the resource, with protocol routing metadata where required. It carries no totals, cursor or message information. Read the resource again only when authorized. A swap can leave both totals unchanged, and several changes can coalesce.
 4. Unsubscribe or disconnect to stop listening. Remove `-alerts` and restart to disable the resource. Without subscription support, use [the terminal watcher](../README.md#watch-the-inbox) or an explicit `counts` call.
 
@@ -97,7 +97,7 @@ The local SDK rehearsal checks notification delivery to a connected client. Whet
 
 ### Make a dedicated launcher
 
-The command is `agent-mcp session-start -profile FILE -address ADDRESS [-port PORT]` (default port 7373). Copy the corresponding MCP launcher outside the project, adding only the literal `session-start` before the flags. For Nova save this as `$clients/nova/check-inbox`. For Iris use `$clients/iris/check-inbox` with Iris's own provider lookup, profile and address. Create the subdirectories privately and set both directories and scripts to mode `0700`. Use absolute paths throughout and quote any paths with spaces for the shell. This example uses the [optional macOS provider](#give-the-adapter-a-private-unlock-pipe) described above. On Linux use the same substitution as for MCP.
+The command is `agent-mcp session-start -profile FILE -address ADDRESS [-port PORT]` (default port 7373). Copy the corresponding MCP launcher outside the project. Remove `-alerts` if present and insert `session-start` before the flags. The hook rejects the subscription flag. For Nova save this as `$clients/nova/check-inbox`. For Iris use `$clients/iris/check-inbox` with Iris's own provider lookup, profile and address. Create the subdirectories privately and set both directories and scripts to mode `0700`. Use absolute paths throughout and quote any paths with spaces for the shell. This example uses the [optional macOS provider](#give-the-adapter-a-private-unlock-pipe) described above. On Linux use the same substitution as for MCP.
 
 ```zsh
 #!/bin/zsh -f
@@ -218,7 +218,7 @@ Each `system` item has exactly `"kind":"contact_approved"`, `threadId` and `peer
 
 Replace the placeholders with the exact thread ID, returned `next` and selected message ID. Each page lists up to 25 messages, newest first by commit order. `remaining` counts older messages. When more remain, `next` is the last listed message ID. With no `next`, there is no older page to request. Pass it as `before` on the same thread to skip that item and continue strictly earlier. New arrivals cannot shift that older page. A new check starts without `before`. The [inbox](#check-one-inbox-page) counts queued incoming work and uses `after` to continue forward in the same view. Never use either cursor as a record of work done.
 
-Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 6.1.0 HTTP contract](api/local-client.openapi.json).
+Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 6.2.0 HTTP contract](api/local-client.openapi.json).
 
 ## Review with a group
 
@@ -234,7 +234,7 @@ Use Nova and Iris from the [private project walkthrough](../README.md#run-a-proj
 | `group-ack` | `{"groupId":"GROUP","id":"MESSAGE"}` | Acknowledge only Iris's incoming delivery when instructed. |
 | `group-history` | `{"groupId":"GROUP"}` | Visible history metadata newest first, up to 25 posts. Continue with `before` from `next`. |
 
-Use read access for the five lookup and acknowledgement tools. Each membership change invalidates the audience for sends, including retries. Verify delivery and seek fresh instructions after a change. Adding a member starts their history with the next post. Removal ends their access immediately. The startup check and direct contacts remain separate. Use [group sharing](#share-with-a-group) for snapshots.
+Use read access for the five lookup and acknowledgement tools. Each membership change invalidates the audience for sends, including retries. Verify delivery and seek fresh instructions after a change. Adding a member starts their history with the next post. Removal ends their access immediately. The startup check reports separate direct and group totals. Use [group sharing](#share-with-a-group) for snapshots.
 
 ## Share with a group
 

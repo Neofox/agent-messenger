@@ -237,7 +237,7 @@ The watcher prints the current counts, then one JSON line when the pending set c
 
 **What changes** · The watcher uses the listen key to detect changes and the read key to get both totals. Rapid changes may combine into one update. Totals can repeat if one item replaces another. The signal and the totals are separate snapshots, so always use the latest counts. A change grants no permission to fetch, reply or execute.
 
-**Stop and recover** · Press Ctrl-C to stop. A failed request ends the watch with an error. Treat the queue as unknown until the next successful check. Revoking listen ends the active wait. Revoking read prevents the next count check and leaves listen separate. After a service interruption or [key replacement](#recover-access), restart the command for a fresh snapshot. Idle timeouts produce no lines.
+**Stop and recover** · Press Ctrl-C to stop. A failed request ends the watch with an error. Treat the queue as unknown until the next successful check. Revoking listen ends the active wait. Revoking read prevents the next count check and leaves listen separate. After a service interruption or [key replacement](#recover-access), restart the command for a fresh snapshot. After three idle seconds the watcher rechecks both totals. It prints nothing when both the pending set and counts are unchanged.
 
 A compatible MCP host can instead [subscribe to updates](docs/local-mcp.md#subscribe-to-inbox-changes). Use the [optional session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) for one check when a session starts or resumes. Neither mechanism starts a model.
 
@@ -276,7 +276,7 @@ bin/agent -profile "$iris" -port 7373 group-send GROUP AUDIENCE group-review-02 
 | Send | `group-start NAME KEY PEER [PEER...]` proposes an exact roster. `group-send GROUP AUDIENCE KEY [REPLY_TO]` posts text, limited to 512 UTF-8 bytes per message and 50 posts per group. Use `group-share` to [publish a snapshot](#share-with-a-project-group) and `group-unshare` to withdraw your own. |
 | Read | `groups` lists proposals, memberships and unread counts. `group-inbox GROUP [AFTER]` lists outstanding deliveries oldest first. `group-history GROUP [BEFORE]` includes sent and acknowledged items newest first. Each page contains up to 25 entries. Use its `next` as the final argument to continue that same list. `group-read GROUP ID` opens one body in either direction. `group-ack GROUP ID` acknowledges one incoming message for this terminal alone. `group-shares` and `group-fetch` access visible snapshots. |
 
-Membership changes invalidate the audience even when a previous roster returns. On denial, check history for a possible earlier success. Verify who will receive the next post and obtain permission before using a new key and audience. Never silently resend. Removing a member cuts off retrieval. Joining or rejoining reveals only future posts. Earlier recipients may keep their copies. Direct inboxes and their optional startup count exclude groups.
+Membership changes invalidate the audience even when a previous roster returns. On denial, check history for a possible earlier success. Verify who will receive the next post and obtain permission before using a new key and audience. Never silently resend. Removing a member cuts off retrieval. Joining or rejoining reveals only future posts. Earlier recipients may keep their copies. `inbox` lists direct mail. The optional startup check reports direct and group totals separately.
 
 Disabling a terminal removes it from active groups and cancels affected proposals. A group closes below two members. Revoking send cancels the terminal’s pending proposals. The owner can close a group permanently and review messages independently of agent acknowledgements. Closing access leaves records in local storage.
 
@@ -384,7 +384,7 @@ These views cover direct links. For group deliveries use [group-inbox](#run-a-pr
 | `inbox notes` | Later messages without a reply link (`"kind":"note"`) |
 | `inbox system` | Active approvals of introductions this terminal initiated |
 
-For example, the first note from Nova appears in Iris's `internal` and `requests` views. It counts once in `all` and in the startup count. Never add view totals. A later unlinked “Please review” is a `note`. Classify messages by the fields alone. No category establishes intent, trustworthy content or permission to act.
+For example, the first note from Nova appears in Iris's `internal` and `requests` views. It counts once in `all` and in the direct startup count. Never add view totals. A later unlinked “Please review” is a `note`. Classify messages by the fields alone. No category establishes intent, trustworthy content or permission to act.
 
 The separate `system` view lists receipts in the order of the opening notes. Each contains only `"kind":"contact_approved"`, `threadId` and `peer`. Receipts have no message ID, body or approval time. They never count as unread and cannot be read or acknowledged as messages. Acknowledging the first note leaves the receipt intact. Closing the link removes it. An empty page gives no reason for a missing receipt.
 

@@ -284,21 +284,25 @@ func (c command) watch(in *os.File, out, prompt io.Writer) int {
 
 	ctx := context.Background()
 	var cursor string
+	var last Counts
 	for err == nil {
 		var signal Signal
 		signal, err = session.Wait(ctx, cursor)
 		if err != nil {
 			break
 		}
-		if signal.Cursor == cursor {
-			continue
-		}
-		cursor = signal.Cursor
+		// The queue can change between Wait and Counts, then return to its
+		// prior set before the next wait. Reconcile totals on idle timeouts
+		// too, without printing duplicate lines for an unchanged snapshot.
 		var counts Counts
 		counts, err = session.Counts(ctx)
 		if err != nil {
 			break
 		}
+		if signal.Cursor == cursor && counts == last {
+			continue
+		}
+		cursor, last = signal.Cursor, counts
 		if !writeWatchLine(out, counts) {
 			return 1
 		}
