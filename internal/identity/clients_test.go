@@ -82,7 +82,7 @@ func TestClaimClient(t *testing.T) {
 	mixed := fresh
 	mixed.Listen = d.Read
 	deny(other, "@sam/nova", mixed)
-	if r.Approve(ctx, b.Owner.Token, id) != ErrDenied || r.Approve(ctx, keys.Send, id) != ErrDenied {
+	if r.ApproveClient(ctx, b.Owner.Token, id, "kite") != ErrDenied || r.ApproveClient(ctx, keys.Send, id, "kite") != ErrDenied {
 		t.Fatal("wrong approver")
 	}
 	for scope, key := range (enrollment{Keys: keys}).credentials() {
@@ -94,8 +94,19 @@ func TestClaimClient(t *testing.T) {
 	if _, err := r.ClientInbox(ctx, keys.Read); err != ErrDenied {
 		t.Fatal("pending inbox exposed")
 	}
-	if r.Approve(ctx, a.Owner.Token, id) != nil {
+	if r.Approve(ctx, a.Owner.Token, id) != ErrDenied {
+		t.Fatal("approved terminal without a project")
+	}
+	for _, project := range []string{"", "1a", " kite", "Kite", "kite ", "kite/1", "abcdefghijklmnopqrstuvwxyz1234567"} {
+		if r.ApproveClient(ctx, a.Owner.Token, id, project) != ErrDenied {
+			t.Fatalf("accepted invalid project %q", project)
+		}
+	}
+	if r.ApproveClient(ctx, a.Owner.Token, id, "kite") != nil {
 		t.Fatal("approve")
+	}
+	if r.ApproveClient(ctx, a.Owner.Token, id, "household") != ErrDenied {
+		t.Fatal("moved active client")
 	}
 	if got, err := r.ClientTarget(ctx, target); err != nil || got != client {
 		t.Fatal("unresolvable client")
@@ -136,10 +147,15 @@ func TestClaimClient(t *testing.T) {
 
 func approvedClient(t *testing.T, r *Registry, owner Owner, name string) enrollment {
 	t.Helper()
+	return projectClient(t, r, owner, name, "household")
+}
+
+func projectClient(t *testing.T, r *Registry, owner Owner, name, project string) enrollment {
+	t.Helper()
 	e := enrollment{Owner: owner, Keys: clientKeys(), Invitation: mustInvite(t, r, owner, name)}
 	var err error
 	e.Agent, err = r.ClaimClient(t.Context(), e.Invitation, address(owner.Handle, name), digests(e.Keys))
-	if err != nil || r.Approve(t.Context(), owner.Token, e.Agent.ID) != nil {
+	if err != nil || r.ApproveClient(t.Context(), owner.Token, e.Agent.ID, project) != nil {
 		t.Fatal("client setup failed", err)
 	}
 	return e

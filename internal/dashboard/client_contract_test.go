@@ -319,7 +319,7 @@ func TestClientContractExchange(t *testing.T) {
 	}
 	claim := post(c.claim("@alex/nova", invitation))
 	id, _ := claim["id"].(string)
-	if s.registry.Approve(ctx, s.tokens["alex"], id) != nil {
+	if s.registry.ApproveClient(ctx, s.tokens["alex"], id, "household") != nil {
 		t.Fatal("approval failed")
 	}
 	for scope, key := range map[string]string{"read": c.read, "listen": c.listen, "send": c.send} {

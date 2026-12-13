@@ -418,7 +418,8 @@ func TestPersistentDamagedWAL(t *testing.T) {
 }
 
 // Keep account and message data, removing only the additions after each version.
-const readRegistry = "DROP VIEW verified_pairs; DROP VIEW pair_endpoints; DROP TABLE client_links; PRAGMA user_version = 1;"
+const linkRegistry = "DROP VIEW live_pairs; DROP VIEW live_routes; DROP VIEW approved_terminals; DROP TABLE terminal_projects; DROP TABLE projects; DROP INDEX agent_owner; PRAGMA user_version = 2;"
+const readRegistry = linkRegistry + "DROP VIEW verified_pairs; DROP VIEW pair_endpoints; DROP TABLE client_links; PRAGMA user_version = 1;"
 const legacyRegistry = readRegistry + "DROP TABLE IF EXISTS owner_reads; DROP TABLE IF EXISTS client_acks; PRAGMA user_version = 0;"
 
 func editRegistry(t *testing.T, dir, statements string) int {
@@ -450,8 +451,8 @@ func TestPersistentUpgrade(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if version := editRegistry(t, dir, ""); version != 2 {
-		t.Errorf("new registry version = %d, want 2", version)
+	if version := editRegistry(t, dir, ""); version != 3 {
+		t.Errorf("new registry version = %d, want 3", version)
 	}
 	editRegistry(t, dir, legacyRegistry)
 	for i, want := range []int{1, 0, 0} {
@@ -476,17 +477,19 @@ func TestPersistentUpgrade(t *testing.T) {
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if version := editRegistry(t, dir, ""); version != 2 {
-			t.Fatalf("reopened registry version = %d, want 2", version)
+		if version := editRegistry(t, dir, ""); version != 3 {
+			t.Fatalf("reopened registry version = %d, want 3", version)
 		}
 	}
 }
 
 func TestPersistentUpgradeRefusesDamage(t *testing.T) {
 	for name, statements := range map[string]string{
-		"unknown":                "PRAGMA user_version = 3",
+		"unknown":                "PRAGMA user_version = 4",
 		"v1 with link table":     "PRAGMA user_version = 1",
-		"v2 missing link table":  "DROP TABLE client_links",
+		"v2 missing link table":  linkRegistry + "DROP TABLE client_links",
+		"v2 wrong marker":        linkRegistry,
+		"v3 missing membership":  "DROP TABLE terminal_projects",
 		"v1 partial":             readRegistry + "DROP TABLE owner_reads",
 		"v1 wrong marker":        readRegistry,
 		"v1 invalid read":        readRegistry + "INSERT INTO client_acks VALUES ('missing','missing')",

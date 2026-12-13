@@ -32,6 +32,9 @@ var readSchema string
 //go:embed links.sql
 var linkSchema string
 
+//go:embed projects.sql
+var projectSchema string
+
 var canonicalName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // Owner includes the management token issued by Bootstrap.
@@ -119,7 +122,7 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	schema := legacySchema + readSchema + linkSchema
+	schema := legacySchema + readSchema + linkSchema + projectSchema
 	var upgrade string
 	switch {
 	case fresh && version == 0:
@@ -127,10 +130,12 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 			return err
 		}
 	case marker != nil && version == 0:
-		schema, upgrade = legacySchema, readSchema+linkSchema
+		schema, upgrade = legacySchema, readSchema+linkSchema+projectSchema
 	case marker != nil && version == 1:
-		schema, upgrade = legacySchema+readSchema, linkSchema
-	case version != 2:
+		schema, upgrade = legacySchema+readSchema, linkSchema+projectSchema
+	case marker != nil && version == 2:
+		schema, upgrade = legacySchema+readSchema+linkSchema, projectSchema
+	case version != 3:
 		return errStore
 	}
 	if err := validateRegistry(tx, schema); err != nil {
@@ -146,6 +151,9 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 		if _, err := tx.Exec(upgrade); err != nil {
 			return err
 		}
+	}
+	if invalid, err := dbgen.New(tx).InvalidMemberships(context.Background()); err != nil || invalid != 0 {
+		return errStore
 	}
 	if invalid, err := dbgen.New(tx).InvalidPairs(context.Background()); err != nil || invalid != 0 {
 		return errStore

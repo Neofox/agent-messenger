@@ -43,6 +43,13 @@ type Agent struct {
 	Read    bool   `json:"read"`
 	Send    bool   `json:"send"`
 	Listen  bool   `json:"listen"`
+	*ProjectState
+}
+
+// ProjectState is included only in persistent owner snapshots.
+type ProjectState struct {
+	Project       string `json:"project"`
+	ProjectPaused bool   `json:"projectPaused"`
 }
 
 type Event struct {
@@ -58,6 +65,7 @@ type Action struct {
 	Version   int64  `json:"version"`
 	Kind      string `json:"kind"`
 	Name      string `json:"name,omitempty"`
+	Project   string `json:"project,omitempty"`
 	AgentID   string `json:"agentId,omitempty"`
 	Scope     string `json:"scope,omitempty"`
 	ThreadID  string `json:"threadId,omitempty"`
@@ -71,6 +79,9 @@ var uuidKey = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 
 func (a Action) valid(persistent bool) bool {
 	if a.Version <= 0 || !persistent && a.Kind == "allow" {
+		return false
+	}
+	if (a.Project != "") != (persistent && a.Kind == "approve" && clientid.Valid(a.AgentID)) {
 		return false
 	}
 	if (a.Kind == "markRead") != (a.MessageID != "") {
@@ -210,7 +221,13 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 		Agents: make([]Agent, len(agents)), Events: make([]Event, len(events)),
 	}
 	for i, agent := range agents {
-		snap.Agents[i] = Agent(agent)
+		snap.Agents[i] = Agent{
+			ID: agent.ID, Name: agent.Name, Address: agent.Address, Status: agent.Status,
+			Read: agent.Read, Send: agent.Send, Listen: agent.Listen,
+		}
+		if s.persistent {
+			snap.Agents[i].ProjectState = &ProjectState{Project: agent.Project, ProjectPaused: agent.ProjectPaused}
+		}
 	}
 	for i, event := range events {
 		snap.Events[i] = Event(event)
@@ -259,7 +276,11 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 			_, _, err = s.invite(ctx, token, action.Name)
 		}
 	case "approve":
-		err = s.registry.Approve(ctx, token, action.AgentID)
+		if action.Project != "" {
+			err = s.registry.ApproveClient(ctx, token, action.AgentID, action.Project)
+		} else {
+			err = s.registry.Approve(ctx, token, action.AgentID)
+		}
 	case "disable":
 		err = s.registry.Disable(ctx, token, action.AgentID)
 	case "rotate":

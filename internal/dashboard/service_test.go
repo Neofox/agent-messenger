@@ -142,8 +142,12 @@ func checkSnapshotJSON(t *testing.T, s *Service, snap Snapshot) {
 			t.Fatal("unexpected message fields")
 		}
 	}
+	agentFields := []string{"id", "name", "address", "status", "read", "send", "listen"}
+	if s.persistent {
+		agentFields = append(agentFields, "project", "projectPaused")
+	}
 	for key, names := range map[string][]string{
-		"agents": {"id", "name", "address", "status", "read", "send", "listen"},
+		"agents": agentFields,
 		"events": {"sequence", "at", "kind", "agentId", "name", "scope"},
 	} {
 		var rows []map[string]json.RawMessage
@@ -183,6 +187,7 @@ func TestDashboardActions(t *testing.T) {
 		reject(action, identity.ErrDenied)
 	}
 	for _, action := range []Action{
+		{Kind: "approve", AgentID: findAgent(t, alex, "deepseek").ID, Project: "kite"},
 		{Kind: "claim"}, {Kind: "invite"}, {Kind: "approve"}, {Kind: "disable", Name: "muse"},
 		{Kind: "invite", Name: "test", AgentID: "other"}, {Kind: "rotate", AgentID: "id", Scope: "all"},
 		{Kind: "revoke", AgentID: "id"}, {Kind: "approve", AgentID: "id", Scope: "send"},

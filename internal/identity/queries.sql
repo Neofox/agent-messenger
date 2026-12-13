@@ -42,6 +42,28 @@ UPDATE agents SET status = 'active'
 WHERE owner_id = ? AND id = ? AND status = 'pending'
 RETURNING name;
 
+-- name: EnsureProject :exec
+INSERT INTO projects (owner_id, name) VALUES (?, ?)
+ON CONFLICT (owner_id, name) DO NOTHING;
+
+-- name: AssignProject :exec
+INSERT INTO terminal_projects (agent_id, owner_id, project) VALUES (?, ?, ?);
+
+-- name: InvalidMemberships :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM approved_terminals a
+    LEFT JOIN terminal_projects t ON t.agent_id = a.id
+    WHERE t.agent_id IS NULL
+) OR EXISTS (
+    SELECT 1 FROM terminal_projects t
+    LEFT JOIN approved_terminals a ON a.id = t.agent_id
+    WHERE a.id IS NULL OR NOT EXISTS (
+        SELECT 1 FROM audit_events e
+        WHERE e.owner_id = t.owner_id AND e.agent_id = t.agent_id AND e.kind = 'approved'
+            AND coalesce(nullif(e.scope, ''), 'household') = t.project
+    )
+) AS INTEGER) AS invalid;
+
 -- name: ActiveAgent :one
 SELECT agents.id, agents.owner_id, agents.name, owners.handle
 FROM credentials
@@ -66,10 +88,14 @@ RETURNING name;
 
 -- name: OwnerAgents :many
 SELECT a.id, a.name, a.status,
+       CAST(coalesce(p.name, '') AS TEXT) AS project,
+       CAST(coalesce(p.paused, 0) AS INTEGER) AS project_paused,
        COUNT(CASE WHEN c.scope = 'read' THEN 1 END) AS read_grant,
        COUNT(CASE WHEN c.scope = 'send' THEN 1 END) AS send_grant,
        COUNT(CASE WHEN c.scope = 'listen' THEN 1 END) AS listen_grant
 FROM agents AS a
+LEFT JOIN terminal_projects t ON t.agent_id = a.id AND t.owner_id = a.owner_id
+LEFT JOIN projects p ON p.owner_id = a.owner_id AND p.name = t.project
 LEFT JOIN credentials AS c ON c.agent_id = a.id AND a.status = 'active'
 WHERE a.owner_id = ?
 GROUP BY a.id
@@ -81,15 +107,18 @@ SELECT * FROM agents WHERE id = ?;
 -- name: CreatePair :exec
 INSERT INTO pairs (id, initiator_id, recipient_id, state) VALUES (?, ?, ?, 'pending');
 
+-- name: LiveRoute :one
+SELECT 1 FROM live_routes WHERE initiator_id = ? AND recipient_id = ?;
+
 -- name: OpenPair :one
-SELECT * FROM verified_pairs
-WHERE state <> 'closed' AND (
+SELECT * FROM live_pairs
+WHERE (
     (initiator_id = sqlc.arg(local_id) AND recipient_id = sqlc.arg(peer_id)) OR
     (initiator_id = sqlc.arg(peer_id) AND recipient_id = sqlc.arg(local_id))
 );
 
 -- name: OpenPairByID :one
-SELECT * FROM verified_pairs WHERE id = ? AND state <> 'closed';
+SELECT * FROM live_pairs WHERE id = ?;
 
 -- name: AgentPairs :many
 SELECT * FROM verified_pairs
@@ -195,7 +224,9 @@ SELECT CAST(EXISTS (
     LEFT JOIN verified_pairs v ON v.id = p.id
     LEFT JOIN client_links l ON l.thread_id = p.id
     WHERE v.id IS NULL OR a.status = 'pending' OR b.status = 'pending'
-        OR (p.state <> 'closed' AND (a.status <> 'active' OR b.status <> 'active'))
+        OR (p.state <> 'closed' AND NOT EXISTS (
+            SELECT 1 FROM live_routes r WHERE r.initiator_id = a.id AND r.recipient_id = b.id
+        ))
         OR (p.state = 'pending' AND NOT EXISTS (
             SELECT 1 FROM credentials c WHERE c.agent_id = a.id AND c.scope = 'send'
         ))
@@ -213,7 +244,7 @@ SELECT CAST(EXISTS (
 SELECT p.id, p.initiator_id, p.recipient_id, p.state,
        a.owner_id AS sender_owner, a.name AS sender_name, ao.handle AS sender_handle,
        b.owner_id AS receiver_owner, b.name AS receiver_name, bo.handle AS receiver_handle
-FROM verified_pairs p
+FROM live_pairs p
 JOIN pair_endpoints a ON a.id = p.initiator_id AND a.status = 'active'
 JOIN pair_endpoints b ON b.id = p.recipient_id AND b.status = 'active'
 JOIN owners ao ON ao.id = a.owner_id
@@ -225,7 +256,7 @@ ORDER BY ao.handle, a.name, bo.handle, b.name;
 
 -- name: ClientThreads :many
 SELECT p.id, peer.name, o.handle, CAST(CASE WHEN p.state = 'active' THEN 'active' ELSE 'pending' END AS TEXT) AS state
-FROM verified_pairs p
+FROM live_pairs p
 JOIN agents peer ON peer.id = CASE WHEN p.initiator_id = sqlc.arg(client_id) THEN p.recipient_id ELSE p.initiator_id END
 JOIN owners o ON o.id = peer.owner_id
 WHERE peer.status = 'active'
@@ -239,7 +270,7 @@ ORDER BY o.handle, peer.name;
 SELECT d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to,
        CAST(CASE WHEN CAST(sqlc.arg(message_id) AS TEXT) <> '' THEN d.body ELSE '' END AS TEXT) AS body
 FROM direct_messages d
-JOIN verified_pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
 JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
 JOIN owners o ON o.id = sender.owner_id
 WHERE ((p.initiator_id = sender.id AND p.recipient_id = sqlc.arg(client_id))
@@ -252,7 +283,7 @@ ORDER BY d.sequence;
 -- name: OwnerIncomingSequence :one
 SELECT d.sequence
 FROM direct_messages d
-JOIN verified_pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
 JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
 JOIN agents recipient ON recipient.owner_id = sqlc.arg(owner_id) AND recipient.status = 'active'
 WHERE d.thread_id = sqlc.arg(thread_id) AND d.id = sqlc.arg(message_id)

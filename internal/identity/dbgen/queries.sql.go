@@ -218,11 +218,26 @@ func (q *Queries) ApproveAgent(ctx context.Context, arg ApproveAgentParams) (str
 	return name, err
 }
 
+const assignProject = `-- name: AssignProject :exec
+INSERT INTO terminal_projects (agent_id, owner_id, project) VALUES (?, ?, ?)
+`
+
+type AssignProjectParams struct {
+	AgentID string
+	OwnerID string
+	Project string
+}
+
+func (q *Queries) AssignProject(ctx context.Context, arg AssignProjectParams) error {
+	_, err := q.db.ExecContext(ctx, assignProject, arg.AgentID, arg.OwnerID, arg.Project)
+	return err
+}
+
 const clientIncoming = `-- name: ClientIncoming :many
 SELECT d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to,
        CAST(CASE WHEN CAST(?1 AS TEXT) <> '' THEN d.body ELSE '' END AS TEXT) AS body
 FROM direct_messages d
-JOIN verified_pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
 JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
 JOIN owners o ON o.id = sender.owner_id
 WHERE ((p.initiator_id = sender.id AND p.recipient_id = ?2)
@@ -283,7 +298,7 @@ func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) 
 
 const clientThreads = `-- name: ClientThreads :many
 SELECT p.id, peer.name, o.handle, CAST(CASE WHEN p.state = 'active' THEN 'active' ELSE 'pending' END AS TEXT) AS state
-FROM verified_pairs p
+FROM live_pairs p
 JOIN agents peer ON peer.id = CASE WHEN p.initiator_id = ?1 THEN p.recipient_id ELSE p.initiator_id END
 JOIN owners o ON o.id = peer.owner_id
 WHERE peer.status = 'active'
@@ -558,6 +573,44 @@ func (q *Queries) DisableAgent(ctx context.Context, arg DisableAgentParams) (str
 	return name, err
 }
 
+const ensureProject = `-- name: EnsureProject :exec
+INSERT INTO projects (owner_id, name) VALUES (?, ?)
+ON CONFLICT (owner_id, name) DO NOTHING
+`
+
+type EnsureProjectParams struct {
+	OwnerID string
+	Name    string
+}
+
+func (q *Queries) EnsureProject(ctx context.Context, arg EnsureProjectParams) error {
+	_, err := q.db.ExecContext(ctx, ensureProject, arg.OwnerID, arg.Name)
+	return err
+}
+
+const invalidMemberships = `-- name: InvalidMemberships :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM approved_terminals a
+    LEFT JOIN terminal_projects t ON t.agent_id = a.id
+    WHERE t.agent_id IS NULL
+) OR EXISTS (
+    SELECT 1 FROM terminal_projects t
+    LEFT JOIN approved_terminals a ON a.id = t.agent_id
+    WHERE a.id IS NULL OR NOT EXISTS (
+        SELECT 1 FROM audit_events e
+        WHERE e.owner_id = t.owner_id AND e.agent_id = t.agent_id AND e.kind = 'approved'
+            AND coalesce(nullif(e.scope, ''), 'household') = t.project
+    )
+) AS INTEGER) AS invalid
+`
+
+func (q *Queries) InvalidMemberships(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, invalidMemberships)
+	var invalid int64
+	err := row.Scan(&invalid)
+	return invalid, err
+}
+
 const invalidPairs = `-- name: InvalidPairs :one
 SELECT CAST(EXISTS (
     SELECT 1 FROM pairs p
@@ -566,7 +619,9 @@ SELECT CAST(EXISTS (
     LEFT JOIN verified_pairs v ON v.id = p.id
     LEFT JOIN client_links l ON l.thread_id = p.id
     WHERE v.id IS NULL OR a.status = 'pending' OR b.status = 'pending'
-        OR (p.state <> 'closed' AND (a.status <> 'active' OR b.status <> 'active'))
+        OR (p.state <> 'closed' AND NOT EXISTS (
+            SELECT 1 FROM live_routes r WHERE r.initiator_id = a.id AND r.recipient_id = b.id
+        ))
         OR (p.state = 'pending' AND NOT EXISTS (
             SELECT 1 FROM credentials c WHERE c.agent_id = a.id AND c.scope = 'send'
         ))
@@ -654,6 +709,22 @@ func (q *Queries) IssueInvitation(ctx context.Context, arg IssueInvitationParams
 	return result.RowsAffected()
 }
 
+const liveRoute = `-- name: LiveRoute :one
+SELECT 1 FROM live_routes WHERE initiator_id = ? AND recipient_id = ?
+`
+
+type LiveRouteParams struct {
+	InitiatorID string
+	RecipientID string
+}
+
+func (q *Queries) LiveRoute(ctx context.Context, arg LiveRouteParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, liveRoute, arg.InitiatorID, arg.RecipientID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const markProfile = `-- name: MarkProfile :execrows
 INSERT INTO owner_accounts (owner_id, handle, muse_id)
 SELECT o.id, o.handle, a.id
@@ -675,7 +746,7 @@ const openClientPairs = `-- name: OpenClientPairs :many
 SELECT p.id, p.initiator_id, p.recipient_id, p.state,
        a.owner_id AS sender_owner, a.name AS sender_name, ao.handle AS sender_handle,
        b.owner_id AS receiver_owner, b.name AS receiver_name, bo.handle AS receiver_handle
-FROM verified_pairs p
+FROM live_pairs p
 JOIN pair_endpoints a ON a.id = p.initiator_id AND a.status = 'active'
 JOIN pair_endpoints b ON b.id = p.recipient_id AND b.status = 'active'
 JOIN owners ao ON ao.id = a.owner_id
@@ -734,8 +805,8 @@ func (q *Queries) OpenClientPairs(ctx context.Context, ownerID string) ([]OpenCl
 }
 
 const openPair = `-- name: OpenPair :one
-SELECT id, initiator_id, recipient_id, state FROM verified_pairs
-WHERE state <> 'closed' AND (
+SELECT id, initiator_id, recipient_id, state FROM live_pairs
+WHERE (
     (initiator_id = ?1 AND recipient_id = ?2) OR
     (initiator_id = ?2 AND recipient_id = ?1)
 )
@@ -746,9 +817,9 @@ type OpenPairParams struct {
 	PeerID  string
 }
 
-func (q *Queries) OpenPair(ctx context.Context, arg OpenPairParams) (VerifiedPair, error) {
+func (q *Queries) OpenPair(ctx context.Context, arg OpenPairParams) (LivePair, error) {
 	row := q.db.QueryRowContext(ctx, openPair, arg.LocalID, arg.PeerID)
-	var i VerifiedPair
+	var i LivePair
 	err := row.Scan(
 		&i.ID,
 		&i.InitiatorID,
@@ -759,12 +830,12 @@ func (q *Queries) OpenPair(ctx context.Context, arg OpenPairParams) (VerifiedPai
 }
 
 const openPairByID = `-- name: OpenPairByID :one
-SELECT id, initiator_id, recipient_id, state FROM verified_pairs WHERE id = ? AND state <> 'closed'
+SELECT id, initiator_id, recipient_id, state FROM live_pairs WHERE id = ?
 `
 
-func (q *Queries) OpenPairByID(ctx context.Context, id string) (VerifiedPair, error) {
+func (q *Queries) OpenPairByID(ctx context.Context, id string) (LivePair, error) {
 	row := q.db.QueryRowContext(ctx, openPairByID, id)
-	var i VerifiedPair
+	var i LivePair
 	err := row.Scan(
 		&i.ID,
 		&i.InitiatorID,
@@ -795,10 +866,14 @@ func (q *Queries) OwnerAccountByHandle(ctx context.Context, handle string) (Owne
 
 const ownerAgents = `-- name: OwnerAgents :many
 SELECT a.id, a.name, a.status,
+       CAST(coalesce(p.name, '') AS TEXT) AS project,
+       CAST(coalesce(p.paused, 0) AS INTEGER) AS project_paused,
        COUNT(CASE WHEN c.scope = 'read' THEN 1 END) AS read_grant,
        COUNT(CASE WHEN c.scope = 'send' THEN 1 END) AS send_grant,
        COUNT(CASE WHEN c.scope = 'listen' THEN 1 END) AS listen_grant
 FROM agents AS a
+LEFT JOIN terminal_projects t ON t.agent_id = a.id AND t.owner_id = a.owner_id
+LEFT JOIN projects p ON p.owner_id = a.owner_id AND p.name = t.project
 LEFT JOIN credentials AS c ON c.agent_id = a.id AND a.status = 'active'
 WHERE a.owner_id = ?
 GROUP BY a.id
@@ -806,12 +881,14 @@ ORDER BY a.name
 `
 
 type OwnerAgentsRow struct {
-	ID          string
-	Name        string
-	Status      string
-	ReadGrant   int64
-	SendGrant   int64
-	ListenGrant int64
+	ID            string
+	Name          string
+	Status        string
+	Project       string
+	ProjectPaused int64
+	ReadGrant     int64
+	SendGrant     int64
+	ListenGrant   int64
 }
 
 func (q *Queries) OwnerAgents(ctx context.Context, ownerID string) ([]OwnerAgentsRow, error) {
@@ -827,6 +904,8 @@ func (q *Queries) OwnerAgents(ctx context.Context, ownerID string) ([]OwnerAgent
 			&i.ID,
 			&i.Name,
 			&i.Status,
+			&i.Project,
+			&i.ProjectPaused,
 			&i.ReadGrant,
 			&i.SendGrant,
 			&i.ListenGrant,
@@ -916,7 +995,7 @@ func (q *Queries) OwnerHandle(ctx context.Context, id string) (string, error) {
 const ownerIncomingSequence = `-- name: OwnerIncomingSequence :one
 SELECT d.sequence
 FROM direct_messages d
-JOIN verified_pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
 JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
 JOIN agents recipient ON recipient.owner_id = ?1 AND recipient.status = 'active'
 WHERE d.thread_id = ?2 AND d.id = ?3

@@ -97,6 +97,9 @@ func (r *Registry) RequestPair(ctx context.Context, ownerToken, sendKey, peerID,
 // startPair serializes first-note retries and conflicting starts in either
 // direction. Both entry points share the sender's message key namespace.
 func (r *Registry) startPair(ctx context.Context, q *dbgen.Queries, p participants, key, body string) (ClientLink, error) {
+	if _, err := q.LiveRoute(ctx, dbgen.LiveRouteParams{InitiatorID: p.from.ID, RecipientID: p.to.ID}); err != nil {
+		return ClientLink{}, requiredRow(err)
+	}
 	open, err := q.OpenPair(ctx, dbgen.OpenPairParams{LocalID: p.from.ID, PeerID: p.to.ID})
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return ClientLink{}, err
@@ -160,10 +163,11 @@ func (r *Registry) DecidePair(ctx context.Context, ownerToken, threadID, decisio
 		if err != nil {
 			return err
 		}
-		pair, err := q.OpenPairByID(ctx, threadID)
+		live, err := q.OpenPairByID(ctx, threadID)
 		if err != nil {
 			return requiredRow(err)
 		}
+		pair := dbgen.VerifiedPair(live)
 		p, err := lookupParticipants(ctx, q, pair.InitiatorID, pair.RecipientID)
 		if err != nil {
 			return err

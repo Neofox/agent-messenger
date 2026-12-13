@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"agent-messenger/internal/clientid"
 	"agent-messenger/internal/identity/dbgen"
 )
 
@@ -101,8 +102,23 @@ func (r *Registry) enroll(ctx context.Context, q *dbgen.Queries, invitation, id 
 	return agent, r.appendEvent(ctx, q, agent.OwnerID, Event{Kind: "claimed", AgentID: agent.ID, Name: invite.Name})
 }
 
-// Approve activates a pending agent belonging to the authenticated owner.
+// Approve activates a pending simulated agent, never a terminal.
 func (r *Registry) Approve(ctx context.Context, ownerToken, agentID string) error {
+	if clientid.Valid(agentID) {
+		return ErrDenied
+	}
+	return r.approve(ctx, ownerToken, agentID, "")
+}
+
+// ApproveClient binds a terminal to its owner's chosen project exactly once.
+func (r *Registry) ApproveClient(ctx context.Context, ownerToken, agentID, project string) error {
+	if !clientid.Valid(agentID) || !canonicalName.MatchString(project) {
+		return ErrDenied
+	}
+	return r.approve(ctx, ownerToken, agentID, project)
+}
+
+func (r *Registry) approve(ctx context.Context, ownerToken, agentID, project string) error {
 	return r.write(ctx, func(q *dbgen.Queries) error {
 		owner, err := lookupOwner(ctx, q, ownerToken)
 		if err != nil {
@@ -115,7 +131,15 @@ func (r *Registry) Approve(ctx context.Context, ownerToken, agentID string) erro
 		if err != nil {
 			return err
 		}
-		return r.appendEvent(ctx, q, owner.ID, Event{Kind: "approved", AgentID: agentID, Name: name})
+		if project != "" {
+			if err := q.EnsureProject(ctx, dbgen.EnsureProjectParams{OwnerID: owner.ID, Name: project}); err != nil {
+				return err
+			}
+			if err := q.AssignProject(ctx, dbgen.AssignProjectParams{OwnerID: owner.ID, AgentID: agentID, Project: project}); err != nil {
+				return err
+			}
+		}
+		return r.appendEvent(ctx, q, owner.ID, Event{Kind: "approved", AgentID: agentID, Name: name, Scope: project})
 	})
 }
 

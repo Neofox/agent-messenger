@@ -154,7 +154,7 @@ func TestClientHTTPClaimAndScopes(t *testing.T) {
 		t.Fatal("bad claim")
 	}
 	checkResponse(t, h, clientRequest("identity", c.read, `{"scope":"read"}`), 403)
-	if err := s.registry.Approve(ctx, s.tokens["alex"], agent.ID); err != nil {
+	if err := s.registry.ApproveClient(ctx, s.tokens["alex"], agent.ID, "household"); err != nil {
 		t.Fatal(err)
 	}
 	keys := map[string]string{"read": c.read, "send": c.send, "listen": c.listen}
@@ -259,9 +259,15 @@ func TestPersistentClientHandoff(t *testing.T) {
 	checkResponse(t, h, c.claim("@alex/nova", issued.Handoff.Secret), 200)
 	pending := viewAccount(t, h, a, alexPath, "")
 	id := findAgent(t, pending.Snapshot, "nova").ID
-	const approve = `"kind":"approve","agentId":%q`
+	checkResponse(t, h, a.request(actions, pending.action(`"kind":"approve","agentId":%q`, id)), 400)
+	checkResponse(t, h, a.request(actions, pending.action(`"kind":"disable","agentId":%q,"project":"kite"`, id)), 400)
+	const approve = `"kind":"approve","agentId":%q,"project":"kite"`
 	checkResponse(t, h, a.request(actions, issued.action(approve, id)), 409)
 	approved := viewAccount(t, h, a, actions, pending.action(approve, id))
+	agent := findAgent(t, approved.Snapshot, "nova")
+	if agent.Project != "kite" || agent.ProjectPaused || approved.Version != pending.Version+1 || approved.Events[len(approved.Events)-1].Scope != "kite" {
+		t.Fatal("approval lost project or audit")
+	}
 	const rotate = `"kind":"rotate","agentId":%q,"scope":"send"`
 	muse := viewAccount(t, h, a, actions, approved.action(rotate, h.service.muses["alex"].id))
 	if approved.Handoff != nil || muse.Handoff != nil {
@@ -299,7 +305,7 @@ func approvedClient(t *testing.T, h handler, owner, name string) testClient {
 	}
 	c := clientFixture()
 	id := responseFields(t, checkResponse(t, h, c.claim("@"+owner+"/"+name, invite), 200), 2)["id"]
-	if s.registry.Approve(t.Context(), s.tokens[owner], id) != nil {
+	if s.registry.ApproveClient(t.Context(), s.tokens[owner], id, "household") != nil {
 		t.Fatal("approval failed")
 	}
 	return c
@@ -411,7 +417,7 @@ func TestPersistentClientConsent(t *testing.T) {
 	const send = `"kind":"send","threadId":%q,"body":"second","key":"58577fe4-5b3f-4d78-842b-03ba90211cfc"`
 	muse := h.service.muses["sam"]
 	post(sam(), 400, target, muse.id, noteKey, "@alex/nova")
-	post(pending, 200, `"kind":"approve","agentId":%q`, id)
+	post(pending, 200, `"kind":"approve","agentId":%q,"project":"household"`, id)
 	post(alex(), 400, target, id, noteKey, "@alex/nova")
 	post(alex(), 400, target, h.service.muses["alex"].id, noteKey, "@alex/nova")
 	before := sam()
@@ -566,7 +572,7 @@ func TestClientAck(t *testing.T) {
 		c := clientFixture()
 		v := viewAccount(t, h, a, actions, alex().action(`"kind":"invite","name":%q`, name))
 		id := responseFields(t, checkResponse(t, h, c.claim("@alex/"+name, v.Handoff.Secret), 200), 2)["id"]
-		viewAccount(t, h, a, actions, alex().action(`"kind":"approve","agentId":%q`, id))
+		viewAccount(t, h, a, actions, alex().action(`"kind":"approve","agentId":%q,"project":"household"`, id))
 		return c, id
 	}
 	c, id := enroll("nova")

@@ -11,6 +11,11 @@ type Agent struct {
 	Status  string
 }
 
+type ApprovedTerminal struct {
+	ID      string
+	OwnerID string
+}
+
 type AuditEvent struct {
 	Sequence int64
 	OwnerID  string
@@ -60,6 +65,18 @@ type Invitation struct {
 	ExpiresNs   int64
 }
 
+type LivePair struct {
+	ID          string
+	InitiatorID string
+	RecipientID string
+	State       string
+}
+
+type LiveRoute struct {
+	InitiatorID string
+	RecipientID string
+}
+
 type Owner struct {
 	ID          string
 	Handle      string
@@ -103,6 +120,18 @@ type PairEndpoint struct {
 	Status   string
 	Terminal int64
 	Pinned   int64
+}
+
+type Project struct {
+	OwnerID string
+	Name    string
+	Paused  int64
+}
+
+type TerminalProject struct {
+	AgentID string
+	OwnerID string
+	Project string
 }
 
 type VerifiedPair struct {

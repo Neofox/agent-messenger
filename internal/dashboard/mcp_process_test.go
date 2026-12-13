@@ -223,7 +223,7 @@ func TestMCPProcess(t *testing.T) {
 		}
 		p := mcpProfile{dir: dir, file: filepath.Join(dir, name+".age"), port: port, address: "@" + owner + "/" + name, pass: rand.Text()}
 		p.id = p.cli(t, ctx, "claim", p.address, invite)
-		if s.registry.Approve(ctx, tokens[owner], p.id) != nil {
+		if s.registry.ApproveClient(ctx, tokens[owner], p.id, "household") != nil {
 			t.Fatal("approve terminal")
 		}
 		return p

@@ -438,7 +438,7 @@ func TestMuseIDWithClientPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.db.Exec("DROP VIEW verified_pairs; DROP VIEW IF EXISTS pair_endpoints; DROP TABLE client_links; PRAGMA user_version=1"); err != nil {
+	if _, err := r.db.Exec(versionTwo + "DROP VIEW verified_pairs; DROP VIEW IF EXISTS pair_endpoints; DROP TABLE client_links; PRAGMA user_version=1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Close(); err != nil {

@@ -9,7 +9,7 @@ import (
 
 func TestRegistryRefusesDamagedReadState(t *testing.T) {
 	for _, damage := range []string{
-		"PRAGMA user_version = 3",
+		"PRAGMA user_version = 4",
 		"DROP TABLE IF EXISTS client_acks",
 		"DROP TABLE IF EXISTS owner_reads",
 		"CREATE TRIGGER unexpected BEFORE UPDATE ON owners BEGIN SELECT 1; END",

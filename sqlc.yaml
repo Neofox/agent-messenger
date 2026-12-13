@@ -13,6 +13,7 @@ sql:
       - internal/identity/schema.sql
       - internal/identity/read_state.sql
       - internal/identity/links.sql
+      - internal/identity/projects.sql
     queries: internal/identity/queries.sql
     gen:
       go:
