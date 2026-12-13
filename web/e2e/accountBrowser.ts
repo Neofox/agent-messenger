@@ -143,16 +143,27 @@ async function restartFlow(codes: { alex: string; sam: string }) {
   await button(alex, "Messages").click();
   const note = crypto.randomUUID();
   await alex.getByLabel("First note").fill(note);
-  stage = "lost send response";
+  stage = "session check during send";
   let writes = 0;
+  const committed = Promise.withResolvers<number>();
+  const release = Promise.withResolvers<void>();
   await alex.route("**/api/owners/alex/actions", async route => {
     writes++;
-    expect((await route.fetch({ maxRetries: 0 })).status()).toBe(200);
+    committed.resolve((await route.fetch({ maxRetries: 0 })).status());
+    await release.promise;
     await route.abort();
   });
-  await button(alex, "Approve and send request").click();
-  await expect(alex.getByRole("alert")).toContainText("Messages");
-  await expect(alex.locator("textarea, article")).toHaveCount(0);
+  try {
+    await button(alex, "Approve and send request").click();
+    expect(await committed.promise).toBe(200);
+    await alex.route("**/api/session", route => route.abort(), { times: 1 });
+    await alex.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(alex.getByRole("alert")).toContainText(/Retry only checks your session.*Messages/);
+    await expect(button(alex, "Retry")).toBeFocused();
+    await expect(alex.locator("textarea, article")).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
   await button(alex, "Retry").click();
   await button(alex, "Messages").click();
   expect(writes).toBe(1);

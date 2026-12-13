@@ -405,12 +405,7 @@ it.each([[request, "Messages"], [revoke, "Activity"]] as const)(
   "warns where to check a lost command result without repeating the write (#%#)",
   async (command, destination) => {
     const requests = ownerTransport().mockRejectedValueOnce(new Error("lost response"));
-    const auth = createSession();
-    auth.login(signedIn);
-    const app = createRoot(dispose => {
-      onTestFinished(() => dispose());
-      return createWorkspace("alex", { sessionId: signedIn.sessionId, deny: auth.deny });
-    });
+    const { auth, app } = bound();
     await app.refresh();
     const before = app.snapshot()!;
     await app.submit(before, command);
@@ -433,12 +428,94 @@ const issued = {
 function bound() {
   const auth = createSession();
   auth.login(signedIn);
-  const app = createRoot(dispose => {
-    onTestFinished(dispose);
-    return createWorkspace("alex", { sessionId: "first", deny: auth.deny });
-  });
-  return { app, auth };
+  const { app, dispose } = createRoot(dispose => ({
+    app: createWorkspace("alex", { sessionId: signedIn.sessionId, deny: auth.deny }), dispose,
+  }));
+  onTestFinished(dispose);
+  return { app, auth, dispose };
 }
+
+it("checks for a pending write when a background session check settles", async () => {
+  const checking = Promise.withResolvers<Response>();
+  const writing = Promise.withResolvers<Response>();
+  const requests = ownerTransport().mockReturnValueOnce(checking.promise).mockReturnValueOnce(writing.promise);
+  const { auth, app, dispose } = bound();
+  await app.refresh();
+  const check = auth.check(app.pendingChange);
+  const save = app.submit(app.snapshot()!, request);
+  checking.reject(new Error("offline"));
+  await check;
+  expect(auth.session()).toBeUndefined();
+  dispose();
+  const warning = auth.error();
+  expect(warning).toMatch(/Retry only checks your session.*Messages.*before/i);
+  writing.reject(new Error("lost response"));
+  await save;
+  expect(auth.error()).toBe(warning);
+  expect(requests.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+});
+
+it("warns on session expiry during a write and discards a late handoff after a new login", async () => {
+  const writing = Promise.withResolvers<Response>();
+  const requests = ownerTransport().mockReturnValueOnce(writing.promise).mockResolvedValueOnce(Response.json(signedOut));
+  const { auth, app, dispose } = bound();
+  await app.refresh();
+  const reveal = vi.fn();
+  const save = app.submit(app.snapshot()!, invite, reveal);
+  await auth.check(app.pendingChange);
+  expect(auth.session()).toEqual(signedOut);
+  expect(auth.notice()).toMatch(/session ended.*Activity.*before/i);
+  dispose();
+  const other = { ...signedIn, owner: "sam", sessionId: "second" } as const;
+  auth.login(other);
+  writing.resolve(Response.json(issued));
+  await save;
+  expect(reveal.mock.calls.length).toBe(0);
+  expect(app.snapshot()).toBeUndefined();
+  expect(auth.session()).toEqual(other);
+  expect(auth.notice()).toBe("");
+  expect(requests).toHaveBeenCalledTimes(4);
+});
+
+it("does not warn about a completed write if a slower session check fails afterward", async () => {
+  const checking = Promise.withResolvers<Response>();
+  ownerTransport().mockResolvedValueOnce(Response.json(changed))
+    .mockReturnValueOnce(checking.promise).mockResolvedValueOnce(Response.json(signedIn));
+  const { auth, app } = bound();
+  await app.refresh();
+  const save = app.submit(app.snapshot()!, revoke);
+  const check = auth.check(app.pendingChange);
+  await save;
+  expect(app.snapshot()?.version).toBe(4);
+  checking.reject(new Error("offline"));
+  await check;
+  expect(auth.error()).toMatch(/verify/i);
+  expect(auth.error()).not.toMatch(/Messages|Activity/);
+});
+
+it("does not warn about a refused write when the conflict refresh fails", async () => {
+  ownerTransport().mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockRejectedValueOnce(new Error("offline"));
+  const { auth, app } = bound();
+  await app.refresh();
+  await app.submit(app.snapshot()!, revoke);
+  expect(auth.error()).toMatch(/verify/i);
+  expect(auth.error()).not.toMatch(/Messages|Activity/);
+});
+
+it("keeps the sign-out confirmation and safe retry advice when a write is interrupted", async () => {
+  const writing = Promise.withResolvers<Response>();
+  ownerTransport().mockReturnValueOnce(writing.promise).mockResolvedValueOnce(Response.json(signedOut));
+  const { auth, app, dispose } = bound();
+  await app.refresh();
+  const save = app.submit(app.snapshot()!, revoke);
+  await auth.logout(app.pendingChange());
+  dispose();
+  writing.resolve(Response.json(changed));
+  await save;
+  expect(auth.notice()).toMatch(/signed out.*Activity.*before/i);
+  expect(auth.notice()).not.toMatch(/alex|revoke/i);
+});
 
 it("delivers an invitation separately, never through a snapshot or a later read", async () => {
   ownerTransport().mockResolvedValueOnce(Response.json(issued)).mockResolvedValueOnce(Response.json(signedIn))
@@ -468,6 +545,8 @@ it("rejects a handoff if the public session changed while the action was pending
   expect(revealed).toBe(false);
   expect(!!app.snapshot()).toBe(false);
   expect(auth.session()).toBeUndefined();
+  expect(auth.error()).toMatch(/changed.*Messages or Activity/i);
+  expect(auth.error()).not.toMatch(/invite|nova|alex/i);
 });
 
 it("reconciles a late invitation without opening the reveal on a new page", async () => {

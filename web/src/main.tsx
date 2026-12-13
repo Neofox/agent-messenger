@@ -19,7 +19,7 @@ function App() {
   const auth = createSession();
   onMount(() => void auth.check());
 
-  return <Show when={auth.session()} keyed fallback={<SessionCheck error={auth.error()} retry={auth.check} />}>
+  return <Show when={auth.session()} keyed fallback={<SessionCheck error={auth.error()} retry={() => auth.check()} />}>
     {session => {
       if (session.mode === "demo") return <Dashboard owner={initialOwner(location.search)} />;
       if (!session.owner) return <Account login={auth.login} notice={auth.notice()} check={auth.check} />;
@@ -30,12 +30,12 @@ function App() {
 
 function Dashboard(props: {
   owner: Owner;
-  account?: SessionBinding & { check: () => Promise<void>; logout: () => void };
+  account?: SessionBinding & Pick<ReturnType<typeof createSession>, "check" | "logout">;
 }) {
   let content!: HTMLElement;
   const account = props.account;
   const app = createWorkspace(props.owner, account);
-  const concealed = watchSession(account?.check, refresh);
+  const concealed = watchSession(account && (() => account.check(app.pendingChange)), refresh);
   const [page, setPage] = createSignal<Page>("Agents");
   const [filter, setFilter] = createSignal("");
   const [query, setQuery] = createSignal("");
@@ -247,7 +247,7 @@ function Dashboard(props: {
           {active => <div class={s.account}>
             <span class={s.initial} aria-hidden="true" data-letter={app.owner().charAt(0).toUpperCase()} />
             <strong>{display(app.owner())}</strong>
-            <button type="button" onClick={() => active().logout()}><LogOut size={16} />Sign out</button>
+            <button type="button" onClick={() => active().logout(app.pendingChange())}><LogOut size={16} />Sign out</button>
           </div>}
         </Show>
       </div>

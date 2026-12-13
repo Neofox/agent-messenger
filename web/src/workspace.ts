@@ -62,7 +62,16 @@ export function measureMessage(body: string) {
   return { bytes, error: "" };
 }
 
-const changedSession = "Your session ended or changed in another tab. Check the current session before continuing.";
+const changedSession = "Your session ended or changed in another tab.";
+
+function reviewHint(pending?: Action["kind"], sessionChanged = false) {
+  if (!pending) return "";
+  // A different owner may now be looking at this tab. Never include private
+  // details or identify which kind of change the previous owner attempted.
+  const message = pending === "request" || pending === "send";
+  const where = sessionChanged ? "Messages or Activity" : message ? "Messages" : "Activity";
+  return ` Your change may have been saved. Check ${where} in the original account before trying again.`;
+}
 
 export function createSession() {
   const [session, setSession] = createSignal<Session>();
@@ -74,35 +83,36 @@ export function createSession() {
   function deny(failure: unknown, pending?: Action["kind"]) {
     generation++;
     setSession(undefined);
-    if (failure === 401) {
-      setError(changedSession);
+    if (pending) {
+      const reason = failure === 401 ? changedSession : "We couldn’t confirm your change.";
+      setError(reason + " Retry only checks your session." + reviewHint(pending, failure === 401));
       return;
     }
-    const destination = pending === "request" || pending === "send" ? "Messages" : "Activity";
-    setError(pending
-      ? `We couldn’t confirm that change. Retry to check your session, then review ${destination} before trying again.`
+    setError(failure === 401 ? changedSession + " Check the current session before continuing."
       : "Couldn’t verify your session. Check that the local service is running and retry.");
   }
 
-  async function check() {
+  // A write may begin or finish while a background check is in flight.
+  // Read its status at the point of failure, before the workspace unmounts.
+  async function check(pendingChange?: () => Action["kind"] | undefined) {
     const visit = ++generation;
     const previous = session();
     setError("");
     try {
       const next = parseSession(await json("/api/session"));
       if (visit !== generation) return;
-      if (mode && mode !== next.mode) return deny(401);
+      if (mode && mode !== next.mode) return deny(401, pendingChange?.());
       mode = next.mode;
       if (previous?.mode === "accounts" && next.mode === "accounts") {
         if (previous.sessionId === next.sessionId && previous.owner === next.owner) return;
-        if (next.owner) return deny(401);
-        setNotice("Your session ended. Sign in again to continue.");
+        if (next.owner) return deny(401, pendingChange?.());
+        setNotice("Your session ended. Sign in again to continue." + reviewHint(pendingChange?.(), true));
       } else {
         setNotice("");
       }
       setSession(next);
     } catch (error) {
-      if (visit === generation) deny(error);
+      if (visit === generation) deny(error, pendingChange?.());
     }
   }
 
@@ -112,7 +122,7 @@ export function createSession() {
     setSession(next);
   }
 
-  async function logout() {
+  async function logout(pending?: Action["kind"]) {
     const previous = session();
     if (previous?.mode !== "accounts" || !previous.owner) return;
     const visit = ++generation;
@@ -120,12 +130,13 @@ export function createSession() {
     try {
       const next = parseSession(await json("/api/auth/logout", {}, { sessionId: previous.sessionId }));
       if (visit !== generation) return;
-      if (next.mode !== "accounts" || next.owner) return deny(401);
-      setNotice("You’re signed out.");
+      if (next.mode !== "accounts" || next.owner) return deny(401, pending);
+      setNotice("You’re signed out." + reviewHint(pending, true));
       setSession(next);
     } catch (error) {
       if (visit !== generation) return;
-      setError(error === 401 ? changedSession : "Sign out couldn’t be confirmed. Retry to check your session and sign out again.");
+      const reason = error === 401 ? changedSession : "Sign out couldn’t be confirmed. Retry to check your session and sign out again.";
+      setError(reason + reviewHint(pending, true));
     }
   }
   return { session, check, deny, login, logout, error, notice };
@@ -168,9 +179,13 @@ export type SessionBinding = { sessionId: string; deny: ReturnType<typeof create
 export function createWorkspace(initial: Owner, binding?: SessionBinding) {
   const [owner, setOwner] = createSignal(initial);
   const [snapshot, setSnapshot] = createSignal<Snapshot>();
-  const [requestKind, setRequestKind] = createSignal<"load" | "save">();
+  const [requestKind, setRequestKind] = createSignal<"load" | "rejected" | Action["kind"]>();
   const busy = () => !!requestKind();
-  const saving = () => requestKind() === "save";
+  const saving = () => busy() && requestKind() !== "load";
+  function pendingChange() {
+    const kind = requestKind();
+    return kind === "load" || kind === "rejected" ? undefined : kind;
+  }
   const [error, setError] = createSignal("");
   let generation = 0;
 
@@ -184,6 +199,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
   if (binding) onCleanup(() => {
     disposed = true;
     generation++;
+    setRequestKind(undefined);
     setSnapshot(undefined);
   });
 
@@ -194,7 +210,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     const visit = generation;
     const target = owner();
     const origin = view;
-    setRequestKind(action ? "save" : "load");
+    setRequestKind(action?.kind ?? "load");
     setError("");
     try {
       let next: Snapshot;
@@ -202,8 +218,12 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
       try {
         ({ snapshot: next, handoff } = await request(target, action, binding?.sessionId));
       } catch (failure) {
-        const unavailable = failure === 403 && action?.kind === "request" && action.peer;
-        if (visit !== generation || !action || (binding && failure !== 409 && !unavailable)) throw failure;
+        if (visit !== generation || !action) throw failure;
+        // The owner endpoint rejects these writes before committing. Keep
+        // edits blocked during reconciliation without reporting an uncertain save.
+        if (failure === 400 || failure === 401 || failure === 403 || failure === 409) setRequestKind("rejected");
+        const unavailable = failure === 403 && action.kind === "request" && action.peer;
+        if (binding && failure !== 409 && !unavailable) throw failure;
         // A failed command can still have committed. Never repeat the POST.
         next = (await request(target, undefined, binding?.sessionId)).snapshot;
         if (visit !== generation) return;
@@ -236,7 +256,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     } catch (failure) {
       if (visit !== generation) return;
       setSnapshot(undefined);
-      if (binding) return binding.deny(failure, action?.kind);
+      if (binding) return binding.deny(failure, pendingChange());
       setError("Couldn’t load the latest data. Check that the local demo is running, then retry.");
     } finally {
       if (visit === generation) setRequestKind(undefined);
@@ -260,7 +280,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     return load({ ...action, version: before.version }, reveal);
   }
 
-  return { owner, snapshot, busy, saving, error, leaveView, view: () => view, visit: () => generation, refresh: () => load(), switchOwner, submit };
+  return { owner, snapshot, busy, saving, pendingChange, error, leaveView, view: () => view, visit: () => generation, refresh: () => load(), switchOwner, submit };
 }
 
 export function createStatus() {
