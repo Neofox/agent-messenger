@@ -106,6 +106,29 @@ func TestRetentionDeadline(t *testing.T) {
 	}
 }
 
+func TestRetentionPolicyAuditTime(t *testing.T) {
+	r, a, b, _ := linkClients(t, false)
+	shareThread(t, r, a, b, "opening")
+	now := r.now().Add(2 * 24 * time.Hour)
+	r.now = func() time.Time { return now }
+	ctx := r.WithRetentionTime(t.Context())
+	cutoff := now
+	// The service pins the deadline before checking the owner version.
+	now = now.Add(time.Millisecond)
+	if err := r.SetRetention(ctx, a.Owner.Token, Retention{"1d", "7d"}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := r.Audit(ctx, a.Owner.Token)
+	if err != nil || len(events) < 2 {
+		t.Fatal("missing policy history", err)
+	}
+	changed, expired := events[len(events)-2], events[len(events)-1]
+	if changed.Kind != "retention_changed" || expired.Kind != "content_expired" ||
+		!changed.At.Equal(cutoff) || !expired.At.Equal(cutoff) {
+		t.Fatal("the change and its immediate expiration should use the same operation time")
+	}
+}
+
 func TestRetentionDirect(t *testing.T) {
 	ctx := t.Context()
 	r, a, b, profile := linkClients(t, false)

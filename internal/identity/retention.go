@@ -70,12 +70,15 @@ func (r *Registry) SetRetention(ctx context.Context, ownerToken string, policy R
 		if n != 1 {
 			return ErrDenied
 		}
-		if err := r.appendEvent(ctx, q, owner.ID, Event{Kind: "retention_changed"}); err != nil {
+		now := r.retentionTime(ctx)
+		if err := q.AppendEvent(ctx, dbgen.AppendEventParams{
+			OwnerID: owner.ID, Kind: "retention_changed", AtNs: now.UnixNano(),
+		}); err != nil {
 			return err
 		}
 		// write already applied the old policy, so extending cannot restore
 		// anything. Shortening must take effect in this same commit.
-		_, err = expireContent(ctx, q, r.retentionTime(ctx))
+		_, err = expireContent(ctx, q, now)
 		return err
 	})
 }
