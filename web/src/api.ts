@@ -152,7 +152,8 @@ function validConversations(snapshot: Snapshot, persistent: boolean) {
     if (!comparisonCode(agent) || !validName.test(agent.name) || agent.address !== "@" + owner + "/" + agent.name ||
         agentIds.has(agent.id) || projects.has(agent.address)) return false;
     const active = agent.status === "active";
-    if (active && (!agent.project || !validName.test(agent.project))) return false;
+    if (typeof agent.project !== "string" || typeof agent.projectPaused !== "boolean" ||
+        (active && !validName.test(agent.project))) return false;
     agentIds.add(agent.id);
     projects.set(agent.address, active && !agent.projectPaused ? agent.project : undefined);
   }

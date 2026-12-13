@@ -40,6 +40,41 @@ test("an empty account offers enrollment and makes no simulated agents or contac
   await expect(invite).toBeVisible();
 });
 
+test("approving the automatically displayed terminal keeps its profile selected", async ({ page, demo }) => {
+  const alpha = { ...terminal, name: "alpha", address: "@alex/alpha" };
+  const zulu = { ...terminal, id: "cli_" + "2".repeat(64), name: "zulu", address: "@alex/zulu" };
+  const claim = { ...zulu, status: "pending", project: "", read: false, send: false, listen: false };
+  await page.route("**/api/session", route => route.fulfill({ json: signedIn }));
+  await page.route("**/api/owners/alex", route => route.fulfill({ json: { ...empty, agents: [alpha, claim] } }));
+  await page.route("**/api/owners/alex/actions", route => {
+    expect(route.request().postDataJSON()).toEqual({ kind: "approve", agentId: zulu.id, project: "kite", version: 1 });
+    return route.fulfill({ json: { ...empty, agents: [alpha, zulu], version: 2 } });
+  });
+  await page.goto(demo);
+  const profile = page.getByRole("article");
+  await expect(profile).toContainText("@alex/zulu");
+  await profile.getByRole("button", { name: "Approve agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("combobox").selectOption("kite");
+  await dialog.getByRole("button", { name: "Approve agent" }).click();
+  await expect(profile.getByRole("switch", { name: "Send key" })).toBeChecked();
+  await expect(profile.getByRole("heading", { name: "Zulu" })).toBeFocused();
+  await expect(page.getByRole("complementary").locator("[aria-current]")).toContainText("@alex/zulu");
+});
+
+test("a revoked send key directs the owner to Agents before starting a conversation", async ({ page, demo }) => {
+  await page.route("**/api/session", route => route.fulfill({ json: signedIn }));
+  await ownerView(page, { ...terminal, send: false });
+  await page.goto(demo);
+  await page.getByRole("button", { name: "Messages", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "No conversations yet" })).toBeVisible();
+  await expect(page.getByText(/agent -profile/)).toHaveCount(0);
+  await expect(page.getByText(/send key/i)).toBeVisible();
+  await page.getByRole("button", { name: "Go to Agents" }).click();
+  await expect(page.getByRole("button", { name: "Restore send key" })).toBeVisible();
+});
+
 test("a replaced session closes a private dialog and requires explicit review", async ({ page, demo }) => {
   let sessionId = "first";
   await page.route("**/api/session", route => route.fulfill({ json: { ...signedIn, sessionId } }));

@@ -175,14 +175,16 @@ function Dashboard(props: {
     const view = app.view();
     const previousFocus = document.activeElement;
     const result = await app.submit(before, action, value => setHandoff(value));
-    if (!result || result !== app.snapshot() || handoff()) return;
     // The snapshot must update even if the user has moved on during the request.
     // In that case keep their current view, search and keyboard focus intact.
+    if (!result || result !== app.snapshot() || view !== app.view()) return;
+    const saved = !app.error();
+    // The desktop profile can be shown before its roster row has been selected.
+    if (saved && page() === "Agents" && "agentId" in action) setSelected(action.agentId);
+    if (handoff()) return;
     const currentFocus = document.activeElement;
     const restored = action.kind === "markRead" && currentFocus?.id === "conversation-title";
     const focusMoved = !restored && currentFocus !== document.body && currentFocus !== previousFocus;
-    const saved = !app.error();
-    if (view !== app.view()) return;
     if (focusMoved) return saved;
     if (app.error()) {
       focus('[role="alert"]');

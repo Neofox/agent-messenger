@@ -427,6 +427,19 @@ it("rejects missing client lists, simulated identities and mixed snapshots in ac
   }
 });
 
+it.each([
+  { projectPaused: undefined }, { projectPaused: null }, { project: ["household"] },
+  { status: "pending", project: undefined }, { status: "disabled", project: null },
+])("requires explicit terminal project state in account snapshots (#%#)", async fields => {
+  const invalid = { ...account, agents: [{ ...registeredMuse, ...fields }] };
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(invalid))
+    .mockResolvedValueOnce(Response.json(signedIn)));
+  const { app, auth } = bound();
+  await app.refresh();
+  expect(app.snapshot()).toBeUndefined();
+  expect(auth.session()).toBeUndefined();
+});
+
 it("rejects client lists in the demo", async () => {
   vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...alex, clients: [] })));
   const app = createWorkspace("alex");

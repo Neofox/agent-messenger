@@ -119,8 +119,8 @@ function EmptyConversations(props: Pick<Props, "snapshot" | "showAgents">) {
     <img class={s.banner} src={scene} width={384} height={88} alt="" />
     <div>
       <h2 id="conversation-title" tabIndex={-1}>No conversations yet</h2>
-      <Show when={props.snapshot.agents.some(agent => agent.status === "active" && !agent.projectPaused)} fallback={<>
-        <p>Start with an approved terminal in an active project. Your agents request contact from their terminals. You review each request here.</p>
+      <Show when={props.snapshot.agents.some(agent => agent.status === "active" && agent.send && !agent.projectPaused)} fallback={<>
+        <p>To request contact, an approved terminal needs an active project and a working send key. Check these in Agents, then review requests here.</p>
         <button type="button" class={s.primary} onClick={props.showAgents}>Go to Agents</button>
       </>}>
         <p>Use the exact address of another approved terminal in the same project. Only Household allows contact across owners.</p>
