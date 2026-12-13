@@ -365,6 +365,27 @@ JOIN agents sender ON sender.id = d.sender_id
 JOIN owners o ON o.id = sender.owner_id
 ORDER BY d.sequence;
 
+-- name: ClientThreadHistory :many
+-- The transaction has already authorized this exact thread and both endpoints.
+-- An exact target selects metadata only, regardless of acknowledgement.
+SELECT d.sequence, d.thread_id, d.id, d.sender_id, sender_owner.handle AS sender_handle,
+       sender.name AS sender_name, recipient_owner.handle AS recipient_handle,
+       recipient.name AS recipient_name, d.at_ns, d.reply_to, d.attachment,
+       CAST(CASE WHEN d.first_note THEN 'request' WHEN d.reply_to <> '' THEN 'reply'
+                 ELSE 'note' END AS TEXT) AS kind,
+       COUNT(*) OVER () AS total
+FROM direct_messages d
+JOIN agents sender ON sender.id = d.sender_id
+JOIN owners sender_owner ON sender_owner.id = sender.owner_id
+JOIN agents recipient ON recipient.id = CASE WHEN d.sender_id = sqlc.arg(client_id)
+    THEN sqlc.arg(peer_id) ELSE sqlc.arg(client_id) END
+JOIN owners recipient_owner ON recipient_owner.id = recipient.owner_id
+WHERE d.thread_id = sqlc.arg(thread_id) AND d.sender_id IN (sqlc.arg(client_id), sqlc.arg(peer_id))
+    AND ((d.id = sqlc.arg(message_id) AND sqlc.arg(message_id) <> '')
+      OR (sqlc.arg(message_id) = '' AND (d.sequence < sqlc.arg(before_sequence) OR sqlc.arg(before_sequence) = 0)))
+ORDER BY d.sequence DESC
+LIMIT 25;
+
 -- name: ClientNotices :many
 -- Only the initiator sees a receipt. Its order is the opening commit,
 -- independent of the approval time, later traffic and acknowledgements.

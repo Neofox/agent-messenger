@@ -402,6 +402,95 @@ func (q *Queries) ClientNotices(ctx context.Context, arg ClientNoticesParams) ([
 	return items, nil
 }
 
+const clientThreadHistory = `-- name: ClientThreadHistory :many
+SELECT d.sequence, d.thread_id, d.id, d.sender_id, sender_owner.handle AS sender_handle,
+       sender.name AS sender_name, recipient_owner.handle AS recipient_handle,
+       recipient.name AS recipient_name, d.at_ns, d.reply_to, d.attachment,
+       CAST(CASE WHEN d.first_note THEN 'request' WHEN d.reply_to <> '' THEN 'reply'
+                 ELSE 'note' END AS TEXT) AS kind,
+       COUNT(*) OVER () AS total
+FROM direct_messages d
+JOIN agents sender ON sender.id = d.sender_id
+JOIN owners sender_owner ON sender_owner.id = sender.owner_id
+JOIN agents recipient ON recipient.id = CASE WHEN d.sender_id = ?1
+    THEN ?2 ELSE ?1 END
+JOIN owners recipient_owner ON recipient_owner.id = recipient.owner_id
+WHERE d.thread_id = ?3 AND d.sender_id IN (?1, ?2)
+    AND ((d.id = ?4 AND ?4 <> '')
+      OR (?4 = '' AND (d.sequence < ?5 OR ?5 = 0)))
+ORDER BY d.sequence DESC
+LIMIT 25
+`
+
+type ClientThreadHistoryParams struct {
+	ClientID       string
+	PeerID         string
+	ThreadID       string
+	MessageID      string
+	BeforeSequence int64
+}
+
+type ClientThreadHistoryRow struct {
+	Sequence        int64
+	ThreadID        string
+	ID              string
+	SenderID        string
+	SenderHandle    string
+	SenderName      string
+	RecipientHandle string
+	RecipientName   string
+	AtNs            int64
+	ReplyTo         string
+	Attachment      string
+	Kind            string
+	Total           int64
+}
+
+// The transaction has already authorized this exact thread and both endpoints.
+// An exact target selects metadata only, regardless of acknowledgement.
+func (q *Queries) ClientThreadHistory(ctx context.Context, arg ClientThreadHistoryParams) ([]ClientThreadHistoryRow, error) {
+	rows, err := q.db.QueryContext(ctx, clientThreadHistory,
+		arg.ClientID,
+		arg.PeerID,
+		arg.ThreadID,
+		arg.MessageID,
+		arg.BeforeSequence,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClientThreadHistoryRow
+	for rows.Next() {
+		var i ClientThreadHistoryRow
+		if err := rows.Scan(
+			&i.Sequence,
+			&i.ThreadID,
+			&i.ID,
+			&i.SenderID,
+			&i.SenderHandle,
+			&i.SenderName,
+			&i.RecipientHandle,
+			&i.RecipientName,
+			&i.AtNs,
+			&i.ReplyTo,
+			&i.Attachment,
+			&i.Kind,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clientThreads = `-- name: ClientThreads :many
 SELECT p.id, peer.name, o.handle, CAST(CASE WHEN p.state = 'active' THEN 'active' ELSE 'pending' END AS TEXT) AS state
 FROM live_pairs p
