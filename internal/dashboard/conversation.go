@@ -21,9 +21,10 @@ type Thread struct {
 }
 
 type ClientConversation struct {
-	Local  string `json:"local"`
-	Peer   string `json:"peer"`
-	Thread Thread `json:"thread"`
+	Delegation *identity.TaskList `json:"delegation,omitempty"`
+	Local      string             `json:"local"`
+	Peer       string             `json:"peer"`
+	Thread     Thread             `json:"thread"`
 }
 
 type Message struct {
@@ -63,7 +64,7 @@ func (s *Service) clientConversations(ctx context.Context, owner string) ([]Clie
 		if err != nil {
 			return nil, err
 		}
-		clients[i] = ClientConversation{Local: view.Local, Peer: view.Peer, Thread: thread}
+		clients[i] = ClientConversation{Local: view.Local, Peer: view.Peer, Thread: thread, Delegation: view.Delegation}
 	}
 	return clients, nil
 }

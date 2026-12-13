@@ -453,9 +453,9 @@ func editRegistry(t *testing.T, dir, statements string) int {
 
 func TestPersistentRefusesUnsupportedProfiles(t *testing.T) {
 	for name, statements := range map[string]string{
-		"future":              "PRAGMA user_version = 9",
+		"future":              "PRAGMA user_version = 10",
 		"unversioned":         "PRAGMA user_version = 0",
-		"previous":            "PRAGMA user_version = 7",
+		"previous":            "PRAGMA user_version = 8",
 		"missing link table":  "DROP TABLE client_links",
 		"missing membership":  "DROP TABLE terminal_projects",
 		"missing read state":  "DROP TABLE owner_reads",
@@ -476,7 +476,7 @@ func TestPersistentRefusesUnsupportedProfiles(t *testing.T) {
 			if err := s.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if got := editRegistry(t, dir, ""); got != 8 {
+			if got := editRegistry(t, dir, ""); got != 9 {
 				t.Fatalf("schema version %d", got)
 			}
 			editRegistry(t, dir, statements)
@@ -487,7 +487,7 @@ func TestPersistentRefusesUnsupportedProfiles(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					marker = "owner-dashboard-v5\x00" + string(current[len(profileVersion):])
+					marker = "owner-dashboard-v6\x00" + string(current[len(profileVersion):])
 				}
 				if err := os.WriteFile(filepath.Join(dir, "profile"), []byte(marker), 0600); err != nil {
 					t.Fatal(err)

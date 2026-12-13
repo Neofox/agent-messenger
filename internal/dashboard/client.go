@@ -49,7 +49,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch route {
-	case "claim", "identity", "counts", "wait", "start", "threads", "inbox", "history", "sent", "read", "ack", "send", "share", "shares", "fetch", "unshare",
+	case "tasks", "task-request", "task-update", "claim", "identity", "counts", "wait", "start", "threads", "inbox", "history", "sent", "read", "ack", "send", "share", "shares", "fetch", "unshare",
 		"groups", "group-start", "group-send", "group-inbox", "group-history", "group-read", "group-ack",
 		"group-share", "group-shares", "group-fetch", "group-unshare":
 	default:
@@ -107,6 +107,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 type clientCommand struct {
 	route string
 	group groupCommand
+	task  taskCommand
 	claim struct {
 		Address    string `json:"address"`
 		Invitation string `json:"invitation"`
@@ -133,7 +134,7 @@ type clientCommand struct {
 		ID       string `json:"id"`
 	}
 	upload sharing.Upload
-	shares struct {
+	thread struct {
 		ThreadID string `json:"threadId"`
 	}
 	fetch struct {
@@ -187,8 +188,10 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 		return json.Unmarshal(data, &c.group.upload, json.RejectUnknownMembers(true)) == nil && sharing.ValidGroupUpload(c.group.upload)
 	case "share":
 		return json.Unmarshal(data, &c.upload, json.RejectUnknownMembers(true)) == nil && sharing.ValidUpload(c.upload)
-	case "shares":
-		return decode(&c.shares) && canonicalBase64(c.shares.ThreadID, 16)
+	case "task-request", "task-update":
+		return c.task.decode(route, decode)
+	case "tasks", "shares":
+		return decode(&c.thread) && canonicalBase64(c.thread.ThreadID, 16)
 	case "fetch":
 		return decode(&c.fetch) && canonicalBase64(c.fetch.ThreadID, 16) && canonicalBase64(c.fetch.ID, 16) && sharing.ValidPath(c.fetch.Path)
 	case "history":
@@ -304,7 +307,7 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 	result, err := s.runClientLocked(ctx, token, c)
 	if err == nil {
 		switch c.route {
-		case "send", "share", "ack", "group-send", "group-share", "group-ack":
+		case "task-request", "task-update", "send", "share", "ack", "group-send", "group-share", "group-ack":
 			s.notifyInboxLocked()
 		}
 	}
@@ -326,7 +329,7 @@ func (s *Service) runClientLocked(ctx context.Context, token string, c clientCom
 	switch c.route {
 	case "identity":
 		scope = c.identity.Scope
-	case "send", "start", "share", "unshare", "group-start", "group-send", "group-share", "group-unshare":
+	case "task-request", "task-update", "send", "start", "share", "unshare", "group-start", "group-send", "group-share", "group-unshare":
 		scope = "send"
 	}
 	agent, err := s.registry.Authenticate(ctx, token, scope)
@@ -337,6 +340,22 @@ func (s *Service) runClientLocked(ctx context.Context, token string, c clientCom
 		return nil, identity.ErrDenied
 	}
 	switch c.route {
+	case "tasks":
+		return s.registry.ClientTasks(ctx, token, c.thread.ThreadID)
+	case "task-request":
+		task := c.task.request
+		id, err := s.registry.RequestTask(ctx, token, task.ThreadID, task.Key, task.Deadline, task.Body)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": id}, nil
+	case "task-update":
+		update := c.task.update
+		id, err := s.registry.UpdateTask(ctx, token, update.ThreadID, update.TaskID, update.Key, update.Action, update.Result)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": id}, nil
 	case "identity":
 		return map[string]string{"id": agent.ID, "address": agent.Address}, nil
 	case "start":
@@ -383,7 +402,7 @@ func (s *Service) runClientLocked(ctx context.Context, token string, c clientCom
 		}
 		return map[string]string{"id": id}, nil
 	case "shares":
-		items, err := s.registry.Shares(ctx, token, c.shares.ThreadID)
+		items, err := s.registry.Shares(ctx, token, c.thread.ThreadID)
 		if err != nil {
 			return nil, err
 		}

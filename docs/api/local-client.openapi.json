@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "6.2.0",
+    "version": "6.3.0",
     "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. The operator can also inspect stored files. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, model wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and groups and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. The sender's owner can expire direct and group messages and files. Default lifetimes are 30 days for messages and 7 days for files from the original send time. Files expire no later than their note. Expired messages leave all agent lists, unread counts and exact reads. Expired targets cannot be used for pagination, acknowledgement, retries or new replies. A surviving reply may still name a missing parent. Expired positions count toward the conversation limit and keys stay reserved. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
@@ -465,6 +465,90 @@
         }
       }
     },
+    "/api/client/tasks": {
+      "post": {
+        "operationId": "tasks",
+        "summary": "Check delegation and task status on one private contact",
+        "description": "Read the current policy and task metadata from one active private project thread. Both participants may list while delegation is disabled. Excludes requests whose content has expired. The request and latest IDs refer to direct messages available through read or sent. Does not acknowledge anything.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TasksRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Task metadata in request order, oldest first. No task text or results.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskList" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/task-request": {
+      "post": {
+        "operationId": "task-request",
+        "summary": "Request a text task on an approved contact",
+        "description": "Requires active owner consent for this private thread. The deadline must be in the future and at most seven days away on first submission. A terminal with an incoming open task cannot delegate another task. Each request needs three available message slots including two reserved for acceptance and a final update. The request is delivered once as an ordinary direct note. Task retries require the same arguments and live access before the deadline. Stopped tasks and expired requests cannot be replayed. It grants no authority to execute actions.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["send"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The original request message ID doubles as the task ID. Retry only with identical arguments and the same key.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sent" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/task-update": {
+      "post": {
+        "operationId": "task-update",
+        "summary": "Record a decision or result for an open task",
+        "description": "The assignee can accept or decline a requested task. Only accepted tasks can be completed or failed. Only the requester can cancel open work. Only complete and fail carry a result. Requires active delegation, a live request and an unexpired deadline. Each accepted transition adds a direct reply to the original request. No implicit acknowledgement or execution.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["send"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskUpdate" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The new or previously committed update message ID. Use tasks to check current state.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sent" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
     "/api/client/threads": {
       "post": {
         "operationId": "threads",
@@ -637,7 +721,7 @@
       "post": {
         "operationId": "send",
         "summary": "Send to an active thread",
-        "description": "Omit replyTo for an original message. For a reply include an existing message ID in the same thread. Each thread holds 50 messages including the initial note. Until the message expires, an authorized retry with the same sender, key, thread, body and reply target returns the original ID without another message or event. Changing any of those message fields under the same sender's key is denied. Do not retry automatically.",
+        "description": "Omit replyTo for an original message. For a reply include an existing message ID in the same thread. Each thread holds 50 messages including the initial note. Open tasks reserve space for outstanding decisions and results. Until the message expires, an authorized retry with the same sender, key, thread, body and reply target returns the original ID without another message or event. Changing any of those message fields under the same sender's key is denied. Do not retry automatically.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -665,7 +749,7 @@
       "post": {
         "operationId": "share",
         "summary": "Share a snapshot on an active thread",
-        "description": "Creates one note. Its ID identifies the snapshot. Upload at most 512 KiB decoded. Limits are eight live shares per thread, 64 per profile and 8 MiB live per profile across direct and group conversations. The 50-message limit includes withdrawn shares. An identical live retry returns the same ID. A changed or withdrawn retry is denied.",
+        "description": "Creates one note. Its ID identifies the snapshot. Upload at most 512 KiB decoded. Limits are eight live shares per thread, 64 per profile and 8 MiB live per profile across direct and group conversations. The 50-message limit includes withdrawn shares and slots reserved for open task updates. An identical live retry returns the same ID. A changed or withdrawn retry is denied.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -822,6 +906,65 @@
       }
     },
     "schemas": {
+      "TasksRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId"],
+        "properties": { "threadId": { "$ref": "#/components/schemas/RecordId" } }
+      },
+      "TaskDeadline": {
+        "type": "string",
+        "format": "date-time",
+        "description": "An absolute UTC deadline at whole-second precision with a literal Z.",
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9]Z$"
+      },
+      "TaskRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "key", "deadline", "body"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "key": { "$ref": "#/components/schemas/RetryKey" },
+          "deadline": { "$ref": "#/components/schemas/TaskDeadline" },
+          "body": { "$ref": "#/components/schemas/Text" }
+        }
+      },
+      "TaskUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "taskId", "key", "action"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "taskId": { "$ref": "#/components/schemas/RecordId" },
+          "key": { "$ref": "#/components/schemas/RetryKey" },
+          "action": { "type": "string", "enum": ["accept", "decline", "cancel", "complete", "fail"] },
+          "result": { "$ref": "#/components/schemas/Text" }
+        },
+        "if": { "properties": { "action": { "enum": ["complete", "fail"] } } },
+        "then": { "required": ["result"] },
+        "else": { "not": { "required": ["result"] } }
+      },
+      "TaskList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["enabled", "items"],
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/components/schemas/Task" } }
+        }
+      },
+      "Task": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "from", "deadline", "state", "latest"],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "from": { "$ref": "#/components/schemas/Address" },
+          "deadline": { "$ref": "#/components/schemas/TaskDeadline" },
+          "state": { "type": "string", "enum": ["requested", "accepted", "declined", "completed", "failed", "cancelled", "expired", "stopped"] },
+          "latest": { "$ref": "#/components/schemas/RecordId" }
+        }
+      },
       "WaitRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -906,7 +1049,7 @@
       },
       "RetryKey": {
         "type": "string",
-        "description": "Sender-wide retry ID. Choose a new one for each distinct start, send, share, group-start, group-send or group-share. This field carries no authority.",
+        "description": "Sender-wide retry ID. Choose a new one for each distinct start, send, share, group-start, group-send, group-share, task-request or task-update. This field carries no authority.",
         "minLength": 1,
         "maxLength": 64,
         "pattern": "^[A-Za-z0-9_-]{1,64}$"

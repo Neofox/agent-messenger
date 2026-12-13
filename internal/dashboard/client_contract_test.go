@@ -48,6 +48,7 @@ func TestClientContract(t *testing.T) {
 	doc := loadClientContract(t)
 	paths := contractAt(t, doc, "paths")
 	scopes := map[string][]any{
+		"tasks": {"read"}, "task-request": {"send"}, "task-update": {"send"},
 		"group-share": {"send"}, "group-shares": {"read"}, "group-fetch": {"read"}, "group-unshare": {"send"},
 		"share": {"send"}, "shares": {"read"}, "fetch": {"read"}, "unshare": {"send"},
 		"history": {"read"}, "sent": {"read"},
@@ -249,7 +250,7 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			if !ok || len(addresses) == 0 || field["type"] != "array" || field["uniqueItems"] != true || !reflect.DeepEqual(address, contractAt(t, doc, "components", "schemas", "Address")) {
 				t.Fatal("expected unique address array")
 			}
-		case name == "pending":
+		case name == "pending" || name == "enabled":
 			if _, ok := value.(bool); !ok || field["type"] != "boolean" {
 				t.Fatal("expected pending indicator")
 			}
@@ -301,7 +302,7 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			if !ok || text == "" || field["type"] != "string" {
 				t.Fatal("expected nonempty string field")
 			}
-			if name == "body" {
+			if name == "body" || name == "result" {
 				if field["x-maxUtf8Bytes"] != float64(512) || len(text) > 512 {
 					t.Fatal("incorrect UTF-8 byte limit")
 				}
@@ -343,6 +344,8 @@ func contractExchange(t *testing.T, h handler) func(*http.Request) contractObjec
 		requestSchema := clientContractSchema(t, doc, contractAt(t, op, "requestBody"))
 		var optionalRequest, optionalResponse []string
 		switch r.URL.Path {
+		case "/api/client/task-update":
+			optionalRequest = []string{"result"}
 		case "/api/client/wait":
 			optionalRequest = []string{"cursor"}
 		case "/api/client/group-inbox":

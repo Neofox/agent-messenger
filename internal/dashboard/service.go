@@ -104,6 +104,8 @@ func (a Action) valid(persistent bool) bool {
 		return false
 	}
 	switch a.Kind {
+	case "enableDelegation", "disableDelegation":
+		return persistent && canonicalBase64(a.ThreadID, 16) && a == (Action{Kind: a.Kind, Version: a.Version, ThreadID: a.ThreadID})
 	case "invite":
 		return noMessage && a.Name != "" && a.AgentID == "" && a.Scope == ""
 	case "approve", "disable":
@@ -311,6 +313,8 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 	var replacement string
 	var handoff *Handoff
 	switch action.Kind {
+	case "enableDelegation", "disableDelegation":
+		err = s.registry.SetDelegation(ctx, token, action.ThreadID, action.Kind == "enableDelegation")
 	case "setRetention":
 		err = s.registry.SetRetention(ctx, token, action.Retention)
 	case "invite":
