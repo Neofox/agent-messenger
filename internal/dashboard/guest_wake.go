@@ -65,12 +65,16 @@ func (s *Service) listenGuest(ctx context.Context, token string) (wakeLease, err
 	return wakeLease{base64.RawURLEncoding.EncodeToString(pub), expires}, nil
 }
 
-func (s *Service) unlistenGuest(ctx context.Context, token string) error {
+func (s *Service) unlistenGuest(ctx context.Context, token, publicKey string) error {
 	listener, err := s.registry.GuestUnlisten(ctx, token)
 	if err != nil {
 		return err
 	}
-	delete(s.wake.registrations, listener.PassID)
+	// A retired detector may finish its cleanup after a replacement starts.
+	if current, ok := s.wake.registrations[listener.PassID]; ok && current.listener == listener &&
+		base64.RawURLEncoding.EncodeToString(current.signer.Public().(ed25519.PublicKey)) == publicKey {
+		delete(s.wake.registrations, listener.PassID)
+	}
 	return nil
 }
 

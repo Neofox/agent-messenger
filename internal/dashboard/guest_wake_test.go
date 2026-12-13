@@ -129,11 +129,17 @@ func TestGuestWake(t *testing.T) {
 	}
 	board(key, "pending")
 	fresh := listen()
+	unlisten := func(k ed25519.PublicKey) string {
+		return fmt.Sprintf(`{"publicKey":%q}`, base64.RawURLEncoding.EncodeToString(k))
+	}
+	ingress = newGuestIngress("room.example", s)
+	call("unlisten", "{}", 400)
+	call("unlisten", unlisten(key), 200)
 	board(key, "")
 	board(fresh, "pending")
 	call("ack", fmt.Sprintf(`{"id":%q}`, id), 200)
 	board(fresh, "quiet")
-	call("unlisten", "{}", 200)
+	call("unlisten", unlisten(fresh), 200)
 	board(fresh, "")
 	call("inbox", "{}", 200)
 	ingress = newGuestIngress("room.example", s)

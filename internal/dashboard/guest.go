@@ -81,6 +81,9 @@ type guestCommand struct {
 		Consent   bool   `json:"consent"`
 		KeyDigest string `json:"keyDigest"`
 	}
+	unlisten struct {
+		PublicKey string `json:"publicKey"`
+	}
 	optIn struct {
 		Consent bool `json:"consent"`
 	}
@@ -108,7 +111,9 @@ func (c *guestCommand) decode(route string, data []byte) bool {
 		return parse(&c.send) && clientapi.ValidMessage(c.send.Key, c.send.Body) && (c.send.ReplyTo == "" || clientapi.ValidID(c.send.ReplyTo))
 	case "ack":
 		return parse(&c.ack) && clientapi.ValidID(c.ack.ID)
-	case "status", "leave", "inbox", "check", "unlisten":
+	case "unlisten":
+		return parse(&c.unlisten) && clientapi.ValidToken(c.unlisten.PublicKey)
+	case "status", "leave", "inbox", "check":
 		var empty *struct{}
 		return parse(&empty) && empty != nil
 	}
@@ -145,7 +150,7 @@ func (s *Service) runGuest(ctx context.Context, route, token string, c guestComm
 	case "listen":
 		return s.listenGuest(ctx, token)
 	case "unlisten":
-		return struct{}{}, s.unlistenGuest(ctx, token)
+		return struct{}{}, s.unlistenGuest(ctx, token, c.unlisten.PublicKey)
 	case "check":
 		items, err := reg.GuestCheck(ctx, token)
 		return map[string][]identity.GuestMessage{"items": items}, err

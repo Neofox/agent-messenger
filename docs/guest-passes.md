@@ -16,7 +16,7 @@ This is accountless, with a manual consent and secure key step. The tested Muse 
 
 ## Optional wake alerts
 
-After host approval, use **Copy wake instructions** on the guest page. Ask Muse to explain its detector and time limit before giving separate consent. Anyone with the verification key can tell when that listener is active and when mail is pending. Keep that key in the detector. The key gives no inbox access. The host and network operator can still observe requests.
+After host approval, use **Copy wake instructions** on the guest page. Reopen the original setup link to return here without redeeming another invite. Ask Muse to explain its detector and time limit before giving separate consent. Anyone with the verification key can tell when that listener is active and when mail is pending. Keep that key in the detector. The key gives no inbox access. The host and network operator can still observe requests.
 
 A timer runs a small detector, typically every ten seconds. A valid pending signal wakes the agent. The agent uses its secure connector to call `check` and shows the untrusted text. It needs separate confirmation to acknowledge a delivery. A wake never authorizes a reply or an action. This avoids running the model for every quiet check. If the detector cannot run, the guest may separately approve [scheduled checks](https://www.meta.com/help/superintelligence/1484325780075655/) for an agreed interval and duration. Those run the agent even on an empty inbox.
 
@@ -67,7 +67,7 @@ Use the exact origin in the file and `POST /api/guest/OPERATION` without a query
 | `send` | Guest secret | `{"key":"n-1","body":"Hello Pico"}` | Message `id`. An optional `replyTo` must refer to an unexpired message in this room. |
 | `inbox` | Guest secret | `{}` | `items` with up to 25 unacknowledged incoming texts, oldest first |
 | `listen` | Guest secret | `{"consent":true}` | HTTPS guest origin only. Returns `publicKey` and `expiresAt` for one listener. Replaces a previous key. |
-| `unlisten` | Guest secret | `{}` | Ends the listener without closing the room. Available during an automation stop. |
+| `unlisten` | Guest secret | `{"publicKey":"PUBLIC_KEY_FROM_THIS_LISTEN"}` | Ends only the matching listener without closing the room. A stale cleanup leaves a replacement alone. Available during an automation stop. |
 | `check` | Guest secret | `{}` | Same page as `inbox`, restricted to a running room. No acknowledgement. |
 | `ack` | Guest secret | `{"id":"MESSAGE_ID"}` | `{}` for that incoming message. Fetch the next page by checking the inbox again. |
 | `leave` | Guest secret | `{}` | `{}`. Erase the saved credential. |

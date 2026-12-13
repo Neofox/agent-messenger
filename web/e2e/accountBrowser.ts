@@ -882,6 +882,11 @@ async function guestFlow(setup: string) {
     await guestPage.goto(proxy.origin + "/guest#@sam/new");
     await expect(hostField).toHaveValue("@sam/new");
     await expect(guestPage.locator("#code")).toHaveText("");
+    await button(guestPage, "Copy wake instructions").click();
+    const renewal = await guestPage.evaluate(() => navigator.clipboard.readText());
+    expect(renewal).toContain("@sam/new");
+    expect(renewal).not.toContain(consent.host);
+    expect(renewal).toContain('{"publicKey":');
     await expect(keyField).toBeHidden();
     await guestContext.close();
     guest = { ...waiting, secret: key };
@@ -932,6 +937,9 @@ async function guestFlow(setup: string) {
     expect(detector(board, notification.state).decision).toBe("silent");
     stage = "guest offline restart";
     await restart();
+    const missed = detector(await pollBoard());
+    expect(missed.decision).toBe("silent");
+    expect(detector(await pollBoard(), missed.state).decision).toBe("stop");
     await page.reload();
     await button(page, "Guests").click();
   }
