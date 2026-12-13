@@ -15,6 +15,8 @@ Get the dedicated local MCP server, expected terminal address and public ID, app
 
 On that server call `identity` with `{"scope":"read"}`. Match **both** `address` and `id` exactly before accessing messages. This grant covers `inbox`, `history`, `read`, `sent`, `ack`, `threads`, `shares` and `fetch`.
 
+The sender's owner can expire messages and files, including unread items. A reply may outlive its parent and a note may outlive its file. If a lookup, cursor, reply or retry fails, stop and report it as unavailable. Do not infer why, reconstruct missing text, restart a search or resend automatically.
+
 ## Check a project group only on request
 
 Keep group and direct queues separate. Verify read identity as above. Require permission to show the whole visible group list, including names, projects, rosters, counts and audience IDs. Call `groups` with `{}`. Match the requested group ID, name, private project, active state and full roster. Stop on ambiguity, a change or denial.

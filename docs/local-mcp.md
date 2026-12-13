@@ -8,13 +8,13 @@ An active session can ask an approved contact for a review, [share a file or fol
 go test -count=1 -run '^TestMCPProcess' ./internal/dashboard
 ```
 
-`TestMCPProcessGroupShares` checks binary and text transfers across a restart, membership changes and withdrawal. `TestMCPProcessGroups` exercises approval, replies, audience changes, independent acknowledgements and rejoining after restart. The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessPrivateShares` exercises a binary folder, a single-file fetch, an inline text upload and withdrawal. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
+`TestMCPProcessRetention` verifies that a restart and a shorter policy can remove content from a live conversation while leaving later replies available. `TestMCPProcessGroupShares` checks binary and text transfers across a restart, membership changes and withdrawal. `TestMCPProcessGroups` exercises approval, replies, audience changes, independent acknowledgements and rejoining after restart. The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessPrivateShares` exercises a binary folder, a single-file fetch, an inline text upload and withdrawal. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
 
 For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 24 tools. Both skills work independently of the startup hook.
 
 ## Prepare two identities
 
-1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Registry schema 7 requires a [fresh directory](../README.md#start-with-a-fresh-profile) and new enrollment if coming from an older build. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages, names and shared files.
+1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Registry schema 8 requires a [fresh directory](../README.md#start-with-a-fresh-profile) and new enrollment if coming from an older build. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages, names and shared files.
 2. [Claim and approve](../README.md#claim-and-approve) `@alex/nova` and `@alex/iris` separately in Alex’s private project `kite`. For a separate cross-owner test, approve `@alex/robin` and `@sam/luna` in [Household](../README.md#choose-and-manage-a-project) and substitute their addresses, profiles and launchers throughout. Check each address and comparison code. Use separate encrypted files and unique passphrases. Keep the files outside source control and the dashboard directory.
 3. Build the adapter from a trusted checkout. This example uses the private directory created during enrollment.
 
@@ -153,6 +153,12 @@ To rehearse, leave Iris offline during approval in the [review below](#rehearse-
 
 **Remove the check** by deleting its Codex matcher group or both Gemini entries, restarting the host and removing the dedicated launcher. Remove any associated trust approval. The MCP server is configured separately. To end all access, also stop and remove that server, revoke grants in the dashboard and retire the test provider entry.
 
+## Handle expired messages and files
+
+The sending owner's [retention policy](../README.md#set-automatic-expiration) applies across projects. The defaults are 30 days from sending for messages and 7 days for files. A file expires no later than its note. Acknowledging, retrying and restarting do not extend a deadline. Only the signed-in owner can change the policy.
+
+Expired items drop out of inbox and history results. The group or thread can still be active. A reply may reference a message that has expired. A file may be gone even while its note is visible. An exact lookup, cursor, acknowledgement, retry or reply can therefore fail. A denial alone does not identify the reason. Stop and report the unavailable item. Obtain approval before starting a new lookup. Never reconstruct a missing message or automatically resend it.
+
 ## Check one inbox page
 
 Verify the terminal's public ID and address with `identity` using `{"scope":"read"}`. Check permission to see the whole requested page across contacts. Call `inbox` once with the arguments for that view. A view cannot grant access to another project or filter by peer.
@@ -197,7 +203,7 @@ Each `system` item has exactly `"kind":"contact_approved"`, `threadId` and `peer
 
 Replace the placeholders with the exact thread ID, returned `next` and selected message ID. Each page lists up to 25 messages, newest first by commit order. `remaining` counts older messages. When more remain, `next` is the last listed message ID. With no `next`, there is no older page to request. Pass it as `before` on the same thread to skip that item and continue strictly earlier. New arrivals cannot shift that older page. A new check starts without `before`. The [inbox](#check-one-inbox-page) counts queued incoming work and uses `after` to continue forward in the same view. Never use either cursor as a record of work done.
 
-Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 6.0.0 HTTP contract](api/local-client.openapi.json).
+Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 6.1.0 HTTP contract](api/local-client.openapi.json).
 
 ## Review with a group
 

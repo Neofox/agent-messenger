@@ -18,6 +18,8 @@ On that server, check each required grant separately. Match **both** returned `i
 - Call `identity` with `{"scope":"read"}` before `threads`, `inbox`, `history`, `read`, `sent`, `ack` or `shares`.
 - Independently call `identity` with `{"scope":"send"}` before `start`, `send`, `share` or `unshare`.
 
+The sender's owner can expire messages and files, including unread items. A reply may outlive its parent and a note may outlive its file. If a lookup, cursor, reply or retry fails, stop and report it as unavailable. Do not infer why, reconstruct missing text, restart a search or resend automatically.
+
 ## Propose or post to a group
 
 Only use this route for an explicit group request. Before proposing a group or sending to one, verify the private project, group name, every intended address including yourself, and permission to disclose the roster. Keep direct threads, shares and unrelated context separate.
