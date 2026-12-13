@@ -380,10 +380,10 @@ async function clientsFlow(setup: string) {
   const remote = "@sam/" + name;
   const body = crypto.randomUUID();
   const msg = { id: "a", from: peer, body, replyTo: "", at: new Date().toISOString() };
-  const active = { id: "seed", state: "active", note: "", messages: [msg] };
+  const active = { id: "seed", state: "active", note: "", messages: [msg], ownerUnread: 1, agentUnread: 0 };
   snapshot.thread = active;
   snapshot.clients = [
-    { local: address, peer, thread: { id: "local", state: "incoming", messages: [], note: crypto.randomUUID() } },
+    { local: address, peer, thread: { id: "local", state: "incoming", messages: [], note: crypto.randomUUID(), ownerUnread: 0, agentUnread: 0 } },
     { local: "@alex/muse", peer: remote, thread: { ...active, id: "remote", messages: [{ ...msg, from: remote }] } },
   ];
   snapshot.version++;
@@ -436,7 +436,7 @@ async function clientsFlow(setup: string) {
   await pick(address);
   await expect(button(page, "Accept request")).toBeVisible();
   await checkLayout();
-  snapshot.clients[0].thread = { ...active, id: "local" };
+  snapshot.clients[0].thread = { ...active, id: "local", agentUnread: 1 };
   snapshot.version++;
   await refresh.press("Enter");
   await expect(button(page, "Disconnect")).toBeVisible();
@@ -446,6 +446,21 @@ async function clientsFlow(setup: string) {
   await expect(dialog).toContainText(address);
   await page.keyboard.press("Escape");
   await expect(button(page, "Disconnect")).toBeFocused();
+
+  stage = "refresh while drafting";
+  await pick(remote);
+  await button(page, "Reply").first().press("Enter");
+  const draft = crypto.randomUUID();
+  await editor.fill(draft);
+  const send = button(page, "Send");
+  await send.focus();
+  snapshot.clients[0].thread.agentUnread = 0;
+  await refresh.evaluate(el => (el as HTMLButtonElement).click());
+  await expect(page.getByText("Unread by agents 0", { exact: true })).toBeVisible();
+  await expect(send).toBeFocused();
+  await expect(editor).toHaveValue(draft);
+  await expect(button(page, "Cancel reply")).toBeVisible();
+  await pick(address);
 
   stage = "terminal thread limit";
   const full = Array.from({ length: 50 }, (_, index) => ({ ...msg, id: String(index) }));
@@ -490,7 +505,7 @@ async function clientsFlow(setup: string) {
         action.body !== note || !action.key || action.version !== snapshot.version) return route.abort();
     snapshot.version++;
     snapshot.clients.push({ local: "@alex/muse", peer: "@sam/other",
-      thread: { id: "pending", state: "outgoing", note, messages: [] } });
+      thread: { id: "pending", state: "outgoing", note, messages: [], ownerUnread: 0, agentUnread: 0 } });
     return route.fulfill({ json: snapshot });
   });
   await enter("Approve and send request");
@@ -511,7 +526,7 @@ async function clientsFlow(setup: string) {
   await enter("New contact");
   await expect(page.getByText(/restore your Muse’s send key/i)).toBeVisible();
   Object.assign(muse, { status: "disabled", read: false, listen: false });
-  snapshot.thread = { id: "", state: "unavailable", note: "", messages: [] };
+  snapshot.thread = { id: "", state: "unavailable", note: "", messages: [], ownerUnread: 0, agentUnread: 0 };
   snapshot.clients.pop();
   snapshot.version++;
   await refresh.press("Enter");
@@ -701,14 +716,56 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   await sam.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   await accessibleLayout(sam);
 
-  stage = "client disconnect";
+  stage = "two terminal arrivals";
+  const next = crypto.randomUUID();
+  await sam.getByLabel("Message", { exact: true }).fill(next);
+  await button(sam, "Send").tap();
+  await expect(list(sam).locator("p")).toHaveText([note, reply, next]);
+  await expect(sam.getByText("Unread by agents 0", { exact: true })).toBeVisible();
   await button(alex, "Messages").press("Enter");
   await button(alex, "Refresh").press("Enter");
   await link(alex).press("Enter");
-  await expect(list(alex).locator("p")).toHaveText([note, reply]);
+  await expect(list(alex).locator("p")).toHaveText([note, reply, next]);
+  async function counts(needsYou: number, agents: number) {
+    await expect(alex.getByText("Needs you " + needsYou, { exact: true })).toBeVisible();
+    await expect(alex.getByText("Unread by agents " + agents, { exact: true })).toBeVisible();
+  }
+  await counts(3, 2); // One unread Muse message and two for nova.
+  await expect(link(alex)).toContainText("2 unread by you");
+  const pending = run(["inbox"]).items;
+  expect(pending).toHaveLength(2);
+  stage = "terminal acknowledgement";
+  const second = pending[1];
+  expect(run(["ack", second.threadId, second.id])).toEqual({ threadId: item.threadId, id: second.id });
+  expect(run(["inbox"])).toEqual(inbox);
+  const focus = list(alex).getByRole("button", { name: /In reply to/ });
+  await focus.focus();
+  await button(alex, "Refresh").evaluate(el => (el as HTMLButtonElement).click());
+  await counts(3, 1);
+  await expect(focus).toBeFocused();
+  await expect(link(alex)).toContainText("1 unread by agent");
+
+  stage = "owner mark";
+  const mark = button(alex, "Mark as read for me");
+  await mark.press("Enter");
+  await counts(1, 1);
+  await expect(mark).toHaveCount(0);
+  expect(run(["inbox"])).toEqual(inbox);
+  stage = "independent restart";
+  await restart();
+  await alex.reload();
+  await button(alex, "Messages").press("Enter");
+  await counts(1, 1);
+  await link(alex).press("Enter");
+  await expect(list(alex).locator("p")).toHaveText([note, reply, next]);
+  await expect(mark).toHaveCount(0);
+  expect(run(["inbox"])).toEqual(inbox);
+
+  stage = "client disconnect";
   await button(sam, "Disconnect").tap();
   await sam.getByRole("dialog").getByRole("button", { name: "Disconnect" }).tap();
   await cleared(sam, alex);
+  await counts(1, 0);
   expect(run(fetchNote, undefined, false)).toEqual({ error: "denied" });
   expect(run(["send", item.threadId, crypto.randomUUID(), item.id], reply, false)).toEqual({ error: "denied" });
 }

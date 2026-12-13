@@ -1,3 +1,28 @@
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px clamp(16px, 3vw, 40px);
+  margin: 0 12px 0 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.summary dt { font-weight: 650; }
+.summary strong {
+  display: inline-block;
+  margin-inline-start: 3px;
+  min-inline-size: 1.65em;
+  padding-inline: .4em;
+  border-radius: 6px;
+  text-align: center;
+  background: var(--soft);
+  color: var(--violet);
+  font-weight: 690;
+}
+.summary dd { color: var(--muted); font-size: .8125rem; margin: 2px 0 0; }
+@media (max-width: 60em) {
+  .summary { order: 1; flex-basis: 100%; margin: 4px 0 0; }
+}
+
 .layout {
   --pad: clamp(18px, 2.2vw, 30px);
   overflow-wrap: anywhere;
@@ -19,6 +44,15 @@
 .connection { padding: 8px var(--pad); }
 .connection button { font-size: .8125rem; padding-inline: 8px; }
 .heading { padding: var(--pad) var(--pad) 10px; }
+.heading h2 { margin-inline-end: auto; }
+.mark {
+  padding-inline: 12px;
+  color: var(--violet);
+  background: var(--soft);
+  font-size: .8125rem;
+  font-weight: 620;
+}
+.mark:hover { background: var(--subtle); }
 .heading span, .label span { font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .intro { line-height: 1.65; color: var(--muted); margin: 0 var(--pad) var(--pad); max-width: 63ch; }
 .held, .blocked { margin: var(--pad); padding: 20px; background: var(--soft); border-radius: 13px; }
@@ -85,6 +119,7 @@
 .picker > button:first-child[aria-current] { background: var(--soft); border-color: currentColor; }
 .picker .state { display: inline-block; font-size: .75rem; margin-top: 5px; font-weight: 600; }
 .picker .state[data-state=active] { color: var(--active); }
+.picker .state[data-unread=true] { color: var(--violet); font-weight: 680; }
 .picker .state:is([data-state=incoming], [data-state=outgoing]) {
   padding: 2px 7px;
   background: var(--pending-bg);

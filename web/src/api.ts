@@ -31,6 +31,8 @@ export interface Thread {
   state: "idle" | "incoming" | "outgoing" | "active" | "unavailable";
   note: string;
   messages: DirectMessage[];
+  ownerUnread: number;
+  agentUnread: number;
 }
 
 export interface ClientConversation {
@@ -67,6 +69,7 @@ export interface Snapshot {
 export type ConversationAction =
   | { kind: "request"; peer?: string; agentId: string; key: string; body: string }
   | { kind: "accept" | "decline" | "withdraw"; threadId: string }
+  | { kind: "markRead"; threadId: string; messageId: string }
   | { kind: "disconnect"; threadId: string }
   | { kind: "send"; threadId: string; key: string; body: string; replyTo?: string };
 
@@ -111,6 +114,8 @@ export async function json(path: string, body?: object, { sessionId, flowId, sig
 
 function validThread(thread: Thread) {
   return Array.isArray(thread?.messages) && typeof thread.id === "string" &&
+    [thread.ownerUnread, thread.agentUnread].every(count => Number.isInteger(count) && count >= 0 &&
+      count <= (thread.state === "active" ? thread.messages.length : 0)) &&
     ["idle", "incoming", "outgoing", "active", "unavailable"].includes(thread.state);
 }
 

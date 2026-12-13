@@ -2,12 +2,12 @@ import { batch, createEffect, createMemo, createSignal, For, Match, onCleanup, o
 import { render } from "solid-js/web";
 import { ArrowLeft, Bot, Check, ChevronDown, History, LogOut, MessageCircle, Plus, RefreshCw } from "lucide-solid";
 import { Account, SessionCheck } from "./Account";
-import { createSession, createStatus, createWorkspace, initialOwner, watchSession, type SessionBinding } from "./workspace";
+import { attention, createSession, createStatus, createWorkspace, initialOwner, watchSession, type SessionBinding } from "./workspace";
 import type { Action, Agent, Handoff, Owner, Snapshot } from "./api";
 import { Disclosure, display } from "./Identity";
 import { Profile, Roster } from "./Agents";
 import { HandoffDialog } from "./HandoffDialog";
-import { Messages } from "./Messages";
+import { MessageSummary, Messages } from "./Messages";
 import { Activity } from "./Activity";
 import { DecisionDialog, type Decision } from "./Decision";
 import logo from "./art/messenger.svg";
@@ -61,6 +61,11 @@ function Dashboard(props: {
     focus(value.kind === "invite" ? "#invite" : "#profile-name");
   }
 
+  const counts = createMemo(() => {
+    const snapshot = app.snapshot();
+    return snapshot && attention(snapshot);
+  });
+  const needsYou = () => counts()?.needsYou ?? 0;
   const agent = createMemo(() => {
     const agents = app.snapshot()?.agents ?? [];
     return agents.find(agent => agent.id === selected()) ??
@@ -186,6 +191,7 @@ function Dashboard(props: {
         setMessage("Message added.");
         focus(document.querySelector("textarea") ? "textarea" : "#conversation-title");
       } else {
+        if (action.kind === "markRead") setMessage("Marked as read for you.");
         if (action.kind === "disconnect") setMessage(before.thread.id === action.threadId ? "Muses disconnected." : "Conversation disconnected.");
         if (action.kind === "decline") setMessage("Request declined.");
         if (action.kind === "withdraw") setMessage("Request withdrawn.");
@@ -218,8 +224,10 @@ function Dashboard(props: {
             <Bot size={18} />Agents
           </button>
           <button aria-current={page() === "Messages" ? "page" : undefined}
+            aria-description={needsYou() ? "Needs you, " + needsYou() : undefined}
             onClick={() => page() === "Messages" ? focus("h1") : navigate("Messages")}>
             <MessageCircle size={17} />Messages
+            <Show when={needsYou()}><span class={s.unread} aria-hidden="true">{needsYou()}</span></Show>
           </button>
           <button aria-current={page() === "Activity" ? "page" : undefined} onClick={() => navigate("Activity")}>
             <History size={17} />Activity
@@ -256,6 +264,9 @@ function Dashboard(props: {
       <div class={s.toolbar}>
         <h1 tabIndex={-1}>{page()}</h1>
         <button class={s.back} onClick={back}><ArrowLeft size={17} />Back to agents</button>
+        <Show when={page() === "Messages" && counts()}>
+          {summary => <MessageSummary counts={summary()} agents={app.snapshot()!.agents} />}
+        </Show>
         <button class={s.iconButton} aria-label="Refresh" title="Refresh" aria-disabled={app.busy()}
           onClick={() => void refresh(true)}><RefreshCw size={17} /></button>
         <Show when={page() === "Agents"}>

@@ -42,6 +42,97 @@ async function accept(page: Page, owner: "Alex" | "Sam") {
   await expect(items(page)).toHaveCount(1);
 }
 
+async function attention(page: Page, requests: number, messages: number) {
+  const total = requests + messages;
+  const nav = button(page, "Messages");
+  await expect(nav).toHaveAccessibleDescription(total ? "Needs you, " + total : "");
+  await expect(page.getByText("Needs you " + total, { exact: true })).toBeVisible();
+  await expect(page.getByText("Unread by agents 0", { exact: true })).toBeVisible();
+  await expect(page.getByText(new RegExp(requests + " requests? · " + messages + " unread"))).toBeVisible();
+}
+
+test("requests and incoming messages need attention until explicitly marked", async ({ page, demo }) => {
+  const mark = button(page, "Mark as read for me");
+  await attention(page, 0, 0);
+  await expect(page.getByText(/no terminal clients.*simulated Muses/i)).toBeVisible();
+  await request(page, "A new sketch");
+  await attention(page, 0, 0);
+  await switchOwner(page, "Sam");
+  await attention(page, 1, 0);
+  await expect(mark).toHaveCount(0);
+  await button(page, "Accept request").press("Enter");
+  await attention(page, 0, 1);
+  await button(page, "Reply").press("Enter");
+  await editor(page).fill("x".repeat(450));
+  await button(page, "Send").press("Enter");
+  await expect(items(page)).toHaveCount(2);
+  await button(page, "Reply").first().press("Enter");
+  await editor(page).fill("Keep this draft");
+  await button(page, "Refresh").press("Enter");
+  await expect(page.getByRole("status")).toContainText("refreshed");
+  await attention(page, 0, 1);
+  const list = page.getByRole("list", { name: "Messages" });
+  await list.evaluate(el => el.scrollTop = 0);
+  await mark.press("Enter");
+  await expect(page.getByRole("status")).toContainText(/marked as read/i);
+  await expect(page.getByRole("heading", { name: "Conversation", exact: true })).toBeFocused();
+  await expect(list).toHaveJSProperty("scrollTop", 0);
+  await expect(mark).toHaveCount(0);
+  await attention(page, 0, 0);
+  await expect(editor(page)).toHaveValue("Keep this draft");
+  await expect(button(page, "Cancel reply")).toBeVisible();
+
+  const peer = await page.context().newPage();
+  await peer.goto(demo);
+  await button(peer, "Messages").click();
+  await attention(peer, 0, 1);
+  await editor(peer).fill("Another sketch");
+  await button(peer, "Send").click();
+  await expect(items(peer)).toHaveCount(3);
+  await button(page, "Refresh").press("Enter");
+  await attention(page, 0, 1);
+  await expect(editor(page)).toHaveValue("Keep this draft");
+  await expect(button(page, "Cancel reply")).toBeVisible();
+  await button(page, "Disconnect").press("Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
+  await attention(page, 0, 0);
+  await expect(mark).toHaveCount(0);
+});
+
+test("the owner can mark a conversation when sending is off", async ({ page }) => {
+  await request(page, "A drawing");
+  await accept(page, "Sam");
+  await button(page, "Agents").click();
+  const send = page.getByRole("switch", { name: "Send key" });
+  await send.press("Space");
+  await button(page, "Revoke send key").press("Enter");
+  await expect(send).not.toBeChecked();
+  await button(page, "Messages").click();
+  await expect(editor(page)).toHaveCount(0);
+  await attention(page, 0, 1);
+  await button(page, "Mark as read for me").press("Space");
+  await attention(page, 0, 0);
+});
+
+test("a lost mark response sends the owner to Messages without replay", async ({ page }) => {
+  await request(page, "Sketch a cloud");
+  await accept(page, "Sam");
+  let writes = 0;
+  await page.route("**/actions", async route => {
+    writes++;
+    await route.fetch();
+    await route.abort();
+  });
+  await button(page, "Mark as read for me").press("Space");
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeFocused();
+  await expect(alert).toContainText(/check Messages before trying again/i);
+  await attention(page, 0, 0);
+  await button(page, "Refresh").click();
+  await expect(page.getByRole("status")).toContainText("refreshed");
+  expect(writes).toBe(1);
+});
+
 test("withdrawal and decline remove the held note from both views", async ({ page }) => {
   await request(page, "First sketch");
   await button(page, "Withdraw request").click();

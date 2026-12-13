@@ -1,10 +1,10 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js";
-import { Check, Plus, Reply, Send, Unlink, X } from "lucide-solid";
-import { clientPattern, type ClientConversation, type ConversationAction, type DirectMessage, type Snapshot, type Thread } from "./api";
+import { Check, MailOpen, Plus, Reply, Send, Unlink, X } from "lucide-solid";
+import { clientPattern, comparisonCode, type Agent, type ClientConversation, type ConversationAction, type DirectMessage, type Snapshot, type Thread } from "./api";
 import type { Decision } from "./Decision";
 import { Avatar, display } from "./Identity";
 import { Timestamp } from "./Activity";
-import { compose, measureMessage, muse } from "./workspace";
+import { type attention, compose, measureMessage, muse } from "./workspace";
 import scene from "./art/signal-valley.png";
 import s from "./App.module.css";
 import m from "./Messages.module.css";
@@ -27,8 +27,30 @@ const titles = {
   unavailable: "Pairing unavailable",
 };
 
-const empty: Thread = { id: "", state: "idle", messages: [], note: "" };
+const empty: Thread = { id: "", state: "idle", messages: [], note: "", ownerUnread: 0, agentUnread: 0 };
 const states = { active: "Paired", incoming: "Review request", outgoing: "Waiting for approval", idle: "Start a conversation", unavailable: "Unavailable" };
+
+export function MessageSummary(props: { counts: ReturnType<typeof attention>; agents: Agent[] }) {
+  const hasClient = () => props.agents.some(agent => agent.status === "active" && comparisonCode(agent));
+  return <dl class={m.summary}>
+    <div>
+      <dt>Needs you <strong>{props.counts.needsYou}</strong></dt>
+      <dd>{props.counts.requests} {props.counts.requests === 1 ? "request" : "requests"} · {props.counts.messages} unread {props.counts.messages === 1 ? "message" : "messages"}</dd>
+    </div>
+    <div>
+      <dt>Unread by agents <strong>{props.counts.agents}</strong></dt>
+      <dd>{hasClient() ? "Your terminal clients only" : "No terminal clients active"}. Simulated Muses don’t count.</dd>
+    </div>
+  </dl>;
+}
+
+function cue(thread: Thread) {
+  if (thread.state !== "active") return states[thread.state];
+  return [
+    thread.ownerUnread && thread.ownerUnread + " unread by you",
+    thread.agentUnread && thread.agentUnread + " unread by agent",
+  ].filter(Boolean).join(" · ") || states.active;
+}
 
 export function Messages(props: Props) {
   const [selection, setSelection] = createSignal("");
@@ -81,7 +103,7 @@ export function Messages(props: Props) {
               onClick={() => choose(key)}>
               <Avatar name={pair().peer.split("/")[1]} />
               <span>{pair().peer}<small>Via {pair().local}</small>
-                <small class={m.state} data-state={state()}>{states[state()]}</small>
+                <small class={m.state} data-state={state()} data-unread={pair().thread.ownerUnread > 0}>{cue(pair().thread)}</small>
               </span>
             </button>;
           }}</For>
@@ -144,6 +166,12 @@ function Conversation(props: Props & {
     }
   }
 
+  function markRead() {
+    if (props.busy || !active || !thread().ownerUnread) return;
+    const last = messages().findLast(message => message.from !== local);
+    if (last) void props.submit(props.snapshot, { kind: "markRead", threadId: thread().id, messageId: last.id });
+  }
+
   function review(kind: "accept" | "decline" | "withdraw") {
     if (!props.busy) void props.submit(props.snapshot, { kind, threadId: thread().id });
   }
@@ -173,8 +201,9 @@ function Conversation(props: Props & {
   }
 
   function disconnect() {
-    return <button class={s.destructive} type="button" aria-haspopup="dialog" disabled={props.busy}
+    return <button class={s.destructive} type="button" aria-haspopup="dialog" aria-disabled={props.busy}
       onClick={event => {
+        if (props.busy) return;
         // A tap in WebKit doesn't focus the button for native dialog restoration.
         event.currentTarget.focus({ preventScroll: true });
         props.decide({ kind: "disconnect", threadId: thread().id });
@@ -206,7 +235,14 @@ function Conversation(props: Props & {
     <section class={s.panel} aria-labelledby="conversation-title">
       <header class={m.heading}>
         <h2 id="conversation-title" tabIndex={-1}>{props.contact ? "New contact" : titles[state]}</h2>
-        <Show when={active}><span>{count()} of 50 messages</span></Show>
+        <Show when={active}>
+          <span>{count()} of 50 messages</span>
+          <Show when={thread().ownerUnread}>
+            <button class={m.mark} type="button" aria-disabled={props.busy} onClick={markRead}>
+              <MailOpen size={16} aria-hidden="true" />Mark as read for me
+            </button>
+          </Show>
+        </Show>
       </header>
       <Show when={!props.demo}>
         <div class={m.participants}>
@@ -238,10 +274,10 @@ function Conversation(props: Props & {
           </div>
           <div class={m.actions}>
             <Show when={incoming} fallback={
-              <button class={s.secondary} disabled={props.busy} onClick={() => review("withdraw")}>Withdraw request</button>
+              <button class={s.secondary} aria-disabled={props.busy} onClick={() => review("withdraw")}>Withdraw request</button>
             }>
-              <button class={s.secondary} disabled={props.busy} onClick={() => review("decline")}>Decline request</button>
-              <button class={s.primary} disabled={props.busy} onClick={() => review("accept")}><Check size={17} />Accept request</button>
+              <button class={s.secondary} aria-disabled={props.busy} onClick={() => review("decline")}>Decline request</button>
+              <button class={s.primary} aria-disabled={props.busy} onClick={() => review("accept")}><Check size={17} />Accept request</button>
             </Show>
           </div>
         </Match>
@@ -321,7 +357,8 @@ function Conversation(props: Props & {
             <div class={s.invalid} id={id + "-error"} aria-live="polite">{invalid() && measure().error}</div>
             <footer>
               <small>{active ? "Sending as " + local : "Up to 50 messages, including this note."}</small>
-              <button class={s.primary} type="submit" disabled={props.busy || composing() || !!measure().error}>
+              <button class={s.primary} type="submit" disabled={composing() || !!measure().error}
+                aria-disabled={props.busy || undefined} onClick={event => { if (props.busy) event.preventDefault(); }}>
                 <Send size={16} />{active ? "Send" : "Approve and send request"}
               </button>
             </footer>

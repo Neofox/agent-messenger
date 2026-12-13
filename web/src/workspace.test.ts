@@ -1,7 +1,7 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
-  activity, compose, createSession, createStatus, createWorkspace, initialOwner, inviteError, measureMessage, roster,
+  activity, attention, compose, createSession, createStatus, createWorkspace, initialOwner, inviteError, measureMessage, roster,
 } from "./workspace";
 import { comparisonCode, type Agent, type Snapshot } from "./api";
 
@@ -16,7 +16,7 @@ function agent(name: string, status: Agent["status"], owner = "alex"): Agent {
 const muse = agent("muse", "active");
 const scout = agent("scout", "disabled");
 const deepseek = agent("deepseek", "pending");
-const idle: Snapshot["thread"] = { id: "", state: "idle", note: "", messages: [] };
+const idle: Snapshot["thread"] = { id: "", state: "idle", note: "", messages: [], ownerUnread: 0, agentUnread: 0 };
 const alex: Snapshot = {
   thread: idle,
   owner: "alex", version: 3, agents: [scout, muse, deepseek],
@@ -401,7 +401,8 @@ it("clears a verified workspace on a failed session check without claiming sign 
   expect(auth.notice()).toBe("");
 });
 
-it.each([[request, "Messages"], [revoke, "Activity"]] as const)(
+const mark = { kind: "markRead", threadId: "pair", messageId: "first" } as const;
+it.each([[request, "Messages"], [mark, "Messages"], [revoke, "Activity"]] as const)(
   "warns where to check a lost command result without repeating the write (#%#)",
   async (command, destination) => {
     const requests = ownerTransport().mockRejectedValueOnce(new Error("lost response"));
@@ -434,6 +435,52 @@ function bound() {
   onTestFinished(dispose);
   return { app, auth, dispose };
 }
+
+const received = { id: "first", from: "@sam/muse", at: "2026-12-13T00:00:00Z", replyTo: "", body: "Hello" };
+const pair = { ...idle, id: "pair", state: "active" as const, messages: [received], ownerUnread: 1 };
+const client = { local: "@alex/nova", peer: "@sam/muse", thread: { ...pair, id: "client", agentUnread: 1 } };
+
+it("counts each incoming decision once and separates terminal backlog from owner attention", () => {
+  expect(attention(alex)).toEqual({ requests: 0, messages: 0, needsYou: 0, agents: 0 });
+  expect(attention({
+    ...alex, thread: pair, clients: [
+      client,
+      { ...client, local: "@alex/orbit", thread: { ...pair, id: "orbit", ownerUnread: 0, agentUnread: 1 } },
+      { ...client, local: "@alex/star", thread: { ...idle, state: "incoming", id: "in", note: "Hello" } },
+      { local: "@alex/muse", peer: "@sam/star", thread: { ...idle, state: "outgoing", id: "out", note: "Hello" } },
+    ],
+  })).toEqual({ requests: 1, messages: 2, needsYou: 3, agents: 2 });
+});
+
+it("refreshes terminal and owner counts independently without an audit event", async () => {
+  const requests = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", requests);
+  const { app } = bound();
+  for (const [direct, owner, agent] of [[1, 1, 1], [1, 1, 0], [1, 0, 0], [0, 0, 0]]) {
+    const snapshot = {
+      ...alex, thread: { ...pair, ownerUnread: direct },
+      clients: [{ ...client, thread: { ...client.thread, ownerUnread: owner, agentUnread: agent } }],
+    };
+    requests.mockResolvedValueOnce(Response.json(snapshot)).mockResolvedValueOnce(Response.json(signedIn));
+    const original = app.snapshot();
+    await app.refresh();
+    expect(app.snapshot()).toEqual(snapshot);
+    // An unrelated open decision or one-time handoff remains bound to this visit.
+    if (original) expect(app.snapshot()).toBe(original);
+  }
+});
+
+it("blocks decisions when the unread count is missing or invalid", async () => {
+  const requests = transport();
+  const app = createWorkspace("alex");
+  await app.refresh();
+  for (const invalid of [{ agentUnread: undefined }, { ownerUnread: -1 }, { ownerUnread: 1.5 }, { agentUnread: "0" }]) {
+    requests.mockResolvedValueOnce(Response.json({ ...alex, thread: { ...pair, ...invalid } }));
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+    expect(app.error()).toBeTruthy();
+  }
+});
 
 it("checks for a pending write when a background session check settles", async () => {
   const checking = Promise.withResolvers<Response>();

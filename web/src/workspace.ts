@@ -1,5 +1,6 @@
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
-import { clientPattern, namePattern, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot } from "./api";
+import { createStore } from "solid-js/store";
+import { clientPattern, namePattern, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot, type Thread } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -33,6 +34,30 @@ export function inviteError(name: string, agents: Agent[]) {
 
 export function muse(snapshot: Snapshot) {
   return snapshot.agents.find(agent => agent.name === "muse")!;
+}
+
+export function attention(snapshot: Snapshot) {
+  let requests = 0, messages = 0, agents = 0;
+  for (const thread of [snapshot.thread, ...(snapshot.clients ?? []).map(link => link.thread)]) {
+    if (thread.state === "incoming") requests++;
+    if (thread.state === "active") {
+      messages += thread.ownerUnread;
+      agents += thread.agentUnread;
+    }
+  }
+  return { requests, messages, needsYou: requests + messages, agents };
+}
+
+function sameThread(a: Thread, b?: Thread) {
+  return a.id === b?.id && a.state === b.state;
+}
+
+function unread({ ownerUnread, agentUnread }: Thread) {
+  return { ownerUnread, agentUnread };
+}
+
+function checkMessages(kind: Action["kind"]) {
+  return kind === "send" || kind === "request" || kind === "markRead";
 }
 
 export function compose(snapshot: Snapshot, body: string, replyTo: string, clientThreadId = "", peer = "") {
@@ -78,7 +103,7 @@ export function createSession() {
     interrupted ||= !!pending;
     if (!interrupted) return "";
     let where = "Messages or Activity";
-    if (pending && !sessionChanged) where = pending === "request" || pending === "send" ? "Messages" : "Activity";
+    if (pending && !sessionChanged) where = checkMessages(pending) ? "Messages" : "Activity";
     return ` Your change may have been saved. Check ${where} in the original account before trying again.`;
   }
 
@@ -185,7 +210,8 @@ export type SessionBinding = { sessionId: string; deny: ReturnType<typeof create
 
 export function createWorkspace(initial: Owner, binding?: SessionBinding) {
   const [owner, setOwner] = createSignal(initial);
-  const [snapshot, setSnapshot] = createSignal<Snapshot>();
+  const [data, setData] = createStore<{ snapshot?: Snapshot }>({});
+  const snapshot = () => data.snapshot;
   const [requestKind, setRequestKind] = createSignal<"load" | "rejected" | Action["kind"]>();
   const busy = () => !!requestKind();
   const saving = () => busy() && requestKind() !== "load";
@@ -207,7 +233,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     disposed = true;
     generation++;
     setRequestKind(undefined);
-    setSnapshot(undefined);
+    setData({ snapshot: undefined });
   });
 
   // Serialize requests within a visit. A switch always starts a fresh visit,
@@ -236,7 +262,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
         // A failed command can still have committed. Never repeat the POST.
         next = (await request(target, undefined, binding?.sessionId)).snapshot;
         if (visit !== generation) return;
-        const destination = action.kind === "send" || action.kind === "request"
+        const destination = checkMessages(action.kind)
           ? "Messages"
           : "the latest activity";
         if (origin === view) setError(unavailable
@@ -254,17 +280,25 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
       }
       // A restarted demo may have the same event count but different identities.
       const current = snapshot();
-      // Disabling an idle peer changes availability without a local audit event.
-      if (action || next.version !== current?.version || next.thread.state !== current.thread.state ||
-          next.thread.id !== current.thread.id || next.agents.length !== current.agents.length ||
+      if ((action && action.kind !== "markRead") || next.version !== current?.version || !sameThread(next.thread, current.thread) ||
+          next.clients?.length !== current.clients?.length ||
+          next.clients?.some((link, i) => !sameThread(link.thread, current.clients?.[i]?.thread)) ||
+          next.agents.length !== current.agents.length ||
           next.agents.some((agent, i) => agent.id !== current.agents[i].id)) {
-        setSnapshot(next);
+        setData({ snapshot: next });
+      } else {
+        // Read progress can change without an audit event. Keep the snapshot
+        // that binds pending decisions and handoffs, and the focused message.
+        batch(() => {
+          setData("snapshot", "thread", unread(next.thread));
+          next.clients?.forEach(({ thread }, i) => setData("snapshot", "clients", i, "thread", unread(thread)));
+        });
       }
       if (handoff && origin === view) reveal?.(handoff);
-      return next;
+      return snapshot();
     } catch (failure) {
       if (visit !== generation) return;
-      setSnapshot(undefined);
+      setData({ snapshot: undefined });
       if (binding) return binding.deny(failure, pendingChange());
       setError("Couldn’t load the latest data. Check that the local demo is running, then retry.");
     } finally {
@@ -276,7 +310,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     if (binding) return;
     generation++;
     batch(() => {
-      setSnapshot(undefined);
+      setData({ snapshot: undefined });
       setRequestKind(undefined);
       setOwner(target);
     });
