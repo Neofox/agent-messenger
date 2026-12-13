@@ -82,47 +82,59 @@ type Action struct {
 
 var uuidKey = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+// Each action accepts only its own fields. Comparing the entire value also
+// rejects fields added for other actions in the future.
 func (a Action) valid(persistent bool) bool {
-	if a.Version <= 0 || !persistent && (a.Kind == "allow" || a.Kind == "unshare") {
+	if a.Version <= 0 {
 		return false
 	}
-	if a.Kind == "setRetention" || a.Retention != (identity.Retention{}) {
-		return persistent && a.Kind == "setRetention" && a.Retention.Valid() &&
-			a == (Action{Kind: a.Kind, Version: a.Version, Retention: a.Retention})
-	}
-	if a.GroupID != "" || a.Member != "" {
-		return persistent && a.validGroupAction()
-	}
-	if (a.Kind == "markRead" || a.Kind == "unshare") != (a.MessageID != "") {
-		return false
-	}
-	noMessage := a.ThreadID == "" && a.Key == "" && a.Body == "" && a.ReplyTo == ""
-	noAgent := a.Name == "" && a.AgentID == "" && a.Scope == ""
-	if a.Kind == "pauseProject" || a.Kind == "resumeProject" {
-		return persistent && a.Project != "" && noMessage && noAgent
-	}
-	if (a.Project != "") != (persistent && a.Kind == "approve") {
-		return false
-	}
+	want := Action{Kind: a.Kind, Version: a.Version}
+	var valid bool
 	switch a.Kind {
-	case "enableDelegation", "disableDelegation":
-		return persistent && clientapi.ValidID(a.ThreadID) && a == (Action{Kind: a.Kind, Version: a.Version, ThreadID: a.ThreadID})
 	case "invite":
-		return noMessage && a.Name != "" && a.AgentID == "" && a.Scope == ""
-	case "approve", "disable":
-		return noMessage && a.Name == "" && a.AgentID != "" && a.Scope == ""
+		want.Name = a.Name
+		valid = a.Name != ""
+	case "approve":
+		want.AgentID, want.Project = a.AgentID, a.Project
+		valid = a.AgentID != "" && (a.Project != "") == persistent
+	case "disable":
+		want.AgentID = a.AgentID
+		valid = a.AgentID != ""
 	case "rotate", "revoke":
-		return noMessage && a.Name == "" && a.AgentID != "" && (a.Scope == "read" || a.Scope == "send" || a.Scope == "listen")
+		want.AgentID, want.Scope = a.AgentID, a.Scope
+		valid = a.AgentID != "" && (a.Scope == "read" || a.Scope == "send" || a.Scope == "listen")
+	case "setRetention":
+		want.Retention = a.Retention
+		valid = persistent && a.Retention.Valid()
+	case "pauseProject", "resumeProject":
+		want.Project = a.Project
+		valid = persistent && a.Project != ""
+	case "enableDelegation", "disableDelegation":
+		want.ThreadID = a.ThreadID
+		valid = persistent && clientapi.ValidID(a.ThreadID)
+	case "allow", "accept", "decline", "withdraw", "disconnect":
+		want.ThreadID = a.ThreadID
+		valid = a.ThreadID != "" && (persistent || a.Kind != "allow")
+	case "markRead", "unshare":
+		want.ThreadID, want.MessageID = a.ThreadID, a.MessageID
+		valid = a.ThreadID != "" && a.MessageID != "" && (persistent || a.Kind != "unshare")
+	case "approveGroup", "declineGroup", "closeGroup":
+		want.GroupID = a.GroupID
+		valid = persistent && clientapi.ValidID(a.GroupID)
+	case "addMember", "removeMember":
+		want.GroupID, want.Member = a.GroupID, a.Member
+		valid = persistent && clientapi.ValidID(a.GroupID) && clientapi.ValidAddress(a.Member)
+	case "markGroupRead", "unshareGroup":
+		want.GroupID, want.MessageID = a.GroupID, a.MessageID
+		valid = persistent && clientapi.ValidID(a.GroupID) && clientapi.ValidID(a.MessageID)
 	case "request":
-		return !persistent && a.AgentID != "" && a.Name == "" && a.Scope == "" && a.ThreadID == "" &&
-			a.ReplyTo == "" && uuidKey.MatchString(a.Key) && a.Body != ""
-	case "allow", "accept", "decline", "withdraw", "disconnect", "markRead", "unshare":
-		return noAgent && a.ThreadID != "" && a.Key == "" && a.Body == "" && a.ReplyTo == ""
+		want.AgentID, want.Key, want.Body = a.AgentID, a.Key, a.Body
+		valid = !persistent && a.AgentID != "" && uuidKey.MatchString(a.Key) && a.Body != ""
 	case "send":
-		return !persistent && noAgent && a.ThreadID != "" && uuidKey.MatchString(a.Key) && a.Body != ""
-	default:
-		return false
+		want.ThreadID, want.Key, want.Body, want.ReplyTo = a.ThreadID, a.Key, a.Body, a.ReplyTo
+		valid = !persistent && a.ThreadID != "" && uuidKey.MatchString(a.Key) && a.Body != ""
 	}
+	return valid && a == want
 }
 
 // Service serializes all registry access for the two simulated owners.
@@ -220,13 +232,7 @@ func (s *Service) invite(ctx context.Context, token, name string) (identity.Agen
 	return agent, keys.Send, err
 }
 
-// Snapshot returns a consistent, credential-free view of one owner's registry.
-func (s *Service) Snapshot(ctx context.Context, owner string) (Snapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.snapshotLocked(ctx, owner)
-}
-
+// snapshotLocked returns a consistent, credential-free view of one owner's registry.
 func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, error) {
 	token, ok := s.tokens[owner]
 	if !ok {
@@ -280,15 +286,9 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 	return snap, nil
 }
 
-// Apply holds one lock across the version check, all registry operations and
+// The caller holds the lock across the version check, all registry operations and
 // readback. A failed claim can leave an invitation event, so callers must
 // refresh after an uncertain failure before making another decision.
-func (s *Service) Apply(ctx context.Context, owner string, action Action) (Snapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.applyLocked(ctx, owner, action)
-}
-
 func (s *Service) applyLocked(ctx context.Context, owner string, action Action) (Snapshot, error) {
 	token, ok := s.tokens[owner]
 	if !ok {

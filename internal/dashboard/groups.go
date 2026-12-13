@@ -196,18 +196,3 @@ func (s *Service) ownerGroups(ctx context.Context, token string) ([]ownerGroup, 
 	}
 	return out, nil
 }
-
-func (a Action) validGroupAction() bool {
-	if !clientapi.ValidID(a.GroupID) || a.Name != "" || a.Project != "" || a.AgentID != "" || a.Scope != "" || a.ThreadID != "" || a.Key != "" || a.Body != "" || a.ReplyTo != "" {
-		return false
-	}
-	switch a.Kind {
-	case "approveGroup", "declineGroup", "closeGroup":
-		return a.Member == "" && a.MessageID == ""
-	case "addMember", "removeMember":
-		return clientapi.ValidAddress(a.Member) && a.MessageID == ""
-	case "markGroupRead", "unshareGroup":
-		return a.Member == "" && clientapi.ValidID(a.MessageID)
-	}
-	return false
-}

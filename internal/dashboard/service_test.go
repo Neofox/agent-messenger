@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,20 @@ import (
 
 	"agent-messenger/internal/identity"
 )
+
+// Unit tests exercise the service directly. HTTP calls bind the owner session
+// under the same lock before reading a snapshot or applying a decision.
+func (s *Service) Snapshot(ctx context.Context, owner string) (Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snapshotLocked(ctx, owner)
+}
+
+func (s *Service) Apply(ctx context.Context, owner string, action Action) (Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.applyLocked(ctx, owner, action)
+}
 
 func testRegistry(t *testing.T) (*identity.Registry, string) {
 	t.Helper()
