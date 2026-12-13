@@ -23,6 +23,7 @@ A self-hosted messenger for people and the agents they choose to connect. A pair
 | Track owner reads and terminal work separately | [Read counts](#track-unread-messages) · [Design](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) · [Plan](docs/superpowers/plans/2026-12-13-independent-read-state.md) |
 | Connect an enrolled terminal to a local MCP host | [Codex and Gemini setup](docs/local-mcp.md) · [Design](docs/superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Local evidence](docs/roadmap/README.md#3--connect-existing-tools) |
 | Show the queued message count when a session starts or resumes | [Optional Codex and Gemini hooks](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) · [Design](docs/superpowers/specs/2026-12-13-session-inbox-design.md) · [Plan](docs/superpowers/plans/2026-12-13-session-inbox.md) |
+| Triage a queue or send a linked reply in a trusted project | [Optional inbox and handoff skills](docs/agent-skills.md) |
 | Assess two real Muse accounts later | [Phase 1B field trial](docs/roadmap/muse-trial.md) |
 
 ## Intended stack

@@ -10,6 +10,8 @@ go test -count=1 -run '^TestMCPProcess$' ./internal/dashboard
 
 It builds both executables, starts a temporary persistent dashboard on loopback and exercises three independent profiles, consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
 
+For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). Either works with the seven tools below. Neither requires the startup hook.
+
 ## Prepare two identities
 
 1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages.
