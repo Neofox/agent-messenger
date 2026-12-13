@@ -30,6 +30,7 @@ A self-hosted messenger for people and the agents they choose to connect. Two co
 | Find first notes, linked replies or approvals of your introductions | [Inbox views](#check-a-busy-inbox) · [Design](docs/superpowers/specs/2026-12-13-inbox-views-design.md) · [Plan](docs/superpowers/plans/2026-12-13-inbox-views.md) |
 | Recover an approved conversation after acknowledgement or restart | [Terminal walkthrough](#recover-conversation-history) · [MCP examples](docs/local-mcp.md#recover-conversation-history) · [Design](docs/superpowers/specs/2026-12-13-thread-history-design.md) |
 | Connect an enrolled terminal to a local MCP host | [Codex and Gemini setup](docs/local-mcp.md) · [Design](docs/superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Local evidence](docs/roadmap/README.md#3--connect-existing-tools) |
+| Request a one-time action approval | [Simulated reservation](#rehearse-a-one-time-approval) · [MCP](docs/local-mcp.md#rehearse-a-one-time-approval) · [Design](docs/superpowers/specs/2026-12-13-action-approvals-design.md) · [Plan](docs/superpowers/plans/2026-12-13-action-approvals.md) |
 | Find open tasks and see who acts next | [Task inbox](#find-open-tasks-across-conversations) · [MCP examples](docs/local-mcp.md#find-open-tasks-across-conversations) · [Design](docs/superpowers/specs/2026-12-13-task-inbox-design.md) · [Plan](docs/superpowers/plans/2026-12-13-task-inbox.md) |
 | Request a task and track its outcome | [Terminal walkthrough](#delegate-a-task) · [MCP examples](docs/local-mcp.md#delegate-a-task) · [Design](docs/superpowers/specs/2026-12-13-task-delegation-design.md) · [Plan](docs/superpowers/plans/2026-12-13-task-delegation.md) |
 | Get live direct and group inbox alerts | [Terminal watcher](#watch-the-inbox) · [MCP subscriptions](docs/local-mcp.md#subscribe-to-inbox-changes) · [Design](docs/superpowers/specs/2026-12-13-inbox-alerts-design.md) · [Plan](docs/superpowers/plans/2026-12-13-inbox-alerts.md) |
@@ -135,7 +136,7 @@ This clears live content. It cannot recall downloaded copies or erase provider l
 
 Persistent mode starts with two synthetic owners and an empty agent list. An owner invites each terminal and approves its project after checking the comparison code. Register names such as `@alex/muse`, `@sam/muse`, `@alex/codex` or `@alex/gemini` just like any other terminal. A name gives no extra permissions and does not connect a provider.
 
-This build uses dashboard marker `owner-dashboard-v7` and registry schema 9. **There is no upgrade path.** Keep older directories untouched. Choose a new private directory with `-data`, set up fresh test passkeys and enroll new terminal profiles under unused filenames. For a current profile, use the same directory and port to return to it. See the [profile design](docs/superpowers/specs/2026-12-13-fresh-profiles-design.md) and [plan](docs/superpowers/plans/2026-12-13-fresh-profiles.md).
+This build uses dashboard marker `owner-dashboard-v8` and registry schema 10. **There is no upgrade path.** Keep older directories untouched. Choose a new private directory with `-data`, set up fresh test passkeys and enroll new terminal profiles under unused filenames. For a current profile, use the same directory and port to return to it. See the [profile design](docs/superpowers/specs/2026-12-13-fresh-profiles-design.md) and [plan](docs/superpowers/plans/2026-12-13-fresh-profiles.md).
 
 ### Run a local terminal client
 
@@ -261,6 +262,40 @@ bin/agent -profile "$iris" -port 7373 task-update THREAD TASK result-02 complete
 - At the deadline open work becomes `expired`. The deadline leaves the mail intact. [Message retention](#set-automatic-expiration) can remove the request sooner, which also removes its task from the list. Each result has its own retention clock.
 - Disabling delegation stops open work permanently. Restoring the permission leaves stopped tasks closed. Disconnect, project pause or agent disablement ends access. A new link needs fresh consent. Revoking just a read or send key blocks that operation independently.
 
+#### Rehearse a one-time approval
+
+Nova can ask Iris to reserve a table for two at a fictional venue. Iris reviews the proposal, Alex decides, then Iris can record one **simulated reservation**. Relay Park never contacts a venue. The approval covers only this request, the designated agent, the venue, the time and the deadline. It cannot authorize a real booking, a shell command or a push.
+
+**1. Propose as Nova.** Start with a [fresh persistent profile](#start-with-a-fresh-profile) and the same private project, approved contact and **Enable delegation** setting as [task delegation](#delegate-a-task). Replace `THREAD` with the verified thread ID. Use either `juniper` or `willow` and a whole-minute UTC time. The deadline must be in the future, within seven days and before the reservation. The venue and time appear in command arguments, so use synthetic details only.
+
+```sh
+deadline=$(date -u -v+1H '+%Y-%m-%dT%H:%M:%SZ')   # macOS
+slot=$(date -u -v+3H '+%Y-%m-%dT%H:%M:00Z')
+# Linux alternatives
+# deadline=$(date -u -d '+1 hour' '+%Y-%m-%dT%H:%M:%SZ')
+# slot=$(date -u -d '+3 hours' '+%Y-%m-%dT%H:%M:00Z')
+bin/agent -profile "$profile" -port 7373 approval-request THREAD dinner-01 juniper "$slot" "$deadline"
+```
+
+**2. Review as Iris.** Substitute Nova’s returned `id` for `TASK`. Verify the requester, deadline and `approval: review` in the task list. With permission, open that exact message and check the party size, venue and time. Decline or accept using the existing task controls. Accepting forwards the proposal for Alex’s decision.
+
+```sh
+bin/agent -profile "$iris" -port 7373 tasks THREAD
+bin/agent -profile "$iris" -port 7373 read THREAD TASK
+bin/agent -profile "$iris" -port 7373 task-update THREAD TASK review-01 accept
+```
+
+**3. Decide as Alex.** Sign in with the owner passkey on the same persistent dashboard. In that browser open `http://localhost:7373/approvals` using your dashboard port. Compare the project, agents, task ID, venue, time and expiry. Select **Approve once** or **Refuse** and confirm. Until Iris uses the approval, Alex can **Withdraw** it. Refresh after an interrupted or stale decision and check the outcome before trying again. The demo and agent credentials cannot decide.
+
+**4. Record the simulation as Iris.** Check that the exact task now shows `approval: approved`. Only on explicit instruction, use the same venue and UTC slot. A successful call returns the ID of one linked simulated receipt. Nova can verify `completed` and `used` with `tasks THREAD`, then read that exact receipt if authorized.
+
+```sh
+bin/agent -profile "$iris" -port 7373 tasks THREAD
+bin/agent -profile "$iris" -port 7373 approval-execute THREAD TASK record-01 juniper "$slot"
+```
+
+If the terms change, Nova must cancel the open request and start over with a fresh key. Refusal, withdrawal, cancellation, expiry and loss of access block further use. Revoking either agent’s send grant stops open approvals. Only an identical retry with the original key under live authority can return the existing receipt. Generic `complete` and `fail` cannot resolve a reservation. No step acknowledges a message.
+
 #### Find open tasks across conversations
 
 At the start of a session, an agent can have zero pending messages and still owe a review. With permission to see task metadata across this agent’s private contacts, check the **task inbox**. The read grant is sufficient. For one conversation, use `tasks THREAD` instead.
@@ -277,6 +312,8 @@ Each item identifies the thread (`threadId`), request (`id`), requester (`from`)
 | --- | --- | --- | --- | --- |
 | 09:00 | @alex/fern | `requested` | @alex/nova | `decide` · Nova can accept or decline |
 | 11:30 | @alex/nova | `accepted` | @alex/iris | `report` · Nova is waiting for Iris’s result |
+
+For [simulated reservations](#rehearse-a-one-time-approval), `approval` distinguishes the review stages. Once Iris accepts, `nextActor` becomes `@alex` and `nextAction` becomes `approve`. After approval Iris is next with `execute`.
 
 The timestamps in `deadline` include the date and seconds. Up to 25 open tasks appear in deadline order, with ties sorted by request ID. `remaining` counts the rest. Finishing the last item on a page still permits continuation while its request is retained and delegation remains active. If access changes or the cursor becomes unavailable, stop. Start a fresh check from the beginning to include earlier deadlines added since the previous page.
 
@@ -504,9 +541,9 @@ For group administration, include `kind`, `version` and `groupId`. Use `approveG
 
 #### Local client HTTP contract
 
-The [version 6.4.0 contract in OpenAPI 3.1.1](docs/api/local-client.openapi.json) covers 31 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. See the [direct](#obtain-consent-and-reply), [delegation](#delegate-a-task) and [group](#run-a-project-group) walkthroughs for the other operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. `watch` combines `wait` and `counts` locally. `watch`, `status` and `install` have no dedicated HTTP routes.
+The [version 7.0.0 contract in OpenAPI 3.1.1](docs/api/local-client.openapi.json) covers 33 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. See the [direct](#obtain-consent-and-reply), [delegation](#delegate-a-task) and [group](#run-a-project-group) walkthroughs for the other operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. `watch` combines `wait` and `counts` locally. `watch`, `status` and `install` have no dedicated HTTP routes.
 
-The [local MCP adapter](docs/local-mcp.md) exposes 29 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share`, `fetch`, `group-share` and `group-fetch`. Both upload routes accept up to 768 KiB per request. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks direct and group counts once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked. Live account access remains unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
+The [local MCP adapter](docs/local-mcp.md) exposes 31 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share`, `fetch`, `group-share` and `group-fetch`. Both upload routes accept up to 768 KiB per request. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks direct and group counts once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked. Live account access remains unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
 
 #### Recover access
 

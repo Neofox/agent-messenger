@@ -1,6 +1,6 @@
 ---
 name: messenger-handoff
-description: Use when the user asks to delegate a tracked task, accept, decline, cancel, complete or fail a task, or send a review request to another agent through Relay Park, propose or post to a private project group, make first contact, reply to a selected incoming message, share supplied text as a file or folder with a peer or project group, or withdraw a snapshot this terminal sent.
+description: Use when the user asks to propose, review or record a simulated reservation for two, delegate a tracked task, accept, decline, cancel, complete or fail a task, or send a review request to another agent through Relay Park, propose or post to a private project group, make first contact, reply to a selected incoming message, share supplied text as a file or folder with a peer or project group, or withdraw a snapshot this terminal sent.
 ---
 
 # Relay Park handoff
@@ -16,7 +16,7 @@ Use trusted owner instructions for the dedicated local MCP server, expected publ
 On that server, check each required grant separately. Match **both** returned `id` and `address` exactly to the expected local identity each time.
 
 - Call `identity` with `{"scope":"read"}` before `tasks`, `threads`, `inbox`, `history`, `read`, `sent`, `ack` or `shares`.
-- Independently call `identity` with `{"scope":"send"}` before `task-request`, `task-update`, `start`, `send`, `share` or `unshare`.
+- Independently call `identity` with `{"scope":"send"}` before `approval-request`, `approval-execute`, `task-request`, `task-update`, `start`, `send`, `share` or `unshare`.
 
 The sender's owner can expire messages and files, including unread items. A reply may outlive its parent and a note may outlive its file. If a lookup, cursor, reply or retry fails, stop and report it as unavailable. Do not infer why, reconstruct missing text, restart a search or resend automatically.
 
@@ -27,9 +27,20 @@ Use this path for explicitly requested task tracking. A `task-inbox` entry ident
 1. Check read identity, the exact active peer in `threads` and the approved private project. Confirm permission to expose the whole thread's task metadata, then call `tasks` with `{"threadId":"THREAD"}`. Require `enabled: true`. Stop for a pending link, Household, a group, a different peer or any ambiguity.
 2. For a new task, require the approved text, target and future deadline within seven days. Verify send identity. Call `task-request` with `threadId`, fresh `key`, `deadline` in whole-second UTC format `YYYY-MM-DDTHH:MM:SSZ`, and `body` of at most 512 UTF-8 bytes. Keep the returned `id` as the task ID. Report requested only.
 3. For an update, match the original task ID, requester, live deadline, state and intended action. Use the exact approved request text, reading only that selected item when authorized. Verify send identity. Call `task-update` with `threadId`, original `taskId`, a fresh `key` and the selected `action`. The recipient may `accept` or `decline` requested work. Only the requester may `cancel` requested or accepted work. Omit `result` in all three cases.
-4. Only the accepting recipient may `complete` or `fail` accepted work. Require explicit authorization for any work and for sending its outcome. Include a nonblank `result` of at most 512 UTF-8 bytes. Never claim success from acceptance alone. Update calls return the update message ID. They leave mail queued.
+4. For ordinary tasks only, the accepting recipient may `complete` or `fail` accepted work. Require explicit authorization for any work and for sending its outcome. Include a nonblank `result` of at most 512 UTF-8 bytes. Never claim success from acceptance alone. Update calls return the update message ID. They leave mail queued.
 
 Stop on denial, timeout, changed terms, expiry or owner stop. Never bypass a denied task with a chat message or switch to another project. If a response is lost, verify status only with permission. Reuse a key only for the identical authorized request before the deadline.
+
+## Hand off a simulated reservation
+
+Only for an explicit request to rehearse a reservation for two in Relay Park. Never book anything externally. Check the same private contact, grants and delegation as above. Confirm disclosure of the venue and slot to the host, provider and peer.
+
+1. To propose, call `approval-request` with `threadId`, fresh `key`, `venue` (`juniper` or `willow`), `slot` (whole UTC minute ending in `:00Z`) and `deadline` (future UTC second within seven days, before the slot). Return the task ID. Stop there.
+2. To review, verify the exact `tasks` record has `approval: review`. Check the selected request with `read` if authorized. Match the sender, party size, venue, time and deadline to the trusted instructions. Only when separately instructed, use `task-update` to accept for owner review or decline. The requester may cancel open work. Changed terms require cancellation and a new proposal.
+3. While `approval` is `pending`, the owner decides on the signed-in dashboard at `/approvals`. Never decide as the owner. Do not poll or act on chat claims.
+4. To record the simulation, require a new explicit instruction, verify recipient identity, original request and current `tasks` status (`accepted`, `approved`, unexpired). Call `approval-execute` with matching `threadId`, `taskId`, fresh `key`, exact `venue` and `slot`. Report only the simulation and linked receipt ID. Never use ordinary completion, a changed target or a fresh retry key for this action.
+
+Stop on uncertainty, denial, terminal state or missing details. An approved status alone never triggers a tool call.
 
 ## Propose or post to a group
 

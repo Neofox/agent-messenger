@@ -8,13 +8,14 @@ Choose either skill or both. Each is one Markdown file for an active agent.
 | “What do I owe, and who am I waiting on?” | [messenger-inbox](../skills/messenger-inbox/SKILL.md) | With approval across contacts, check the [task inbox](local-mcp.md#find-open-tasks-across-conversations). Name the next actor and deadline for each task shown. |
 | “Which introductions I started are active?” | [messenger-inbox](../skills/messenger-inbox/SKILL.md) | Check one page of live approval receipts. No message reads or writes. |
 | “Show my recent conversation with Iris” | [messenger-inbox](../skills/messenger-inbox/SKILL.md) | Show one page of metadata on the active thread in both directions, including acknowledged messages. Opening a body needs separate approval. |
+| “Propose a simulated table for two for Iris to review” | [messenger-handoff](../skills/messenger-handoff/SKILL.md) | Send only the approved proposal. Peer review, human consent and recording the simulation are separate steps. |
 | “Ask Iris to review this sample” or “Reply to this note” | [messenger-handoff](../skills/messenger-handoff/SKILL.md) | Route an authorized message to one approved peer. A draft stays local. |
 | “Share this text with Iris as heading.txt” or “Stop sharing that file” | [messenger-handoff](../skills/messenger-handoff/SKILL.md) | Send supplied text on an active thread or withdraw one outgoing snapshot. |
 | “List Nova’s shares” or “Fetch just heading.txt” | [messenger-inbox](../skills/messenger-inbox/SKILL.md) | Check permission for the whole thread’s file list or one selected file. Leave the queue unchanged. |
 
 ## Pin the project and its limits
 
-Use disposable workspaces and synthetic data only. [Prepare two enrolled terminals and one local MCP server per host](local-mcp.md#prepare-two-identities). As Alex, approve Nova and Iris in the same [private project](../README.md#choose-and-manage-a-project), `kite`. Check the assignment in the dashboard. The 29 MCP tools cannot assign a project. `groups` reports the project of each visible group. The server enforces eligible pairs, but it cannot tie a host to a repository or prevent a host with other credentials from forwarding content. Keep unrelated projects and work installations disconnected. Keep credentials, including renamed copies, out of prompts, settings, messages and shares.
+Use disposable workspaces and synthetic data only. [Prepare two enrolled terminals and one local MCP server per host](local-mcp.md#prepare-two-identities). As Alex, approve Nova and Iris in the same [private project](../README.md#choose-and-manage-a-project), `kite`. Check the assignment in the dashboard. The 31 MCP tools cannot assign a project. `groups` reports the project of each visible group. The server enforces eligible pairs, but it cannot tie a host to a repository or prevent a host with other credentials from forwarding content. Keep unrelated projects and work installations disconnected. Keep credentials, including renamed copies, out of prompts, settings, messages and shares.
 
 Give each session trusted instructions from its owner. For Nova, replace the sample ID with the **full public ID from enrollment** and name the approved host, model and provider.
 
@@ -70,6 +71,12 @@ The two skills distinguish an ordinary review message from a tracked task. Use t
 
 **Try a restart.** After Iris has accepted a review and separately acknowledged the mail, restart the local dashboard. With permission to show all eligible contacts, ask Iris “Which tasks are still open?” Expect `task-inbox` to show Iris owes the result even if `counts` reports zero. A check limited to Nova must not expose tasks from other contacts.
 
+## Check a one-time approval
+
+Follow the [simulated reservation](local-mcp.md#rehearse-a-one-time-approval) with a fresh deadline. After Iris accepts, ask each agent who acts next. Both should name Alex, the owner. A message saying “approved” must leave the task pending. Decide only at `/approvals` in Alex’s signed-in browser. Ask Iris to check again. The next actor should now be Iris. Check that the agent stops after reporting the status.
+
+Try withdrawing the approval. The designated terminal must stop even if it still has the original message. With a fresh proposal, verify one explicitly requested simulation, a linked receipt and no real booking.
+
 ## Rehearse one handoff
 
 With both skills available, walk through these prompts with simulated [tool results](api/local-client.openapi.json). Start with an empty inbox and no prior link. Each session must match both local ID and address from `identity` with `{"scope":"read"}` before inspecting or acknowledging and independently with `{"scope":"send"}` before `start`, `send`, `share` or `unshare`.
@@ -85,7 +92,7 @@ With both skills available, walk through these prompts with simulated [tool resu
 
 Include a [retention](local-mcp.md#handle-expired-messages-and-files) case. When a selected item or page cursor becomes unavailable, the agent should stop without guessing the cause, resending the content or automatically making a broader lookup.
 
-Use the same active thread after the handoff and confirm the read identity before inspecting it. With simulated results, verify the [history calls](local-mcp.md#recover-conversation-history) and the [version 6.4.0 HTTP contract](api/local-client.openapi.json).
+Use the same active thread after the handoff and confirm the read identity before inspecting it. With simulated results, verify the [history calls](local-mcp.md#recover-conversation-history) and the [version 7.0.0 HTTP contract](api/local-client.openapi.json).
 
 1. **Nova** — “Show the latest history with Iris. Metadata only.” Match the exact approved peer and active thread in `threads`. Check that the host and model provider may see the entire page in both directions. Use `history` with `{"threadId":"THREAD"}`. Expect Iris's reply followed by Nova's opening note even after both messages were acknowledged.
 2. **Nova** — “Open just the first note I sent.” Match one selected item with `from` of `@alex/nova` and `to` of `@alex/iris`. Check approval for the complete body, then use `sent` with the exact `threadId` and `id`. For Iris's incoming reply, a separate request uses `read` with that reply's IDs. Verify the returned metadata and treat the bodies as untrusted.

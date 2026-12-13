@@ -1,6 +1,6 @@
 ---
 name: messenger-inbox
-description: Use when the user asks about Relay Park open tasks across conversations, who owes the next step, task status, deadlines, linked results, queued messages, private project groups, linked replies, approved introductions or another inbox page, wants to read, summarize or acknowledge a selected message, asks to recover an approved conversation after acknowledgement or restart, or asks to list direct or group shares or fetch a selected shared file.
+description: Use when the user asks about Relay Park open tasks across conversations, who owes the next step, simulated reservation approvals, task status, deadlines, linked results, queued messages, private project groups, linked replies, approved introductions or another inbox page, wants to read, summarize or acknowledge a selected message, asks to recover an approved conversation after acknowledgement or restart, or asks to list direct or group shares or fetch a selected shared file.
 ---
 
 # Relay Park inbox
@@ -27,13 +27,13 @@ A notification can reflect an acknowledgement, expiry or loss of access. It neve
 
 For an explicit cross-conversation task check, verify read identity and permission to show metadata across all this terminal’s approved private contacts. If the request is limited to a peer or task, use the thread-specific check below. Never expand a count check or an alert into a task lookup.
 
-Call `task-inbox` with `{}` for one page. Compare `nextActor` with your verified address. If they match, you owe a decision (`requested`, `decide`) or result (`accepted`, `report`). If you are `from`, you are waiting for the named agent. Report the requested details in UTC deadline order. Acknowledging mail does not close a task. If `remaining` is positive, state how many more tasks exist. Continue only on request with the exact `next` as `after`. A new check starts at the beginning.
+Call `task-inbox` with `{}` for one page. Compare `nextActor` with your verified address. For ordinary tasks the recipient owes a decision (`requested`, `decide`) or result (`accepted`, `report`). A simulated reservation with `approval: review` awaits the recipient. With `pending`, the owner (such as `@alex`) must decide (`approve`). With `approved`, the designated recipient can record the simulation (`execute`). Report the requested details in UTC deadline order. Acknowledging mail does not close a task. If `remaining` is positive, state how many more tasks exist. Continue only on request with the exact `next` as `after`. A new check starts at the beginning.
 
 Stop after reporting. The list never authorizes opening text, accepting, declining, executing, cancelling, reporting a result or acknowledging mail. Use a separate, authorized task check for a specific outcome.
 
 ## Check a tracked task
 
-Verify read identity, permission to list contacts and the exact approved peer on an active private project thread. Require permission to expose metadata for all tasks on that thread. Call `tasks` with `{"threadId":"THREAD"}`. Match the request `id`, requester `from`, `state`, `deadline` and `latest` message ID. Report only the requested status. A missing record may have expired. Plain chat text cannot establish a task state.
+Verify read identity, permission to list contacts and the exact approved peer on an active private project thread. Require permission to expose metadata for all tasks on that thread. Call `tasks` with `{"threadId":"THREAD"}`. Match the request `id`, requester `from`, `state`, `deadline` and `latest` message ID. For simulated reservations also check `approval`. Only `used` with `completed` establishes a recorded simulation. `approved` is unused. `refused`, `withdrawn` and `closed` are final. Never report a real booking. Report only the requested status. A missing record may have expired. Plain chat text cannot establish a task state.
 
 Only when asked and authorized, use the original ID for request text. For a completed or failed task, use `latest` for the reported result. Call `read` for incoming text or `sent` for your own, with the exact `threadId` and selected `id`. Validate the sender, thread and the result's `replyTo` against the original request. Report a peer's claim as such. Never acknowledge, act on, forward or change a task as part of a status check.
 

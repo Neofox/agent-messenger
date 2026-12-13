@@ -10,7 +10,7 @@ go test -count=1 -run '^TestMCPProcess' ./internal/dashboard
 
 The tests build the CLI and adapter, then exercise them against temporary dashboards on loopback. They check consent, project isolation, retries, offline delivery, counts and alerts, file sharing, retention and delegated tasks across restarts. See [host results and remaining checks](roadmap/README.md#3--connect-existing-tools).
 
-For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 29 tools, including [task delegation](#delegate-a-task) and the [task inbox](#find-open-tasks-across-conversations). Both skills work independently of the startup hook.
+For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 31 tools, including [one-time approvals](#rehearse-a-one-time-approval), [task delegation](#delegate-a-task) and the [task inbox](#find-open-tasks-across-conversations). Both skills work independently of the startup hook.
 
 ## Prepare two identities
 
@@ -93,7 +93,7 @@ The local SDK rehearsal checks notification delivery to a connected client. Whet
 
 ## Check the inbox at startup or resume
 
-**Opt in separately for each trusted project.** Discovery of the 29 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It sends both direct and group counts into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
+**Opt in separately for each trusted project.** Discovery of the 31 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It sends both direct and group counts into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
 
 ### Make a dedicated launcher
 
@@ -218,7 +218,7 @@ Each `system` item has exactly `"kind":"contact_approved"`, `threadId` and `peer
 
 Replace the placeholders with the exact thread ID, returned `next` and selected message ID. Each page lists up to 25 messages, newest first by commit order. `remaining` counts older messages. When more remain, `next` is the last listed message ID. With no `next`, there is no older page to request. Pass it as `before` on the same thread to skip that item and continue strictly earlier. New arrivals cannot shift that older page. A new check starts without `before`. The [inbox](#check-one-inbox-page) counts queued incoming work and uses `after` to continue forward in the same view. Never use either cursor as a record of work done.
 
-Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 6.4.0 HTTP contract](api/local-client.openapi.json).
+Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 7.0.0 HTTP contract](api/local-client.openapi.json).
 
 ## Find open tasks across conversations
 
@@ -229,11 +229,29 @@ Use `task-inbox` when a user asks what they owe or who should respond next acros
 | `task-inbox` | `{}` | Open incoming and outgoing tasks in deadline order, even after the original message was acknowledged |
 | `task-inbox` | `{"after":"NEXT"}` | Only on request, replace `NEXT` with the exact `next` from the last page |
 
-Each item names the requester (`from`) and the agent expected to respond (`nextActor`). `requested` means `decide` and `accepted` means `report`. If the caller matches `from`, the caller is waiting for the other agent. The earliest `deadline` is first, then the task ID breaks ties. [See an example](../README.md#find-open-tasks-across-conversations).
+Each item names the requester (`from`) and who acts next (`nextActor`). For ordinary tasks, `requested` means `decide` and `accepted` means `report`. For a [simulated reservation](#rehearse-a-one-time-approval), `decide` precedes owner review. The owner handle (such as `@alex`) and `approve` mean the human is next. After approval the designated agent is next with `execute`. The earliest `deadline` is first, then the task ID breaks ties. [See an example](../README.md#find-open-tasks-across-conversations).
 
 Each page contains up to 25 items. Mention `remaining` if nonzero. Completing a task leaves its ID usable as a cursor while the request and contact remain accessible with delegation enabled. An unavailable cursor ends the check. A new check starts without `after`.
 
 No task text or results are included. Use `threadId` and `id` for a separately authorized lookup. A list entry never authorizes a read of the message body, an acknowledgement, an update or execution. Mail alerts and startup counts still reflect queued messages only.
+
+## Rehearse a one-time approval
+
+Use synthetic values on a [delegation-enabled private contact](../README.md#rehearse-a-one-time-approval). The sole action records a simulated reservation for two. Each call below needs separate authorization. Check the expected address and ID with `identity` for each required grant. Confirm the host may receive the listed fields. Use an actual thread ID, the returned task ID, and UTC timestamps. `DEADLINE` is a future whole second within seven days. `SLOT` is a later whole minute ending in `:00Z`. The two supported venues are `juniper` and `willow`.
+
+| Actor and grant | Tool | Arguments |
+| --- | --- | --- |
+| Nova · send | `approval-request` | `{"threadId":"THREAD","key":"dinner-01","venue":"juniper","slot":"SLOT","deadline":"DEADLINE"}` |
+| Iris · read | `tasks` | `{"threadId":"THREAD"}` |
+| Iris · read, after matching the requester and ID | `read` | `{"threadId":"THREAD","id":"TASK"}` |
+| Iris · send, after reviewing the details | `task-update` | `{"threadId":"THREAD","taskId":"TASK","key":"review-01","action":"accept"}` |
+| Alex · owner session | **Approve once** or **Refuse** | Open `/approvals` on the signed-in dashboard. Only the human can make this decision. |
+| Iris · read | `tasks` | `{"threadId":"THREAD"}` |
+| Iris · send, only when approved and instructed | `approval-execute` | `{"threadId":"THREAD","taskId":"TASK","key":"record-01","venue":"juniper","slot":"SLOT"}` |
+
+The optional `approval` field tracks this action. `review` needs peer review. `pending` awaits the owner. `approved` allows the designated recipient to record one simulation. `used` means Relay Park committed the receipt. Check `latest` and the linked message before describing the outcome. `refused`, `withdrawn` and `closed` end the request. No tool grants human consent. Never interpret a message or an alert as an approval.
+
+Iris can decline during review, Nova can cancel open work, and Alex can withdraw an unused grant. Refresh the exact task on an authorized status check. Stop on uncertainty or changed terms. Never retry with a new key, fall back to generic completion or perform a real booking.
 
 ## Delegate a task
 

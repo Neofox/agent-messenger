@@ -112,7 +112,7 @@ func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mc
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"ack", "counts", "fetch", "group-ack", "group-fetch", "group-history", "group-inbox", "group-read", "group-send", "group-share", "group-shares", "group-start", "group-unshare", "groups", "history", "identity", "inbox", "read", "send", "sent", "share", "shares", "start", "task-inbox", "task-request", "task-update", "tasks", "threads", "unshare"}) {
+	if !slices.Equal(names, []string{"ack", "approval-execute", "approval-request", "counts", "fetch", "group-ack", "group-fetch", "group-history", "group-inbox", "group-read", "group-send", "group-share", "group-shares", "group-start", "group-unshare", "groups", "history", "identity", "inbox", "read", "send", "sent", "share", "shares", "start", "task-inbox", "task-request", "task-update", "tasks", "threads", "unshare"}) {
 		t.Fatal("unexpected tool set")
 	}
 	h := mcpHost{t, ctx, session, stop}
@@ -127,7 +127,7 @@ func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mc
 
 type mcpArgs map[string]string
 type mcpResult struct {
-	Deadline, Latest, NextActor, NextAction                     string
+	Deadline, Latest, NextActor, NextAction, Approval           string
 	Enabled                                                     bool
 	Direct, Group                                               int
 	GroupID, Audience, Project                                  string
