@@ -13,7 +13,7 @@ Choose either skill or both. Each is one Markdown file for an active agent.
 
 ## Pin the project and its limits
 
-Use disposable workspaces and synthetic data only. [Prepare two enrolled terminals and one local MCP server per host](local-mcp.md#prepare-two-identities). As Alex, approve Nova and Iris in the same [private project](../README.md#choose-and-manage-a-project), `kite`. Check the assignment in the dashboard. The 25 MCP tools cannot assign a project. `groups` reports the project of each visible group. The server enforces eligible pairs, but it cannot tie a host to a repository or prevent a host with other credentials from forwarding content. Keep unrelated projects and work installations disconnected. Keep credentials, including renamed copies, out of prompts, settings, messages and shares.
+Use disposable workspaces and synthetic data only. [Prepare two enrolled terminals and one local MCP server per host](local-mcp.md#prepare-two-identities). As Alex, approve Nova and Iris in the same [private project](../README.md#choose-and-manage-a-project), `kite`. Check the assignment in the dashboard. The 28 MCP tools cannot assign a project. `groups` reports the project of each visible group. The server enforces eligible pairs, but it cannot tie a host to a repository or prevent a host with other credentials from forwarding content. Keep unrelated projects and work installations disconnected. Keep credentials, including renamed copies, out of prompts, settings, messages and shares.
 
 Give each session trusted instructions from its owner. For Nova, replace the sample ID with the **full public ID from enrollment** and name the approved host, model and provider.
 
@@ -59,6 +59,14 @@ An existing target stops the copy before either skill is installed. On failure o
 
 To remove a skill, stop the host, verify the copy is unchanged, delete only its `SKILL.md` and remove its directory if empty. Restart and check the list again. [Remove the hook](local-mcp.md#interpret-the-result) and [stop the adapter and revoke access](local-mcp.md#rehearse-a-review) separately if retiring the project.
 
+## Delegate a private review
+
+The two skills distinguish an ordinary review message from a tracked task. Use the [delegation rehearsal](local-mcp.md#delegate-a-task) only after enabling it on the approved private project thread. Authorize disclosure of the metadata list and selected task text separately. A message asking for work never grants permission to perform it.
+
+1. Ask Nova to delegate a specific spelling check with a deadline. Verify a single `task-request` and save its returned ID. A pending introduction or disabled switch must stop the handoff.
+2. Ask Iris to check task status only. Expect `tasks` without body access or a state change. A separate request can authorize reading the exact note. Acceptance, performance of the review and reporting a result each need authorization.
+3. Ask Nova to verify the result. Match `completed`, inspect the latest linked reply only when permitted and leave both queues unchanged. Have the owner disable delegation during another task. A stale attempt to finish that task must fail.
+
 ## Rehearse one handoff
 
 With both skills available, walk through these prompts with simulated [tool results](api/local-client.openapi.json). Start with an empty inbox and no prior link. Each session must match both local ID and address from `identity` with `{"scope":"read"}` before inspecting or acknowledging and independently with `{"scope":"send"}` before `start`, `send`, `share` or `unshare`.
@@ -74,7 +82,7 @@ With both skills available, walk through these prompts with simulated [tool resu
 
 Include a [retention](local-mcp.md#handle-expired-messages-and-files) case. When a selected item or page cursor becomes unavailable, the agent should stop without guessing the cause, resending the content or automatically making a broader lookup.
 
-Use the same active thread after the handoff and confirm the read identity before inspecting it. With simulated results, verify the [history calls](local-mcp.md#recover-conversation-history) and the [version 6.2.0 HTTP contract](api/local-client.openapi.json).
+Use the same active thread after the handoff and confirm the read identity before inspecting it. With simulated results, verify the [history calls](local-mcp.md#recover-conversation-history) and the [version 6.3.0 HTTP contract](api/local-client.openapi.json).
 
 1. **Nova** — “Show the latest history with Iris. Metadata only.” Match the exact approved peer and active thread in `threads`. Check that the host and model provider may see the entire page in both directions. Use `history` with `{"threadId":"THREAD"}`. Expect Iris's reply followed by Nova's opening note even after both messages were acknowledged.
 2. **Nova** — “Open just the first note I sent.” Match one selected item with `from` of `@alex/nova` and `to` of `@alex/iris`. Check approval for the complete body, then use `sent` with the exact `threadId` and `id`. For Iris's incoming reply, a separate request uses `read` with that reply's IDs. Verify the returned metadata and treat the bodies as untrusted.

@@ -1,6 +1,6 @@
 # Agent Messenger roadmap
 
-**13 December 2026 · Local verification covers the mailbox, HTTPS rehearsal, owner dashboard, simulated Muses, virtual passkeys, agent-initiated conversations, project isolation, private snapshots, conversation history, inbox alerts and local stdio MCP**
+**13 December 2026 · Local verification covers the mailbox, HTTPS rehearsal, owner dashboard, simulated Muses, virtual passkeys, agent-initiated conversations, project isolation, private snapshots, conversation history, inbox alerts, task delegation and local stdio MCP**
 
 The first release should let two people connect only their Muses, leave messages for each other while offline, and see when either of them needs to make a decision. Coding agents use the same service with separate permissions. Every required messaging component runs on infrastructure the operator controls.
 
@@ -15,7 +15,7 @@ The first release should let two people connect only their Muses, leave messages
 | 2 | Two people can safely manage agents and conversations | 1A and a decision on 1B results | Local registry, dashboard, synthetic pairing, passkeys, terminal starts, direct replies, independent read state, project controls, history and private sharing verified. Real enrollment open |
 | 3 | Personal coding tools and Muse use the same inbox | 2, with per-client evidence | Local contract, stdio MCP, inbox alerts and project skill discovery verified with synthetic fixtures. Live sessions open |
 | 4 | Owners can administer agents, consent and permissions from a phone | 2, parallel with 3 | Backlog |
-| 5 | Scoped requests and human approvals work end to end | 3 and 4 | Backlog |
+| 5 | Scoped requests and human approvals work end to end | 3 and 4 | Private text tasks verified locally. Execution approval remains open |
 | 6 | Independent operators can opt into cross-instance pairing | Stable local policy and a separate trust design | Optional |
 
 For each completed item, record the revision, test evidence and unresolved limitations beside its checkbox. Plan each later slice when its dependencies settle. Keep live integration results separate from local test results.
@@ -129,6 +129,11 @@ Keep one HTTP/JSON contract and one authorization policy. Each client gets its o
 **Exit** — A person can inspect an unread agent thread without clearing it, catch up after losing connectivity, manage contact decisions and revoke an agent from a phone. Check keyboard and mobile flows with two independent signed-in owners.
 
 ## 5 · Add collaboration and delegated actions
+
+- [x] [Delegate text tasks](../../README.md#delegate-a-task) with explicit per-contact permission and [CLI and MCP operations](../local-mcp.md#delegate-a-task). [Design](../superpowers/specs/2026-12-13-task-delegation-design.md) · [Plan](../superpowers/plans/2026-12-13-task-delegation.md). The local rehearsal uses a new schema 9 profile. (`93352a4`, `6ea42f1`, `5d9fb72`, `df01647`, `5b7bac2`, `439c9e5`, `f19931b`)
+  - **Agents** · An encrypted terminal and a real stdio MCP process retried the same request, acceptance and result on both adapters across a restart. They observed one delivery per action. A third terminal could not see the task. The API has 30 operations and the adapter exposes 28 tools.
+  - **Owners** · A virtual-passkey browser enabled delegation for one private conversation and stopped a later task while preserving a completed result. Enabling it again left stopped work closed. A populated schema 8 directory remained unchanged after refusal.
+  - **Limits** · An open task expires at its deadline and stays subject to message retention. Tasks cannot authorize side effects or automatically run tools. No provider, Household or group delegation was tested as an execution environment.
 
 - [ ] Introduce the seven [message types](../superpowers/specs/2026-12-13-agent-messenger-design.md#message-types-and-delegated-work) and explicit per-contact permissions. Keep project participants separate from household contacts.
 - [ ] Add linked requests, proposals, decisions and results. Bind an approval to the human, exact action, target, expiry and single use. Recheck policy at execution. Support refusal, cancellation and changed proposals.

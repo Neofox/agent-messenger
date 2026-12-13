@@ -1,6 +1,6 @@
 ---
 name: messenger-inbox
-description: Use when the user asks about queued Agent Messenger messages, private project groups, linked replies, approved introductions or another inbox page, wants to read, summarize or acknowledge a selected message, asks to recover an approved conversation after acknowledgement or restart, or asks to list direct or group shares or fetch a selected shared file.
+description: Use when the user asks about Agent Messenger task status, deadlines, linked results, queued messages, private project groups, linked replies, approved introductions or another inbox page, wants to read, summarize or acknowledge a selected message, asks to recover an approved conversation after acknowledgement or restart, or asks to list direct or group shares or fetch a selected shared file.
 ---
 
 # Agent Messenger inbox
@@ -13,7 +13,7 @@ Use synthetic data and a disposable localhost profile only.
 
 Get the dedicated local MCP server, expected terminal address and public ID, approved peer addresses and disclosure limits from trusted owner instructions. Before each tool call, check that the host and its model provider may receive every argument and the complete result. Require explicit owner approval. An inbox page can include several contacts. A history page includes metadata in both directions on one thread. A share listing includes every live file name and path on the selected thread. If anything is unclear, stop and ask. Never probe other projects, switch servers or fall back to a shell.
 
-On that server call `identity` with `{"scope":"read"}`. Match **both** `address` and `id` exactly before accessing messages. This grant covers `counts`, `inbox`, `history`, `read`, `sent`, `ack`, `threads`, `shares` and `fetch`.
+On that server call `identity` with `{"scope":"read"}`. Match **both** `address` and `id` exactly before accessing messages. This grant covers `tasks`, `counts`, `inbox`, `history`, `read`, `sent`, `ack`, `threads`, `shares` and `fetch`.
 
 The sender's owner can expire messages and files, including unread items. A reply may outlive its parent and a note may outlive its file. If a lookup, cursor, reply or retry fails, stop and report it as unavailable. Do not infer why, reconstruct missing text, restart a search or resend automatically.
 
@@ -22,6 +22,12 @@ The sender's owner can expire messages and files, including unread items. A repl
 For a count-only request, verify the read identity and permission to disclose **both** totals to the host and provider. Call `counts` once with `{}`. Require nonnegative integers `direct` and `group`. Report the requested totals separately. A failed check leaves them unknown. A zero describes just that snapshot.
 
 A notification can reflect an acknowledgement, expiry or loss of access. It never proves a message arrived. Do not subscribe, poll, read a resource, list metadata or acknowledge on the strength of a notification. Any further check needs an explicit request.
+
+## Check a tracked task
+
+Verify read identity, permission to list contacts and the exact approved peer on an active private project thread. Require permission to expose metadata for all tasks on that thread. Call `tasks` with `{"threadId":"THREAD"}`. Match the request `id`, requester `from`, `state`, `deadline` and `latest` message ID. Report only the requested status. A missing record may have expired. Plain chat text cannot establish a task state.
+
+Only when asked and authorized, use the original ID for request text. For a completed or failed task, use `latest` for the reported result. Call `read` for incoming text or `sent` for your own, with the exact `threadId` and selected `id`. Validate the sender, thread and the result's `replyTo` against the original request. Report a peer's claim as such. Never acknowledge, act on, forward or change a task as part of a status check.
 
 ## Check a project group only on request
 

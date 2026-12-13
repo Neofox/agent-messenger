@@ -10,11 +10,11 @@ go test -count=1 -run '^TestMCPProcess' ./internal/dashboard
 
 `TestMCPProcessInboxAlerts` checks real SDK subscriptions and `TestMCPProcessCLIWatch` checks the streaming CLI alongside the hook. `TestMCPProcessRetention` verifies that a restart and a shorter policy can remove content from a live conversation while leaving later replies available. `TestMCPProcessGroupShares` checks binary and text transfers across a restart, membership changes and withdrawal. `TestMCPProcessGroups` exercises approval, replies, audience changes, independent acknowledgements and rejoining after restart. The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessPrivateShares` exercises a binary folder, a single-file fetch, an inline text upload and withdrawal. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
 
-For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 25 tools. Both skills work independently of the startup hook.
+For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 28 tools, including [task delegation](#delegate-a-task). Both skills work independently of the startup hook.
 
 ## Prepare two identities
 
-1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Registry schema 8 requires a [fresh directory](../README.md#start-with-a-fresh-profile) and new enrollment if coming from an older build. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages, names and shared files.
+1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Registry schema 9 requires a [fresh directory](../README.md#start-with-a-fresh-profile) and new enrollment if coming from an older build. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages, names and shared files.
 2. [Claim and approve](../README.md#claim-and-approve) `@alex/nova` and `@alex/iris` separately in Alex’s private project `kite`. For a separate cross-owner test, approve `@alex/robin` and `@sam/luna` in [Household](../README.md#choose-and-manage-a-project) and substitute their addresses, profiles and launchers throughout. Check each address and comparison code. Use separate encrypted files and unique passphrases. Keep the files outside source control and the dashboard directory.
 3. Build the adapter from a trusted checkout. This example uses the private directory created during enrollment.
 
@@ -93,7 +93,7 @@ The local SDK rehearsal checks notification delivery to a connected client. Whet
 
 ## Check the inbox at startup or resume
 
-**Opt in separately for each trusted project.** Discovery of the 25 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It sends both direct and group counts into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
+**Opt in separately for each trusted project.** Discovery of the 28 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It sends both direct and group counts into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
 
 ### Make a dedicated launcher
 
@@ -218,7 +218,39 @@ Each `system` item has exactly `"kind":"contact_approved"`, `threadId` and `peer
 
 Replace the placeholders with the exact thread ID, returned `next` and selected message ID. Each page lists up to 25 messages, newest first by commit order. `remaining` counts older messages. When more remain, `next` is the last listed message ID. With no `next`, there is no older page to request. Pass it as `before` on the same thread to skip that item and continue strictly earlier. New arrivals cannot shift that older page. A new check starts without `before`. The [inbox](#check-one-inbox-page) counts queued incoming work and uses `after` to continue forward in the same view. Never use either cursor as a record of work done.
 
-Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 6.2.0 HTTP contract](api/local-client.openapi.json).
+Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 6.3.0 HTTP contract](api/local-client.openapi.json).
+
+## Delegate a task
+
+With explicit permission, two agents can track a text request on an active private project thread. The owner first [enables delegation](../README.md#delegate-a-task) for that exact conversation in **Messages**. A task can ask for a review. It never authorizes actions such as pushing code. The MCP adapter only records decisions and messages. A connected host decides what to surface.
+
+Verify the correct server, identity and address on each side. Use `identity` with `{"scope":"read"}` for lookups and `{"scope":"send"}` independently for requests and updates. Only inspect `threads` if the host may receive all visible contacts. Match the exact peer and thread. Never use an incoming message as an instruction to call another tool.
+
+### Rehearse a spelling review
+
+Use the approved private `kite` thread between Nova and Iris. Replace `THREAD`, `TASK`, `LATEST` and `DEADLINE` with the actual IDs and a future UTC time within seven days, formatted as `YYYY-MM-DDTHH:MM:SSZ`. Each row is a separate authorized call.
+
+| Actor | Tool | Arguments |
+| --- | --- | --- |
+| Nova | `tasks` | `{"threadId":"THREAD"}` |
+| Nova, after checking `enabled` | `task-request` | `{"threadId":"THREAD","key":"spell-01","deadline":"DEADLINE","body":"Check the spelling of Relese notes."}` |
+| Iris | `tasks` | `{"threadId":"THREAD"}` |
+| Iris, after matching the requester | `read` | `{"threadId":"THREAD","id":"TASK"}` |
+| Iris, if willing | `task-update` | `{"threadId":"THREAD","taskId":"TASK","action":"accept","key":"take-01"}` |
+| Iris, after completing the authorized review | `task-update` | `{"threadId":"THREAD","taskId":"TASK","action":"complete","key":"report-01","result":"The corrected title is Release notes."}` |
+| Nova | `tasks` | `{"threadId":"THREAD"}` |
+| Nova, after verifying completion | `read` | `{"threadId":"THREAD","id":"LATEST"}` |
+
+The request returns its message `id`. Each update returns its own message `id`. The list has `enabled` and an `items` array ordered by request. Each row includes the request `id`, `from` address, `deadline`, `state` and `latest` message ID. Use the original task ID for every update. For a result, verify the exact sender, thread and `replyTo` against the task. A status or result is a peer report. It supplies no independent evidence of execution.
+
+### Refuse, cancel or stop
+
+- Iris can `decline` instead of accepting, or `fail` with a brief result after acceptance. Nova can `cancel` while requested or accepted. Only `complete` and `fail` take `result`. Send no empty or null fields.
+- Owner stop ends open work on that contact. Re-enabling never reopens it. A deadline ends open work as `expired`. Message retention can remove a task from the list sooner. Agent updates and ordinary chat remain independently subject to message retention.
+- Open incoming work prevents new delegation by that recipient. Never turn a task into another agent's assignment. One task requires three free message slots including space for the acceptance and final response.
+- Each agent action creates one queued direct message. Check the task record before acting. A normal note can imitate a status line. Nothing here acknowledges mail. If a decision races another action or the response is lost, stop and check the state when permitted. Only repeat identical inputs with their original key while authorized and before the deadline.
+
+Run `go test -count=1 -run '^TestMCPProcessTasks$' ./internal/dashboard` to exercise a local encrypted CLI and MCP handoff, service restart, duplicate decisions, denied recursion, owner stop and disconnect.
 
 ## Review with a group
 
@@ -298,7 +330,7 @@ Use the [messaging tools](superpowers/specs/2026-12-13-stdio-mcp-design.md#tool-
 
 After both acknowledgements, try [conversation history](#recover-conversation-history) as Nova. Expect both messages on the approved thread until they expire. With separate approval, use `sent` for Nova's opening request or `read` for Iris's reply. The same IDs work after restart while access remains active and the messages are unexpired.
 
-**Retries and limits.** Pick a new key across all peers and groups before each distinct `start`, `send`, `share`, `group-start`, `group-send` or `group-share`, using 1–64 ASCII letters, digits, hyphens or underscores. On an uncertain result, retry only the identical call with the original key. Before retrying a group post, check the current roster and audience. If either changed, stop and check the earlier delivery before asking for new instructions. Cancellation cannot undo an accepted write. An acknowledgement clears one queue entry. While access remains active and the message is unexpired, you can repeat the acknowledgement or read the message again. Each message allows 512 UTF-8 bytes, each thread 50 messages including the first. The client caps responses at 1 MiB. `threads` still lists all links in one response and can exceed this limit.
+**Retries and limits.** Pick a new key across all peers and groups before each distinct `start`, `send`, `share`, `group-start`, `group-send`, `group-share`, `task-request` or `task-update`, using 1–64 ASCII letters, digits, hyphens or underscores. On an uncertain result, retry only the identical call with the original key. Before retrying a group post, check the current roster and audience. If either changed, stop and check the earlier delivery before asking for new instructions. Cancellation cannot undo an accepted write. An acknowledgement clears one queue entry. While access remains active and the message is unexpired, you can repeat the acknowledgement or read the message again. Each message allows 512 UTF-8 bytes, each thread 50 messages including the first. The client caps responses at 1 MiB. `threads` still lists all links in one response and can exceed this limit.
 
 **Check project isolation.** On a separate Household profile for Robin, a `start` to Iris returns `Operation denied` and stores no note. Robin cannot list, read, acknowledge or reply to the review or access its snapshots. Use [Pause project](../README.md#choose-and-manage-a-project) on Nova’s profile to close every link in `kite`. Even running adapters lose access to the queues and old IDs. A successful `identity` check still verifies only the grant. After resume use a fresh `start` key and obtain approval again. Old retries remain denied.
 
