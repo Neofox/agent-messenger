@@ -45,6 +45,7 @@ func TestAgentProcess(t *testing.T) {
 	const shared = `"threadId":"` + thread + `","id":"` + sent + `"`
 	const peer = "@alex/muse"
 	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"internal","kind":"note"`
+	const earlier = `"threadId":"` + thread + `","id":"` + sent + `","from":"` + address + `","to":"` + peer + `","at":"2026-12-12T23:59:00Z","replyTo":"","kind":"request"`
 	page := make([]string, 25)
 	for i := range page {
 		page[i] = "{" + strings.Replace(metadata, message, fmt.Sprintf("%021dA", i), 1) + "}"
@@ -183,6 +184,25 @@ func TestAgentProcess(t *testing.T) {
 				return
 			}
 			io.WriteString(w, `{`+metadata+`,"body":"\u001b[0m\u009b\u007f\u202e"}`)
+		case "/api/client/history":
+			if scope != "read" || q["threadId"] != thread {
+				t.Error("wrong history grant or thread")
+				return
+			}
+			switch {
+			case len(q) == 1:
+				io.WriteString(w, `{"items":[{`+earlier+`}],"remaining":0}`)
+			case len(q) == 2 && q["before"] == sent:
+				io.WriteString(w, `{"items":[],"remaining":0}`)
+			default:
+				t.Error("wrong history cursor")
+			}
+		case "/api/client/sent":
+			if scope != "read" || len(q) != 2 || q["threadId"] != thread || q["id"] != sent {
+				t.Error("invalid sent request")
+				return
+			}
+			io.WriteString(w, `{`+earlier+`,"body":"\u001b[0m\u009b\u007f\u202e"}`)
 		case "/api/client/ack":
 			if scope != "read" || len(q) != 2 || q["threadId"] != thread || q["id"] != message {
 				t.Error("bad acknowledgement")
@@ -319,6 +339,27 @@ func TestAgentProcess(t *testing.T) {
 	}
 	if got := run(true, pass, "read", thread, message); got["from"] != peer || got["kind"] != "note" || got["origin"] != "internal" || got["body"] != "\x1b[0m\u009b\x7f\u202e" {
 		t.Fatal("read lost text")
+	}
+	prior = requests.Load()
+	if got := run(false, pass, "history", thread, message[:21]+"B"); got["error"] != "invalid input" || requests.Load() != prior {
+		t.Fatal("malformed history cursor reached dashboard")
+	}
+	history := run(true, pass, "history", thread)
+	items, _ = history["items"].([]any)
+	if len(history) != 2 || history["remaining"] != float64(0) || len(items) != 1 || requests.Load() != prior+2 {
+		t.Fatal("expected one history page without an implicit lookup")
+	}
+	entry, _ = items[0].(map[string]any)
+	if len(entry) != 7 || entry["from"] != address || entry["to"] != peer || entry["kind"] != "request" || entry["id"] != sent {
+		t.Fatal("unexpected history fields")
+	}
+	last = run(true, pass, "history", thread, sent)
+	items, ok := last["items"].([]any)
+	if !ok || len(items) != 0 || last["remaining"] != float64(0) || requests.Load() != prior+4 {
+		t.Fatal("expected an empty history page for the oldest cursor")
+	}
+	if got := run(true, pass, "sent", thread, sent); len(got) != 8 || got["from"] != address || got["to"] != peer || got["id"] != sent || got["body"] != "\x1b[0m\u009b\x7f\u202e" || requests.Load() != prior+6 {
+		t.Fatal("sent did not return exactly the selected note")
 	}
 	saved, err := os.ReadFile(file)
 	if err != nil {

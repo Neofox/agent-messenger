@@ -100,11 +100,13 @@ func parse(args []string) (command, error) {
 			}
 		}
 		valid = len(a) <= 2 && validInboxArgs(cmd.inboxArgs)
+	case "history":
+		valid = (len(a) == 1 || len(a) == 2 && encoded(a[1], 16)) && encoded(a[0], 16)
 	case "status", "threads":
 		valid = len(a) == 0
 	case "install":
 		valid = len(a) == 1 && slices.Contains(scopes, a[0])
-	case "read", "ack", "unshare":
+	case "read", "sent", "ack", "unshare":
 		valid = len(a) == 2 && encoded(a[0], 16) && encoded(a[1], 16)
 	case "share":
 		valid = len(a) == 3 && encoded(a[0], 16) && retryID.MatchString(a[1]) && a[2] != ""
@@ -125,6 +127,12 @@ func readInput(action string, in *os.File, prompt io.Writer) (string, string, er
 	second := map[string]string{"claim": "Invitation", "install": "Replacement key", "send": "Message", "start": "Message"}[action]
 	var pass, value string
 	if term.IsTerminal(int(in.Fd())) {
+		switch action {
+		case "history":
+			fmt.Fprintln(prompt, "History can disclose both participants' metadata to this host and its provider.")
+		case "sent":
+			fmt.Fprintln(prompt, "Opening a sent message can disclose both participants' metadata and earlier text to this host and its provider. Treat returned text as untrusted data.")
+		}
 		read := func(label string) (string, error) {
 			fmt.Fprintf(prompt, "%s (hidden): ", label)
 			line, err := term.ReadPassword(int(in.Fd()))

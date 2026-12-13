@@ -117,10 +117,18 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		return c.start(ctx, key, c.args[0], c.args[1], value)
 	case "inbox":
 		return c.inbox(ctx, key, c.inboxArgs)
+	case "history":
+		var before string
+		if len(c.args) == 2 {
+			before = c.args[1]
+		}
+		return c.history(ctx, key, c.args[0], before)
 	case "ack":
 		return c.ack(ctx, key, c.args[0], c.args[1])
 	case "read":
 		return c.read(ctx, key, c.args[0], c.args[1])
+	case "sent":
+		return c.sent(ctx, key, c.args[0], c.args[1])
 	case "share":
 		kind, name, files, err := captureSource(c.args[2], c.file)
 		if err != nil {

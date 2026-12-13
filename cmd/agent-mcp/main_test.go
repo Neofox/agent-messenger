@@ -393,6 +393,7 @@ func TestDiscovery(t *testing.T) {
 		"identity": "scope", "threads": "", "inbox": "", "start": "body key peer", "send": "body key threadId",
 		"ack": "id threadId", "read": "id threadId", "share": "files key kind name threadId",
 		"shares": "threadId", "fetch": "id path threadId", "unshare": "id threadId",
+		"history": "threadId", "sent": "id threadId",
 	}
 	for _, tool := range list.Tools {
 		fields, ok := want[tool.Name]
@@ -406,10 +407,10 @@ func TestDiscovery(t *testing.T) {
 		if a.ReadOnlyHint == nil || *a.ReadOnlyHint != readOnly || a.DestructiveHint == nil || *a.DestructiveHint != destructive || !readOnly && (a.IdempotentHint == nil || !*a.IdempotentHint) {
 			t.Fatal("incorrect effect hints")
 		}
-		if (tool.Name == "read" || tool.Name == "shares" || tool.Name == "fetch") && !strings.Contains(strings.ToLower(tool.Description), "untrusted") {
+		if (tool.Name == "read" || tool.Name == "sent" || tool.Name == "shares" || tool.Name == "fetch") && !strings.Contains(strings.ToLower(tool.Description), "untrusted") {
 			t.Fatal("missing read warning")
 		}
-		if (tool.Name == "share" || tool.Name == "shares" || tool.Name == "fetch") && !strings.Contains(strings.ToLower(tool.Description), "provider") {
+		if (tool.Name == "share" || tool.Name == "shares" || tool.Name == "fetch" || tool.Name == "history" || tool.Name == "sent") && !strings.Contains(strings.ToLower(tool.Description), "host and its provider") {
 			t.Fatal("missing provider disclosure warning")
 		}
 		slices.Sort(s.Required)
@@ -427,6 +428,12 @@ func TestDiscovery(t *testing.T) {
 			}
 			if !slices.Equal(s.Properties["view"].Enum, []string{"all", "internal", "trusted", "requests", "replies", "notes", "system"}) {
 				t.Fatal("missing or incorrect inbox view choices")
+			}
+		}
+		if tool.Name == "history" {
+			names = append(names, "before")
+			if p := s.Properties["before"]; p.MaxLength != 22 || p.Pattern != "^[A-Za-z0-9_-]{21}[AQgw]$" {
+				t.Fatal("missing canonical history cursor constraint")
 			}
 		}
 		if len(names) != len(s.Properties) {
@@ -630,6 +637,68 @@ func TestInboxPages(t *testing.T) {
 	}
 	if h.request("tools/call", `{"name":"inbox","arguments":{}}`, nil) != "Operation unavailable" || requests.Load() != 8 {
 		t.Fatal("expected controlled error for invalid page")
+	}
+}
+
+func TestHistoryAndSentCalls(t *testing.T) {
+	const thread = "-AAAAAAAAAAAAAAAAAAAAA"
+	const id = "--AAAAAAAAAAAAAAAAAAAA"
+	const threadField = `"threadId":"` + thread + `"`
+	const target = `{` + threadField + `,"id":"` + id + `"}`
+	const fields = threadField + `,"id":"` + id + `","from":"` + address + `","to":"@sam/nova","kind":"note","at":"2026-12-13T00:00:00Z","replyTo":""`
+	const latest = `{"items":[{` + fields + `}],"remaining":0}`
+	const empty = `{"items":[],"remaining":0}`
+	const sent = `{` + fields + `,"body":" <fixture> \u2028 "}`
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("A", 43) {
+			t.Error("expected a read request")
+		}
+		n := requests.Add(1)
+		switch {
+		case n%2 == 1 && r.URL.Path == "/api/client/identity" && string(body) == `{"scope":"read"}`:
+			io.WriteString(w, `{"id":"`+publicID+`","address":"`+address+`"}`)
+		case n == 2 && r.URL.Path == "/api/client/history" && string(body) == `{`+threadField+`}`:
+			io.WriteString(w, latest)
+		case n == 4 && r.URL.Path == "/api/client/history" && (string(body) == `{"before":"`+id+`",`+threadField+`}` || string(body) == `{`+threadField+`,"before":"`+id+`"}`):
+			io.WriteString(w, empty)
+		case n == 6 && r.URL.Path == "/api/client/sent" && string(body) == target:
+			io.WriteString(w, sent)
+		case n == 8 && r.URL.Path == "/api/client/history" && string(body) == `{`+threadField+`}`:
+			io.WriteString(w, `{"items":[{`+fields+`,"body":"PRIVATE_CANARY"}],"remaining":0}`)
+		default:
+			t.Error("unexpected dashboard route or payload")
+		}
+	}))
+	t.Cleanup(server.Close)
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	h := connect(t, append(fixture(t, port), "-port", strconv.Itoa(port)), "2025-06-18")
+	for i, tc := range []struct{ params, result string }{
+		{`{"name":"history","arguments":{` + threadField + `}}`, latest},
+		{`{"name":"history","arguments":{` + threadField + `,"before":"` + id + `"}}`, empty},
+		{`{"name":"sent","arguments":` + target + `}`, sent},
+	} {
+		var got struct {
+			Content           []struct{ Type, Text string }
+			StructuredContent map[string]any
+		}
+		h.request("tools/call", tc.params, &got)
+		var want, decoded map[string]any
+		if requests.Load() != int32(2*(i+1)) || len(got.Content) != 1 || got.Content[0].Type != "text" ||
+			strings.Contains(got.Content[0].Text, "<fixture>") || json.Unmarshal([]byte(tc.result), &want) != nil ||
+			json.Unmarshal([]byte(got.Content[0].Text), &decoded) != nil || !reflect.DeepEqual(decoded, want) ||
+			!reflect.DeepEqual(got.StructuredContent, want) {
+			t.Fatal("unexpected request count or inconsistent message data")
+		}
+	}
+	if h.request("tools/call", `{"name":"history","arguments":{`+threadField+`,"before":null}}`, nil) != "Invalid tool arguments" || requests.Load() != 6 {
+		t.Fatal("invalid history cursor reached dashboard")
+	}
+	if h.request("tools/call", `{"name":"history","arguments":{`+threadField+`}}`, nil) != "Operation unavailable" || requests.Load() != 8 {
+		t.Fatal("history leaked a body or returned an uncontrolled error")
 	}
 }
 

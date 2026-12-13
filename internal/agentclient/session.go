@@ -66,7 +66,7 @@ func (s *Session) InboxCount(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	inbox, ok := result.(inboxResult[metadata])
+	inbox, ok := result.(messagePage[metadata])
 	if !ok {
 		return 0, errUnavailable
 	}
@@ -99,7 +99,11 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if len(a) != 0 {
 			return nil, errInput
 		}
-	case "ack", "read":
+	case "history":
+		if !encoded(a["threadId"], 16) || !(len(a) == 1 || len(a) == 2 && encoded(a["before"], 16)) {
+			return nil, errInput
+		}
+	case "ack", "read", "sent":
 		if len(a) != 2 || !encoded(a["threadId"], 16) || !encoded(a["id"], 16) {
 			return nil, errInput
 		}
@@ -159,10 +163,14 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		return c.threads(ctx, key)
 	case "inbox":
 		return c.inbox(ctx, key, a)
+	case "history":
+		return c.history(ctx, key, a["threadId"], a["before"])
 	case "ack":
 		return c.ack(ctx, key, a["threadId"], a["id"])
 	case "read":
 		return c.read(ctx, key, a["threadId"], a["id"])
+	case "sent":
+		return c.sent(ctx, key, a["threadId"], a["id"])
 	case "start":
 		return c.start(ctx, key, a["peer"], a["key"], a["body"])
 	case "send":
