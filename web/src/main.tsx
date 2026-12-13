@@ -8,6 +8,8 @@ import { Disclosure, display } from "./Identity";
 import { Enrollment, Profile, Roster } from "./Agents";
 import { HandoffDialog } from "./HandoffDialog";
 import { MessageSummary, Messages } from "./Messages";
+import { Guests, GuestInstructions } from "./Guests";
+import { Ticket } from "lucide-solid";
 import { Groups } from "./Groups";
 import { Activity } from "./Activity";
 import { RetentionSettings } from "./Retention";
@@ -15,7 +17,7 @@ import { DecisionDialog, type Decision } from "./Decision";
 import logo from "./art/messenger.svg";
 import s from "./App.module.css";
 
-type Page = "Agents" | "Messages" | "Groups" | "Activity";
+type Page = "Agents" | "Messages" | "Guests" | "Groups" | "Activity";
 
 function App() {
   const auth = createSession();
@@ -59,6 +61,11 @@ function Dashboard(props: {
     const value = handoff();
     if (!value) return;
     setHandoff(undefined);
+    if (value.kind === "guestPass") {
+      if (expired) setMessage("Guest pass expired. Create another pass to try again.");
+      focus("#create-pass");
+      return;
+    }
     if (expired) setMessage("Invitation expired. Invite the same unclaimed name to get a new code.");
     focus(value.kind === "invite" ? "#invite" : "#profile-name");
   }
@@ -150,7 +157,7 @@ function Dashboard(props: {
     const visit = app.visit();
     const before = app.snapshot();
     const origin = page();
-    const control = origin === "Groups" || origin === "Messages" ? document.activeElement : null;
+    const control = origin === "Guests" || origin === "Groups" || origin === "Messages" ? document.activeElement : null;
     const result = await app.refresh(mode === "poll");
     if (visit !== app.visit() || (!result && mode === "poll")) return;
     // Expiration or a decision in another tab can remove the focused control.
@@ -221,7 +228,10 @@ function Dashboard(props: {
       focus('[role="alert"]');
       return;
     }
-    if (action.kind === "setRetention") {
+    if (action.kind === "approveGuest" || action.kind === "revokeGuest") {
+      setMessage(action.kind === "approveGuest" ? "Guest connected." : "Guest pass revoked.");
+      focus("#passes");
+    } else if (action.kind === "setRetention") {
       setMessage("Retention updated.");
       focus("#retention-title");
     } else if ("groupId" in action) {
@@ -290,6 +300,12 @@ function Dashboard(props: {
               onClick={() => page() === "Groups" ? focus("h1") : navigate("Groups")}>
               <Users size={17} aria-hidden="true" />Groups
               <Show when={groupsNeedYou()}><span class={s.unread} aria-hidden="true">{groupsNeedYou()}</span></Show>
+            </button>
+            <button aria-current={page() === "Guests" ? "page" : undefined} onClick={() => navigate("Guests")}>
+              <Ticket size={17} />Guests
+              <Show when={app.snapshot()?.guests?.filter(g => g.state === "waiting").length}>{n =>
+                <span class={s.unread}>{n()}</span>
+              }</Show>
             </button>
           </Show>
           <button aria-current={page() === "Activity" ? "page" : undefined} onClick={() => navigate("Activity")}>
@@ -362,6 +378,9 @@ function Dashboard(props: {
             <Groups snapshot={snapshot()} busy={app.busy()} submit={submit} decide={decide}
               leaveView={leaveView} showAgents={() => navigate("Agents")} />
           </Match>
+          <Match when={account && page() === "Guests"}>
+            <Guests snapshot={snapshot()} busy={app.busy()} submit={submit} decide={decide} showAgents={() => navigate("Agents")} />
+          </Match>
           <Match when={page() === "Activity"}>
             <Show when={snapshot().retention}>{current =>
               <RetentionSettings current={current()} busy={app.busy()} decide={decide} />
@@ -388,7 +407,9 @@ function Dashboard(props: {
           confirm={confirm} cancel={() => setDialog(undefined)} />
       }</Show>
       <Show when={handoff()} keyed>{value =>
-        <HandoffDialog value={value} issuedAt={app.snapshot()?.events.at(-1)?.at ?? ""} close={closeHandoff} />
+        value.kind === "guestPass" ? <GuestInstructions value={value}
+          expires={app.snapshot()?.guests?.find(pass => pass.id === value.passId)?.expires} close={closeHandoff} /> :
+          <HandoffDialog value={value} issuedAt={app.snapshot()?.events.at(-1)?.at ?? ""} close={closeHandoff} />
       }</Show>
     </main>
   </div>;

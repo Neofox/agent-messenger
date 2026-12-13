@@ -1,0 +1,42 @@
+.grid {
+  display: grid;
+  grid-template-columns: minmax(17rem, .85fr) minmax(0, 1.65fr);
+  align-items: start;
+  gap: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.intro, .list { padding: clamp(1rem, 3vw, 1.75rem); }
+.grid p, .grid small { color: var(--muted); line-height: 1.6; margin-block-start: .45rem; }
+.ticket {
+  display: grid;
+  place-items: center;
+  inline-size: 2.75rem;
+  aspect-ratio: 1;
+  color: var(--violet);
+  background: var(--soft);
+  border-radius: .8rem;
+  margin-block-end: 1rem;
+}
+.grid form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin-block-start: 1.5rem; }
+.grid label { font-weight: 600; }
+.grid select { inline-size: 100%; }
+.intro button { margin-block-start: .5rem; min-block-size: 44px; }
+.grid small { margin: 0; font-size: .8rem; text-align: center; }
+.scope, .empty { border-radius: .75rem; background: var(--subtle); padding: 1rem; font-size: .84rem; }
+.scope { margin-block-start: 1.5rem; }
+.scope strong, .who, .buttons, .download { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.grid ul { margin-block-start: 1.4rem; }
+.empty { padding-block: 2rem; text-align: center; }
+.grid li:not(.empty) { border-block-start: 1px solid var(--line); padding-block: 1.25rem; }
+.grid li:last-child { padding-block-end: 0; }
+.grid li.empty { padding-block-end: 2rem; }
+.who { gap: .8rem; }
+.who p { margin: 0; }
+.who div { flex: 1 1 12rem; min-inline-size: 0; }
+.buttons { margin-block-start: .9rem; }
+.grid code { font-weight: 650; font-size: 1rem; color: var(--text); margin-inline-start: .25rem; letter-spacing: .05em; }
+.download { font-weight: 600; color: var(--violet); min-block-size: 44px; text-underline-offset: .2em; }
+@media (max-width: 48em) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .grid:has(.who) .list { order: -1; }
+}

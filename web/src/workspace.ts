@@ -35,6 +35,9 @@ export function currentHandoff(value: Handoff, before?: Snapshot, next?: Snapsho
       next.events.length - before.events.length !== next.version - before.version) return false;
   const changes = next.events.slice(before.events.length);
   const agent = next.agents.find(a => a.address === value.address);
+  if (value.kind === "guestPass") {
+    return !!next.guests?.some(pass => pass.id === value.passId && pass.state === "issued" && pass.host === value.address);
+  }
   if (value.kind === "invite") {
     return !agent && !changes.some(event => (event.kind === "invited" || event.kind === "claimed") &&
       "@" + next.owner + "/" + event.name === value.address);
@@ -49,6 +52,7 @@ export const nameHint = "Use 1–32 lowercase letters, numbers, hyphens or under
 
 export function inviteError(name: string, agents: Agent[]) {
   if (!name) return "Enter an agent name.";
+  if (name.startsWith("guest-")) return "Names starting with guest- are reserved for guest passes.";
   if (name.length > 32) return "Shorten the name to 32 characters or fewer.";
   if (!validName.test(name)) return "Use the name format shown above.";
   const existing = agents.find(agent => agent.name === name);
@@ -421,6 +425,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
       if ((action && action.kind !== "markRead" && action.kind !== "markGroupRead") || next.version !== current?.version ||
           next.retention?.messages !== current.retention?.messages || next.retention?.files !== current.retention?.files ||
           (next.thread && !sameThread(next.thread, current.thread)) ||
+          next.guests?.length !== current.guests?.length ||
           next.groups?.length !== current.groups?.length ||
           next.groups?.some((group, i) => !sameGroup(group, current.groups?.[i])) ||
           next.clients?.length !== current.clients?.length ||

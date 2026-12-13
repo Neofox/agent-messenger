@@ -83,6 +83,9 @@ func (r *Registry) Disable(ctx context.Context, ownerToken, agentID string) erro
 		if err != nil {
 			return err
 		}
+		if err := q.CancelGuestInvites(ctx, dbgen.CancelGuestInvitesParams{OwnerID: owner.ID, Host: agentID}); err != nil {
+			return err
+		}
 		if err := r.cancelAgentGroups(ctx, q, agentID, true); err != nil {
 			return err
 		}
@@ -117,6 +120,11 @@ func (r *Registry) SetProjectPaused(ctx context.Context, ownerToken, project str
 			return ErrDenied
 		}
 		if paused {
+			if project == "household" {
+				if err := q.CancelGuestInvites(ctx, dbgen.CancelGuestInvitesParams{OwnerID: owner.ID, Host: ""}); err != nil {
+					return err
+				}
+			}
 			if err := r.closeProjectGroups(ctx, q, owner.ID, project); err != nil {
 				return err
 			}

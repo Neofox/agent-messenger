@@ -104,6 +104,20 @@ type GroupTerminal struct {
 	Address string
 }
 
+type GuestPass struct {
+	ID           string
+	OwnerID      string
+	HostID       string
+	AgentID      string
+	ExpiresNs    int64
+	State        string
+	Code         string
+	InviteDigest []byte
+	KeyDigest    []byte
+	TicketDigest []byte
+	TicketUntil  int64
+}
+
 type Invitation struct {
 	OwnerID     string
 	Name        string

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"agent-messenger/internal/clientapi"
@@ -64,21 +65,39 @@ func (r *Registry) SendDirect(ctx context.Context, sendKey, threadID, key, body,
 	if !clientapi.ValidMessage(key, body) {
 		return "", ErrDenied
 	}
-	return r.deliver(ctx, sendKey, threadID, key, body, replyTo, nil)
+	return r.deliver(ctx, deliveryTarget{sendKey: sendKey, threadID: threadID}, key, body, replyTo, nil)
+}
+
+// Guest endpoints cannot choose a thread or use normal agent credentials.
+type deliveryTarget struct {
+	sendKey, threadID, guestKey string
+}
+
+func (t deliveryTarget) authorize(ctx context.Context, q *dbgen.Queries, now int64) (participants, string, error) {
+	if t.guestKey != "" {
+		g, pair, err := guestRoom(ctx, q, t.guestKey, now)
+		if err != nil {
+			return participants{}, "", err
+		}
+		p, err := activeParticipants(ctx, q, g.AgentID, pair.ID)
+		return p, pair.ID, err
+	}
+	p, err := authorizedSender(ctx, q, t.sendKey, t.threadID)
+	return p, t.threadID, err
 }
 
 // All deliveries share the sender's key namespace, message cap and transaction.
-func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, replyTo string, upload *sharing.Upload) (string, error) {
+func (r *Registry) deliver(ctx context.Context, target deliveryTarget, key, body, replyTo string, upload *sharing.Upload) (string, error) {
 	var id, attachment string
 	if upload != nil {
 		attachment = upload.Kind
 	}
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		p, err := authorizedSender(ctx, q, sendKey, threadID)
+		p, threadID, err := target.authorize(ctx, q, r.now().UnixNano())
 		if err != nil {
 			return err
 		}
-		if upload != nil && !p.terminals() {
+		if upload != nil && (!p.terminals() || strings.HasPrefix(p.to.Name, "guest-")) {
 			return ErrDenied
 		}
 		previous, err := directRetry(ctx, q, p.from.ID, key)

@@ -100,6 +100,7 @@ export function Profile(props: {
   history: () => void;
 }) {
   const status = () => props.agent.status;
+  const guest = () => props.agent.name.startsWith("guest-");
   const active = () => status() === "active";
   const pending = () => status() === "pending";
   const granted = () => permissions.filter(([scope]) => props.agent[scope]).length;
@@ -115,12 +116,12 @@ export function Profile(props: {
             <span class={s.badge} data-status={status()}>{pending() ? "Pending" : labels[status()]}</span>
           </div>
           <div class={s.address}>{props.agent.address}</div>
-          <Show when={comparisonCode(props.agent)}>
+          <Show when={!guest() && comparisonCode(props.agent)}>
             <small>Terminal client · Comparison code</small>
             <code class={s.comparison}>{comparisonCode(props.agent)}</code>
           </Show>
         </div>
-        <Show when={status() !== "disabled"}>
+        <Show when={!guest() && status() !== "disabled"}>
           <Disclosure label="Agent actions" disabled={props.busy} trigger={<Ellipsis size={21} />}>
             {close => <button class={s.destructive} aria-haspopup="dialog" onClick={() => {
               close();
@@ -144,6 +145,11 @@ export function Profile(props: {
           </Show>
         </div>
       </Show>
+      <Show when={!guest()} fallback={<section class={s.notice}>
+        <div><h3>Guest agent</h3>
+          <p>{active() ? "One private text room. Manage this connection in Guests." : "This guest connection has ended."}</p>
+        </div>
+      </section>}>
       <Show when={props.agent.project}>{project =>
         <section class={s.notice} data-status={props.agent.projectPaused ? "pending" : undefined}>
           <div>
@@ -182,6 +188,7 @@ export function Profile(props: {
           </div>;
         }}</For>
       </section>
+      </Show>
       <section class={s.activity}>
         <header><h3>Recent activity</h3>
           <button class={s.link} onClick={props.history}>View all<ArrowRight size={15} /></button>

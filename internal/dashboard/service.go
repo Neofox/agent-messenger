@@ -19,6 +19,7 @@ var (
 )
 
 type Snapshot struct {
+	Guests    []identity.GuestPass `json:"guests,omitzero"`
 	Retention *identity.Retention  `json:"retention,omitempty"`
 	Owner     string               `json:"owner"`
 	Version   int64                `json:"version"`
@@ -31,6 +32,7 @@ type Snapshot struct {
 }
 
 type Handoff struct {
+	PassID  string `json:"passId,omitempty"`
 	Kind    string `json:"kind"`
 	Address string `json:"address"`
 	Scope   string `json:"scope"`
@@ -64,6 +66,7 @@ type Event struct {
 }
 
 type Action struct {
+	PassID    string             `json:"passId,omitempty"`
 	Retention identity.Retention `json:"retention,omitzero"`
 	Version   int64              `json:"version"`
 	Kind      string             `json:"kind"`
@@ -91,6 +94,12 @@ func (a Action) valid(persistent bool) bool {
 	want := Action{Kind: a.Kind, Version: a.Version}
 	var valid bool
 	switch a.Kind {
+	case "guestPass":
+		want.AgentID = a.AgentID
+		valid = persistent && a.AgentID != ""
+	case "approveGuest", "revokeGuest":
+		want.PassID = a.PassID
+		valid = persistent && clientapi.ValidID(a.PassID)
 	case "invite":
 		want.Name = a.Name
 		valid = a.Name != ""
@@ -279,6 +288,10 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 		snap.Events = append(snap.Events, Event(event))
 	}
 	if s.persistent {
+		snap.Guests, err = s.registry.Guests(ctx, token)
+		if err != nil {
+			return Snapshot{}, err
+		}
 		snap.Clients, err = s.clientConversations(ctx, owner)
 		if err == nil {
 			snap.Groups, err = s.ownerGroups(ctx, token)
@@ -317,6 +330,12 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 	var replacement string
 	var handoff *Handoff
 	switch action.Kind {
+	case "guestPass":
+		var g identity.GuestPass
+		g, err = s.registry.IssueGuest(ctx, token, action.AgentID)
+		handoff = &Handoff{Kind: action.Kind, Address: g.Host, PassID: g.ID, Secret: g.Secret}
+	case "approveGuest", "revokeGuest":
+		err = s.registry.ReviewGuest(ctx, token, action.PassID, action.Kind == "approveGuest")
 	case "enableDelegation", "disableDelegation":
 		err = s.registry.SetDelegation(ctx, token, action.ThreadID, action.Kind == "enableDelegation")
 	case "setRetention":

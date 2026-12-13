@@ -12,7 +12,8 @@ export type Agent = {
 export interface AuditEvent {
   sequence: number;
   at: string;
-  kind: "owner_created" | "invited" | "claimed" | "approved" | "disabled" | "rotated" | "revoked"
+  kind: "guest_invited" | "guest_claimed" | "guest_approved" | "guest_left" | "guest_revoked" | "guest_transfer" | "guest_transferred"
+    | "owner_created" | "invited" | "claimed" | "approved" | "disabled" | "rotated" | "revoked"
     | "project_paused" | "project_resumed" | "retention_changed" | "content_expired"
     | "pair_proposed" | "pair_allowed" | "pair_requested" | "pair_received" | "pair_withdrawn" | "pair_declined" | "pair_accepted"
     | "pair_disconnected" | "message_sent" | "message_received"
@@ -82,7 +83,17 @@ export interface OwnerGroup {
   agentUnread: number;
 }
 
+export type GuestPass = {
+  id: string;
+  address: string;
+  host: string;
+  state: "issued" | "waiting" | "active";
+  code?: string;
+  expires?: string;
+};
+
 export type Handoff = { address: string; secret: string } & (
+  | { kind: "guestPass"; passId: string; scope: "" }
   | { kind: "invite"; scope: "" }
   | { kind: "rotate"; scope: Scope }
 );
@@ -109,6 +120,7 @@ function validRetention(value?: Retention) {
 }
 
 export type Snapshot = {
+  guests?: GuestPass[];
   owner: Owner;
   version: number;
   agents: Agent[];
@@ -142,6 +154,8 @@ export type Action =
   | SetRetention
   | GroupAction
   | ConversationAction
+  | { kind: "guestPass"; agentId: string }
+  | { kind: "approveGuest" | "revokeGuest"; passId: string }
   | { kind: "invite"; name: string }
   | { kind: "approve"; agentId: string; project?: string }
   | { kind: "pauseProject" | "resumeProject"; project: string }
@@ -315,6 +329,25 @@ function validGroups(groups: OwnerGroup[], agents: Agent[], projects: Map<string
   });
 }
 
+function validGuests(snapshot: Snapshot, persistent: boolean) {
+  if (snapshot.guests === undefined) return true;
+  if (!persistent || !Array.isArray(snapshot.guests)) return false;
+  const seen = new Set<string>();
+  return snapshot.guests.every(pass => {
+    if (!pass || !recordId.test(pass.id) || seen.has(pass.id) ||
+        !new RegExp("^@" + snapshot.owner + "/guest-[a-f0-9]{12}$").test(pass.address) ||
+        Object.keys(pass).some(k => !["id", "address", "host", "state", "expires", "code"].includes(k))) return false;
+    seen.add(pass.id);
+    const host = snapshot.agents.find(agent => agent.address === pass.host);
+    if (!host || host.status !== "active" || host.project !== "household" || host.projectPaused ||
+        host.name.startsWith("guest-")) return false;
+    if (pass.state === "active") return !pass.code && !pass.expires &&
+      snapshot.clients?.some(link => link.local === pass.host && link.peer === pass.address && link.thread.state === "active");
+    if (!pass.expires || !Number.isFinite(Date.parse(pass.expires))) return false;
+    return pass.state === "waiting" ? /^[a-f0-9]{8}$/.test(pass.code ?? "") : pass.state === "issued" && !pass.code;
+  });
+}
+
 function validConversations(snapshot: Snapshot, persistent: boolean) {
   const { owner, thread, clients, agents } = snapshot;
   if (!persistent) {
@@ -357,17 +390,19 @@ export async function request(owner: Owner, action?: Action & { version: number 
     await json("/api/owners/" + owner + (action ? "/actions" : ""), action, { sessionId });
   if (snapshot.owner !== owner || !Number.isInteger(snapshot.version) ||
       !Array.isArray(snapshot.agents) || !Array.isArray(snapshot.events) ||
-      !validConversations(snapshot, !!sessionId)) {
+      !validConversations(snapshot, !!sessionId) || !validGuests(snapshot, !!sessionId)) {
     throw new Error("Invalid owner snapshot");
   }
 
   // Only a matching persistent action can deliver a secret, never a read.
-  const rotated = action?.kind === "rotate" && snapshot.agents.find(a => a.id === action.agentId);
+  const rotated = (action?.kind === "rotate" || action?.kind === "guestPass") && snapshot.agents.find(a => a.id === action.agentId);
   const address = sessionId && (action?.kind === "invite" ? "@" + owner + "/" + action.name :
     rotated && comparisonCode(rotated) && rotated.address);
   if (address || handoff) {
     if (!address || !new RegExp("^@" + owner + "/" + namePattern + "$").test(address) ||
         handoff?.kind !== action?.kind || handoff?.address !== address ||
+        (handoff.kind === "guestPass" && !snapshot.guests?.some(pass =>
+          pass.id === handoff.passId && pass.state === "issued" && pass.host === address)) ||
         handoff.scope !== (action?.kind === "rotate" ? action.scope : "") ||
         typeof handoff.secret !== "string" || !/^[a-zA-Z0-9_-]{43}$/.test(handoff.secret)) {
       throw new Error("Invalid handoff");

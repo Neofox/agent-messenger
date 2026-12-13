@@ -36,6 +36,10 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := r.URL.Path
+	if h.accounts != nil && h.service.persistent && strings.HasPrefix(p, "/api/guest/") {
+		h.guest(w, r)
+		return
+	}
 	if h.accounts != nil && strings.HasPrefix(p, "/api/client/") {
 		h.client(w, r)
 		return

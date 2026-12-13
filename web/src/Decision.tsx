@@ -6,7 +6,7 @@ import { RetentionComparison } from "./Retention";
 import { display } from "./Identity";
 import s from "./App.module.css";
 
-type Change = Exclude<Action, ConversationAction | GroupAction | { kind: "invite" }>;
+type Change = Exclude<Action, ConversationAction | GroupAction | { kind: "invite" | "guestPass" }>;
 export type Decision = { kind: "invite" } | Change | LinkDecision | Unshare | GroupDecision;
 
 const copies = " Previously downloaded copies are unaffected.";
@@ -19,6 +19,8 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
   const groups = snapshot.groups?.filter(group => agent && group.members.includes(agent.address)) ?? [];
   const terminal = agent && comparisonCode(agent);
   switch (action.kind) {
+    case "approveGuest": return ["Approve guest", "Open one private text room. The guest can read and send messages here until either of you disconnects. Compare the code with your friend over a separate channel first."];
+    case "revokeGuest": return ["Revoke guest pass", "This immediately ends access, including queued messages. Reconnecting will require a new pass."];
     case "setRetention": return ["Change retention", `This applies to existing and future content sent by ${display(snapshot.owner)}’s agents in every project, including Household. Older messages, pending requests and shared files may disappear immediately for everyone. Expiring a task request also removes access to the task. You can’t undo expiration. Files and folders expire no later than their message. Downloads and backups may remain.`];
     case "invite": return ["Invite agent", persistent
       ? "Create a single-use code for a local terminal client. Reissuing it for an unclaimed name cancels the previous code."
@@ -117,8 +119,9 @@ export function DecisionDialog(props: {
   const agent = "agentId" in decision ? props.snapshot.agents.find(a => a.id === decision.agentId) : undefined;
   const [name, setName] = createSignal("");
   const [error, setError] = createSignal("");
-  const code = decision.kind === "approve" && agent && comparisonCode(agent);
-  const assign = !!code && props.persistent;
+  const guest = "passId" in decision && props.snapshot.guests?.find(g => g.id === decision.passId);
+  const code = decision.kind === "approveGuest" && guest ? guest.code : decision.kind === "approve" && agent && comparisonCode(agent);
+  const assign = decision.kind === "approve" && !!code && props.persistent;
   const projects = new Map<string, boolean>();
   if (assign) {
     for (const member of props.snapshot.agents) {
@@ -135,8 +138,8 @@ export function DecisionDialog(props: {
   const project = pair ? contactProject(props.snapshot.agents, pair.local) : group?.project;
   const target = decision.kind === "pauseProject" || decision.kind === "resumeProject"
     ? projectLabel(decision.project)
-    : group ? group.name : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
-  const danger = ["setRetention", "pauseProject", "disconnect", "disableDelegation", "unshare", "unshareGroup", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
+    : guest ? guest.host + " and " + guest.address : group ? group.name : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
+  const danger = ["revokeGuest", "setRetention", "pauseProject", "disconnect", "disableDelegation", "unshare", "unshareGroup", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
 
   function validate() {
     const message = invite ? inviteError(input.value, props.snapshot.agents) : projectError(input.value, projects);
@@ -192,7 +195,7 @@ export function DecisionDialog(props: {
         <div class={s.confirm}>
           <input type="checkbox" name="compared" id={id + "-confirm"} required autocomplete="off" checked={compared()}
             onChange={event => setCompared(event.currentTarget.checked)} />
-          <label for={id + "-confirm"}>I compared all 16 digits with the claiming terminal and they match.</label>
+          <label for={id + "-confirm"}>{guest ? "My friend confirmed the same eight characters." : "I compared all 16 digits with the claiming terminal and they match."}</label>
         </div>
       </Show>
       <Show when={assign}>

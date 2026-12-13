@@ -1,0 +1,138 @@
+package dashboard
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"net/http"
+	"strings"
+
+	"agent-messenger/internal/clientapi"
+	"agent-messenger/internal/identity"
+)
+
+// The guest protocol intentionally has no arbitrary address, room selector,
+// grant, action or directory lookup. Even reads require a non-browser POST.
+func (h handler) guest(w http.ResponseWriter, r *http.Request) {
+	if r.RequestURI != r.URL.Path {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if !requireMethod(w, r, "POST") {
+		return
+	}
+	if !clientHeaders(r) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	auth := r.Header.Values("Authorization")
+	if len(auth) != 1 {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	token, ok := strings.CutPrefix(auth[0], "Bearer ")
+	if !ok || !clientapi.ValidToken(token) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	data, status := readJSON(w, r, 4<<10)
+	if status != 0 || len(r.Trailer) != 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	route := strings.TrimPrefix(r.URL.Path, "/api/guest/")
+	var op guestCommand
+	switch route {
+	case "join", "redeem", "status", "transfer", "leave", "send", "inbox", "ack":
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if !op.decode(route, data) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	result, err := h.service.runGuest(r.Context(), route, token, op)
+	switch {
+	case errors.Is(err, identity.ErrDenied):
+		w.WriteHeader(http.StatusForbidden)
+	case err != nil:
+		w.WriteHeader(http.StatusInternalServerError)
+	default:
+		writeJSON(w, result)
+	}
+}
+
+type guestCommand struct {
+	pair struct {
+		Host    string `json:"host"`
+		Consent bool   `json:"consent"`
+	}
+	transfer struct {
+		Consent bool `json:"consent"`
+	}
+	send struct {
+		Key     string `json:"key"`
+		Body    string `json:"body"`
+		ReplyTo string `json:"replyTo"`
+	}
+	ack struct {
+		ID string `json:"id"`
+	}
+}
+
+func (c *guestCommand) decode(route string, data []byte) bool {
+	parse := func(dst any) bool {
+		return json.Unmarshal(data, dst, json.RejectUnknownMembers(true), nonEmptyStrings) == nil
+	}
+	switch route {
+	case "join", "redeem":
+		return parse(&c.pair) && c.pair.Consent && clientapi.ValidAddress(c.pair.Host)
+	case "transfer":
+		return parse(&c.transfer) && c.transfer.Consent
+	case "send":
+		return parse(&c.send) && clientapi.ValidMessage(c.send.Key, c.send.Body) && (c.send.ReplyTo == "" || clientapi.ValidID(c.send.ReplyTo))
+	case "ack":
+		return parse(&c.ack) && clientapi.ValidID(c.ack.ID)
+	case "status", "leave", "inbox":
+		var empty *struct{}
+		return parse(&empty) && empty != nil
+	}
+	return false
+}
+
+func (s *Service) runGuest(ctx context.Context, route, token string, c guestCommand) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	reg := s.registry
+	ctx = reg.WithRetentionTime(ctx)
+	switch route {
+	case "join":
+		return reg.JoinGuest(ctx, token, c.pair.Host, c.pair.Consent)
+	case "redeem":
+		return reg.RedeemGuest(ctx, token, c.pair.Host, c.pair.Consent)
+	case "transfer":
+		ticket, err := reg.GuestTransfer(ctx, token, c.transfer.Consent)
+		return map[string]string{"ticket": ticket}, err
+	case "status":
+		return reg.GuestStatus(ctx, token)
+	case "leave":
+		err := reg.LeaveGuest(ctx, token)
+		if err == nil {
+			s.notifyInboxLocked()
+		}
+		return struct{}{}, err
+	case "send":
+		id, err := reg.GuestSend(ctx, token, c.send.Key, c.send.Body, c.send.ReplyTo)
+		if err == nil {
+			s.notifyInboxLocked()
+		}
+		return map[string]string{"id": id}, err
+	case "inbox":
+		items, err := reg.GuestInbox(ctx, token)
+		return map[string][]identity.GuestMessage{"items": items}, err
+	case "ack":
+		return struct{}{}, reg.GuestAck(ctx, token, c.ack.ID)
+	}
+	return nil, identity.ErrDenied
+}

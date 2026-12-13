@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"agent-messenger/internal/clientid"
@@ -79,7 +80,7 @@ func (r *Registry) ClientConversations(ctx context.Context, ownerToken string) (
 		for _, pair := range pairs {
 			local, peer := address(pair.SenderHandle, pair.SenderName), address(pair.ReceiverHandle, pair.ReceiverName)
 			localID, peerID := pair.InitiatorID, pair.RecipientID
-			if owner.ID != pair.SenderOwner {
+			if owner.ID != pair.SenderOwner || strings.HasPrefix(pair.SenderName, "guest-") {
 				local, peer = peer, local
 				localID, peerID = peerID, localID
 			}

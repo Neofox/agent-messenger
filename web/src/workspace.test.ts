@@ -1,7 +1,7 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
-  activity, attention, compose, createSession, createStatus, createWorkspace, groupAttention, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
+  activity, attention, compose, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
 } from "./workspace";
 import { comparisonCode, type Agent, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
@@ -1371,4 +1371,25 @@ it("lets a confirmed change supersede a quiet read and discards its delayed resp
   await quiet;
   expect(app.snapshot()).toEqual(saved);
   expect(requests).toHaveBeenCalledTimes(5);
+});
+
+it("binds each guest instruction file to one fresh pass and hides it after claim", async () => {
+  const pass = { id: "A".repeat(22), address: "@alex/guest-12456789abcd", host: registeredMuse.address,
+    state: "issued", expires: "2026-12-13T00:15:00Z" } as const;
+  const value = { kind: "guestPass", passId: pass.id, scope: "", address: pass.host, secret: "A".repeat(43) } as const;
+  const next = { ...account, version: 4, guests: [pass] };
+  ownerTransport().mockResolvedValueOnce(Response.json({ ...next, handoff: value })).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  let delivered = 0;
+  await app.submit(app.snapshot()!, { kind: "guestPass", agentId: registeredMuse.id }, item => {
+    expect(item).toEqual(value);
+    delivered++;
+  });
+  expect(delivered).toBe(1);
+  expect(JSON.stringify(app.snapshot())).not.toContain(value.secret);
+  expect(currentHandoff(value, next, next)).toBe(true);
+  expect(currentHandoff(value, next, { ...next, guests: [{ ...pass, state: "waiting", code: "ba567890" }] })).toBe(false);
+  expect(currentHandoff(value, next, { ...next, guests: [] })).toBe(false);
+  expect(inviteError("guest-abc", [])).toMatch(/reserved/i);
 });

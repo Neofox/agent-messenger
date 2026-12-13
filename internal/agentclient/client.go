@@ -161,7 +161,7 @@ func (c client) validMetadata(m metadata) bool {
 		return false
 	}
 	origin := "trusted"
-	if c.sameOwner(m.From) {
+	if c.sameOwner(m.From) && !strings.Contains(m.From, "/guest-") {
 		origin = "internal"
 	}
 	return m.Origin == origin

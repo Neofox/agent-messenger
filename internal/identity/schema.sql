@@ -187,6 +187,33 @@ WHERE a.terminal AND (a.status = 'active' OR (a.status = 'disabled' AND EXISTS (
     WHERE e.owner_id = a.owner_id AND e.agent_id = a.id AND e.kind = 'approved'
 )));
 
+-- A pass reserves an agent ID before creating its credential-free endpoint.
+-- The invite, spending key and optional handoff ticket have disjoint uses.
+CREATE TABLE guest_passes (
+    id TEXT PRIMARY KEY NOT NULL,
+    owner_id TEXT NOT NULL REFERENCES owner_accounts(owner_id),
+    host_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL UNIQUE,
+    expires_ns INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'issued' CHECK (state IN ('issued','waiting','active','closed')),
+    code TEXT NOT NULL DEFAULT '',
+    invite_digest BLOB UNIQUE,
+    key_digest BLOB UNIQUE,
+    ticket_digest BLOB UNIQUE,
+    ticket_until INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (host_id, owner_id) REFERENCES agents(id, owner_id),
+    CHECK (agent_id <> host_id),
+    CHECK ((state = 'issued') = (invite_digest IS NOT NULL)),
+    CHECK ((state IN ('waiting','active')) = (key_digest IS NOT NULL)),
+    CHECK (invite_digest IS NULL OR length(invite_digest) = 32),
+    CHECK (key_digest IS NULL OR length(key_digest) = 32),
+    CHECK ((ticket_digest IS NULL AND ticket_until = 0) OR
+        (state = 'active' AND ticket_digest IS NOT NULL AND length(ticket_digest) = 32 AND ticket_until > 0)),
+    CHECK (state <> 'waiting' OR length(code) = 8)
+) STRICT;
+
+CREATE INDEX guest_owner ON guest_passes(owner_id, state);
+
 -- Only terminals in a shared, unpaused project can contact each other.
 -- A disposable demo can also connect its two simulated agents.
 CREATE VIEW live_routes AS
@@ -197,7 +224,10 @@ LEFT JOIN terminal_projects x ON x.agent_id = a.id AND x.owner_id = a.owner_id
 LEFT JOIN terminal_projects y ON y.agent_id = b.id AND y.owner_id = b.owner_id
 LEFT JOIN projects px ON px.owner_id = a.owner_id AND px.name = x.project AND NOT px.paused
 LEFT JOIN projects py ON py.owner_id = b.owner_id AND py.name = y.project AND NOT py.paused
-WHERE a.status = 'active' AND b.status = 'active' AND (
+WHERE a.status = 'active' AND b.status = 'active'
+    AND NOT EXISTS (SELECT 1 FROM guest_passes g WHERE g.agent_id IN (a.id,b.id)
+        AND (g.state <> 'active' OR g.host_id NOT IN (a.id,b.id)))
+    AND (
     (a.terminal AND b.terminal AND px.name = py.name
         AND (a.owner_id = b.owner_id OR px.name = 'household'))
     OR (NOT a.terminal AND NOT b.terminal AND a.owner_id <> b.owner_id
@@ -463,4 +493,4 @@ JOIN group_members m ON m.group_id = d.group_id AND m.agent_id = d.sender_id
 JOIN credentials c ON c.agent_id = d.sender_id AND c.scope = 'send'
 WHERE m.present AND d.position > m.joined_after AND d.attachment IN ('file', 'folder');
 
-PRAGMA user_version = 10;
+PRAGMA user_version = 11;

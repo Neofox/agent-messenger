@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/clientid"
@@ -152,6 +153,16 @@ func (r *Registry) transition(ctx context.Context, q *dbgen.Queries, p participa
 		// Each removal belongs to its sender even when one owner controls both terminals.
 		for _, direction := range []participants{p, {from: p.to, to: p.from}} {
 			if err := r.removeShares(ctx, q, direction, pair.ID, ""); err != nil {
+				return err
+			}
+		}
+	}
+	if state == "closed" && strings.HasPrefix(p.from.Name, "guest-") {
+		if err := q.EndGuest(ctx, p.from.ID); err != nil {
+			return err
+		}
+		if p.from.Status == "active" {
+			if _, err := q.DisableAgent(ctx, dbgen.DisableAgentParams{OwnerID: p.from.OwnerID, ID: p.from.ID}); err != nil {
 				return err
 			}
 		}

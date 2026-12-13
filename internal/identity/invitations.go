@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"agent-messenger/internal/clientapi"
@@ -27,7 +28,7 @@ func address(handle, name string) string {
 
 // Invite issues a ten-minute invitation, superseding any unclaimed one for this name.
 func (r *Registry) Invite(ctx context.Context, ownerToken, name string) (string, error) {
-	if !clientapi.ValidName(name) {
+	if !clientapi.ValidName(name) || strings.HasPrefix(name, "guest-") {
 		return "", ErrDenied
 	}
 	var invitation string

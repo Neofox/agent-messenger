@@ -41,6 +41,15 @@ func (q *Queries) AcknowledgeGroupMessage(ctx context.Context, arg AcknowledgeGr
 	return err
 }
 
+const activateGuest = `-- name: ActivateGuest :exec
+UPDATE guest_passes SET state = 'active', code = '' WHERE id = ?
+`
+
+func (q *Queries) ActivateGuest(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, activateGuest, id)
+	return err
+}
+
 const activeAgent = `-- name: ActiveAgent :one
 SELECT agents.id, agents.owner_id, agents.name, owners.handle
 FROM credentials
@@ -74,7 +83,7 @@ func (q *Queries) ActiveAgent(ctx context.Context, arg ActiveAgentParams) (Activ
 }
 
 const activeAgentName = `-- name: ActiveAgentName :one
-SELECT name FROM agents WHERE owner_id = ? AND id = ? AND status = 'active'
+SELECT name FROM agents WHERE owner_id = ? AND id = ? AND status = 'active' AND name NOT GLOB 'guest-*'
 `
 
 type ActiveAgentNameParams struct {
@@ -91,7 +100,7 @@ func (q *Queries) ActiveAgentName(ctx context.Context, arg ActiveAgentNameParams
 
 const activeByAddress = `-- name: ActiveByAddress :one
 SELECT a.id FROM agents a JOIN owners o ON o.id = a.owner_id
-WHERE a.status = 'active' AND '@' || o.handle || '/' || a.name = ?1
+WHERE a.status = 'active' AND a.name NOT GLOB 'guest-*' AND '@' || o.handle || '/' || a.name = ?1
 `
 
 func (q *Queries) ActiveByAddress(ctx context.Context, address string) (string, error) {
@@ -245,6 +254,37 @@ func (q *Queries) AssignProject(ctx context.Context, arg AssignProjectParams) er
 	return err
 }
 
+const cancelGuestInvites = `-- name: CancelGuestInvites :exec
+UPDATE guest_passes SET state = 'closed', invite_digest = NULL, key_digest = NULL, code = ''
+WHERE owner_id = ? AND (?2 = '' OR host_id = ?2)
+AND state IN ('issued','waiting')
+`
+
+type CancelGuestInvitesParams struct {
+	OwnerID string
+	Host    interface{}
+}
+
+func (q *Queries) CancelGuestInvites(ctx context.Context, arg CancelGuestInvitesParams) error {
+	_, err := q.db.ExecContext(ctx, cancelGuestInvites, arg.OwnerID, arg.Host)
+	return err
+}
+
+const claimGuest = `-- name: ClaimGuest :exec
+UPDATE guest_passes SET state = 'waiting', invite_digest = NULL, key_digest = ?, code = ? WHERE id = ?
+`
+
+type ClaimGuestParams struct {
+	KeyDigest []byte
+	Code      string
+	ID        string
+}
+
+func (q *Queries) ClaimGuest(ctx context.Context, arg ClaimGuestParams) error {
+	_, err := q.db.ExecContext(ctx, claimGuest, arg.KeyDigest, arg.Code, arg.ID)
+	return err
+}
+
 const clearActionDigest = `-- name: ClearActionDigest :exec
 UPDATE tasks SET action_digest = NULL WHERE id = ? AND decision <> ''
 `
@@ -314,7 +354,8 @@ WITH candidates AS (
     SELECT c.sequence,
            CAST(CASE WHEN c.first_note THEN 'request' WHEN c.reply_to <> '' THEN 'reply'
                      ELSE 'note' END AS TEXT) AS kind,
-           CAST(CASE WHEN l.sender_owner = l.receiver_owner THEN 'internal'
+           CAST(CASE WHEN l.sender_owner = l.receiver_owner AND NOT EXISTS (
+                     SELECT 1 FROM guest_passes g WHERE g.agent_id = c.sender_id) THEN 'internal'
                      ELSE 'trusted' END AS TEXT) AS origin
     FROM candidates c
     JOIN live_pairs p ON p.id = c.thread_id AND p.state = 'active'
@@ -882,6 +923,32 @@ func (q *Queries) CreateGroupMessage(ctx context.Context, arg CreateGroupMessage
 	return err
 }
 
+const createGuest = `-- name: CreateGuest :exec
+INSERT INTO guest_passes (id, owner_id, host_id, agent_id, expires_ns, invite_digest)
+VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type CreateGuestParams struct {
+	ID           string
+	OwnerID      string
+	HostID       string
+	AgentID      string
+	ExpiresNs    int64
+	InviteDigest []byte
+}
+
+func (q *Queries) CreateGuest(ctx context.Context, arg CreateGuestParams) error {
+	_, err := q.db.ExecContext(ctx, createGuest,
+		arg.ID,
+		arg.OwnerID,
+		arg.HostID,
+		arg.AgentID,
+		arg.ExpiresNs,
+		arg.InviteDigest,
+	)
+	return err
+}
+
 const createOwner = `-- name: CreateOwner :exec
 INSERT INTO owners (id, handle, token_digest) VALUES (?, ?, ?)
 `
@@ -1196,6 +1263,16 @@ INSERT INTO task_permissions (thread_id) VALUES (?)
 
 func (q *Queries) EnableDelegation(ctx context.Context, threadID string) error {
 	_, err := q.db.ExecContext(ctx, enableDelegation, threadID)
+	return err
+}
+
+const endGuest = `-- name: EndGuest :exec
+UPDATE guest_passes SET state = 'closed', invite_digest = NULL, key_digest = NULL,
+ticket_digest = NULL, ticket_until = 0, code = '' WHERE agent_id = ?
+`
+
+func (q *Queries) EndGuest(ctx context.Context, agentID string) error {
+	_, err := q.db.ExecContext(ctx, endGuest, agentID)
 	return err
 }
 
@@ -1524,6 +1601,173 @@ func (q *Queries) GroupTerminal(ctx context.Context, id string) (GroupTerminal, 
 	return i, err
 }
 
+const guestByInvite = `-- name: GuestByInvite :one
+SELECT id, owner_id, host_id, agent_id, expires_ns, state, code, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE invite_digest = ? AND state = 'issued' AND expires_ns > ?2
+`
+
+type GuestByInviteParams struct {
+	InviteDigest []byte
+	NowNs        int64
+}
+
+func (q *Queries) GuestByInvite(ctx context.Context, arg GuestByInviteParams) (GuestPass, error) {
+	row := q.db.QueryRowContext(ctx, guestByInvite, arg.InviteDigest, arg.NowNs)
+	var i GuestPass
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.HostID,
+		&i.AgentID,
+		&i.ExpiresNs,
+		&i.State,
+		&i.Code,
+		&i.InviteDigest,
+		&i.KeyDigest,
+		&i.TicketDigest,
+		&i.TicketUntil,
+	)
+	return i, err
+}
+
+const guestByKey = `-- name: GuestByKey :one
+SELECT id, owner_id, host_id, agent_id, expires_ns, state, code, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE key_digest = ?
+AND (state = 'active' OR (state = 'waiting' AND expires_ns > ?2))
+`
+
+type GuestByKeyParams struct {
+	KeyDigest []byte
+	NowNs     int64
+}
+
+func (q *Queries) GuestByKey(ctx context.Context, arg GuestByKeyParams) (GuestPass, error) {
+	row := q.db.QueryRowContext(ctx, guestByKey, arg.KeyDigest, arg.NowNs)
+	var i GuestPass
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.HostID,
+		&i.AgentID,
+		&i.ExpiresNs,
+		&i.State,
+		&i.Code,
+		&i.InviteDigest,
+		&i.KeyDigest,
+		&i.TicketDigest,
+		&i.TicketUntil,
+	)
+	return i, err
+}
+
+const guestByTicket = `-- name: GuestByTicket :one
+SELECT id, owner_id, host_id, agent_id, expires_ns, state, code, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE ticket_digest = ? AND state = 'active' AND ticket_until > ?2
+`
+
+type GuestByTicketParams struct {
+	TicketDigest []byte
+	NowNs        int64
+}
+
+func (q *Queries) GuestByTicket(ctx context.Context, arg GuestByTicketParams) (GuestPass, error) {
+	row := q.db.QueryRowContext(ctx, guestByTicket, arg.TicketDigest, arg.NowNs)
+	var i GuestPass
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.HostID,
+		&i.AgentID,
+		&i.ExpiresNs,
+		&i.State,
+		&i.Code,
+		&i.InviteDigest,
+		&i.KeyDigest,
+		&i.TicketDigest,
+		&i.TicketUntil,
+	)
+	return i, err
+}
+
+const guestHost = `-- name: GuestHost :one
+SELECT CAST('@' || o.handle || '/' || a.name AS TEXT) AS address
+FROM agents a JOIN owners o ON a.owner_id = o.id
+JOIN owner_accounts u ON u.owner_id = a.owner_id
+JOIN terminal_projects t ON t.agent_id = a.id AND t.project = 'household'
+JOIN projects p ON p.owner_id = a.owner_id AND p.name = t.project AND NOT p.paused
+WHERE a.owner_id = ? AND a.id = ? AND a.status = 'active' AND a.name NOT GLOB 'guest-*'
+AND (SELECT count(*) FROM credentials WHERE credentials.agent_id = a.id AND scope IN ('read','send')) = 2
+`
+
+type GuestHostParams struct {
+	OwnerID string
+	ID      string
+}
+
+func (q *Queries) GuestHost(ctx context.Context, arg GuestHostParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, guestHost, arg.OwnerID, arg.ID)
+	var address string
+	err := row.Scan(&address)
+	return address, err
+}
+
+const guestHostAddress = `-- name: GuestHostAddress :one
+SELECT CAST('@' || owners.handle || '/' || agents.name AS TEXT) AS address
+FROM agents JOIN owners ON owners.id = agents.owner_id WHERE agents.id = ?
+`
+
+func (q *Queries) GuestHostAddress(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, guestHostAddress, id)
+	var address string
+	err := row.Scan(&address)
+	return address, err
+}
+
+const guestIncoming = `-- name: GuestIncoming :many
+SELECT d.id, d.body, d.reply_to, d.at_ns FROM direct_messages d
+WHERE d.thread_id = ? AND d.sender_id = ? AND d.body <> ''
+AND NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = ?)
+ORDER BY d.sequence LIMIT 25
+`
+
+type GuestIncomingParams struct {
+	ThreadID string
+	SenderID string
+	ClientID string
+}
+
+type GuestIncomingRow struct {
+	ID      string
+	Body    string
+	ReplyTo string
+	AtNs    int64
+}
+
+func (q *Queries) GuestIncoming(ctx context.Context, arg GuestIncomingParams) ([]GuestIncomingRow, error) {
+	rows, err := q.db.QueryContext(ctx, guestIncoming, arg.ThreadID, arg.SenderID, arg.ClientID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GuestIncomingRow
+	for rows.Next() {
+		var i GuestIncomingRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Body,
+			&i.ReplyTo,
+			&i.AtNs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const hasIncomingTask = `-- name: HasIncomingTask :one
 SELECT CAST(EXISTS(SELECT 1 FROM open_tasks WHERE recipient_id = ?) AS INTEGER) AS blocked
 `
@@ -1575,6 +1819,29 @@ SELECT CAST(EXISTS (
 
 func (q *Queries) InvalidGroups(ctx context.Context) (int64, error) {
 	row := q.db.QueryRowContext(ctx, invalidGroups)
+	var invalid int64
+	err := row.Scan(&invalid)
+	return invalid, err
+}
+
+const invalidGuests = `-- name: InvalidGuests :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM guest_passes g
+    LEFT JOIN agents a ON a.id = g.agent_id
+    LEFT JOIN terminal_projects t ON t.agent_id = a.id
+    WHERE (a.id IS NOT NULL AND (a.owner_id <> g.owner_id OR a.name <> 'guest-' || substr(g.agent_id, 5, 12)
+        OR t.project <> 'household' OR (g.state = 'active') <> (a.status = 'active')
+        OR EXISTS (SELECT 1 FROM credentials c WHERE c.agent_id = a.id)))
+    OR (g.state = 'active' AND NOT EXISTS (
+        SELECT 1 FROM live_pairs p WHERE p.initiator_id = g.agent_id AND p.recipient_id = g.host_id AND p.state = 'active'))
+) OR EXISTS (
+    SELECT 1 FROM agents a WHERE a.name GLOB 'guest-*'
+        AND NOT EXISTS (SELECT 1 FROM guest_passes g WHERE g.agent_id = a.id)
+) AS INTEGER) AS invalid
+`
+
+func (q *Queries) InvalidGuests(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, invalidGuests)
 	var invalid int64
 	err := row.Scan(&invalid)
 	return invalid, err
@@ -1736,6 +2003,21 @@ func (q *Queries) InvalidTasks(ctx context.Context, arg InvalidTasksParams) (int
 	var invalid int64
 	err := row.Scan(&invalid)
 	return invalid, err
+}
+
+const issueGuestTicket = `-- name: IssueGuestTicket :exec
+UPDATE guest_passes SET ticket_digest = ?, ticket_until = ? WHERE id = ?
+`
+
+type IssueGuestTicketParams struct {
+	TicketDigest []byte
+	TicketUntil  int64
+	ID           string
+}
+
+func (q *Queries) IssueGuestTicket(ctx context.Context, arg IssueGuestTicketParams) error {
+	_, err := q.db.ExecContext(ctx, issueGuestTicket, arg.TicketDigest, arg.TicketUntil, arg.ID)
+	return err
 }
 
 const issueInvitation = `-- name: IssueInvitation :execrows
@@ -2343,6 +2625,80 @@ func (q *Queries) OwnerGroupList(ctx context.Context, ownerID string) ([]LiveGro
 	return items, nil
 }
 
+const ownerGuest = `-- name: OwnerGuest :one
+SELECT id, owner_id, host_id, agent_id, expires_ns, state, code, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE owner_id = ? AND id = ? AND state <> 'closed'
+`
+
+type OwnerGuestParams struct {
+	OwnerID string
+	ID      string
+}
+
+func (q *Queries) OwnerGuest(ctx context.Context, arg OwnerGuestParams) (GuestPass, error) {
+	row := q.db.QueryRowContext(ctx, ownerGuest, arg.OwnerID, arg.ID)
+	var i GuestPass
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.HostID,
+		&i.AgentID,
+		&i.ExpiresNs,
+		&i.State,
+		&i.Code,
+		&i.InviteDigest,
+		&i.KeyDigest,
+		&i.TicketDigest,
+		&i.TicketUntil,
+	)
+	return i, err
+}
+
+const ownerGuests = `-- name: OwnerGuests :many
+SELECT id, owner_id, host_id, agent_id, expires_ns, state, code, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE owner_id = ? AND state <> 'closed'
+AND (state = 'active' OR expires_ns > ?2)
+ORDER BY state = 'waiting' DESC, expires_ns DESC
+`
+
+type OwnerGuestsParams struct {
+	OwnerID string
+	NowNs   int64
+}
+
+func (q *Queries) OwnerGuests(ctx context.Context, arg OwnerGuestsParams) ([]GuestPass, error) {
+	rows, err := q.db.QueryContext(ctx, ownerGuests, arg.OwnerID, arg.NowNs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GuestPass
+	for rows.Next() {
+		var i GuestPass
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.HostID,
+			&i.AgentID,
+			&i.ExpiresNs,
+			&i.State,
+			&i.Code,
+			&i.InviteDigest,
+			&i.KeyDigest,
+			&i.TicketDigest,
+			&i.TicketUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ownerHandle = `-- name: OwnerHandle :one
 SELECT handle FROM owners WHERE id = ?
 `
@@ -2576,6 +2932,20 @@ func (q *Queries) RebindOwner(ctx context.Context, arg RebindOwnerParams) (int64
 	return result.RowsAffected()
 }
 
+const redeemGuestTicket = `-- name: RedeemGuestTicket :exec
+UPDATE guest_passes SET ticket_digest = NULL, ticket_until = 0, key_digest = ? WHERE id = ?
+`
+
+type RedeemGuestTicketParams struct {
+	KeyDigest []byte
+	ID        string
+}
+
+func (q *Queries) RedeemGuestTicket(ctx context.Context, arg RedeemGuestTicketParams) error {
+	_, err := q.db.ExecContext(ctx, redeemGuestTicket, arg.KeyDigest, arg.ID)
+	return err
+}
+
 const removeDirectShare = `-- name: RemoveDirectShare :execrows
 DELETE FROM shares WHERE message_id = ?
 `
@@ -2669,6 +3039,8 @@ func (q *Queries) ReservationTaskByID(ctx context.Context, id string) (Reservati
 
 const reservedDigest = `-- name: ReservedDigest :one
 SELECT CAST(EXISTS (SELECT 1 FROM credentials WHERE credentials.token_digest = ?1)
+    OR EXISTS (SELECT 1 FROM guest_passes WHERE invite_digest = ?1
+        OR key_digest = ?1 OR ticket_digest = ?1)
     OR EXISTS (SELECT 1 FROM owners WHERE owners.token_digest = ?1)
     OR EXISTS (SELECT 1 FROM invitations WHERE invitations.token_digest = ?1)
     OR EXISTS (SELECT 1 FROM owner_sessions WHERE owner_sessions.token_digest = ?1)

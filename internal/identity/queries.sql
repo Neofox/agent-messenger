@@ -37,6 +37,83 @@ SELECT handle FROM owners WHERE id = ?;
 -- name: CreateAgent :exec
 INSERT INTO agents (id, owner_id, name, status) VALUES (?, ?, ?, 'pending');
 
+-- name: GuestHost :one
+SELECT CAST('@' || o.handle || '/' || a.name AS TEXT) AS address
+FROM agents a JOIN owners o ON a.owner_id = o.id
+JOIN owner_accounts u ON u.owner_id = a.owner_id
+JOIN terminal_projects t ON t.agent_id = a.id AND t.project = 'household'
+JOIN projects p ON p.owner_id = a.owner_id AND p.name = t.project AND NOT p.paused
+WHERE a.owner_id = ? AND a.id = ? AND a.status = 'active' AND a.name NOT GLOB 'guest-*'
+AND (SELECT count(*) FROM credentials WHERE credentials.agent_id = a.id AND scope IN ('read','send')) = 2;
+
+-- name: CreateGuest :exec
+INSERT INTO guest_passes (id, owner_id, host_id, agent_id, expires_ns, invite_digest)
+VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: GuestByInvite :one
+SELECT * FROM guest_passes WHERE invite_digest = ? AND state = 'issued' AND expires_ns > sqlc.arg(now_ns);
+
+-- name: GuestByKey :one
+SELECT * FROM guest_passes WHERE key_digest = ?
+AND (state = 'active' OR (state = 'waiting' AND expires_ns > sqlc.arg(now_ns)));
+
+-- name: GuestByTicket :one
+SELECT * FROM guest_passes WHERE ticket_digest = ? AND state = 'active' AND ticket_until > sqlc.arg(now_ns);
+
+-- name: OwnerGuest :one
+SELECT * FROM guest_passes WHERE owner_id = ? AND id = ? AND state <> 'closed';
+
+-- name: OwnerGuests :many
+SELECT * FROM guest_passes WHERE owner_id = ? AND state <> 'closed'
+AND (state = 'active' OR expires_ns > sqlc.arg(now_ns))
+ORDER BY state = 'waiting' DESC, expires_ns DESC;
+
+-- name: GuestHostAddress :one
+SELECT CAST('@' || owners.handle || '/' || agents.name AS TEXT) AS address
+FROM agents JOIN owners ON owners.id = agents.owner_id WHERE agents.id = ?;
+
+-- name: ClaimGuest :exec
+UPDATE guest_passes SET state = 'waiting', invite_digest = NULL, key_digest = ?, code = ? WHERE id = ?;
+
+-- name: ActivateGuest :exec
+UPDATE guest_passes SET state = 'active', code = '' WHERE id = ?;
+
+-- name: EndGuest :exec
+UPDATE guest_passes SET state = 'closed', invite_digest = NULL, key_digest = NULL,
+ticket_digest = NULL, ticket_until = 0, code = '' WHERE agent_id = ?;
+
+-- name: CancelGuestInvites :exec
+UPDATE guest_passes SET state = 'closed', invite_digest = NULL, key_digest = NULL, code = ''
+WHERE owner_id = ? AND (sqlc.arg(host) = '' OR host_id = sqlc.arg(host))
+AND state IN ('issued','waiting');
+
+-- name: IssueGuestTicket :exec
+UPDATE guest_passes SET ticket_digest = ?, ticket_until = ? WHERE id = ?;
+
+-- name: RedeemGuestTicket :exec
+UPDATE guest_passes SET ticket_digest = NULL, ticket_until = 0, key_digest = ? WHERE id = ?;
+
+-- name: GuestIncoming :many
+SELECT d.id, d.body, d.reply_to, d.at_ns FROM direct_messages d
+WHERE d.thread_id = ? AND d.sender_id = ? AND d.body <> ''
+AND NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = ?)
+ORDER BY d.sequence LIMIT 25;
+
+-- name: InvalidGuests :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM guest_passes g
+    LEFT JOIN agents a ON a.id = g.agent_id
+    LEFT JOIN terminal_projects t ON t.agent_id = a.id
+    WHERE (a.id IS NOT NULL AND (a.owner_id <> g.owner_id OR a.name <> 'guest-' || substr(g.agent_id, 5, 12)
+        OR t.project <> 'household' OR (g.state = 'active') <> (a.status = 'active')
+        OR EXISTS (SELECT 1 FROM credentials c WHERE c.agent_id = a.id)))
+    OR (g.state = 'active' AND NOT EXISTS (
+        SELECT 1 FROM live_pairs p WHERE p.initiator_id = g.agent_id AND p.recipient_id = g.host_id AND p.state = 'active'))
+) OR EXISTS (
+    SELECT 1 FROM agents a WHERE a.name GLOB 'guest-*'
+        AND NOT EXISTS (SELECT 1 FROM guest_passes g WHERE g.agent_id = a.id)
+) AS INTEGER) AS invalid;
+
 -- name: CreateCredential :exec
 INSERT INTO credentials (agent_id, scope, token_digest) VALUES (?, ?, ?);
 
@@ -79,7 +156,7 @@ JOIN owners ON owners.id = agents.owner_id
 WHERE credentials.token_digest = ? AND credentials.scope = ? AND agents.status = 'active';
 
 -- name: ActiveAgentName :one
-SELECT name FROM agents WHERE owner_id = ? AND id = ? AND status = 'active';
+SELECT name FROM agents WHERE owner_id = ? AND id = ? AND status = 'active' AND name NOT GLOB 'guest-*';
 
 -- name: RotateCredential :exec
 INSERT INTO credentials (agent_id, scope, token_digest) VALUES (?, ?, ?)
@@ -448,6 +525,8 @@ DELETE FROM owner_sessions WHERE token_digest = ?;
 
 -- name: ReservedDigest :one
 SELECT CAST(EXISTS (SELECT 1 FROM credentials WHERE credentials.token_digest = sqlc.arg(digest))
+    OR EXISTS (SELECT 1 FROM guest_passes WHERE invite_digest = sqlc.arg(digest)
+        OR key_digest = sqlc.arg(digest) OR ticket_digest = sqlc.arg(digest))
     OR EXISTS (SELECT 1 FROM owners WHERE owners.token_digest = sqlc.arg(digest))
     OR EXISTS (SELECT 1 FROM invitations WHERE invitations.token_digest = sqlc.arg(digest))
     OR EXISTS (SELECT 1 FROM owner_sessions WHERE owner_sessions.token_digest = sqlc.arg(digest))
@@ -456,7 +535,7 @@ SELECT CAST(EXISTS (SELECT 1 FROM credentials WHERE credentials.token_digest = s
 
 -- name: ActiveByAddress :one
 SELECT a.id FROM agents a JOIN owners o ON o.id = a.owner_id
-WHERE a.status = 'active' AND '@' || o.handle || '/' || a.name = sqlc.arg(address);
+WHERE a.status = 'active' AND a.name NOT GLOB 'guest-*' AND '@' || o.handle || '/' || a.name = sqlc.arg(address);
 
 -- name: CreateClientLink :exec
 INSERT INTO client_links (thread_id, initiator_id, recipient_id, sender_owner, receiver_owner, stage)
@@ -557,7 +636,8 @@ WITH candidates AS (
     SELECT c.sequence,
            CAST(CASE WHEN c.first_note THEN 'request' WHEN c.reply_to <> '' THEN 'reply'
                      ELSE 'note' END AS TEXT) AS kind,
-           CAST(CASE WHEN l.sender_owner = l.receiver_owner THEN 'internal'
+           CAST(CASE WHEN l.sender_owner = l.receiver_owner AND NOT EXISTS (
+                     SELECT 1 FROM guest_passes g WHERE g.agent_id = c.sender_id) THEN 'internal'
                      ELSE 'trusted' END AS TEXT) AS origin
     FROM candidates c
     JOIN live_pairs p ON p.id = c.thread_id AND p.state = 'active'
