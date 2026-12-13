@@ -830,9 +830,15 @@ async function guestFlow(setup: string) {
     await guestPage.goto(proxy.origin + "/guest#@alex/pico?invalid");
     await expect(hostField).toHaveValue("");
     await guestPage.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: proxy.origin });
-    await guestPage.goto("about:blank");
+    const inviteField = guestPage.getByLabel("One-time invite credential");
+    await guestPage.goto(proxy.origin + "/guest#@sam/other");
+    await expect(hostField).toHaveValue("@sam/other");
+    await inviteField.fill(secret);
+    await guestPage.getByRole("checkbox").check();
     await guestPage.goto(link);
     await expect(hostField).toHaveValue(consent.host);
+    await expect(inviteField).toHaveValue("");
+    await expect(guestPage.getByRole("checkbox")).not.toBeChecked();
     await button(guestPage, "Copy Muse prompt").click();
     const prompt = await guestPage.evaluate(() => navigator.clipboard.readText());
     expect(prompt).toContain(consent.host);
@@ -864,6 +870,10 @@ async function guestFlow(setup: string) {
     expect(wake).not.toContain(key);
     await button(guestPage, "Clear key").click();
     await expect(keyField).toHaveValue("");
+    await guestPage.goto(proxy.origin + "/guest#@sam/new");
+    await expect(hostField).toHaveValue("@sam/new");
+    await expect(guestPage.locator("#code")).toHaveText("");
+    await expect(keyField).toBeHidden();
     await guestContext.close();
     guest = { ...waiting, secret: key };
   } else guest = await post("join", secret, consent);

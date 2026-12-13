@@ -159,7 +159,7 @@ func (s *Service) serveGuestWake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	board := s.wake.latest.Load()
-	if board == nil || time.Since(time.Unix(board.At, 0)) > 30*time.Second {
+	if board == nil || time.Since(time.Unix(board.At, 0)).Abs() > 30*time.Second {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}

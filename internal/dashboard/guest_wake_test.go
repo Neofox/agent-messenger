@@ -136,12 +136,31 @@ func TestGuestWake(t *testing.T) {
 	call("unlisten", "{}", 200)
 	board(fresh, "")
 	call("inbox", "{}", 200)
+	ingress = newGuestIngress("room.example", s)
 	expired := listen()
-	now = now.Add(25 * time.Hour)
+	registration := s.wake.registrations[g.ID]
+	registration.expires = now
+	s.wake.registrations[g.ID] = registration
 	board(expired, "")
-	now = time.Now().UTC()
 	final := listen()
+	if _, err := s.registry.SendDirect(ctx, host.send, links[0].ThreadID, "second", "hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	board(final, "pending")
 	call("leave", "{}", 200)
-	board(final, "")
+	// The detector may still have the last valid pending snapshot in hand.
 	call("check", "{}", 403)
+	board(final, "")
+}
+
+func TestWakeSnapshotFreshness(t *testing.T) {
+	s := new(Service)
+	for _, offset := range []time.Duration{-time.Minute, time.Minute} {
+		s.wake.latest.Store(&wakeBoard{At: time.Now().Add(offset).Unix()})
+		w := httptest.NewRecorder()
+		s.serveGuestWake(w, httptest.NewRequest("GET", "/guest/wake", nil))
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatal("served a stale or future board")
+		}
+	}
 }
