@@ -165,6 +165,7 @@ func TestShareToolsRejectUntrustedResults(t *testing.T) {
 			`{"items":[` + manifest + "," + otherPeer + `]}`,
 			`{"items":[` + strings.Join(many, ",") + `]}`,
 			strings.Replace(shareList, threadID, messageID, 1),
+			strings.Replace(shareList, "@sam/nova", "@lisa/nova", 1),
 			strings.Replace(shareList, "a/b", "../b", 1),
 			strings.Replace(shareList, `"size":0,`, "", 1),
 			strings.Replace(shareList, `"size":0`, `"size":null`, 1),

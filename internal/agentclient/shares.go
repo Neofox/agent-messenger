@@ -68,7 +68,7 @@ func (c client) manifests(ctx context.Context, key, thread string) ([]sharing.Ma
 		}
 		seen[item.ID] = true
 		if item.From != c.local {
-			if peer != "" && peer != item.From {
+			if !c.validPeer(item.From) || peer != "" && peer != item.From {
 				return nil, errUnavailable
 			}
 			peer = item.From
