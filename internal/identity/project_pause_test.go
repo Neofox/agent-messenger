@@ -46,12 +46,14 @@ func TestProjectPauseClosesOpenLinks(t *testing.T) {
 		for scope, key := range e.credentials() {
 			checkAccess(t, r, key, scope, e.Agent)
 		}
-		if inbox, err := r.ClientInbox(ctx, e.Keys.Read, ""); err != nil || len(inbox.Items) != 0 {
+		if inbox, err := r.ClientInbox(ctx, e.Keys.Read, "all", ""); err != nil || len(inbox.Items) != 0 {
 			t.Fatal("exposed backlog")
 		}
 	}
-	denyInboxAfter(t, r, a.Keys.Read, msg)
-	denyInboxAfter(t, r, b.Keys.Read, first)
+	denyInboxAfter(t, r, a.Keys.Read, "all", msg)
+	denyInboxAfter(t, r, b.Keys.Read, "requests", first)
+	checkNotices(t, r, a, "", nil, "", 0)
+	denyNotices(t, r, a.Keys.Read, active)
 	for _, pair := range [][2]enrollment{{a, b}, {b, a}, {next, b}, {b, next}} {
 		if link, err := r.ClientStart(ctx, pair[0].Keys.Send, pair[1].Agent.Address, "fresh", "new note"); err != ErrDenied || link != (ClientLink{}) {
 			t.Fatal("paused project accepted a new request")
@@ -78,16 +80,18 @@ func TestProjectPauseClosesOpenLinks(t *testing.T) {
 	if r.DecidePair(ctx, a.Owner.Token, fresh, "allow") != nil || r.DecidePair(ctx, b.Owner.Token, fresh, "accept") != nil {
 		t.Fatal("could not grant fresh consent")
 	}
+	checkNotices(t, r, a, "", []ContactNotice{{ThreadID: fresh, Peer: b.Agent.Address}}, "", 0)
+	denyNotices(t, r, a.Keys.Read, active)
 	if _, err := r.ClientRead(ctx, a.Keys.Read, active, msg); err != ErrDenied {
 		t.Fatal("recovered closed message")
 	}
 	if _, err := r.SendDirect(ctx, b.Keys.Send, active, "reply", "queued", ""); err != ErrDenied {
 		t.Fatal("replayed prior send")
 	}
-	if inbox, err := r.ClientInbox(ctx, a.Keys.Read, ""); err != nil || len(inbox.Items) != 0 {
+	if inbox, err := r.ClientInbox(ctx, a.Keys.Read, "all", ""); err != nil || len(inbox.Items) != 0 {
 		t.Fatal("released backlog")
 	}
-	if inbox, err := r.ClientInbox(ctx, b.Keys.Read, ""); err != nil || len(inbox.Items) != 1 || inbox.Items[0].ThreadID != fresh {
+	if inbox, err := r.ClientInbox(ctx, b.Keys.Read, "all", ""); err != nil || len(inbox.Items) != 1 || inbox.Items[0].ThreadID != fresh {
 		t.Fatal("expected only the new first note")
 	}
 }
@@ -110,6 +114,14 @@ func TestProjectPauseIsolation(t *testing.T) {
 	if r.DecidePair(ctx, a.Owner.Token, own, "allow") != nil || r.DecidePair(ctx, b.Owner.Token, link, "allow") != nil {
 		t.Fatal("consent")
 	}
+	checkUnrelated := func() {
+		t.Helper()
+		checkNotices(t, r, collision, "", []ContactNotice{{ThreadID: link, Peer: peer.Agent.Address}}, "", 0)
+		if inbox, err := r.ClientInbox(ctx, peer.Keys.Read, "internal", ""); err != nil || len(inbox.Items) != 1 || inbox.Items[0].ThreadID != link {
+			t.Fatal("unrelated project affected inbox", err)
+		}
+	}
+	checkUnrelated()
 	before, err := r.Audit(ctx, b.Owner.Token)
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +132,7 @@ func TestProjectPauseIsolation(t *testing.T) {
 	if _, err := r.ClientStart(ctx, reviewer.Keys.Send, writer.Agent.Address, "another", firstNote); err != ErrDenied {
 		t.Fatal("paused project accepted a start")
 	}
+	checkUnrelated()
 	expectLinks(t, r, collision, ClientLink{link, peer.Agent.Address, "active"})
 	expectLinks(t, r, a, ClientLink{shared, b.Agent.Address, "pending"})
 	if err := r.SetProjectPaused(ctx, a.Owner.Token, "kite", false); err != nil {
@@ -130,6 +143,7 @@ func TestProjectPauseIsolation(t *testing.T) {
 	}
 	expectLinks(t, r, writer)
 	expectLinks(t, r, reviewer)
+	checkUnrelated()
 	expectLinks(t, r, collision, ClientLink{link, peer.Agent.Address, "active"})
 	expectLinks(t, r, a, ClientLink{shared, b.Agent.Address, "pending"})
 }

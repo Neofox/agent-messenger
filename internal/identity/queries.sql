@@ -278,31 +278,57 @@ ORDER BY o.handle, peer.name;
 -- Exact targets (anchors, reads and acknowledgements) may already be
 -- acknowledged. Only the queue filters acknowledgements and applies a cursor.
 WITH candidates AS (
-    SELECT d.sequence, d.thread_id, d.sender_id
+    SELECT d.sequence, d.thread_id, d.sender_id, d.first_note, d.reply_to
     FROM direct_messages d
     WHERE d.id = sqlc.arg(message_id) AND sqlc.arg(message_id) <> ''
     UNION ALL
-    SELECT d.sequence, d.thread_id, d.sender_id
+    SELECT d.sequence, d.thread_id, d.sender_id, d.first_note, d.reply_to
     FROM direct_messages d
     WHERE sqlc.arg(message_id) = '' AND d.sequence > sqlc.arg(after_sequence)
         AND NOT EXISTS (
             SELECT 1 FROM client_acks a WHERE a.client_id = sqlc.arg(client_id) AND a.message_id = d.id
         )
-), page AS (
-    SELECT c.sequence, COUNT(*) OVER () AS total
+), incoming AS (
+    SELECT c.sequence,
+           CAST(CASE WHEN c.first_note THEN 'request' WHEN c.reply_to <> '' THEN 'reply'
+                     ELSE 'note' END AS TEXT) AS kind,
+           CAST(CASE WHEN l.sender_owner = l.receiver_owner THEN 'internal'
+                     ELSE 'trusted' END AS TEXT) AS origin
     FROM candidates c
     JOIN live_pairs p ON p.id = c.thread_id AND p.state = 'active'
+    JOIN client_links l ON l.thread_id = p.id
     WHERE (p.initiator_id = c.sender_id AND p.recipient_id = sqlc.arg(client_id))
        OR (p.recipient_id = c.sender_id AND p.initiator_id = sqlc.arg(client_id))
-    ORDER BY c.sequence
+), page AS (
+    SELECT sequence, kind, origin, COUNT(*) OVER () AS total
+    FROM incoming
+    WHERE CAST(sqlc.arg(inbox_view) AS TEXT) = 'all' OR sqlc.arg(inbox_view) = origin
+       OR (sqlc.arg(inbox_view) = 'requests' AND kind = 'request')
+       OR (sqlc.arg(inbox_view) = 'replies' AND kind = 'reply')
+       OR (sqlc.arg(inbox_view) = 'notes' AND kind = 'note')
+    ORDER BY sequence
     LIMIT 25
 )
-SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, page.total
+SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, page.kind, page.origin, page.total
 FROM page
 JOIN direct_messages d ON d.sequence = page.sequence
 JOIN agents sender ON sender.id = d.sender_id
 JOIN owners o ON o.id = sender.owner_id
 ORDER BY d.sequence;
+
+-- name: ClientNotices :many
+-- Only the initiator sees a receipt. Its order is the opening commit,
+-- independent of the approval time, later traffic and acknowledgements.
+SELECT d.sequence, d.thread_id, o.handle, peer.name, COUNT(*) OVER () AS total
+FROM live_pairs p
+JOIN direct_messages d ON d.thread_id = p.id AND d.sender_id = p.initiator_id AND d.first_note
+JOIN agents peer ON peer.id = p.recipient_id
+JOIN owners o ON o.id = peer.owner_id
+WHERE p.initiator_id = sqlc.arg(client_id) AND p.state = 'active'
+    AND ((d.thread_id = sqlc.arg(thread_id) AND sqlc.arg(thread_id) <> '')
+      OR (sqlc.arg(thread_id) = '' AND d.sequence > sqlc.arg(after_sequence)))
+ORDER BY d.sequence
+LIMIT 25;
 
 -- name: ClientMessageBody :one
 -- Only an exact read uses a sequence authorized above in the same transaction.

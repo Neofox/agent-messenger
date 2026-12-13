@@ -10,6 +10,7 @@ import (
 
 	"agent-messenger/internal/clientid"
 	"agent-messenger/internal/identity/dbgen"
+	"agent-messenger/internal/inbox"
 )
 
 // ClaimClient binds an exact invitation address to the client's initial grants.
@@ -98,6 +99,7 @@ func (r *Registry) ClientConversations(ctx context.Context, ownerToken string) (
 // ClientMessage carries incoming metadata. Only ClientRead populates Body.
 type ClientMessage struct {
 	ThreadID, ID, From, ReplyTo, Body string
+	Kind, Origin                      string
 	At                                time.Time
 }
 
@@ -111,16 +113,19 @@ type InboxPage struct {
 
 // ClientInbox lists one page of received messages without acknowledging them.
 // Anchor lookup, queue count and page selection share one transaction.
-func (r *Registry) ClientInbox(ctx context.Context, readKey, after string) (InboxPage, error) {
+func (r *Registry) ClientInbox(ctx context.Context, readKey, view, after string) (InboxPage, error) {
+	if !inbox.ValidView(view) || view == "system" {
+		return InboxPage{}, ErrDenied
+	}
 	var page InboxPage
 	err := r.write(ctx, func(q *dbgen.Queries) error {
 		clientID, err := activeClient(ctx, q, readKey, "read")
 		if err != nil {
 			return err
 		}
-		params := dbgen.ClientIncomingParams{ClientID: clientID}
+		params := dbgen.ClientIncomingParams{ClientID: clientID, InboxView: view}
 		if after != "" {
-			anchor, err := incomingTarget(ctx, q, clientID, after)
+			anchor, err := incomingTarget(ctx, q, clientID, view, after)
 			if err != nil {
 				return err
 			}
@@ -135,21 +140,25 @@ func (r *Registry) ClientInbox(ctx context.Context, readKey, after string) (Inbo
 			page.Items = append(page.Items, incomingMetadata(row))
 		}
 		if len(rows) > 0 {
-			total := rows[0].Total
-			if total < int64(len(rows)) || total > math.MaxInt {
-				return errStore
-			}
-			page.Remaining = int(total) - len(rows)
-			if page.Remaining > 0 {
-				page.Next = rows[len(rows)-1].ID
-			}
+			page.Remaining, page.Next, err = pageContinuation(rows[0].Total, len(rows), rows[len(rows)-1].ID)
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return InboxPage{}, err
 	}
 	return page, nil
+}
+
+// pageContinuation checks the count for the authorized, filtered rows.
+func pageContinuation(total int64, count int, lastID string) (int, string, error) {
+	if total < int64(count) || total > math.MaxInt {
+		return 0, "", errStore
+	}
+	if int(total) == count {
+		return 0, "", nil
+	}
+	return int(total) - count, lastID, nil
 }
 
 // ClientRead retrieves one incoming message on a still-active link.
@@ -173,14 +182,14 @@ func (r *Registry) ClientRead(ctx context.Context, readKey, threadID, id string)
 func incomingMetadata(row dbgen.ClientIncomingRow) ClientMessage {
 	return ClientMessage{
 		ThreadID: row.ThreadID, ID: row.ID, From: address(row.Handle, row.Name),
-		At: time.Unix(0, row.AtNs).UTC(), ReplyTo: row.ReplyTo,
+		At: time.Unix(0, row.AtNs).UTC(), ReplyTo: row.ReplyTo, Kind: row.Kind, Origin: row.Origin,
 	}
 }
 
 // Anchors, reads and acknowledgements require live incoming history, even
 // when a previous acknowledgement has removed the target from the queue.
-func incomingTarget(ctx context.Context, q *dbgen.Queries, clientID, id string) (dbgen.ClientIncomingRow, error) {
-	rows, err := q.ClientIncoming(ctx, dbgen.ClientIncomingParams{ClientID: clientID, MessageID: id})
+func incomingTarget(ctx context.Context, q *dbgen.Queries, clientID, view, id string) (dbgen.ClientIncomingRow, error) {
+	rows, err := q.ClientIncoming(ctx, dbgen.ClientIncomingParams{ClientID: clientID, InboxView: view, MessageID: id})
 	if err != nil {
 		return dbgen.ClientIncomingRow{}, err
 	}
@@ -198,7 +207,7 @@ func clientThreadMessage(ctx context.Context, q *dbgen.Queries, readKey, threadI
 	if err != nil {
 		return "", dbgen.ClientIncomingRow{}, err
 	}
-	row, err := incomingTarget(ctx, q, clientID, id)
+	row, err := incomingTarget(ctx, q, clientID, "all", id)
 	if err != nil {
 		return "", dbgen.ClientIncomingRow{}, err
 	}

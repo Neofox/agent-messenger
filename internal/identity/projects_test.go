@@ -59,7 +59,7 @@ func TestPrivateProjectConsent(t *testing.T) {
 		t.Fatal("denied starts left residue")
 	}
 	id := startLink(t, r, writer, reviewer, "first")
-	if inbox, err := r.ClientInbox(ctx, reviewer.Keys.Read, ""); err != nil || len(inbox.Items) != 0 {
+	if inbox, err := r.ClientInbox(ctx, reviewer.Keys.Read, "all", ""); err != nil || len(inbox.Items) != 0 {
 		t.Fatal("project implied consent")
 	}
 	if r.DecidePair(ctx, b.Token, id, "allow") != ErrDenied || r.DecidePair(ctx, a.Token, id, "allow") != nil {
@@ -69,7 +69,7 @@ func TestPrivateProjectConsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = profile.reopen(t)
-	inbox, err := r.ClientInbox(ctx, reviewer.Keys.Read, "")
+	inbox, err := r.ClientInbox(ctx, reviewer.Keys.Read, "all", "")
 	if err != nil || len(inbox.Items) != 1 {
 		t.Fatal("private pair did not survive restart")
 	}
@@ -111,10 +111,12 @@ func TestLiveProjectEligibility(t *testing.T) {
 					t.Error("sent or retried")
 				}
 			}
-			if inbox, err := r.ClientInbox(ctx, b.Keys.Read, ""); err != nil || len(inbox.Items) != 0 {
+			if inbox, err := r.ClientInbox(ctx, b.Keys.Read, "all", ""); err != nil || len(inbox.Items) != 0 {
 				t.Error("disclosed queue")
 			}
-			denyInboxAfter(t, r, b.Keys.Read, msg)
+			denyInboxAfter(t, r, b.Keys.Read, "notes", msg)
+			checkNotices(t, r, a, "", nil, "", 0)
+			denyNotices(t, r, a.Keys.Read, id)
 			if m, err := r.ClientRead(ctx, b.Keys.Read, id, msg); err != ErrDenied || m != (ClientMessage{}) {
 				t.Error("read body")
 			}

@@ -85,7 +85,7 @@ func TestClaimClient(t *testing.T) {
 	for scope, key := range (enrollment{Keys: keys}).credentials() {
 		checkAccess(t, r, key, scope, Agent{})
 	}
-	if _, err := r.ClientInbox(ctx, keys.Read, ""); err != ErrDenied {
+	if _, err := r.ClientInbox(ctx, keys.Read, "all", ""); err != ErrDenied {
 		t.Fatal("pending inbox exposed")
 	}
 	if r.Approve(ctx, a.Owner.Token, id) != ErrDenied {
@@ -227,14 +227,14 @@ func TestClientInbox(t *testing.T) {
 	}
 	denyInbox := func(key string) {
 		t.Helper()
-		denyInboxAfter(t, r, key, "")
-		denyInboxAfter(t, r, key, first)
+		denyInboxAfter(t, r, key, "all", "")
+		denyInboxAfter(t, r, key, "all", first)
 		denyRead(key, id, first)
 	}
 	empty := func() {
 		t.Helper()
-		checkInboxPage(t, r, nova, "", nil, "", 0)
-		denyInboxAfter(t, r, nova.Keys.Read, first)
+		checkInboxPage(t, r, nova, "all", "", nil, "", 0)
+		denyInboxAfter(t, r, nova.Keys.Read, "all", first)
 		denyRead(nova.Keys.Read, id, first)
 	}
 	empty()
@@ -269,7 +269,7 @@ func TestClientInbox(t *testing.T) {
 	}
 	denyRead(nova.Keys.Read, id, reply)
 	for _, after := range []string{newID(), first + "\x00", reply, foreign} {
-		denyInboxAfter(t, r, nova.Keys.Read, after)
+		denyInboxAfter(t, r, nova.Keys.Read, "all", after)
 	}
 	next, err := r.SendDirect(ctx, b.Keys.Send, id, "next", "next", reply)
 	if err != nil {
@@ -293,13 +293,13 @@ func TestClientInbox(t *testing.T) {
 		t.Fatal("retry after reopen")
 	}
 	for range 2 {
-		got, err := r.ClientInbox(ctx, nova.Keys.Read, "")
+		got, err := r.ClientInbox(ctx, nova.Keys.Read, "all", "")
 		if err != nil || len(got.Items) != 2 {
 			t.Fatal("incorrect inbox after restart", err)
 		}
 		for i, want := range []ClientMessage{
-			{ThreadID: id, ID: first, From: "@sam/muse", At: when},
-			{ThreadID: id, ID: next, From: "@sam/muse", At: when, ReplyTo: reply},
+			{ThreadID: id, ID: first, From: "@sam/muse", At: when, Kind: "request", Origin: "trusted"},
+			{ThreadID: id, ID: next, From: "@sam/muse", At: when, ReplyTo: reply, Kind: "reply", Origin: "trusted"},
 		} {
 			if got.Items[i] != want {
 				t.Fatal("metadata included content or wrong message")
@@ -328,7 +328,7 @@ func TestClientInbox(t *testing.T) {
 	if _, err := r.SendDirect(ctx, nova.Keys.Send, id, "reply", "reply", first); err != ErrDenied {
 		t.Fatal("obsolete retry")
 	}
-	if got, err := r.ClientInbox(ctx, other.Keys.Read, ""); err != nil || len(got.Items) != 1 || got.Items[0].ID != foreign {
+	if got, err := r.ClientInbox(ctx, other.Keys.Read, "all", ""); err != nil || len(got.Items) != 1 || got.Items[0].ID != foreign {
 		t.Fatal("unrelated pair lost")
 	}
 	if r.Disable(ctx, token, other.Agent.ID) != nil {

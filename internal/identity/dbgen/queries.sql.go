@@ -230,26 +230,38 @@ func (q *Queries) AssignProject(ctx context.Context, arg AssignProjectParams) er
 
 const clientIncoming = `-- name: ClientIncoming :many
 WITH candidates AS (
-    SELECT d.sequence, d.thread_id, d.sender_id
+    SELECT d.sequence, d.thread_id, d.sender_id, d.first_note, d.reply_to
     FROM direct_messages d
     WHERE d.id = ?1 AND ?1 <> ''
     UNION ALL
-    SELECT d.sequence, d.thread_id, d.sender_id
+    SELECT d.sequence, d.thread_id, d.sender_id, d.first_note, d.reply_to
     FROM direct_messages d
     WHERE ?1 = '' AND d.sequence > ?2
         AND NOT EXISTS (
             SELECT 1 FROM client_acks a WHERE a.client_id = ?3 AND a.message_id = d.id
         )
-), page AS (
-    SELECT c.sequence, COUNT(*) OVER () AS total
+), incoming AS (
+    SELECT c.sequence,
+           CAST(CASE WHEN c.first_note THEN 'request' WHEN c.reply_to <> '' THEN 'reply'
+                     ELSE 'note' END AS TEXT) AS kind,
+           CAST(CASE WHEN l.sender_owner = l.receiver_owner THEN 'internal'
+                     ELSE 'trusted' END AS TEXT) AS origin
     FROM candidates c
     JOIN live_pairs p ON p.id = c.thread_id AND p.state = 'active'
+    JOIN client_links l ON l.thread_id = p.id
     WHERE (p.initiator_id = c.sender_id AND p.recipient_id = ?3)
        OR (p.recipient_id = c.sender_id AND p.initiator_id = ?3)
-    ORDER BY c.sequence
+), page AS (
+    SELECT sequence, kind, origin, COUNT(*) OVER () AS total
+    FROM incoming
+    WHERE CAST(?4 AS TEXT) = 'all' OR ?4 = origin
+       OR (?4 = 'requests' AND kind = 'request')
+       OR (?4 = 'replies' AND kind = 'reply')
+       OR (?4 = 'notes' AND kind = 'note')
+    ORDER BY sequence
     LIMIT 25
 )
-SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, page.total
+SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, page.kind, page.origin, page.total
 FROM page
 JOIN direct_messages d ON d.sequence = page.sequence
 JOIN agents sender ON sender.id = d.sender_id
@@ -261,6 +273,7 @@ type ClientIncomingParams struct {
 	MessageID     string
 	AfterSequence int64
 	ClientID      string
+	InboxView     string
 }
 
 type ClientIncomingRow struct {
@@ -271,13 +284,20 @@ type ClientIncomingRow struct {
 	Name     string
 	AtNs     int64
 	ReplyTo  string
+	Kind     string
+	Origin   string
 	Total    int64
 }
 
 // Exact targets (anchors, reads and acknowledgements) may already be
 // acknowledged. Only the queue filters acknowledgements and applies a cursor.
 func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) ([]ClientIncomingRow, error) {
-	rows, err := q.db.QueryContext(ctx, clientIncoming, arg.MessageID, arg.AfterSequence, arg.ClientID)
+	rows, err := q.db.QueryContext(ctx, clientIncoming,
+		arg.MessageID,
+		arg.AfterSequence,
+		arg.ClientID,
+		arg.InboxView,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -293,6 +313,8 @@ func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) 
 			&i.Name,
 			&i.AtNs,
 			&i.ReplyTo,
+			&i.Kind,
+			&i.Origin,
 			&i.Total,
 		); err != nil {
 			return nil, err
@@ -318,6 +340,64 @@ func (q *Queries) ClientMessageBody(ctx context.Context, sequence int64) (string
 	var body string
 	err := row.Scan(&body)
 	return body, err
+}
+
+const clientNotices = `-- name: ClientNotices :many
+SELECT d.sequence, d.thread_id, o.handle, peer.name, COUNT(*) OVER () AS total
+FROM live_pairs p
+JOIN direct_messages d ON d.thread_id = p.id AND d.sender_id = p.initiator_id AND d.first_note
+JOIN agents peer ON peer.id = p.recipient_id
+JOIN owners o ON o.id = peer.owner_id
+WHERE p.initiator_id = ?1 AND p.state = 'active'
+    AND ((d.thread_id = ?2 AND ?2 <> '')
+      OR (?2 = '' AND d.sequence > ?3))
+ORDER BY d.sequence
+LIMIT 25
+`
+
+type ClientNoticesParams struct {
+	ClientID      string
+	ThreadID      string
+	AfterSequence int64
+}
+
+type ClientNoticesRow struct {
+	Sequence int64
+	ThreadID string
+	Handle   string
+	Name     string
+	Total    int64
+}
+
+// Only the initiator sees a receipt. Its order is the opening commit,
+// independent of the approval time, later traffic and acknowledgements.
+func (q *Queries) ClientNotices(ctx context.Context, arg ClientNoticesParams) ([]ClientNoticesRow, error) {
+	rows, err := q.db.QueryContext(ctx, clientNotices, arg.ClientID, arg.ThreadID, arg.AfterSequence)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClientNoticesRow
+	for rows.Next() {
+		var i ClientNoticesRow
+		if err := rows.Scan(
+			&i.Sequence,
+			&i.ThreadID,
+			&i.Handle,
+			&i.Name,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const clientThreads = `-- name: ClientThreads :many
