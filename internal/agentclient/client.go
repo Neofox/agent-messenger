@@ -25,15 +25,18 @@ type client struct {
 
 // RoundTrip makes exactly one request. The numeric destination bypasses
 // DNS, while the server requires the literal localhost authority.
-func (c client) post(route, key string, input, output any) error {
+func (c client) post(ctx context.Context, route, key string, input, output any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	data, err := json.Marshal(input)
 	if err != nil || len(data) > 4096 {
 		return errUnavailable
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	port := strconv.Itoa(c.port)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:"+port+"/api/client/"+route, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, "http://127.0.0.1:"+port+"/api/client/"+route, bytes.NewReader(data))
 	if err != nil {
 		return errUnavailable
 	}
@@ -46,6 +49,9 @@ func (c client) post(route, key string, input, output any) error {
 	transport := http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 8192}
 	resp, err := transport.RoundTrip(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return errUnavailable
 	}
 	defer resp.Body.Close()
@@ -58,15 +64,18 @@ func (c client) post(route, key string, input, output any) error {
 	}
 	const limit = 1 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil || len(body) > limit || json.Unmarshal(body, output, json.RejectUnknownMembers(true)) != nil {
 		return errUnavailable
 	}
 	return nil
 }
 
-func (c client) verify(want identity, scope, key string) error {
+func (c client) verify(ctx context.Context, want identity, scope, key string) error {
 	var got identity
-	if err := c.post("identity", key, map[string]string{"scope": scope}, &got); err != nil {
+	if err := c.post(ctx, "identity", key, map[string]string{"scope": scope}, &got); err != nil {
 		return err
 	}
 	if got != want {
@@ -123,10 +132,10 @@ func (c client) validLink(l link) bool {
 	return l.State == "active" || l.State == "pending" && terminalAddress(l.Peer)
 }
 
-func (c client) start(key, peer, retry, body string) (any, error) {
+func (c client) start(ctx context.Context, key, peer, retry, body string) (any, error) {
 	in := map[string]string{"peer": peer, "key": retry, "body": body}
 	var out link
-	if err := c.post("start", key, in, &out); err != nil {
+	if err := c.post(ctx, "start", key, in, &out); err != nil {
 		return nil, err
 	}
 	if !c.validLink(out) || out.Peer != peer {
@@ -135,11 +144,11 @@ func (c client) start(key, peer, retry, body string) (any, error) {
 	return out, nil
 }
 
-func (c client) threads(key string) (any, error) {
+func (c client) threads(ctx context.Context, key string) (any, error) {
 	var out struct {
 		Items []link `json:"items"`
 	}
-	if err := c.post("threads", key, struct{}{}, &out); err != nil {
+	if err := c.post(ctx, "threads", key, struct{}{}, &out); err != nil {
 		return nil, err
 	}
 	if out.Items == nil {
@@ -155,11 +164,11 @@ func (c client) threads(key string) (any, error) {
 	return out, nil
 }
 
-func (c client) inbox(key string) (any, error) {
+func (c client) inbox(ctx context.Context, key string) (any, error) {
 	var out struct {
 		Items []metadata `json:"items"`
 	}
-	if err := c.post("inbox", key, struct{}{}, &out); err != nil {
+	if err := c.post(ctx, "inbox", key, struct{}{}, &out); err != nil {
 		return nil, err
 	}
 	if out.Items == nil {
@@ -178,10 +187,10 @@ type messageTarget struct {
 	ID       string `json:"id"`
 }
 
-func (c client) ack(key, thread, id string) (any, error) {
+func (c client) ack(ctx context.Context, key, thread, id string) (any, error) {
 	in := messageTarget{ThreadID: thread, ID: id}
 	var out messageTarget
-	if err := c.post("ack", key, in, &out); err != nil {
+	if err := c.post(ctx, "ack", key, in, &out); err != nil {
 		return nil, err
 	}
 	if out != in {
@@ -190,12 +199,12 @@ func (c client) ack(key, thread, id string) (any, error) {
 	return out, nil
 }
 
-func (c client) read(key, thread, id string) (any, error) {
+func (c client) read(ctx context.Context, key, thread, id string) (any, error) {
 	var out struct {
 		metadata
 		Body string `json:"body"`
 	}
-	if err := c.post("read", key, messageTarget{ThreadID: thread, ID: id}, &out); err != nil {
+	if err := c.post(ctx, "read", key, messageTarget{ThreadID: thread, ID: id}, &out); err != nil {
 		return nil, err
 	}
 	if !c.validMetadata(out.metadata) || out.ID != id || out.ThreadID != thread || !validText(out.Body) {
@@ -204,15 +213,15 @@ func (c client) read(key, thread, id string) (any, error) {
 	return out, nil
 }
 
-func (c client) send(key string, args []string, text string) (any, error) {
-	in := map[string]string{"threadId": args[0], "key": args[1], "body": text}
-	if len(args) == 3 {
-		in["replyTo"] = args[2]
+func (c client) send(ctx context.Context, key, thread, retry, text, replyTo string) (any, error) {
+	in := map[string]string{"threadId": thread, "key": retry, "body": text}
+	if replyTo != "" {
+		in["replyTo"] = replyTo
 	}
 	var out struct {
 		ID string `json:"id"`
 	}
-	if err := c.post("send", key, in, &out); err != nil {
+	if err := c.post(ctx, "send", key, in, &out); err != nil {
 		return nil, err
 	}
 	if !encoded(out.ID, 16) {

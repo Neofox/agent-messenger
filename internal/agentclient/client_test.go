@@ -145,7 +145,7 @@ func TestTransportRefusesUnsafeResponses(t *testing.T) {
 		var out struct {
 			ID string `json:"id"`
 		}
-		err := c.post("send", strings.Repeat("A", 43), struct{}{}, &out)
+		err := c.post(t.Context(), "send", strings.Repeat("A", 43), struct{}{}, &out)
 		server.Close()
 		if err == nil || forwarded.Load() {
 			t.Fatal("accepted or forwarded an unsafe response")
@@ -173,7 +173,7 @@ func TestAckRejectsUntrustedEcho(t *testing.T) {
 			}))
 			defer server.Close()
 			c := client{port: server.Listener.Addr().(*net.TCPAddr).Port}
-			if out, err := c.ack(strings.Repeat("A", 43), thread, message); err != errUnavailable || out != nil {
+			if out, err := c.ack(t.Context(), strings.Repeat("A", 43), thread, message); err != errUnavailable || out != nil {
 				t.Fatal("accepted an unsafe acknowledgement")
 			}
 		})
@@ -197,8 +197,8 @@ func TestIncomingPeerAddresses(t *testing.T) {
 			io.WriteString(w, `{"items":[{`+fields+`}]}`)
 		}))
 		c := client{port: server.Listener.Addr().(*net.TCPAddr).Port, local: "@alex/local"}
-		_, inboxErr := c.inbox("key")
-		_, readErr := c.read("key", thread, message)
+		_, inboxErr := c.inbox(t.Context(), "key")
+		_, readErr := c.read(t.Context(), "key", thread, message)
 		server.Close()
 		if (inboxErr == nil) != valid || (readErr == nil) != valid {
 			t.Fatal("incorrect peer address validation")
@@ -233,10 +233,10 @@ func TestContactResponseShapes(t *testing.T) {
 			}))
 			defer server.Close()
 			c := client{port: server.Listener.Addr().(*net.TCPAddr).Port, local: "@alex/local"}
-			if got, err := c.start("key", "@sam/nova", "one", "fixture"); err != errUnavailable || got != nil {
+			if got, err := c.start(t.Context(), "key", "@sam/nova", "one", "fixture"); err != errUnavailable || got != nil {
 				t.Fatal("accepted invalid start")
 			}
-			if got, err := c.threads("key"); err != errUnavailable || got != nil {
+			if got, err := c.threads(t.Context(), "key"); err != errUnavailable || got != nil {
 				t.Fatal("accepted invalid threads")
 			}
 		})

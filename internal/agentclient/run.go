@@ -1,9 +1,10 @@
 //go:build (linux && !android) || (darwin && !ios)
 
-// Package agentclient implements a single foreground action against a local dashboard.
+// Package agentclient implements terminal actions and sessions against a local dashboard.
 package agentclient
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -26,7 +27,7 @@ func (c client) status(p profile) (summary, error) {
 	var failed error
 	for _, scope := range scopes {
 		state := "active"
-		if err := c.verify(p.identity, scope, p.Keys[scope]); err != nil {
+		if err := c.verify(context.Background(), p.identity, scope, p.Keys[scope]); err != nil {
 			failed = err
 			state = err.Error()
 		}
@@ -44,7 +45,7 @@ func (c command) claim(s *store, pass, invitation string) (any, error) {
 	in := map[string]string{"address": p.Address, "invitation": invitation, "readDigest": d.Read, "sendDigest": d.Send, "listenDigest": d.Listen}
 	var got identity
 	// Never remove the prepared file. Even a failed exchange may have consumed the invitation.
-	if err = c.post("claim", "", in, &got); err != nil {
+	if err = c.post(context.Background(), "claim", "", in, &got); err != nil {
 		return nil, err
 	}
 	if got != p.identity {
@@ -54,6 +55,7 @@ func (c command) claim(s *store, pass, invitation string) (any, error) {
 }
 
 func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
+	ctx := context.Background()
 	s, err := openStore(c.file)
 	if err != nil {
 		return nil, errProfile
@@ -83,7 +85,7 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 				return nil, errInput
 			}
 		}
-		if err = c.verify(p.identity, scope, value); err != nil {
+		if err = c.verify(ctx, p.identity, scope, value); err != nil {
 			return nil, err
 		}
 		p.Keys[scope] = value
@@ -97,23 +99,27 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		scope = "send"
 	}
 	key := p.Keys[scope]
-	if err = c.verify(p.identity, scope, key); err != nil {
+	if err = c.verify(ctx, p.identity, scope, key); err != nil {
 		return nil, err
 	}
 	c.local = p.Address
 	switch c.action {
 	case "threads":
-		return c.threads(key)
+		return c.threads(ctx, key)
 	case "start":
-		return c.start(key, c.args[0], c.args[1], value)
+		return c.start(ctx, key, c.args[0], c.args[1], value)
 	case "inbox":
-		return c.inbox(key)
+		return c.inbox(ctx, key)
 	case "ack":
-		return c.ack(key, c.args[0], c.args[1])
+		return c.ack(ctx, key, c.args[0], c.args[1])
 	case "read":
-		return c.read(key, c.args[0], c.args[1])
+		return c.read(ctx, key, c.args[0], c.args[1])
 	case "send":
-		return c.send(key, c.args, value)
+		var replyTo string
+		if len(c.args) == 3 {
+			replyTo = c.args[2]
+		}
+		return c.send(ctx, key, c.args[0], c.args[1], value, replyTo)
 	default:
 		return nil, errInput
 	}
