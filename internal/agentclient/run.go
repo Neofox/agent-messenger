@@ -263,7 +263,7 @@ func (c command) downloadSelection(field, kind string, wanted []sharing.FileInfo
 	return map[string]any{field: c.args[0], "id": c.args[1], "files": len(files), "bytes": total}, nil
 }
 
-// Watch writes only typed counts or a fixed error. Inherited stdout may not
+// Watch and wait write only typed counts or a fixed error. Inherited stdout may not
 // support deadlines. On a stalled consumer, return to main for process exit
 // without issuing another request or attempting a second write.
 func writeWatchLine(out io.Writer, result any) bool {
@@ -286,6 +286,7 @@ func writeWatchLine(out io.Writer, result any) bool {
 }
 
 func (c command) watch(in *os.File, out, prompt io.Writer) int {
+	once := c.action == "wait"
 	pass, _, err := c.readInput(in, prompt)
 	var session *Session
 	if err == nil {
@@ -313,8 +314,16 @@ func (c command) watch(in *os.File, out, prompt io.Writer) int {
 			continue
 		}
 		cursor, last = signal.Cursor, counts
+		// Always advance the cursor, even if the delivery was cleared
+		// between the listen signal and our read-authorized snapshot.
+		if once && counts == (Counts{}) {
+			continue
+		}
 		if !writeWatchLine(out, counts) {
 			return 1
+		}
+		if once {
+			return 0
 		}
 	}
 	writeWatchLine(out, map[string]string{"error": err.Error()})
@@ -325,7 +334,7 @@ func (c command) watch(in *os.File, out, prompt io.Writer) int {
 // responses cross the output boundary, including on partial status failure.
 func Run(args []string, in *os.File, out, prompt io.Writer) int {
 	cmd, err := parse(args)
-	if err == nil && cmd.action == "watch" {
+	if err == nil && (cmd.action == "watch" || cmd.action == "wait") {
 		return cmd.watch(in, out, prompt)
 	}
 	var result any

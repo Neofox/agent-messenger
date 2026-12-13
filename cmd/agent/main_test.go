@@ -427,6 +427,7 @@ func TestAgentProcess(t *testing.T) {
 	run(false, pass, "group-send", thread, audience, "-retry")
 	run(false, pass, "counts", "extra")
 	run(false, pass, "watch", "extra")
+	run(false, pass, "wait", "extra")
 	run(false, pass, "inbox", invitation)
 	run(false, pass, "inbox", message, sent)
 	if got := run(false, pass+text+"\n", "start", address, "-first"); got["error"] != "invalid input" {

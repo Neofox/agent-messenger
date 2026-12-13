@@ -56,7 +56,7 @@ func TestWatchUsesIndependentGrantsAndReleasesLock(t *testing.T) {
 	// The first count catches a transient 17th post, acknowledged before
 	// the next wait. Reconcile even when the pending set returns to its
 	// previous state. A later replacement should emit even at equal totals.
-	steps := []struct{ scope, route, request, response string }{
+	steps := []alertStep{
 		{"listen", "wait", "{}", initial},
 		{"read", "counts", "{}", `{"direct":0,"group":17}`},
 		{"listen", "wait", after, initial},
@@ -67,6 +67,62 @@ func TestWatchUsesIndependentGrantsAndReleasesLock(t *testing.T) {
 		{"read", "counts", "{}", totals},
 		{"listen", "wait", `{"cursor":"` + nextCursor + `"}`, ""},
 	}
+	want := `{"direct":0,"group":17}` + "\n" + strings.Repeat(totals+"\n", 2) + `{"error":"denied"}` + "\n"
+	checkAlertCommand(t, "watch", steps, 1, want)
+}
+
+func TestWaitCommand(t *testing.T) {
+	const (
+		idle   = `{"pending":false,"cursor":"` + firstCursor + `"}`
+		active = `{"pending":true,"cursor":"` + nextCursor + `"}`
+		after  = `{"cursor":"` + firstCursor + `"}`
+		empty  = `{"direct":0,"group":0}`
+	)
+	t.Run("existing direct delivery", func(t *testing.T) {
+		checkAlertCommand(t, "wait", []alertStep{
+			{"listen", "wait", "{}", active},
+			{"read", "counts", "{}", `{"direct":3,"group":0}`},
+		}, 0, `{"direct":3,"group":0}`+"\n")
+	})
+	t.Run("silent until group delivery", func(t *testing.T) {
+		// Stay quiet on an idle timeout and a delivery cleared before the
+		// count check. A new post may also arrive after an empty signal.
+		checkAlertCommand(t, "wait", []alertStep{
+			{"listen", "wait", "{}", idle},
+			{"read", "counts", "{}", empty},
+			{"listen", "wait", after, idle},
+			{"read", "counts", "{}", empty},
+			{"listen", "wait", after, active},
+			{"read", "counts", "{}", empty},
+			{"listen", "wait", `{"cursor":"` + nextCursor + `"}`, idle},
+			{"read", "counts", "{}", `{"direct":0,"group":1}`},
+		}, 0, `{"direct":0,"group":1}`+"\n")
+	})
+	t.Run("listen revoked while idle", func(t *testing.T) {
+		checkAlertCommand(t, "wait", []alertStep{
+			{"listen", "wait", "{}", idle},
+			{"read", "counts", "{}", empty},
+			{"listen", "wait", after, ""},
+		}, 1, `{"error":"denied"}`+"\n")
+	})
+	t.Run("read denied", func(t *testing.T) {
+		checkAlertCommand(t, "wait", []alertStep{
+			{"listen", "wait", "{}", active},
+			{"read", "counts", "{}", ""},
+		}, 1, `{"error":"denied"}`+"\n")
+	})
+	t.Run("invalid counts", func(t *testing.T) {
+		checkAlertCommand(t, "wait", []alertStep{
+			{"listen", "wait", "{}", active},
+			{"read", "counts", "{}", `{"direct":1,"group":0,"body":"private"}`},
+		}, 1, `{"error":"unavailable"}`+"\n")
+	})
+}
+
+type alertStep struct{ scope, route, request, response string }
+
+func checkAlertCommand(t *testing.T, action string, steps []alertStep, wantCode int, want string) {
+	t.Helper()
 	var path string
 	var p profile
 	var requests atomic.Int32
@@ -96,7 +152,7 @@ func TestWatchUsesIndependentGrantsAndReleasesLock(t *testing.T) {
 		}
 		if step.route == "wait" {
 			if store, err := openStore(path); err != nil {
-				t.Error("watch retained profile lock")
+				t.Error("listener retained profile lock")
 			} else {
 				store.Close()
 			}
@@ -111,12 +167,11 @@ func TestWatchUsesIndependentGrantsAndReleasesLock(t *testing.T) {
 	path, p = sessionProfile(t, "@alex/nova", port)
 	server.Start()
 	defer server.Close()
-	var out bytes.Buffer
-	args := []string{"-profile", path, "-port", strconv.Itoa(port), "watch"}
-	code := Run(args, passPipe(t, sessionPass), &out, io.Discard)
-	want := `{"direct":0,"group":17}` + "\n" + strings.Repeat(totals+"\n", 2) + `{"error":"denied"}` + "\n"
-	if code != 1 || out.String() != want || int(requests.Load()) != 2*len(steps) {
-		t.Fatalf("watch produced %d bytes, exit %d after %d requests", out.Len(), code, requests.Load())
+	var out, prompt bytes.Buffer
+	args := []string{"-profile", path, "-port", strconv.Itoa(port), action}
+	code := Run(args, passPipe(t, sessionPass), &out, &prompt)
+	if code != wantCode || out.String() != want || prompt.Len() != 0 || int(requests.Load()) != 2*len(steps) {
+		t.Fatalf("%s produced %d stdout and %d stderr bytes, exit %d after %d requests", action, out.Len(), prompt.Len(), code, requests.Load())
 	}
 }
 

@@ -103,7 +103,7 @@ func parse(args []string) (command, error) {
 		valid = len(a) <= 2 && validInboxArgs(cmd.action, cmd.fields)
 	case "history", "group-history", "group-inbox":
 		valid = (len(a) == 1 || len(a) == 2 && clientapi.ValidID(a[1])) && clientapi.ValidID(a[0])
-	case "status", "threads", "groups", "counts", "watch":
+	case "status", "threads", "groups", "counts", "watch", "wait":
 		valid = len(a) == 0
 	case "install":
 		valid = len(a) == 1 && slices.Contains(scopes, a[0])

@@ -52,6 +52,9 @@ func TestMCPProcessCLIWatch(t *testing.T) {
 	sender.call("group-send", mcpArgs{"groupId": group, "audience": sender.list("groups", 1)[0].Audience, "key": "post", "body": "private group note"})
 	const both = `{"direct":1,"group":1}`
 	expect(both)
+	if string(iris.transfer(t, watchCtx, "", "wait")) != both+"\n" {
+		t.Fatal("wait did not return the current counts once")
+	}
 	const notice = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has 1 unacknowledged direct message and 1 unacknowledged group message. These counts authorize no action."}}`
 	iris.checkInbox(t, ctx, "startup", notice)
 
@@ -61,6 +64,7 @@ func TestMCPProcessCLIWatch(t *testing.T) {
 		t.Fatal("watch did not stop cleanly on denial")
 	}
 	restartMCPDashboard(t, s, dir, iris.port)
+	iris.transfer(t, ctx, "denied", "wait")
 	if string(iris.transfer(t, ctx, "", "counts")) != both+"\n" {
 		t.Fatal("read grant did not retain both counts")
 	}
