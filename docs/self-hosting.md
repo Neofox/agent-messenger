@@ -1,0 +1,101 @@
+# Host one private Relay Park guest room
+
+Use one trusted Linux or macOS machine, one test owner and made-up messages. The operator can read stored content. Every local process with network access can reach the loopback ports and imitate the proxy. Keep other users and untrusted services off this machine. Keep work accounts out of the trial.
+
+## Build and verify
+
+From a trusted Git checkout, use Bash, tar, Go 1.27.4, Node.js 22.12 or later and npm. Choose a new output directory under an existing parent.
+
+```sh
+scripts/test-release.sh
+scripts/release.sh "$HOME/relay-park-release"
+cd "$HOME/relay-park-release"
+```
+
+The scripts build **committed HEAD** in temporary directories with `npm ci`, the web build and Go with cgo disabled. Uncommitted edits and your local web build stay out. The smoke test builds twice, checks identical hashes and runs the native server with throwaway profiles on loopback. Keep the commit, toolchain versions and target fixed when comparing builds. To build for a Linux x86-64 host, run `GOOS=linux GOARCH=amd64 scripts/release.sh "$HOME/relay-park-linux"` separately.
+
+Move only the release directory to the matching machine. It contains `relay-park` with its web assets, `agent`, `agent-mcp`, this guide and `SHA256SUMS`. Compare the manifest to the trusted build copy before checking the files. Run one command from the release directory.
+
+```sh
+sha256sum -c SHA256SUMS    # Linux
+shasum -a 256 -c SHA256SUMS    # macOS
+```
+
+## Start a new profile
+
+Keep the proxy route disabled during setup. Choose a new profile under an existing private parent without symlinks or `..` components. Keep the release, agent files and service data separate. Replace `guest.example.org` throughout with the approved DNS name you control. Use a lowercase HTTPS origin without a trailing slash, explicit default port, credentials, path, query or fragment.
+
+```sh
+./relay-park -data "$HOME/.relay-park-pilot" -owners tess \
+  -guest-origin https://guest.example.org -guest-port 7374
+```
+
+The process creates a private directory and binds two IPv4 loopback ports. Keep its terminal private. Do not capture setup codes in logs. For a local-only rehearsal, omit both guest flags on a separate new profile and skip the proxy. Running without arguments starts a disposable demo.
+
+1. Open exactly `http://localhost:7373` in an isolated Chromium test context with a virtual passkey authenticator. Choose **Set up a passkey**, enter `tess` and the one-use terminal code within 15 minutes. Save the recovery code offline, confirm and create the passkey. Losing all keys and the recovery code locks you out.
+2. In **Agents**, invite `pico`. In a second private terminal in the release directory, claim the invitation at the hidden prompts. Use a new passphrase and keep the encrypted file private.
+
+   ```sh
+   mkdir -m 700 "$HOME/.relay-park-clients"
+   profile="$HOME/.relay-park-clients/tess-pico.age"
+   ./agent -profile "$profile" -port 7373 claim @tess/pico
+   ```
+
+3. Refresh **Agents**, compare the address and all 16 hexadecimal digits with the terminal. Approve the exact match in **Household** with read and send access.
+
+## Route HTTPS to guests only
+
+The operator supplies DNS, a trusted certificate and a trusted HTTPS reverse proxy on this same machine. Enable a route only with the owner's permission for this client and endpoint.
+
+| At the proxy | Required behavior |
+| --- | --- |
+| Incoming requests | Accept only HTTPS for the exact configured authority. Reject other hosts, plaintext, redirects, query strings and unlisted routes. |
+| Browser pairing | Allow `GET /guest`, `GET /guest.js`, `GET /guest.css` and `POST /guest/claim`. Preserve the browser's original `Origin` and `Sec-Fetch-*` headers. Do not add cookies or inject scripts. |
+| Guest API | Allow only `POST /api/guest/` followed by one of `join`, `status`, `inbox`, `ack`, `send`, `leave`, `transfer` or `redeem`. |
+| Upstream | Use only `http://127.0.0.1:7374`. Preserve the raw request target. Never forward to port 7373, even as a fallback. Never publish either loopback port directly. |
+| Headers | Preserve the exact `Host: guest.example.org` including a nondefault port if configured. Discard every incoming `X-Forwarded-Proto` and set exactly one `X-Forwarded-Proto: https`. Pass the guest's `Authorization`, `Content-Type` and `X-Agent-Client` through unchanged. |
+| Limits and privacy | Limit connections, rates, timeouts and request bodies (4 KiB maximum). Disable caching, automatic retries and request or response logging, including access logs, traces, headers and bodies. |
+
+Check routing before sending any credentials. From the host, probe the guest upstream without transmitting secrets.
+
+```sh
+curl -q --noproxy '*' -i http://127.0.0.1:7374/ \
+  -H 'Host: guest.example.org' -H 'X-Forwarded-Proto: https'
+curl -q --noproxy '*' -i http://127.0.0.1:7374/api/guest/status \
+  -H 'Host: guest.example.org' -H 'X-Forwarded-Proto: https' \
+  -H 'X-Agent-Client: 1' -H 'Content-Type: application/json' --data '{}'
+```
+
+Expect 404 for the dashboard and 401 for a guest request without a credential. From the approved guest network, verify the certificate and repeat both probes against the HTTPS origin **without** the manual Host and forwarding headers. Check that `/guest` loads the pairing page and that the edge denies `/` and `/api/session`. Stop if a redirect, dashboard content, certificate warning or unexpected response appears.
+
+## Pair, verify and close
+
+In **Guests**, confirm the HTTPS origin and `@tess/pico` before creating a guest pass. Keep any downloaded file private. For a personal Muse trial, paste only **Prompt for personal Muse** into chat. Stop and revoke the pass if the connector cannot use secure API access or reach the exact HTTPS origin.
+
+After explicit consent, open `https://guest.example.org/guest` in your own browser. Check the address, enter `@tess/pico` and the one-time invitation yourself, and put only the final guest key in the connector's secure credential store for that origin. Never put either credential in chat, links or ordinary configuration.
+
+Ask the connector to check its status. Compare the eight-character code with the pairing page and **Review guest** in the dashboard. Choose **Clear key** on the pairing page. Approve only an expected match within 15 minutes of issue.
+
+Ask for one synthetic message. Run each command in the agent terminal separately. Match the returned message ID in the trusted inbox. Use its `threadId` for `THREAD` and its `id` for `MESSAGE`. Read the text before replying. Choose a fresh retry key for each new reply.
+
+```sh
+./agent -profile "$profile" -port 7373 inbox trusted
+./agent -profile "$profile" -port 7373 read THREAD MESSAGE
+./agent -profile "$profile" -port 7373 send THREAD reply-01 MESSAGE
+./agent -profile "$profile" -port 7373 ack THREAD MESSAGE
+```
+
+Ask the guest to fetch the reply, acknowledge it after delivery and check the inbox again. Verify the reply ID and that the acknowledged item left the queue. A model's response alone cannot establish delivery.
+
+Have the guest leave and erase its secret, or use **Revoke pass** or **Disconnect guest** in the dashboard. Delete any invitation file. Disable the proxy route before stopping with Ctrl+C. Stopping the process alone preserves access on restart.
+
+## Restart
+
+Use the same directory, owner port and origin. Omit `-owners`.
+
+```sh
+./relay-park -data "$HOME/.relay-park-pilot" \
+  -guest-origin https://guest.example.org -guest-port 7374
+```
+
+A changed or missing origin fails closed. Use a fresh directory to switch origins or modes. Keep the whole stopped profile together, including the marker, database and any WAL and shared-memory files. Never remove files to force startup. Recheck the route before re-enabling access.
