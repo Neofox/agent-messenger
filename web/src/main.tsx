@@ -430,7 +430,7 @@ function Dashboard(props: {
           confirm={confirm} cancel={() => setDialog(undefined)} />
       }</Show>
       <Show when={handoff()} keyed>{value =>
-        value.kind === "guestPass" ? <GuestInstructions value={value}
+        value.kind === "guestPass" ? <GuestInstructions value={value} guestOrigin={app.snapshot()?.guestOrigin}
           expires={app.snapshot()?.guests?.find(pass => pass.id === value.passId)?.expires} close={closeHandoff} /> :
           <HandoffDialog value={value} issuedAt={app.snapshot()?.events.at(-1)?.at ?? ""} close={closeHandoff} />
       }</Show>

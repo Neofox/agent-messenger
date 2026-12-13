@@ -134,6 +134,7 @@ function validRetention(value?: Retention) {
 }
 
 export type Snapshot = {
+  guestOrigin?: string;
   guests?: GuestPass[];
   owner: Owner;
   version: number;
@@ -347,7 +348,22 @@ function validGroups(groups: OwnerGroup[], agents: Agent[], projects: Map<string
   });
 }
 
+function validGuestOrigin(value: unknown) {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    // Reject alternate spellings and every URL component outside the origin.
+    if (url.protocol !== "https:" || url.origin !== value || url.port === "0" || url.hostname.length > 253) return false;
+    const labels = url.hostname.split(".");
+    return labels.length > 1 && !/^(\d+|0x[0-9a-f]*)$/.test(labels.at(-1)!) &&
+      labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+  } catch {
+    return false;
+  }
+}
+
 function validGuests(snapshot: Snapshot, persistent: boolean) {
+  if (snapshot.guestOrigin !== undefined && (!persistent || !validGuestOrigin(snapshot.guestOrigin))) return false;
   if (snapshot.guests === undefined) return true;
   if (!persistent || !Array.isArray(snapshot.guests)) return false;
   const seen = new Set<string>();

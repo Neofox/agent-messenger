@@ -417,6 +417,8 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
       }
       // A restarted demo may have the same event count but different identities.
       const current = snapshot();
+      // A profile pins its origin. Never reveal an invitation for a different endpoint.
+      if (current && next.guestOrigin !== current.guestOrigin) throw new Error("Guest origin changed");
       if ((action && action.kind !== "markRead" && action.kind !== "markGroupRead") || next.version !== current?.version ||
           (next.automation && limitFields.some(([key]) => next.automation!.limits[key] !== current.automation?.limits[key])) ||
           next.retention?.messages !== current.retention?.messages || next.retention?.files !== current.retention?.files ||

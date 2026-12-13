@@ -35,7 +35,8 @@
 .who div { flex: 1 1 12rem; min-inline-size: 0; }
 .buttons { margin-block-start: .9rem; }
 .grid code { font-weight: 650; font-size: 1rem; color: var(--text); margin-inline-start: .25rem; letter-spacing: .05em; }
-.download { font-weight: 600; color: var(--violet); min-block-size: 44px; text-underline-offset: .2em; }
+.endpoint, .download { font-weight: 600; color: var(--violet); text-underline-offset: .2em; }
+.download { min-block-size: 44px; }
 @media (max-width: 48em) {
   .grid { grid-template-columns: minmax(0, 1fr); }
   .grid:has(.who) .list { order: -1; }

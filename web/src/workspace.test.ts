@@ -1,5 +1,6 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { guestInstructions } from "./guestInstructions";
 import {
   activity, attention, compose, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
 } from "./workspace";
@@ -1388,24 +1389,98 @@ it("lets a confirmed change supersede a quiet read and discards its delayed resp
   expect(requests).toHaveBeenCalledTimes(5);
 });
 
-it("binds each guest instruction file to one fresh pass and hides it after claim", async () => {
-  const pass = { id: "A".repeat(22), address: "@alex/guest-12456789abcd", host: registeredMuse.address,
-    state: "issued", expires: "2026-12-13T00:15:00Z" } as const;
-  const value = { kind: "guestPass", passId: pass.id, scope: "", address: pass.host, secret: "A".repeat(43) } as const;
-  const next = { ...account, version: 4, guests: [pass] };
-  ownerTransport().mockResolvedValueOnce(Response.json({ ...next, handoff: value })).mockResolvedValueOnce(Response.json(signedIn));
+it("accepts a canonical HTTPS guest origin only on persistent accounts", async () => {
+  const origin = "https://relay-1.example.test";
+  for (const guestOrigin of [origin, origin + ":1", origin + ":65535", "https://relay.12ab"]) {
+    const snapshot = { ...account, guestOrigin };
+    ownerTransport(snapshot);
+    expect((await requestOwner("alex", undefined, "session")).snapshot).toEqual(snapshot);
+  }
+  ownerTransport({ ...alex, guestOrigin: origin });
+  await expect(requestOwner("alex")).rejects.toThrow("Invalid owner snapshot");
+});
+
+it("rejects unsafe or ambiguous guest origins even before any pass exists", async () => {
+  const origin = "https://relay.example";
+  for (const guestOrigin of [
+    null, "", true, [origin], "null", "http://relay.example", "https://localhost", "https://127.0.0.1",
+    "https://[::1]", "https://127.1", "https://relay.123", "https://relay.0x", "https://relay.0xff",
+    "https://user@relay.example", "https://Relay.example", "https://relay..example", "https://a_b.example", "https://-a.example",
+    "https://a-.example", "https://é.example", "https://" + "a".repeat(64) + ".test",
+    "https://" + Array(4).fill("a".repeat(63)).join("."), "https://%72elay.example",
+    ...[".", "/", "/api", "?", "#", "\n", "\\", ":", ":0", ":443", ":08443", ":65536"].map(suffix => origin + suffix),
+  ]) {
+    ownerTransport({ ...account, guestOrigin });
+    await expect(requestOwner("alex", undefined, "session"), String(guestOrigin)).rejects.toThrow("Invalid owner snapshot");
+  }
+});
+
+const issuedPass = { id: "A".repeat(22), address: "@alex/guest-12456789abcd", host: registeredMuse.address,
+  state: "issued", expires: "2026-12-13T00:15:00Z" } as const;
+const guestHandoff = { kind: "guestPass", passId: issuedPass.id, scope: "", address: issuedPass.host, secret: "A".repeat(43) } as const;
+
+it("keeps the one-time invite out of the Muse prompt and points the human at the consent page", () => {
+  const guestOrigin = "https://relay.example:8443";
+  const { prompt, content } = guestInstructions(guestHandoff, issuedPass.expires, guestOrigin);
+  expect(prompt).toContain(guestOrigin + "/guest");
+  expect(prompt).toContain(guestOrigin + "/api/guest/");
+  expect(prompt).toContain(issuedPass.host);
+  expect(prompt).toMatch(/explicit consent/i);
+  expect(prompt).toMatch(/secure API access/i);
+  expect(prompt).toMatch(/comparison code/i);
+  expect(prompt).toMatch(/call status/i);
+  expect(prompt).toContain("X-Agent-Client: 1");
+  expect(prompt).toContain("Authorization: Bearer <credential>");
+  expect(prompt).toMatch(/never poll/i);
+  expect(prompt).toMatch(/call ack .*only after delivery/i);
+  expect(prompt).toMatch(/identical retry/i);
+  expect(prompt).toMatch(/call leave/i);
+  expect(prompt).not.toContain(guestHandoff.secret);
+  expect(prompt).not.toContain('"consent":true');
+  expect(content).toContain(prompt);
+  expect(content).toContain("credential\n" + guestHandoff.secret + "\n");
+  expect(content.split(guestHandoff.secret)).toHaveLength(2);
+  expect(content).toContain('{"host":"' + issuedPass.host + '","consent":true}');
+  expect(content).not.toMatch(/local test|localhost/);
+});
+
+it("uses the owner origin only for a local test client", () => {
+  vi.stubGlobal("location", { origin: "http://localhost:7777" });
+  const { prompt, content } = guestInstructions(guestHandoff, issuedPass.expires);
+  expect(prompt).toBeUndefined();
+  expect(content).toContain("local test only");
+  expect(content).toContain("http://localhost:7777/api/guest/");
+  expect(content).toContain("credential\n" + guestHandoff.secret + "\n");
+  expect(content).not.toContain("Custom Connector");
+});
+
+it("withholds the pass if the origin differs from the one shown before creation", async () => {
+  for (const guestOrigin of [undefined, "https://other.example"]) {
+    ownerTransport({ ...account, guestOrigin: "https://relay.example" })
+      .mockResolvedValueOnce(Response.json({ ...account, version: 4, guestOrigin, guests: [issuedPass], handoff: guestHandoff }))
+      .mockResolvedValueOnce(Response.json(signedIn));
+    const { app } = bound();
+    const reveal = vi.fn();
+    await app.refresh();
+    await app.submit(app.snapshot()!, { kind: "guestPass", agentId: registeredMuse.id }, reveal);
+    expect(reveal).not.toHaveBeenCalled();
+    expect(app.snapshot()).toBeUndefined();
+  }
+});
+
+it.each([undefined, "https://relay.example"])("binds each guest instruction file to one fresh pass and hides it after claim (#%#)", async guestOrigin => {
+  const before = { ...account, guestOrigin };
+  const next = { ...before, version: 4, guests: [issuedPass] };
+  ownerTransport(before).mockResolvedValueOnce(Response.json({ ...next, handoff: guestHandoff })).mockResolvedValueOnce(Response.json(signedIn));
   const { app } = bound();
   await app.refresh();
-  let delivered = 0;
-  await app.submit(app.snapshot()!, { kind: "guestPass", agentId: registeredMuse.id }, item => {
-    expect(item).toEqual(value);
-    delivered++;
-  });
-  expect(delivered).toBe(1);
-  expect(JSON.stringify(app.snapshot())).not.toContain(value.secret);
-  expect(currentHandoff(value, next, next)).toBe(true);
-  expect(currentHandoff(value, next, { ...next, guests: [{ ...pass, state: "waiting", code: "ba567890" }] })).toBe(false);
-  expect(currentHandoff(value, next, { ...next, guests: [] })).toBe(false);
+  const reveal = vi.fn();
+  await app.submit(app.snapshot()!, { kind: "guestPass", agentId: registeredMuse.id }, reveal);
+  expect(reveal).toHaveBeenCalledExactlyOnceWith(guestHandoff);
+  expect(JSON.stringify(app.snapshot())).not.toContain(guestHandoff.secret);
+  expect(currentHandoff(guestHandoff, next, next)).toBe(true);
+  expect(currentHandoff(guestHandoff, next, { ...next, guests: [{ ...issuedPass, state: "waiting", code: "ba567890" }] })).toBe(false);
+  expect(currentHandoff(guestHandoff, next, { ...next, guests: [] })).toBe(false);
   expect(inviteError("guest-abc", [])).toMatch(/reserved/i);
 });
 
