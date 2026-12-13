@@ -48,6 +48,9 @@ func TestDirectTypesAndPolicy(t *testing.T) {
 		}
 		if kind == "message" {
 			denyShare(t, r, a.Keys.Send, fileUpload(thread, "upload", []byte("data")))
+			if _, err := r.ClientStart(ctx, a.Keys.Send, b.Agent.Address, "start", firstNote); err != ErrDenied {
+				t.Fatal("opening replay bypassed peer block", err)
+			}
 		}
 		reply = id
 	}

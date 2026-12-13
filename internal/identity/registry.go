@@ -138,6 +138,9 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte, expected
 	if invalid, err := q.InvalidMemberships(ctx); err != nil || invalid != 0 {
 		return errStore
 	}
+	if invalid, err := q.InvalidAutomation(ctx); err != nil || invalid != 0 {
+		return errStore
+	}
 	if invalid, err := q.InvalidGuests(ctx); err != nil || invalid != 0 {
 		return errStore
 	}

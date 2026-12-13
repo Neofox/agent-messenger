@@ -60,6 +60,10 @@ const events = {
 
 function describe(event: AuditEvent, profile?: Agent) {
   const title = events[event.kind][0];
+  if (event.kind.startsWith("message_type_")) {
+    const [kind, peer] = event.scope.split(" ");
+    return display(kind) + " " + title + " · " + peer;
+  }
   if (taskEvent(event)) return title + " with " + display(profile?.name === event.scope ? event.name : event.scope);
   if (event.kind.startsWith("automation_") && event.scope) return title + " · " + event.scope;
   if (event.kind.startsWith("group_")) return title + " · " + event.scope;

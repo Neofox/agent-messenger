@@ -280,3 +280,62 @@ func TestGuestConcurrentClaim(t *testing.T) {
 		t.Fatal("claims", n)
 	}
 }
+
+func TestGuestLimits(t *testing.T) {
+	ctx := t.Context()
+	r, a, _, profile := museClients(t)
+	pass, err := r.IssueGuest(ctx, a.Owner.Token, a.Agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := r.JoinGuest(ctx, pass.Secret, a.Agent.Address, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopDelivery(t, r, a, "agent", a.Agent.ID, true)
+	if err := r.ReviewGuest(ctx, a.Owner.Token, pass.ID, true); err != ErrDenied {
+		t.Fatal("stopped greeting", err)
+	}
+	stopDelivery(t, r, a, "agent", a.Agent.ID, false)
+	if err := r.ReviewGuest(ctx, a.Owner.Token, pass.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	links, err := r.ClientThreads(ctx, a.Keys.Read)
+	if err != nil || len(links) != 1 {
+		t.Fatal("links", err)
+	}
+	thread := links[0].ThreadID
+	denyShare(t, r, a.Keys.Send, fileUpload(thread, "upload", []byte("hi")))
+	if _, err := r.SendTypedDirect(ctx, a.Keys.Send, thread, "k", "text", "", "proposal"); err != ErrDenied {
+		t.Fatal("non-text guest scope", err)
+	}
+	if err := r.SetMessageType(ctx, a.Owner.Token, thread, "question", false); err != ErrDenied {
+		t.Fatal("invalid guest type")
+	}
+	if err := r.SetMessageType(ctx, a.Owner.Token, thread, "message", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.GuestSend(ctx, g.Secret, "k", "hello", ""); err != ErrDenied {
+		t.Fatal("guest bypassed policy", err)
+	}
+	if err := r.SetMessageType(ctx, a.Owner.Token, thread, "message", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.GuestSend(ctx, g.Secret, "k", "hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	stopDelivery(t, r, a, "thread", thread, true)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r = profile.reopen(t)
+	if _, err := r.GuestSend(ctx, g.Secret, "k", "hello", ""); err != ErrDenied {
+		t.Fatal("guest retry bypassed stop")
+	}
+	if _, err := r.GuestSend(ctx, g.Secret, "new", "hello", ""); err != ErrDenied {
+		t.Fatal("guest bypassed stop")
+	}
+	if err := r.LeaveGuest(ctx, g.Secret); err != nil {
+		t.Fatal("stop trapped guest", err)
+	}
+}

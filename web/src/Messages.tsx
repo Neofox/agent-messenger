@@ -421,7 +421,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
               return <li id={id + "-" + key} tabIndex={-1} data-mine={message().from === local}>
                 <div class={m.meta}>
                   <strong>{message().from}</strong>
-                  <Show when={message().type}>{type => <span>{type() === "approval" ? "Approval request" : display(type())}</span>}</Show>
+                  <Show when={message().type}>{type => <span>{type() === "approval" ? (message().replyTo ? "Approval update" : "Approval request") : display(type())}</span>}</Show>
                   <Timestamp at={message().at} />
                 </div>
                 <div class={m.bubble}>

@@ -2066,6 +2066,24 @@ func (q *Queries) HasProfile(ctx context.Context) (int64, error) {
 	return marked, err
 }
 
+const invalidAutomation = `-- name: InvalidAutomation :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM owners o WHERE NOT EXISTS (
+        SELECT 1 FROM automation_limits l WHERE l.owner_id = o.id
+    )
+) OR EXISTS (
+    SELECT 1 FROM open_tasks t
+    JOIN stopped_rooms s ON s.scope = 'thread' AND s.room = t.thread_id
+) AS INTEGER) AS invalid
+`
+
+func (q *Queries) InvalidAutomation(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, invalidAutomation)
+	var invalid int64
+	err := row.Scan(&invalid)
+	return invalid, err
+}
+
 const invalidGroups = `-- name: InvalidGroups :one
 SELECT CAST(EXISTS (
     SELECT 1 FROM project_groups g LEFT JOIN live_groups l ON l.id = g.id

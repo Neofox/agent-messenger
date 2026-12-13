@@ -111,6 +111,9 @@ func (r *Registry) startPair(ctx context.Context, q *dbgen.Queries, p participan
 		if !previous.FirstNote || previous.ThreadID != open.ID || previous.Body != body || open.InitiatorID != p.from.ID {
 			return ClientLink{}, ErrDenied
 		}
+		if err := checkMessageType(ctx, q, open.ID, "message"); err != nil {
+			return ClientLink{}, err
+		}
 		state := open.State
 		if state == "proposed" {
 			state = "pending"

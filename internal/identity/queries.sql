@@ -99,6 +99,16 @@ WHERE d.thread_id = ? AND d.sender_id = ? AND d.body <> ''
 AND NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = ?)
 ORDER BY d.sequence LIMIT 25;
 
+-- name: InvalidAutomation :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM owners o WHERE NOT EXISTS (
+        SELECT 1 FROM automation_limits l WHERE l.owner_id = o.id
+    )
+) OR EXISTS (
+    SELECT 1 FROM open_tasks t
+    JOIN stopped_rooms s ON s.scope = 'thread' AND s.room = t.thread_id
+) AS INTEGER) AS invalid;
+
 -- name: InvalidGuests :one
 SELECT CAST(EXISTS (
     SELECT 1 FROM guest_passes g

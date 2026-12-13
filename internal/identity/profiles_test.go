@@ -237,6 +237,7 @@ func TestProfileRequiresCurrentSchemaAndMarker(t *testing.T) {
 		"v10":             "PRAGMA user_version = 10",
 		"future":          "PRAGMA user_version = 12",
 		"wrong marker":    "",
+		"missing limits":  "DELETE FROM automation_limits",
 		"wrong handle":    "UPDATE owners SET handle = 'other' WHERE handle = 'sam'",
 		"missing account": "DELETE FROM owner_accounts WHERE handle = 'alex'",
 		"extra owner":     "INSERT INTO owners VALUES ('extra', 'extra', zeroblob(32))",
@@ -244,6 +245,7 @@ func TestProfileRequiresCurrentSchemaAndMarker(t *testing.T) {
 			PRAGMA defer_foreign_keys = ON;
 			UPDATE owners SET id = 'replacement' WHERE handle = 'sam';
 			UPDATE owner_accounts SET owner_id = 'replacement' WHERE handle = 'sam';
+          UPDATE automation_limits SET owner_id='replacement' WHERE owner_id NOT IN (SELECT id FROM owners);
 			UPDATE audit_events SET owner_id = 'replacement' WHERE owner_id NOT IN (SELECT id FROM owners);
 			COMMIT;`,
 	} {

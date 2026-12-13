@@ -40,7 +40,7 @@ func (r *Registry) SetMessageType(ctx context.Context, ownerToken, threadID, kin
 		if err != nil {
 			return err
 		}
-		if owner.ID != p.from.OwnerID {
+		if owner.ID != p.from.OwnerID || strings.HasPrefix(p.from.Name, "guest-") {
 			p.from, p.to = p.to, p.from
 		}
 		if owner.ID != p.from.OwnerID || !p.terminals() || pair.State != "active" {
@@ -82,6 +82,10 @@ func (r *Registry) SetMessageType(ctx context.Context, ownerToken, threadID, kin
 				return err
 			}
 		}
-		return r.appendEvent(ctx, q, owner.ID, Event{Kind: event, AgentID: p.from.ID, Name: p.from.Name, Scope: kind})
+		peer, err := q.OwnerHandle(ctx, p.to.OwnerID)
+		if err != nil {
+			return err
+		}
+		return r.appendEvent(ctx, q, owner.ID, Event{Kind: event, AgentID: p.from.ID, Name: p.from.Name, Scope: kind + " " + address(peer, p.to.Name)})
 	})
 }

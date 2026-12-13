@@ -299,6 +299,7 @@ func TestPersistentRejectsUnsafePaths(t *testing.T) {
 				must(t, err)
 				_, err = conn.Exec(`UPDATE owners SET id='replacement' WHERE handle='alex';
                      UPDATE owner_accounts SET owner_id='replacement' WHERE handle='alex';
+                     UPDATE automation_limits SET owner_id='replacement' WHERE owner_id NOT IN (SELECT id FROM owners);
                      UPDATE audit_events SET owner_id='replacement' WHERE name='' AND owner_id NOT IN (SELECT id FROM owners)`)
 				must(t, err)
 				must(t, conn.Close())
