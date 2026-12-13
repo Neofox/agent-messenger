@@ -107,7 +107,8 @@ function GroupDetails(props: Props & { group: OwnerGroup }) {
   // Remount the button on a new snapshot. Releasing Space after a refresh
   // cannot mark messages that arrived while the key was down.
   function markButton(before: Snapshot) {
-    const messageId = props.group.messages.at(-1)!.id;
+    const messageId = props.group.messages.findLast(message => !message.expired)?.id;
+    if (!messageId) return;
     return <button type="button" class={m.mark} ref={focusOnRemoval} data-focus-fallback="group-title"
       aria-disabled={props.busy} onClick={() => {
         if (!props.busy) void props.submit(before, { kind: "markGroupRead", groupId, messageId });

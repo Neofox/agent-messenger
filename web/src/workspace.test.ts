@@ -387,7 +387,7 @@ it("clears on logout before the server responds and ignores a late session check
 });
 
 const emptyAccount: Snapshot = {
-  owner: "alex", version: 1, agents: [], clients: [], groups: [],
+  owner: "alex", version: 1, agents: [], clients: [], groups: [], retention: { messages: "30d", files: "7d" },
   events: [{ sequence: 1, at: "2026-12-13T00:00:00Z", agentId: "", name: "", kind: "owner_created", scope: "" }],
 };
 function terminal(name: string, hex: string, project = "household") {
@@ -1142,4 +1142,96 @@ it("directs owners to Groups when a roster change might have committed", async (
   await app.refresh();
   await app.submit(app.snapshot()!, { kind: "declineGroup", groupId });
   expect(auth.error()).toMatch(/check Groups .*before/i);
+});
+
+const policy = { kind: "setRetention", retention: { messages: "1d", files: "forever" } } as const;
+
+it("rejects missing, extra and unknown retention values on persistent accounts", async () => {
+  for (const retention of [undefined, null, {}, { messages: "1d" }, { messages: "30d", files: "7" },
+    { messages: "constructor", files: "90d" }, { ...policy.retention, days: 12 }]) {
+    ownerTransport({ ...account, retention });
+    const { app } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+  }
+});
+
+it("keeps retention out of the demo, including submissions and expired placeholders", async () => {
+  for (const fields of [{ retention: policy.retention }, {
+    thread: { ...pair, ownerUnread: 0, messages: [{ ...received, body: "", expired: true }] },
+  }]) {
+    const requests = transport().mockResolvedValueOnce(Response.json({ ...alex, ...fields }));
+    const app = createWorkspace("alex");
+    await app.refresh();
+    await app.submit(app.snapshot()!, policy);
+    expect(requests).toHaveBeenCalledTimes(1);
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+  }
+});
+
+it("invalidates the old review if the periods change at the same version", async () => {
+  const next = { ...account, retention: { messages: "90d", files: "7d" } };
+  const requests = ownerTransport().mockResolvedValueOnce(Response.json(next)).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  const before = app.snapshot()!;
+  await app.refresh();
+  expect(app.snapshot()).toEqual(next);
+  await app.submit(before, policy);
+  expect(requests).toHaveBeenCalledTimes(4);
+});
+
+it("accepts only empty expired positions without unread counts, shares or links", async () => {
+  const expired = { ...received, body: "", expired: true };
+  const direct = (change: object, unread = 0) => ({ ...account, clients: [{ local: registeredMuse.address, peer: received.from,
+    thread: { ...pair, ownerUnread: unread, messages: [{ ...expired, ...change }] } }] });
+  const group = (change: object, unread = 0) => ({ ...teamAccount, groups: [{ ...activeGroup, ownerUnread: unread, agentUnread: 0,
+    messages: [{ ...post, body: "", expired: true, ...change }] }] });
+  for (const snapshot of [direct, group]) {
+    ownerTransport(snapshot({}));
+    const { app } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toEqual(snapshot({}));
+    for (const change of [{ expired: undefined }, { expired: false }, { body: "old" }, { attachment: "removed" },
+      { path: "private" }, { replyTo: post.id }]) {
+      ownerTransport(snapshot(change));
+      const unsafe = bound();
+      await unsafe.app.refresh();
+      expect(unsafe.app.snapshot()).toBeUndefined();
+    }
+    ownerTransport(snapshot({}, 1));
+    const unread = bound();
+    await unread.app.refresh();
+    expect(unread.app.snapshot()).toBeUndefined();
+  }
+});
+
+it("removes a direct body on same-version expiry and preserves a live reply to it", async () => {
+  const reply = { ...received, id: "reply", replyTo: received.id };
+  const before = withFile(reply);
+  const next = withFile(reply);
+  next.clients[0].thread.messages[0] = { ...received, body: "", expired: true };
+  ownerTransport(before).mockResolvedValueOnce(Response.json(next)).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  expect(app.snapshot()).toEqual(before);
+  await app.refresh();
+  expect(app.snapshot()).toEqual(next);
+});
+
+it("lets a confirmed change supersede a quiet read and discards its delayed response", async () => {
+  const delayed = Promise.withResolvers<Response>();
+  const saved = { ...account, version: 4, retention: policy.retention };
+  const requests = ownerTransport().mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce(Response.json(saved)).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  const quiet = app.refresh(true);
+  expect(app.busy()).toBe(false);
+  await app.submit(app.snapshot()!, policy);
+  delayed.resolve(Response.json(account));
+  await quiet;
+  expect(app.snapshot()).toEqual(saved);
+  expect(requests).toHaveBeenCalledTimes(5);
 });

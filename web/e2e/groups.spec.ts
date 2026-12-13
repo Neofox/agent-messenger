@@ -22,7 +22,7 @@ async function dashboard(page: Page, demo: string) {
     groupId, name: "launch", project, members: [codex, gemini], state: "pending",
     messages: [], proposer: codex, ownerUnread: 0, agentUnread: 0,
   };
-  const snapshot: Snapshot = { owner: "alex", agents, events: [], version: 4, groups: [group], clients: [] };
+  const snapshot: Snapshot = { owner: "alex", agents, events: [], version: 4, retention: { messages: "30d", files: "7d" }, groups: [group], clients: [] };
   const writes: unknown[] = [];
   await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
   await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));

@@ -147,6 +147,19 @@ async function restartFlow(codes: { alex: string; sam: string }) {
 
   await freshAccount(sam, "Sam");
   await accessibleLayout(sam);
+  stage = "owner retention";
+  await button(alex, "Activity").press("Enter");
+  await alex.getByLabel("Messages", { exact: true }).selectOption("90d");
+  await alex.getByLabel("Files and folders").selectOption("1d");
+  await button(alex, "Review changes").press("Enter");
+  await button(alex, "Change retention").press("Enter");
+  await expect(alex.getByRole("list")).toContainText("Retention changed");
+  await button(alex, "Agents").click();
+  await button(sam, "Activity").click();
+  await refreshData(sam);
+  await expect(sam.getByLabel("Messages", { exact: true })).toHaveValue("30d");
+  await expect(sam.getByLabel("Files and folders")).toHaveValue("7d");
+  await button(sam, "Agents").click();
   const sender = await enroll(alex, "alex", "muse");
   const receiver = await enroll(sam, "sam", "muse");
   stage = "revoke and propose";
@@ -215,6 +228,9 @@ async function restartFlow(codes: { alex: string; sam: string }) {
   await expect(alex.getByRole("listitem").locator("strong")).toHaveText(["@alex/muse", "@sam/muse"]);
   await expect(alex.getByText(/simulated/i)).toHaveCount(0);
   await expect(alex.getByRole("textbox")).toHaveCount(0);
+  await button(alex, "Activity").click();
+  await expect(alex.getByLabel("Messages", { exact: true })).toHaveValue("90d");
+  await expect(alex.getByLabel("Files and folders")).toHaveValue("1d");
 }
 
 async function logout(page: Page) {

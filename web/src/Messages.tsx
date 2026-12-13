@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch } from "solid-js";
-import { Check, Link2Off, MailOpen, Paperclip, Reply, Send, Terminal, Unlink, X } from "lucide-solid";
+import { Check, Clock3, Link2Off, MailOpen, Paperclip, Reply, Send, Terminal, Unlink, X } from "lucide-solid";
 import { canUnshare, sharedOwner, type ClientConversation, type ConversationAction, type DirectMessage, type LinkDecision, type Snapshot, type Thread, type Unshare } from "./api";
 import type { Decision } from "./Decision";
 import { Avatar, display } from "./Identity";
@@ -137,10 +137,12 @@ export function MessageText(props: { message: DirectMessage; original?: DirectMe
     <Show when={props.original}>{original =>
       <button class={m.quote} type="button" onClick={() =>
         document.getElementById(props.prefix + "-" + props.message.replyTo)?.focus()}>
-        <Reply size={15} aria-hidden="true" /><span>In reply to {original().from} · {original().body}</span>
+        <Reply size={15} aria-hidden="true" /><span>In reply to {original().from} · {original().expired ? "Message expired" : original().body}</span>
       </button>
     }</Show>
-    <p class={m.body} dir="auto">{props.message.body}</p>
+    <Show when={props.message.expired} fallback={<p class={m.body} dir="auto">{props.message.body}</p>}>
+      <p class={m.expired}><Clock3 size={15} aria-hidden="true" />Message expired</p>
+    </Show>
   </>;
 }
 
@@ -233,7 +235,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
   // Keep a native gesture bound to the snapshot on which it started. A new
   // target replaces the button, so releasing Space cannot mark a later arrival.
   function markButton(before: Snapshot) {
-    const messageId = messages().findLast(message => shared || message.from !== local)?.id;
+    const messageId = messages().findLast(message => !message.expired && (shared || message.from !== local))?.id;
     if (!messageId) return;
     return <button ref={focusOnRemoval} class={m.mark} type="button" aria-disabled={props.busy} data-focus-fallback="conversation-title"
       onClick={() => {

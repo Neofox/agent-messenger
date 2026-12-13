@@ -89,7 +89,7 @@ function applicable(snapshot: Snapshot, action: GroupAction) {
   switch (action.kind) {
     case "addMember": return eligibleMembers(snapshot.agents, group).includes(action.member);
     case "removeMember": return group.members.includes(action.member);
-    case "markGroupRead": return group.ownerUnread > 0 && group.messages.at(-1)?.id === action.messageId;
+    case "markGroupRead": return group.ownerUnread > 0 && group.messages.findLast(message => !message.expired)?.id === action.messageId;
     case "unshareGroup": return group.messages.some(m => m.id === action.messageId && activeShare(m));
     case "closeGroup": return true;
     default: return false;
@@ -102,7 +102,7 @@ function sameGroup(a: OwnerGroup, b?: OwnerGroup) {
     a.messages.length === b.messages.length && a.messages.every((m, i) => {
       const old = b.messages[i];
       return m.id === old.id && m.from === old.from && m.at === old.at && m.body === old.body &&
-        m.replyTo === old.replyTo && m.attachment === old.attachment;
+        m.replyTo === old.replyTo && m.attachment === old.attachment && m.expired === old.expired;
     });
 }
 
@@ -110,7 +110,8 @@ function sameThread(a: Thread, b?: Thread) {
   return a.id === b?.id && a.state === b.state && a.note === b.note && a.messages.length === b.messages.length &&
     a.messages.every((message, index) => {
       const old = b.messages[index];
-      return message.id === old.id && message.from === old.from && message.attachment === old.attachment;
+      return message.id === old.id && message.from === old.from && message.attachment === old.attachment &&
+        message.expired === old.expired && message.body === old.body && message.replyTo === old.replyTo;
     });
 }
 
@@ -238,7 +239,7 @@ export function createSession() {
 // A returning tab may contain a modal, a draft, or a revealed recovery code.
 // Conceal it until the newest resume check completes. Quiet interval checks
 // leave keyboard focus alone and the demo only needs its regular refresh.
-export function watchSession(check?: () => Promise<void>, refresh?: () => void) {
+export function watchSession(check?: () => Promise<void>, refresh?: (mode: "resume" | "poll") => Promise<void>) {
   const [concealed, setConcealed] = createSignal(false);
   onMount(() => {
     let attempt = 0;
@@ -260,16 +261,26 @@ export function watchSession(check?: () => Promise<void>, refresh?: () => void) 
       if (document.hidden) return;
       if (check) await check();
       if (current !== attempt) return;
+      // The same session may now have expired posts or withdrawn requests.
+      // Keep the old DOM hidden through the authoritative read as well.
+      await refresh?.("resume");
+      if (current !== attempt) return;
       setConcealed(false);
       if (priorFocus && document.activeElement === document.body) {
-        const target = priorFocus.element.isConnected ? priorFocus.element : priorFocus.fallback;
-        if (target?.isConnected) target.focus({ preventScroll: true });
+        const { element, fallback } = priorFocus;
+        if (element.isConnected) element.focus({ preventScroll: true });
+        else if (fallback?.isConnected) fallback.focus();
+        else document.querySelector<HTMLElement>("main h1")?.focus();
       }
       priorFocus = undefined;
-      refresh?.();
     }
     const restore = (event: PageTransitionEvent) => { if (event.persisted) void resume(); };
-    const timer = check && setInterval(() => { if (!document.hidden && !concealed()) void check(); }, 30000);
+    const timer = check && setInterval(async () => {
+      if (document.hidden || concealed()) return;
+      const current = attempt;
+      await check();
+      if (current === attempt && !document.hidden) await refresh?.("poll");
+    }, 30000);
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("focus", resume);
     window.addEventListener("pageshow", restore);
@@ -315,22 +326,32 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     setData({ snapshot: undefined });
   });
 
-  // Serialize requests within a visit. A switch always starts a fresh visit,
-  // even if the user returns to the same owner before an old response arrives.
-  async function load(action?: Action & { version: number }, reveal?: (value: Handoff) => void) {
+  // A quiet poll must not disable a focused control. A subsequent owner
+  // action or resume read supersedes it, including any delayed failure.
+  let requestId = 0;
+  let active: Promise<Snapshot | undefined> | undefined;
+  function load(action?: Action & { version: number }, reveal?: (value: Handoff) => void, quiet = false) {
     if (disposed || busy()) return;
+    active = perform(++requestId, action, reveal, quiet);
+    return active;
+  }
+
+  async function perform(id: number, action?: Action & { version: number }, reveal?: (value: Handoff) => void, quiet = false) {
     const visit = generation;
+    const stale = () => visit !== generation || id !== requestId;
     const target = owner();
     const origin = view;
-    setRequestKind(action?.kind ?? "load");
-    setError("");
+    if (!quiet) {
+      setRequestKind(action?.kind ?? "load");
+      setError("");
+    }
     try {
       let next: Snapshot;
       let handoff: Handoff | undefined;
       try {
         ({ snapshot: next, handoff } = await request(target, action, binding?.sessionId));
       } catch (failure) {
-        if (visit !== generation || !action) throw failure;
+        if (stale() || !action) throw failure;
         // The owner endpoint rejects these writes before committing. Keep
         // edits blocked during reconciliation without reporting an uncertain save.
         if (typeof failure === "number" && [400, 401, 403, 404, 405, 409, 413, 415].includes(failure)) {
@@ -339,7 +360,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
         if (binding && failure !== 409) throw failure;
         // A failed command can still have committed. Never repeat the POST.
         next = (await request(target, undefined, binding?.sessionId)).snapshot;
-        if (visit !== generation) return;
+        if (stale()) return;
         const destination = checkMessages(action.kind)
           ? "Messages"
           : "the latest activity";
@@ -347,16 +368,17 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
           ? "Another tab changed this account. Review the latest details before deciding again."
           : `We couldn’t confirm that change. Check ${destination} before trying again.`);
       }
-      if (visit !== generation) return;
+      if (stale()) return;
       // An owner response can finish after a different tab changed the browser cookie.
       if (binding) {
         const session = parseSession(await json("/api/session"));
-        if (visit !== generation) return;
+        if (stale()) return;
         if (session.mode !== "accounts" || session.sessionId !== binding.sessionId || session.owner !== target) throw 401;
       }
       // A restarted demo may have the same event count but different identities.
       const current = snapshot();
       if ((action && action.kind !== "markRead" && action.kind !== "markGroupRead") || next.version !== current?.version ||
+          next.retention?.messages !== current.retention?.messages || next.retention?.files !== current.retention?.files ||
           (next.thread && !sameThread(next.thread, current.thread)) ||
           next.groups?.length !== current.groups?.length ||
           next.groups?.some((group, i) => !sameGroup(group, current.groups?.[i])) ||
@@ -380,12 +402,15 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
       if (handoff && origin === view) reveal?.(handoff);
       return snapshot();
     } catch (failure) {
-      if (visit !== generation) return;
+      if (stale()) return;
       setData({ snapshot: undefined });
-      if (binding) return binding.deny(failure, pendingChange());
+      if (binding) {
+        binding.deny(failure, pendingChange());
+        return;
+      }
       setError("Couldn’t load the latest data. Check that the local demo is running, then retry.");
     } finally {
-      if (visit === generation) setRequestKind(undefined);
+      if (!stale() && !quiet) setRequestKind(undefined);
     }
   }
 
@@ -403,6 +428,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
   function submit(before: Snapshot, action: Action, reveal?: (value: Handoff) => void) {
     // Bind the decision to the exact snapshot shown at confirmation time.
     if (!before || before !== snapshot()) return;
+    if (action.kind === "setRetention" && !binding) return;
     if (binding && (action.kind === "request" || action.kind === "send")) return;
     if ("groupId" in action && (!binding || !applicable(before, action))) return;
     if (action.kind === "unshare") {
@@ -413,7 +439,10 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     return load({ ...action, version: before.version }, reveal);
   }
 
-  return { owner, snapshot, busy, saving, pendingChange, error, leaveView, view: () => view, visit: () => generation, refresh: () => load(), switchOwner, submit };
+  return {
+    owner, snapshot, busy, saving, pendingChange, error, leaveView, view: () => view, visit: () => generation,
+    refresh: (quiet = false) => load(undefined, undefined, quiet), settled: () => active, switchOwner, submit,
+  };
 }
 
 export function createStatus() {

@@ -10,6 +10,7 @@ import { HandoffDialog } from "./HandoffDialog";
 import { MessageSummary, Messages } from "./Messages";
 import { Groups } from "./Groups";
 import { Activity } from "./Activity";
+import { RetentionSettings } from "./Retention";
 import { DecisionDialog, type Decision } from "./Decision";
 import logo from "./art/messenger.svg";
 import s from "./App.module.css";
@@ -82,9 +83,22 @@ function Dashboard(props: {
     document.title = `${page()} · ${display(app.owner())} · Agent Messenger`;
   });
 
+  // A resume read may supersede a dialog while its replacement is still hidden.
+  let deferredFocus = "";
   function focus(selector: string) {
+    if (concealed()) {
+      deferredFocus = selector;
+      return;
+    }
     queueMicrotask(() => content.isConnected && content.querySelector<HTMLElement>(selector)?.focus());
   }
+
+  createEffect(() => {
+    if (!concealed() && deferredFocus) {
+      focus(deferredFocus);
+      deferredFocus = "";
+    }
+  });
 
   // Only the current visit can publish a load error. Wait for any modal to close.
   createEffect(() => {
@@ -130,13 +144,14 @@ function Dashboard(props: {
     (row ?? document.querySelector("aside input"))?.focus();
   }
 
-  async function refresh(manual = false) {
+  async function refresh(mode: "manual" | "resume" | "poll" | "initial" = "initial") {
+    while (mode === "resume" && account && app.busy()) await app.settled();
     if (app.busy() || document.hidden) return;
     const visit = app.visit();
     const before = app.snapshot();
     const groupFocus = page() === "Groups" ? document.activeElement : null;
-    const result = await app.refresh();
-    if (visit !== app.visit()) return;
+    const result = await app.refresh(mode === "poll");
+    if (visit !== app.visit() || (!result && mode === "poll")) return;
     // A different tab can close the group while one of its controls has focus.
     if (result && page() === "Groups" && groupFocus && !groupFocus.isConnected && document.activeElement === document.body) {
       focus("h1");
@@ -153,7 +168,7 @@ function Dashboard(props: {
         setMessage("Account changed. Review the latest details.");
         focus(pending.decision.kind === "invite" || page() !== "Agents" ? "h1" : "#profile-name");
       }
-    } else if (result && manual) {
+    } else if (result && mode === "manual") {
       setMessage("Data refreshed.");
       if (!before) focus(drill() ? "#profile-name" : "h1");
     } else if (before !== app.snapshot()) {
@@ -202,7 +217,10 @@ function Dashboard(props: {
       focus('[role="alert"]');
       return;
     }
-    if ("groupId" in action) {
+    if (action.kind === "setRetention") {
+      setMessage("Retention updated.");
+      focus("#retention-title");
+    } else if ("groupId" in action) {
       const closed = !result.groups?.some(group => group.groupId === action.groupId);
       setMessage({
         approveGroup: "Group approved.", declineGroup: "Group declined.", closeGroup: "Group closed.",
@@ -310,7 +328,7 @@ function Dashboard(props: {
           {summary => <MessageSummary groups counts={summary()} snapshot={app.snapshot()!} />}
         </Show>
         <button class={s.iconButton} aria-label="Refresh" title="Refresh" aria-disabled={app.busy()}
-          onClick={() => void refresh(true)}><RefreshCw size={17} /></button>
+          onClick={() => void refresh("manual")}><RefreshCw size={17} /></button>
         <Show when={page() === "Agents" && (!account || app.snapshot()?.agents.length)}>
           <button id="invite" class={s.primary} aria-haspopup="dialog" disabled={!app.snapshot() || app.busy()} onClick={() => decide({ kind: "invite" })}>
             <Plus size={18} />Invite agent
@@ -325,7 +343,7 @@ function Dashboard(props: {
       </div>
       <Show when={app.error()}>
         <div role="alert" tabIndex={-1} class={s.alert}>{app.error()}
-          <Show when={!app.snapshot()}><button class={s.secondary} onClick={() => void refresh(true)}>Retry</button></Show>
+          <Show when={!app.snapshot()}><button class={s.secondary} onClick={() => void refresh("manual")}>Retry</button></Show>
         </div>
       </Show>
       <Show when={app.snapshot()} fallback={app.busy() && <p class={s.empty}>Loading…</p>}>
@@ -339,6 +357,9 @@ function Dashboard(props: {
               leaveView={leaveView} showAgents={() => navigate("Agents")} />
           </Match>
           <Match when={page() === "Activity"}>
+            <Show when={snapshot().retention}>{current =>
+              <RetentionSettings current={current()} busy={app.busy()} decide={decide} />
+            }</Show>
             <Activity snapshot={snapshot()} filter={filter()} setFilter={setFilter} select={select} />
           </Match>
           <Match when={page() === "Agents" && !snapshot().agents.length}>

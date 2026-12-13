@@ -136,7 +136,7 @@ for (const [focused, overlap] of [["mark", false], ["disconnect", false], ["mark
       projectPaused: false, status: "active", read: true, send: true, listen: true };
     const message = { id: "one", from: "@alex/muse", at: "2026-12-13T00:00:00Z", replyTo: "", body: "A sketch" };
     const thread = { id: "pair", state: "active", note: "", messages: [message], ownerUnread: 1, agentUnread: 0 };
-    const snapshot = { owner: "sam", agents: [agent], events: [], groups: [], version: 5,
+    const snapshot = { owner: "sam", agents: [agent], events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" },
       clients: [{ local: agent.address, peer: message.from, thread }] };
     const context = page.context();
     await context.route("**/api/session", route => route.fulfill({ json: session }));
@@ -209,7 +209,7 @@ test("a shared owner can review either agent’s shares and a refresh invalidate
   const file = { ...first, id: "two", attachment: "file", from: peer };
   const folder = { ...first, id: "three", attachment: "folder", body: "Shared a folder." };
   const thread = { id: "pair", state: "active", note: "", messages: [first, file, folder], ownerUnread: 0, agentUnread: 0 };
-  const snapshot = { owner: "alex", agents, events: [], groups: [], version: 5, clients: [{ local, peer, thread }] };
+  const snapshot = { owner: "alex", agents, events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" }, clients: [{ local, peer, thread }] };
   const writes: unknown[] = [];
   await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
   await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));

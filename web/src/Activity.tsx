@@ -1,11 +1,13 @@
 import { For, Show } from "solid-js";
-import { BadgeCheck, ChevronRight, KeyRound, Link2, Link2Off, MailPlus, MessageCircle, CirclePause, CirclePlay, Paperclip, ShieldBan, UserPlus, UserRoundCheck } from "lucide-solid";
+import { BadgeCheck, ChevronRight, KeyRound, Link2, Link2Off, MailPlus, MessageCircle, CirclePause, CirclePlay, Paperclip, ShieldBan, TimerOff, TimerReset, UserPlus, UserRoundCheck } from "lucide-solid";
 import type { Agent, AuditEvent, Snapshot } from "./api";
 import { activity, projectLabel } from "./workspace";
 import { Avatar, display } from "./Identity";
 import s from "./App.module.css";
 
 const events = {
+  retention_changed: ["Retention changed", TimerReset],
+  content_expired: ["Content expired", TimerOff],
   owner_created: ["Owner created", UserPlus],
   invited: ["Invitation created", MailPlus],
   claimed: ["Invitation claimed", UserRoundCheck],

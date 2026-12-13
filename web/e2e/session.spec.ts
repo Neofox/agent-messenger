@@ -8,7 +8,7 @@ const signedIn = { mode: "accounts", owner: "alex", sessionId: "first" };
 const anonymous = { mode: "accounts", owner: "", sessionId: "" };
 
 const empty = {
-  owner: "alex", version: 1, agents: [], clients: [], groups: [],
+  owner: "alex", version: 1, agents: [], clients: [], groups: [], retention: { messages: "30d", files: "7d" },
   events: [{ sequence: 1, at: "2026-12-13T00:00:00Z", agentId: "", name: "", kind: "owner_created", scope: "" }],
 };
 const terminal = {

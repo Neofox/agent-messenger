@@ -68,6 +68,7 @@
 .bubble { background: var(--subtle); border-radius: 4px 16px 16px; padding: 12px 16px; }
 .thread [data-mine=true] { margin-inline-start: auto; }
 .thread [data-mine=true] .bubble { background: var(--soft); border-radius: 16px 4px 16px 16px; }
+.expired { display: flex; align-items: center; gap: .4rem; color: var(--muted); font-size: .8125rem; }
 .body { font-size: .9375rem; line-height: 1.6; white-space: pre-wrap; text-wrap: wrap; }
 .share, .share span { display: flex; align-items: center; gap: 6px; }
 .share { flex-wrap: wrap; column-gap: 14px; margin-block-start: 6px; color: var(--muted); font-size: .8125rem; }

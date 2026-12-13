@@ -13,7 +13,7 @@ export interface AuditEvent {
   sequence: number;
   at: string;
   kind: "owner_created" | "invited" | "claimed" | "approved" | "disabled" | "rotated" | "revoked"
-    | "project_paused" | "project_resumed"
+    | "project_paused" | "project_resumed" | "retention_changed" | "content_expired"
     | "pair_proposed" | "pair_allowed" | "pair_requested" | "pair_received" | "pair_withdrawn" | "pair_declined" | "pair_accepted"
     | "pair_disconnected" | "message_sent" | "message_received"
     | "share_sent" | "share_received" | "share_removed"
@@ -29,6 +29,7 @@ export interface DirectMessage {
   id: string;
   from: string;
   body: string;
+  expired?: true;
   attachment?: "file" | "folder" | "removed";
   replyTo: string;
   at: string;
@@ -77,14 +78,26 @@ export function comparisonCode(agent: Agent) {
   return /^cli_[0-9a-f]{64}$/.test(agent.id) ? agent.id.slice(4, 20) : "";
 }
 
+export const periods = {
+  "1d": "1 day", "7d": "7 days", "30d": "30 days", "90d": "90 days", forever: "Keep indefinitely",
+} as const;
+export type Period = keyof typeof periods;
+export type Retention = { messages: Period; files: Period };
+export type SetRetention = { kind: "setRetention"; retention: Retention };
+
+function validRetention(value?: Retention) {
+  return !!value && Object.keys(value).length === 2 &&
+    [value.messages, value.files].every(period => typeof period === "string" && Object.hasOwn(periods, period));
+}
+
 export type Snapshot = {
   owner: Owner;
   version: number;
   agents: Agent[];
   events: AuditEvent[];
 } & (
-  | { clients: ClientConversation[]; groups: OwnerGroup[]; thread?: never }
-  | { thread: Thread; clients?: never; groups?: never }
+  | { clients: ClientConversation[]; groups: OwnerGroup[]; retention: Retention; thread?: never }
+  | { thread: Thread; clients?: never; groups?: never; retention?: never }
 );
 
 export type LinkDecision = { kind: "allow" | "accept" | "decline" | "withdraw" | "disconnect"; threadId: string };
@@ -105,6 +118,7 @@ export type GroupDecision =
 export type GroupAction = GroupDecision | { kind: "markGroupRead"; groupId: string; messageId: string };
 
 export type Action =
+  | SetRetention
   | GroupAction
   | ConversationAction
   | { kind: "invite"; name: string }
@@ -155,19 +169,27 @@ function validShareNote({ attachment, body, replyTo }: DirectMessage) {
   );
 }
 
+function validExpired(message: DirectMessage, fields: number) {
+  return message.expired === true && message.body === "" && message.replyTo === "" &&
+    message.attachment === undefined && typeof message.at === "string" && Number.isFinite(Date.parse(message.at)) &&
+    Object.keys(message).length === fields;
+}
+
 function validThread(thread: Thread, local: string, peer: string, persistent: boolean) {
   if (!Array.isArray(thread?.messages) || typeof thread.id !== "string" || typeof thread.note !== "string") return false;
   const { messages, state, note, id } = thread;
   const active = state === "active";
+  const live = messages.filter(message => !message.expired).length;
   if (![thread.ownerUnread, thread.agentUnread].every(count =>
-    Number.isInteger(count) && count >= 0 && count <= (active ? messages.length : 0))) return false;
+    Number.isInteger(count) && count >= 0 && count <= (active ? live : 0))) return false;
   if (active) {
     const ids = new Set<string>();
     return !!id && !note && messages.length > 0 && messages.length <= 50 && messages.every((message, index) => {
       if (typeof message.id !== "string" || !message.id || ids.has(message.id)) return false;
       ids.add(message.id);
       if (message.from !== local && message.from !== peer) return false;
-      if (message.attachment === undefined) return true;
+      if (message.expired !== undefined) return persistent && validExpired(message, 6);
+      if (message.attachment === undefined) return typeof message.body === "string" && message.body.length > 0;
       return persistent && index > 0 && validShareNote(message) &&
         Object.keys(message).every(key => ["id", "from", "body", "attachment", "replyTo", "at"].includes(key));
     });
@@ -216,20 +238,26 @@ function validGroups(groups: OwnerGroup[], agents: Agent[], projects: Map<string
     if (state === "pending") return members.includes(proposer) && messages.length === 0 && agentUnread === 0;
     if (state !== "active") return false;
     const seen = new Set<string>();
-    let deliveries = 0;
+    let live = 0, deliveries = 0;
     for (const message of messages) {
       const { id, from, body, at, replyTo } = message;
       const attached = message.attachment !== undefined;
       const author = history.get(from);
-      if (Object.keys(message).length !== (attached ? 7 : 6) || (attached && !validShareNote(message)) ||
-          message.groupId !== groupId || typeof id !== "string" || !recordId.test(id) || seen.has(id) ||
-          author?.project !== project || (activeShare(message) && (!members.includes(from) || !author.send)) ||
-          typeof at !== "string" || !Number.isFinite(Date.parse(at)) || (replyTo !== "" && !seen.has(replyTo)) ||
-          typeof body !== "string" || !body.isWellFormed() || !/\P{White_Space}/u.test(body) || encoder.encode(body).length > 512) return false;
+      if (message.groupId !== groupId || typeof id !== "string" || !recordId.test(id) || seen.has(id) ||
+          author?.project !== project || typeof at !== "string" || !Number.isFinite(Date.parse(at)) ||
+          (replyTo !== "" && !seen.has(replyTo))) return false;
       seen.add(id);
+      if (message.expired !== undefined) {
+        if (!validExpired(message, 7)) return false;
+        continue;
+      }
+      if (Object.keys(message).length !== (attached ? 7 : 6) || (attached && !validShareNote(message)) ||
+          (activeShare(message) && (!members.includes(from) || !author.send)) ||
+          typeof body !== "string" || !body.isWellFormed() || !/\P{White_Space}/u.test(body) || encoder.encode(body).length > 512) return false;
+      live++;
       deliveries += Math.min(7, members.length - Number(members.includes(from)));
     }
-    return agentUnread <= deliveries;
+    return ownerUnread <= live && agentUnread <= deliveries;
   });
 }
 
@@ -238,11 +266,11 @@ function validConversations(snapshot: Snapshot, persistent: boolean) {
   if (!persistent) {
     const local = "@" + owner + "/muse";
     const peer = owner === "alex" ? "@sam/muse" : "@alex/muse";
-    return snapshot.groups === undefined && clients === undefined && !!thread && thread.state !== "proposed" &&
+    return snapshot.retention === undefined && snapshot.groups === undefined && clients === undefined && !!thread && thread.state !== "proposed" &&
       agents.some(agent => agent.name === "muse" && agent.address === local) && validThread(thread, local, peer, persistent);
   }
 
-  if (thread !== undefined || !Array.isArray(clients) || !Array.isArray(snapshot.groups)) return false;
+  if (!validRetention(snapshot.retention) || thread !== undefined || !Array.isArray(clients) || !Array.isArray(snapshot.groups)) return false;
   const projects = new Map<string, string | undefined>();
   const agentIds = new Set<string>();
   for (const agent of agents) {

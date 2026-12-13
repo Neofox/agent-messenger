@@ -1,0 +1,42 @@
+.settings { margin-block-end: 1.25rem; }
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1rem 2rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  overflow-wrap: anywhere;
+}
+.content h2 { display: flex; gap: .5rem; align-items: center; font-size: 1.125rem; }
+.content h2 svg { color: var(--violet); }
+.content p { color: var(--muted); font-size: .8125rem; }
+.content header p { margin-block-start: .4rem; max-inline-size: 56ch; }
+.content > p { grid-column: 1 / -1; padding-block-start: .875rem; border-block-start: 1px solid var(--line); }
+.content form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  gap: .875rem;
+  align-items: end;
+}
+.content label { display: block; font-weight: 600; margin-block-end: .35rem; }
+.content select { inline-size: 100%; font-size: 1rem; }
+.content :is(button, select) { min-block-size: 3rem; }
+.comparison {
+  inline-size: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin-block-start: .75rem;
+  text-align: start;
+  font-size: .8125rem;
+}
+.comparison :is(th, td) { padding: .5rem .25rem; text-align: start; border-block-end: 1px solid var(--line); }
+.comparison th { font-weight: 600; }
+.comparison thead { color: var(--muted); }
+.comparison td:last-child { font-weight: 600; color: var(--violet); }
+@container (max-width: 60rem) {
+  .content { grid-template-columns: minmax(0, 1fr); }
+  .content header p { max-inline-size: none; }
+}
+@container (max-width: 40rem) {
+  .content form { grid-template-columns: minmax(0, 1fr); }
+}

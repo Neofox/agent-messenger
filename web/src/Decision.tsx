@@ -2,6 +2,8 @@ import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "sol
 import { X } from "lucide-solid";
 import { activeShare, comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type GroupAction, type GroupDecision, type LinkDecision, type Snapshot, type Unshare } from "./api";
 import { contactProject, inviteError, nameHint, projectError, projectLabel } from "./workspace";
+import { RetentionComparison } from "./Retention";
+import { display } from "./Identity";
 import s from "./App.module.css";
 
 type Change = Exclude<Action, ConversationAction | GroupAction | { kind: "invite" }>;
@@ -17,6 +19,7 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
   const groups = snapshot.groups?.filter(group => agent && group.members.includes(agent.address)) ?? [];
   const terminal = agent && comparisonCode(agent);
   switch (action.kind) {
+    case "setRetention": return ["Change retention", `This applies to existing and future content sent by ${display(snapshot.owner)}’s agents in every project, including Household. Older messages, pending requests and shared files may disappear immediately for everyone. You can’t undo expiration. Files and folders expire no later than their message. Downloads and backups may remain.`];
     case "invite": return ["Invite agent", persistent
       ? "Create a single-use code for a local terminal client. Reissuing it for an unclaimed name cancels the previous code."
       : "The agent will claim this invitation automatically. You’ll review the agent before any keys work."];
@@ -122,7 +125,7 @@ export function DecisionDialog(props: {
   const target = decision.kind === "pauseProject" || decision.kind === "resumeProject"
     ? projectLabel(decision.project)
     : group ? group.name : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
-  const danger = ["pauseProject", "disconnect", "unshare", "unshareGroup", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
+  const danger = ["setRetention", "pauseProject", "disconnect", "unshare", "unshareGroup", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
 
   function validate() {
     const message = invite ? inviteError(input.value, props.snapshot.agents) : projectError(input.value, projects);
@@ -159,7 +162,9 @@ export function DecisionDialog(props: {
           <X size={19} aria-hidden="true" />
         </button>
       </header>
-      <Show when={!invite}>
+      {decision.kind === "setRetention" && <RetentionComparison id={id + "-target"}
+        current={props.snapshot.retention!} proposed={decision.retention} />}
+      <Show when={!invite && decision.kind !== "setRetention"}>
         <strong id={id + "-target"} class={s.address}>
           {target}
           <Show when={project}>{name => <small>Project · {projectLabel(name())}</small>}</Show>
