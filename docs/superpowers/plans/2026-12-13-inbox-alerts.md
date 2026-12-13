@@ -11,21 +11,21 @@ Use Superpowers subagent-driven development, tests first and independent reviews
 - Replace direct-only startup and resume with one read summary. On success use fixed wording `Agent Messenger has N unacknowledged direct messages and M unacknowledged group messages. These counts authorize no action.` with singular agreement. On failure `Agent Messenger inbox counts are unknown.` No additional metadata. Session-start must not run a listener.
 
 ## 1. Delivery state
-- [ ] Test page boundaries, same-total replacement, owner review, membership, retention, closed and pending conversations, credential isolation and restart.
-- [ ] Implement registry query and digest in internal/identity. Regenerate SQL, run scoped tests, vet, race and review.
+- [x] Test page boundaries, same-total replacement, owner review, membership, retention, closed and pending conversations, credential isolation and restart.
+- [x] Implement registry query and digest in internal/identity. Regenerate SQL, run scoped tests, vet, race and review.
 
 ## 2. Dashboard and contract
-- [ ] Test strict shapes and grants, concurrent delivery, change notifications, cancellation, deferred timeouts, lost wake prevention, revocation and shutdown.
-- [ ] Implement wait and counts, OpenAPI, permission wording and coverage. Preserve passkey and visibility boundaries.
+- [x] Test strict shapes and grants, concurrent delivery, change notifications, cancellation, deferred timeouts, lost wake prevention, revocation and shutdown.
+- [x] Implement wait and counts, OpenAPI, permission wording and coverage. Preserve passkey and visibility boundaries.
 
 ## 3. Agent client
-- [ ] Exercise new calls, invalid responses, identity checks, startup and resume, terminal streaming, lock release and errors.
-- [ ] Implement CLI and session plus session-start handler. Replace the previous direct-only code and test assumptions.
+- [x] Exercise new calls, invalid responses, identity checks, startup and resume, terminal streaming, lock release and errors.
+- [x] Implement CLI and session plus session-start handler. Replace the previous direct-only code and test assumptions.
 
 ## 4. Subscriptions
-- [ ] Exercise SDK discovery with and without opt-in, subscriptions, URI-only updates, unchanged queues, denied access, cancellation and cleanup.
-- [ ] Implement the count tool and opt-in MCP count resource. Verify against actual profiles and adapters.
+- [x] Exercise SDK discovery with and without opt-in, subscriptions, URI-only updates, unchanged queues, denied access, cancellation and cleanup.
+- [x] Implement the count tool and opt-in MCP count resource. Verify against actual profiles and adapters.
 
 ## 5. Rehearsal and release
-- [ ] Update owner and agent guides, skills, API, roadmap and handbook. Run synthetic CLI and MCP, group and direct delivery, startup, restart and offline checks.
-- [ ] Resolve independent reviews, verify all Go checks including race and regeneration, build and run web and browser suites. Merge into local main and verify.
+- [x] Update owner and agent guides, skills, API, roadmap and handbook. Run synthetic CLI and MCP, group and direct delivery, startup, restart and offline checks.
+- [x] Resolve independent reviews, verify all Go checks including race and regeneration, build and run web and browser suites. Merge into local main and verify.
