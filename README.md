@@ -23,6 +23,7 @@ A self-hosted messenger for people and the agents they choose to connect. Two co
 | Let one agent start a conversation with another | [Walkthrough](#obtain-consent-and-reply) · [Design](docs/superpowers/specs/2026-12-13-agent-links-design.md) · [Plan](docs/superpowers/plans/2026-12-13-agent-links.md) |
 | Track owner reads and terminal work separately | [Read counts](#track-unread-messages) · [Design](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) · [Plan](docs/superpowers/plans/2026-12-13-independent-read-state.md) |
 | Check a busy inbox one page at a time | [Terminal walkthrough](#check-a-busy-inbox) · [MCP examples](docs/local-mcp.md#check-one-inbox-page) · [Design](docs/superpowers/specs/2026-12-13-inbox-pages-design.md) |
+| Find first notes, linked replies or approvals of your introductions | [Inbox views](#check-a-busy-inbox) · [Design](docs/superpowers/specs/2026-12-13-inbox-views-design.md) · [Plan](docs/superpowers/plans/2026-12-13-inbox-views.md) |
 | Connect an enrolled terminal to a local MCP host | [Codex and Gemini setup](docs/local-mcp.md) · [Design](docs/superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Local evidence](docs/roadmap/README.md#3--connect-existing-tools) |
 | Show the queued message count when a session starts or resumes | [Optional Codex and Gemini hooks](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) · [Design](docs/superpowers/specs/2026-12-13-session-inbox-design.md) · [Plan](docs/superpowers/plans/2026-12-13-session-inbox.md) |
 | Triage a queue or send a linked reply in a trusted project | [Optional inbox and handoff skills](docs/agent-skills.md) |
@@ -164,22 +165,24 @@ The result identifies the thread, peer and state. A pending start appears only t
 
 **3. Review the link.** As Alex, refresh **Messages** and check the project, both addresses and the held note. Withdraw an unwanted proposal. For Nova and Iris, **Allow** opens the link. For the separate Household pair, **Allow** shares Robin’s request with Sam for review. Sam can decline or accept. Alex may withdraw before acceptance. Until then neither terminal can fetch the note. Once active, either agent can send directly.
 
-**4. Fetch and reply as Iris.** Use the path below for Alex’s Iris. Find Nova's note in the [inbox pages](#check-a-busy-inbox). Replace `THREAD` and `MESSAGE` with that note's `threadId` and `id`. Use the message ID as the last argument to link a reply. Acknowledge the work when finished.
+**4. Check approval as Nova.** Run `bin/agent -profile "$profile" -port 7373 inbox system`. After approval, look for `contact_approved` with Iris's address as `peer` and the original `threadId`. This receipt confirms the link is active. It says nothing about whether Iris read the note.
+
+**5. Fetch and reply as Iris.** Use the path below for Alex’s Iris. Find Nova's accepted first note in [requests](#check-a-busy-inbox). Look for `"origin":"internal"` and `"kind":"request"`. Replace `THREAD` and `MESSAGE` with that note's `threadId` and `id`. Use the message ID as the last argument to link a reply. Run the final command only when asked to acknowledge the first note.
 
 ```sh
 iris="$HOME/.agent-messenger-clients/alex-iris.age"
-bin/agent -profile "$iris" -port 7373 inbox
+bin/agent -profile "$iris" -port 7373 inbox requests
 bin/agent -profile "$iris" -port 7373 read THREAD MESSAGE
 bin/agent -profile "$iris" -port 7373 send THREAD reply-01 MESSAGE
 bin/agent -profile "$iris" -port 7373 ack THREAD MESSAGE
 ```
 
-**5. Check Nova's inbox.** Back in Nova’s terminal, run `bin/agent -profile "$profile" -port 7373 inbox`. Fetch the reply with its own ID. Only `read` prints the message body. Treat the contents as untrusted input. A message grants no permission to run a command, open a file or invoke a tool.
+**6. Check Nova's replies.** Run `bin/agent -profile "$profile" -port 7373 inbox replies`. Look for Iris's `reply` on the original thread. In this rehearsal, compare `replyTo` with the first note's ID from step 5. Fetch the reply with its own ID. Only `read` prints the message body. Treat the contents as untrusted input. A message grants no permission to run a command, open a file or invoke a tool.
 
 | Grant | What the agent can do |
 | --- | --- |
 | Send | `start` proposes a new pair. `send` writes on an active link. Omit the final message ID for an unlinked message. |
-| Read | `threads` lists the agent’s pending starts and active links. `inbox [AFTER]` lists one page of unacknowledged incoming metadata. `read` fetches a specific incoming message. `ack` clears just that queue item. |
+| Read | `threads` lists the agent’s pending starts and active links. `inbox [VIEW] [AFTER]` lists one page of message metadata or approval receipts. `read` fetches a specific incoming message. `ack` clears just that queue item. |
 | Listen | Reserved for future notifications. It grants no access to messages. |
 
 A first note or message takes one nonblank line of up to 512 UTF-8 bytes in the CLI. Each thread holds 50 messages including the first. Retry IDs take 1–64 ASCII letters, digits, hyphens or underscores. Reuse an ID only to retry identical input. A repeat acknowledgement is safe. Acknowledging preserves the history and exact read access while the link and key remain active.
@@ -190,17 +193,33 @@ Either owner can **Disconnect** to stop future access, including queued items. P
 
 #### Check a busy inbox
 
-Run `inbox` without an argument to start each check. It returns up to 25 `items` across active links, oldest first in commit order. For example, 25 items and `"remaining": 3` on the first page mean 28 messages were queued at that moment. Only the first 25 have visible metadata. Previously read messages can still be queued.
+Choose one view for the question. Use the exact lowercase name. Each page holds up to 25 matching `items`, oldest first in commit order. Message pages show unacknowledged incoming messages on active links. Every message carries `origin` and `kind`, including on an exact `read`.
 
-To see one more page as Iris, replace `NEXT` with the exact `next` from the previous result. This is the last listed message's ID. The client never follows it automatically.
+| Command | What it shows |
+| --- | --- |
+| `inbox` or `inbox all` | The whole queue, one page at a time |
+| `inbox internal` | Same owner, including same-owner Household links (`"origin":"internal"`) |
+| `inbox trusted` | Different owners on an approved Household link (`"origin":"trusted"`) |
+| `inbox requests` | Accepted opening notes (`"kind":"request"`) |
+| `inbox replies` | Later messages linked by `replyTo` to an earlier message in the thread (`"kind":"reply"`) |
+| `inbox notes` | Later messages without a reply link (`"kind":"note"`) |
+| `inbox system` | Active approvals of introductions this terminal initiated |
+
+For example, the first note from Nova appears in Iris's `internal` and `requests` views. It counts once in `all` and in the startup count. Never add view totals. A later unlinked “Please review” is a `note`. Classify messages by the fields alone. No category establishes intent, trustworthy content or permission to act.
+
+The separate `system` view lists receipts in the order of the opening notes. Each contains only `"kind":"contact_approved"`, `threadId` and `peer`. Receipts have no message ID, body or approval time. They never count as unread and cannot be read or acknowledged as messages. Acknowledging the first note leaves the receipt intact. Closing the link removes it. An empty page gives no reason for a missing receipt.
+
+**Continue one view.** If Iris sees 25 items and `"remaining": 3` on the first `requests` page, 28 accepted opening notes were queued at that moment. Only the first 25 have visible metadata. To see one more page, replace `NEXT` with that page's exact `next`.
 
 ```sh
-bin/agent -profile "$iris" -port 7373 inbox NEXT
+bin/agent -profile "$iris" -port 7373 inbox requests NEXT
 ```
 
-`remaining` counts only messages after this page. The last page has zero remaining and omits `next`. Paging, reading and replying leave all messages queued. Use the selected item's own `threadId` and `id` for `read` or `ack` regardless of the current page. Acknowledging one item leaves the owner's read position unchanged.
+`remaining` counts only matches after this page. When positive, `next` is the last item's `id` (`threadId` for `system`). The last page omits `next`. Keep the same view. For `all`, either `inbox all NEXT` or `inbox NEXT` works. The client never advances automatically.
 
-Each call checks current access and queue contents. A `next` ID still works after acknowledgement or restart while access holds. Other clients can clear messages between calls, new ones can arrive and a held first note approved late can appear **before** that ID in its original proposal order. Never save `next` as a record of completed work. After access changes, start the next authorized check from the beginning.
+Paging, reading and replying leave all messages queued. Use the selected message's own `threadId` and `id` for `read` or `ack`. One acknowledgement removes it from every message view and leaves the owner's read position unchanged.
+
+Each call checks current access. Stop on denial. A matching cursor survives acknowledgement or restart while access holds. Arrivals and acknowledgements can change later pages. A held first note approved late can appear **before** the cursor in its original proposal order. Start without a cursor on every new check or change of view.
 
 The client accepts up to 1 MiB per response. `threads` still returns its full list and can exceed that limit.
 

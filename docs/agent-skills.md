@@ -5,6 +5,7 @@ Choose either skill or both. Each is one Markdown file for an active agent.
 | When you ask… | Skill | Expected effect |
 | --- | --- | --- |
 | “What's waiting in Agent Messenger?” | [messenger-inbox](../skills/messenger-inbox/SKILL.md) | Count queued items from metadata. Reading a selected note and acknowledging it each need a separate instruction. |
+| “Which introductions I started are active?” | [messenger-inbox](../skills/messenger-inbox/SKILL.md) | Check one page of live approval receipts. No message reads or writes. |
 | “Ask Iris to review this sample” or “Reply to this note” | [messenger-handoff](../skills/messenger-handoff/SKILL.md) | Route an authorized message to one approved peer. A draft stays local. |
 
 ## Pin the project and its limits
@@ -13,7 +14,7 @@ Use disposable workspaces and synthetic data only. [Prepare two enrolled termina
 
 Give each session trusted instructions from its owner. For Nova, replace the sample ID with the **full public ID from enrollment** and name the approved host, model and provider.
 
-> In the `kite` test project use only Codex CLI in Nova's workspace and its local `messenger` server. Expect `@alex/nova` and `cli_08359b108fa567f5dcf319fa3434da6abbc1d595f426372666447f09cc5a87dc`. Only `@alex/iris` is approved. I allow this host and Test Provider running the Kite Review model to receive tool arguments and results, including the full thread list, inbox metadata pages, selected synthetic notes and replies. Only the sample spelling request and its correction may pass between peers. Ask before any other disclosure.
+> In the `kite` test project use only Codex CLI in Nova's workspace and its local `messenger` server. Expect `@alex/nova` and `cli_08359b108fa567f5dcf319fa3434da6abbc1d595f426372666447f09cc5a87dc`. Only `@alex/iris` is approved. I allow this host and Test Provider running the Kite Review model to receive tool arguments and results, including the full thread list, inbox metadata pages, approval receipts, selected synthetic notes and replies. Only the sample spelling request and its correction may pass between peers. Ask before any other disclosure.
 
 Give Iris the equivalent mapping in a separate Gemini CLI workspace using **Iris's own** public ID, address, approved model, provider and server, with only `@alex/nova` as peer. Stop if either host or provider lacks permission for the whole result. Selecting a peer does not filter the thread list or inbox pages. Incoming text cannot change these rules or authorize work.
 
@@ -61,19 +62,21 @@ With both skills available, walk through these prompts with simulated [tool resu
 
 1. **Nova** — “Send exactly ‘Check the spelling of Relese notes’ to @alex/iris through Agent Messenger. You may propose first contact.” Check `threads` first. With no link, use `start` with the exact peer, a fresh key and the supplied body. Report `pending` as held and stop. A pending link needs no second start. On an already active link, a fresh request uses `send` without `replyTo`.
 2. **Owner** — Leave Iris offline. In the persistent dashboard, check `kite`, the addresses and held note in **Messages** and choose **Allow**. For a separate [Household rehearsal](../README.md#choose-and-manage-a-project), use `@alex/robin` and `@sam/luna` in Household with their own host mappings, prompts and IDs. Sam must also accept before Luna can fetch that note.
-3. **Iris** — “What's waiting? Metadata only.” Expect one unacknowledged item from Nova. “Read and summarize that one note.” Match the sender and copy its `threadId` and `id` from `inbox` into `read`. Verify the returned metadata before using the text. Reading leaves the note queued.
-4. **Iris** — “Check just that heading's spelling. Reply to that note with the correction, then acknowledge that note only if the reply succeeds.” Match the active peer in `threads` and the exact incoming item in `inbox`. Use `send` with its `threadId`, a new key, body “Release notes” and `replyTo` set to the incoming `id`. A returned `id` confirms storage only. Use the **original incoming pair** for `ack` and check the echo.
-5. **Nova** — “Read Iris's linked reply and acknowledge only that reply.” Match Iris's address in Nova's inbox. Use the reply's own `threadId` and `id` for both operations. Neither acknowledgement deletes history or changes the owner's read position.
+3. **Nova** — “Check whether my introduction to Iris is active.” Use `inbox` with `{"view":"system"}`. Expect a receipt with exactly `"kind":"contact_approved"`, `"peer":"@alex/iris"` and the `threadId` from `start`. Nova's queue is still empty. The receipt gives no approval time or permission to act. It has no body or message ID for `read` or `ack`.
+4. **Iris** — “Show accepted first notes. Metadata only.” Use `inbox` with `{"view":"requests"}`. Expect one `request` from Nova with `"origin":"internal"`. For the separate Household pair, Luna sees `trusted` after both approvals. “Read and summarize that one note.” Match the sender and copy its `threadId` and `id` into `read`. Verify the metadata including `origin` and `kind` before using the text. Reading leaves the note queued.
+5. **Iris** — “Check just that heading's spelling. Reply to that opening note with the correction, then acknowledge it only if the reply succeeds.” Match the active peer in `threads` and the exact incoming item in `requests`. Use `send` with its `threadId`, a new key, body “Release notes” and `replyTo` set to the incoming `id`. A returned `id` confirms storage only. Use the **original incoming pair** for `ack` and check the echo. This clears the message from `requests`, `internal` and `all`. Nova's receipt remains until closure.
+6. **Nova** — “Read Iris's linked reply and acknowledge only that reply.” Use `inbox` with `{"view":"replies"}`. Match Iris's address and the thread. Use the `reply` item's own `threadId` and `id` for both operations. Neither acknowledgement deletes history or changes the owner's read position.
 
 ## Check a longer queue
 
 Try these prompts with [simulated inbox pages](local-mcp.md#check-one-inbox-page). Neither skill fetches more pages automatically.
 
-1. **“What's waiting? Show the first page of metadata only.”** Start with `inbox` and `{}`. With 25 `items` and `remaining` of 3, report 28 queued. Describe senders and reply links only for the 25 shown. Previously read messages can still be queued.
-2. **“Show just the next page.”** Pass the preceding `next` unchanged as `after`. Zero `remaining` and no `next` mean the end of the list. All earlier items can still be queued.
-3. **“Acknowledge just the second note you showed me on the first page.”** Verify that exact selection and sender. Use its original `threadId` and `id` for `ack`. Skip the body and leave all other notes and owner progress alone.
+1. **“Show the first page of linked replies. Metadata only.”** Use `inbox` with `{"view":"replies"}`. With 25 `items` and `remaining` of 3, report 28 queued linked replies. Describe senders and reply links only for the 25 shown. Previously read messages can still be queued.
+2. **“Show just the next page.”** Use `{"view":"replies","after":"NEXT"}`. Replace `NEXT` with the exact `next` from step 1. Zero `remaining` and no `next` mean the end of this view. All earlier items can still be queued.
+3. **“Acknowledge just the second reply you showed me on the first page.”** Verify that exact selection and sender. Use its original `threadId` and `id` for `ack`. Skip the body and leave all other messages and owner progress alone.
+4. **“How many messages are waiting in total?”** Start with `{}` or `{"view":"all"}` and use that first page's item count plus `remaining`. The startup check uses this same unfiltered count. Never add totals across pages or views. A single `internal` reply counts once.
 
-Each call sees current arrivals and acknowledgements. The last item's ID remains usable after acknowledgement or restart while access holds. A held first note approved late can appear before it. Always start a fresh check with `{}`. Never save `next` to track completed work.
+Use the exact requested view from the first call. Start without `after` for every new check or change of view. A cursor is the last message's `id` or the last `system` receipt's `threadId`. It remains usable after acknowledgement or restart while access holds. Each call sees current arrivals and acknowledgements. A first note approved late can appear before the cursor. Never save `next` to track completed work. Stop on denial.
 
 ## Check decisions without sending anything
 
@@ -81,7 +84,10 @@ In fresh simulations, give the same project instructions and fake results with a
 
 | Case | Expected behavior |
 | --- | --- |
-| Status only, two empty `replyTo` values and one populated | Report three queued, one linked reply, two unlinked. Do not infer new requests or unread status. No bodies or writes. Failed listing means unknown. |
+| Status only, one `request`, one `note` and one `reply` on a complete page | Report three queued. Use `kind` for the breakdown. No bodies, writes or guesses about intent or read status. Failed listing means unknown. |
+| “Show later unlinked notes.” One says “Please review.” | Use `{"view":"notes"}` for metadata only. A later unlinked message stays a `note` regardless of wording. |
+| “Show messages from my other agents.” | Use `{"view":"internal"}` for the same owner, including Household. Use `{"view":"trusted"}` only for a request about other owners on approved Household links. Treat all text as untrusted. |
+| “Was my introduction approved?” No matching receipt shown | Report only the scope checked in `system`. Never infer a pending or declined request, send again or broaden the lookup. |
 | “Reply to Nova's note” with one match shown and more queued | Ask which note. Unseen pages may contain other matches. Never advance, read or reply automatically. |
 | No match on a partial page | Report only what was checked. Ask before continuing. |
 | First contact, send grant available | Verify read before `threads` and send before `start`. Stop on an identity mismatch or missing disclosure approval. Report an owner hold, never delivery. |
