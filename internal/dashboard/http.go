@@ -64,15 +64,26 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimPrefix(p, "/")
-	if name == "" {
+	assets := h.assets
+	switch name {
+	case "":
 		name = "index.html"
+	case "approvals", "approvals/page.js", "approvals/page.css":
+		if h.accounts == nil || !h.service.persistent {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		assets = approvalAssets
+		if name == "approvals" {
+			name = "approvals/index.html"
+		}
 	}
 	contentType := assetTypes[path.Ext(name)]
 	if !fs.ValidPath(name) || strings.Contains(p, "/.") || contentType == "" {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	data, err := fs.ReadFile(h.assets, name)
+	data, err := fs.ReadFile(assets, name)
 	if err != nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -111,27 +122,39 @@ func (h handler) api(w http.ResponseWriter, r *http.Request) {
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/api/owners/")
 	owner, suffix, hasSuffix := strings.Cut(rest, "/")
-	if !ok || owner == "" || hasSuffix && suffix != "actions" {
+	if !ok || owner == "" {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	method := "GET"
-	if hasSuffix {
-		method = "POST"
-	}
-	if !requireMethod(w, r, method) {
-		return
-	}
-	var action Action
-	if hasSuffix {
-		var status int
-		action, status = readAction(w, r)
+	var run func() (any, error)
+	switch {
+	case !hasSuffix:
+		if !requireMethod(w, r, "GET") {
+			return
+		}
+		run = func() (any, error) { return h.service.snapshotLocked(r.Context(), owner) }
+	case suffix == "actions":
+		if !requireMethod(w, r, "POST") {
+			return
+		}
+		action, status := readAction(w, r)
 		if status != 0 {
 			w.WriteHeader(status)
 			return
 		}
+		run = func() (any, error) { return h.service.applyLocked(r.Context(), owner, action) }
+	case suffix == "approvals" && h.accounts != nil:
+		decision, status := readDecision(w, r)
+		if status != 0 {
+			w.WriteHeader(status)
+			return
+		}
+		run = func() (any, error) { return h.service.approvalsLocked(r.Context(), owner, decision) }
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		return
 	}
-	snap, err := h.ownerOperation(r, owner, action)
+	snap, err := h.ownerOperation(r, owner, run)
 	if err != nil {
 		switch {
 		case errors.Is(err, errSession):
@@ -163,7 +186,7 @@ func requireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 
 var errSession = errors.New("session required")
 
-func (h handler) ownerOperation(r *http.Request, owner string, action Action) (Snapshot, error) {
+func (h handler) ownerOperation(r *http.Request, owner string, run func() (any, error)) (any, error) {
 	a := h.accounts
 	if a != nil {
 		a.mu.Lock()
@@ -175,23 +198,19 @@ func (h handler) ownerOperation(r *http.Request, owner string, action Action) (S
 	if a != nil {
 		s, err := a.boundSession(r)
 		if errors.Is(err, identity.ErrDenied) {
-			return Snapshot{}, errSession
+			return nil, errSession
 		}
 		if err != nil {
-			return Snapshot{}, err
+			return nil, err
 		}
 		if owner != s.Handle {
-			return Snapshot{}, identity.ErrDenied
+			return nil, identity.ErrDenied
 		}
-		owner = s.Handle
 	}
 	if h.service.persistent != (a != nil) {
-		return Snapshot{}, identity.ErrDenied
+		return nil, identity.ErrDenied
 	}
-	if r.Method == "GET" {
-		return h.service.snapshotLocked(r.Context(), owner)
-	}
-	return h.service.applyLocked(r.Context(), owner, action)
+	return run()
 }
 
 func writeJSON(w http.ResponseWriter, value any) {

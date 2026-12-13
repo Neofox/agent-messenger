@@ -258,7 +258,7 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 	}
 	snap := Snapshot{
 		Owner: owner, Version: int64(len(events)), Retention: retention,
-		Agents: make([]Agent, len(agents)), Events: make([]Event, len(events)),
+		Agents: make([]Agent, len(agents)), Events: make([]Event, 0, len(events)),
 	}
 	for i, agent := range agents {
 		snap.Agents[i] = Agent{
@@ -269,8 +269,14 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 			snap.Agents[i].ProjectState = &ProjectState{Project: agent.Project, ProjectPaused: agent.ProjectPaused}
 		}
 	}
-	for i, event := range events {
-		snap.Events[i] = Event(event)
+	for _, event := range events {
+		// The Activity view doesn't know approval decisions. They still
+		// advance Version so other tabs must refresh before writing.
+		switch event.Kind {
+		case "action_approved", "action_refused", "action_withdrawn":
+			continue
+		}
+		snap.Events = append(snap.Events, Event(event))
 	}
 	if s.persistent {
 		snap.Clients, err = s.clientConversations(ctx, owner)

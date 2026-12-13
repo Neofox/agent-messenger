@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Action approvals · Relay Park</title>
+  <link rel="stylesheet" href="/approvals/page.css">
+  <script type="module" src="/approvals/page.js"></script>
+</head>
+<body>
+  <header>
+    <nav>
+      <strong>
+        <svg aria-hidden="true" width="35" height="35" viewBox="0 0 36 36">
+          <path fill="#a597ff" d="M11 12h18a6 6 0 0 1 6 6v8a6 6 0 0 1-4 5v4l-8-4h-8a6 6 0 0 1-6-6z"/>
+          <path stroke="white" stroke-width="2" fill="#6846e6" d="M9 2h13a8 8 0 0 1 8 8v8a8 8 0 0 1-8 8h-9l-9 5v-7a7 7 0 0 1-3-6v-8a8 8 0 0 1 8-8Z"/>
+          <path stroke="white" stroke-width="3.5" stroke-linecap="round" d="M11 12v4m9-4v4"/>
+        </svg>
+        Relay Park
+      </strong>
+      <a href="/">Dashboard</a>
+      <span id="owner"></span>
+    </nav>
+  </header>
+  <main>
+    <div class="row">
+      <h1>Action approvals</h1>
+      <button id="refresh" disabled>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 0 1 15-7l3 3m0-5v5h-5m5 4a9 9 0 0 1-15 7l-3-3m0 5v-5h5"/>
+        </svg>
+        Refresh
+      </button>
+    </div>
+    <p><strong>Simulation only.</strong> Approval lets the executor record one local receipt before the deadline. No real booking is made.</p>
+    <noscript>Enable JavaScript to check your session and review approvals.</noscript>
+    <p id="error" role="alert" tabindex="-1"></p>
+    <p id="status" role="status" tabindex="-1"></p>
+    <ul id="queue" role="list"></ul>
+  </main>
+
+  <template id="request">
+    <li>
+      <article>
+        <div class="row">
+          <h2></h2>
+          <span class="badge"></span>
+        </div>
+        <dl>
+          <div><dt>Booking time</dt><dd><time class="slot"></time></dd></div>
+          <div><dt>Deadline</dt><dd><time class="deadline"></time></dd></div>
+          <div><dt>Project</dt><dd class="project"></dd></div>
+          <div><dt>Requester</dt><dd class="from"></dd></div>
+          <div><dt>Executor</dt><dd class="executor"></dd></div>
+          <div><dt>Task ID</dt><dd><code></code></dd></div>
+        </dl>
+        <footer></footer>
+      </article>
+    </li>
+  </template>
+
+  <dialog aria-labelledby="question" aria-describedby="effect">
+    <h1 id="question"></h1>
+    <p id="effect"></p>
+    <div id="details"></div>
+    <form method="dialog">
+      <button autofocus>Cancel</button>
+      <button id="confirm" value="confirm"></button>
+    </form>
+  </dialog>
+</body>
+</html>
