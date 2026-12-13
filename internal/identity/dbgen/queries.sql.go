@@ -2051,6 +2051,58 @@ func (q *Queries) OwnerRetention(ctx context.Context, ownerID string) (OwnerRete
 	return i, err
 }
 
+const pendingDeliveries = `-- name: PendingDeliveries :many
+SELECT CAST(0 AS INTEGER) AS grouped, d.id AS id
+FROM live_pairs p
+JOIN client_links l ON l.thread_id = p.id
+CROSS JOIN direct_messages d ON d.thread_id = p.id
+WHERE p.state = 'active'
+    AND (p.initiator_id = ?1 OR p.recipient_id = ?1)
+    AND d.sender_id IN (p.initiator_id, p.recipient_id)
+    AND d.sender_id <> ?1 AND d.body <> ''
+    AND NOT EXISTS (
+        SELECT 1 FROM client_acks a WHERE a.client_id = ?1 AND a.message_id = d.id
+    )
+UNION ALL
+SELECT 1, d.id AS id
+FROM group_deliveries x
+JOIN live_groups g ON g.id = x.group_id AND g.state = 'active'
+JOIN group_messages d ON d.group_id = x.group_id AND d.position = x.position
+WHERE x.agent_id = ?1
+ORDER BY grouped, id
+`
+
+type PendingDeliveriesRow struct {
+	Grouped int64
+	ID      string
+}
+
+// The complete recipient queue, in canonical order for the listen cursor.
+// Match ClientIncoming's live incoming links and GroupInbox's live roster.
+// Keep the contact check ahead of message lookups in SQLite's join order.
+func (q *Queries) PendingDeliveries(ctx context.Context, clientID string) ([]PendingDeliveriesRow, error) {
+	rows, err := q.db.QueryContext(ctx, pendingDeliveries, clientID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PendingDeliveriesRow
+	for rows.Next() {
+		var i PendingDeliveriesRow
+		if err := rows.Scan(&i.Grouped, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const profileOwners = `-- name: ProfileOwners :many
 SELECT p.owner_id, p.handle
 FROM owner_accounts p

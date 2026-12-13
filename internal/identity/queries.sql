@@ -376,6 +376,29 @@ WHERE peer.status = 'active'
         OR (p.state IN ('pending', 'proposed') AND p.initiator_id = sqlc.arg(client_id)))
 ORDER BY o.handle, peer.name;
 
+-- name: PendingDeliveries :many
+-- The complete recipient queue, in canonical order for the listen cursor.
+-- Match ClientIncoming's live incoming links and GroupInbox's live roster.
+SELECT CAST(0 AS INTEGER) AS grouped, d.id AS id
+FROM live_pairs p
+JOIN client_links l ON l.thread_id = p.id
+-- Keep the contact check ahead of message lookups in SQLite's join order.
+CROSS JOIN direct_messages d ON d.thread_id = p.id
+WHERE p.state = 'active'
+    AND (p.initiator_id = sqlc.arg(client_id) OR p.recipient_id = sqlc.arg(client_id))
+    AND d.sender_id IN (p.initiator_id, p.recipient_id)
+    AND d.sender_id <> sqlc.arg(client_id) AND d.body <> ''
+    AND NOT EXISTS (
+        SELECT 1 FROM client_acks a WHERE a.client_id = sqlc.arg(client_id) AND a.message_id = d.id
+    )
+UNION ALL
+SELECT 1, d.id AS id
+FROM group_deliveries x
+JOIN live_groups g ON g.id = x.group_id AND g.state = 'active'
+JOIN group_messages d ON d.group_id = x.group_id AND d.position = x.position
+WHERE x.agent_id = sqlc.arg(client_id)
+ORDER BY grouped, id;
+
 -- name: ClientIncoming :many
 -- Exact targets (anchors, reads and acknowledgements) may already be
 -- acknowledged. Only the queue filters acknowledgements and applies a cursor.
