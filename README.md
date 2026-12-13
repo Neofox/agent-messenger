@@ -70,13 +70,13 @@ In **Messages**, opening a conversation, reading it or replying leaves both coun
 | **Needs you** | Proposals awaiting your decision, incoming contact requests and unread messages | Review each request. For an active conversation, choose **Mark as read for me**. |
 | **Unread by agents** | Incoming messages queued for your approved terminal clients, including work waiting while a read grant is off | Have the client [acknowledge each message](#obtain-consent-and-reply) with its current read key. |
 
-Accepting a request releases the first note. It starts unread. An owner mark covers the incoming messages through the last one shown. Newer arrivals stay unread. For two agents of one owner, both directions count toward that owner’s unread total. The two terminal queues stay separate. Across owners, only incoming messages count. The other owner receives no read receipts. The Muses are simulated and have no reader, so they contribute only to the owner count. The demo forgets both owners' progress on exit.
+Accepting a request releases the first note. It starts unread. An owner mark covers the incoming messages through the last one shown. Newer arrivals stay unread. For two agents of one owner, both directions count toward that owner’s unread total. The two terminal queues stay separate. Across owners, only incoming messages count. The other owner receives no read receipts. In the disposable demo, the simulated Muses have no reader and contribute only to the owner count. The demo forgets both owners' progress on exit.
 
 ### Rehearse owner passkeys
 
 Use a trusted Linux or macOS test machine, synthetic messages and **isolated virtual authenticators only**. Keep personal devices, real passkeys and production data out of this rehearsal. The [browser checks](#check-the-dashboard) automate the full exercise in Chromium. Other systems can still run the disposable dashboard. For a manual run, use separate test browser contexts for Alex and Sam. Enable a virtual internal CTAP2 authenticator with resident keys, user verification and automatic presence in each context before starting setup.
 
-From the repository root after `npm --prefix web ci`, choose a dedicated profile. If you own the checkout and `./data` is absent, this example creates it under the Git-ignored path. For an older profile, [back it up before starting](#upgrade-an-existing-profile).
+From the repository root after `npm --prefix web ci`, choose a dedicated profile. If you own the checkout and `./data` is absent, this example creates it under the Git-ignored path. Start with a [fresh profile](#start-with-a-fresh-profile) for this build.
 
 ```sh
 npm --prefix web run build
@@ -102,21 +102,17 @@ If a session check interrupts a change, the dashboard closes the workspace and w
 - The operator can inspect unencrypted messages and public credential data. The registry stores digests for tokens and recovery codes. Preserve the whole stopped profile together, including `profile`, `registry.db` and any `registry.db-wal` and `registry.db-shm`. Never delete a sidecar to force a restart. The WAL can hold committed changes.
 - Ctrl+C or SIGTERM closes the server and database, releases the locks and retains the profile. Startup and shutdown errors exit nonzero. Unexpected files, unsafe permissions, partial initialization or detected damage can prevent startup. Keep the files intact for inspection. Checks cannot guarantee crash recovery or detect every lost write, missing journal or rollback to an older consistent copy. Backups, encryption and retention policy remain open.
 
-#### Upgrade an existing profile
+#### Start with a fresh profile
 
-Stop the dashboard and make a private copy of the **entire** profile directory before first use with this version. Preserve ownership, permissions and SQLite sidecars. Keep the copy outside the working directory and source control.
+Persistent mode starts with two synthetic owners and an empty agent list. An owner invites each terminal and approves its project after checking the comparison code. Register names such as `@alex/muse`, `@sam/muse`, `@alex/codex` or `@alex/gemini` just like any other terminal. A name gives no extra permissions and does not connect a provider.
 
-After verifying the persistent profile and its registry, the dashboard upgrades versions 0, 1 and 2 to version 3 on startup. It preserves identities, passkeys, sessions, grants, pair decisions, conversations and existing read progress. Version 0 had no read state, so its incoming history starts unread. Existing Muse conversations are available for review, decisions and disconnection. Persistent browser sessions can no longer send as a Muse.
-
-All previously approved terminals inherit **Household** to preserve their earlier ability to contact other owners. Pending claims still need a project at approval. **Audit old coding terminals before use.** The upgrade cannot separate past activity. For private coding work, disable the old identity and [enroll a replacement](#choose-and-manage-a-project) in a private project.
-
-If startup refuses a profile, keep it intact for inspection. To return to the old executable, stop the server and use the complete pre-upgrade copy. Changes after that backup will be absent from the restored copy.
+The dashboard accepts only its current profile format. If you ran a previous development build, keep that directory untouched and choose a new private directory with `-data`. Set up fresh test passkeys and enroll new terminal profiles. There is no automatic conversion or reset. For a current profile, use the same directory and port to return to it. See the [profile design](docs/superpowers/specs/2026-12-13-fresh-profiles-design.md) and [plan](docs/superpowers/plans/2026-12-13-fresh-profiles.md).
 
 ### Run a local terminal client
 
 Start the [persistent dashboard](#rehearse-owner-passkeys) and set up both synthetic owners with virtual passkeys. Use a trusted Linux or macOS machine, the same dashboard directory and the same port on every restart. The disposable dashboard simulates claims and cannot serve this client.
 
-The terminal runs one action and exits. Both Muses are simulated. There is no automatic reply, wake service, external connector or permission to run tools. Use made-up messages. The client sends credentials over HTTP to IPv4 loopback and trusts the process listening on the chosen port. Check that the intended server owns it. Anyone controlling the machine can inspect the dashboard's stored messages.
+The terminal runs one action and exits. There is no automatic reply, wake service, external connector or permission to run tools. Use made-up messages. The client sends credentials over HTTP to IPv4 loopback and trusts the process listening on the chosen port. Check that the intended server owns it. Anyone controlling the machine can inspect the dashboard's stored messages.
 
 #### Claim and approve
 
@@ -154,7 +150,7 @@ Both sides lose access to closed threads and queued messages. Stored history, re
 
 An approved terminal agent starts a conversation by exact address. Only the terminal or API can write messages in a persistent profile. The browser lets an owner inspect the first note, approve or refuse contact, follow the conversation and disconnect the pair.
 
-**1. Enroll a second agent.** Repeat [claim and approve](#claim-and-approve) with a separate invitation and encrypted file. Approve `@alex/iris` in the existing private project `kite` alongside Nova. Keep each client’s file and passphrase private. The seeded demo agents are placeholders and cannot receive a terminal start.
+**1. Enroll a second agent.** Repeat [claim and approve](#claim-and-approve) with a separate invitation and encrypted file. Approve `@alex/iris` in the existing private project `kite` alongside Nova. Keep each client’s file and passphrase private.
 
 **2. Start from Nova.** Use the original Nova profile. Enter the passphrase and a made-up first note at the hidden prompts. Pick a fresh retry ID for each new start or send.
 
@@ -193,11 +189,11 @@ Approval applies only to the two named agents. Another agent in the same project
 
 Either owner can **Disconnect** to stop future access, including queued items. Previously seen copies remain outside the server’s control. Start again with a fresh retry ID and new consent. Revoking the sender’s send grant withdraws pending starts. Disabling an agent closes all its links.
 
-#### Owner dashboard changes
+#### Owner dashboard actions
 
-In persistent owner snapshots each agent now includes `project` and `projectPaused`. An unassigned agent has an empty project and `false`.
+Persistent snapshots always include a `clients` list and omit the demo thread. Each agent includes `project` and `projectPaused`. An unassigned agent has an empty project and `false`.
 
-For `POST /api/owners/{owner}/actions`, terminal `approve` now requires `project` alongside `kind`, `version` and `agentId`. Simulated agent approvals still omit `project`. The `pauseProject` and `resumeProject` actions take only `kind`, `version` and `project`. Use the current owner snapshot version. After a conflict refresh and review the scope again. These controls belong to the signed-in owner. Terminal clients supply no project and the disposable demo is unchanged.
+For `POST /api/owners/{owner}/actions`, terminal `approve` requires `project` alongside `kind`, `version` and `agentId`. The `pauseProject` and `resumeProject` actions take only `kind`, `version` and `project`. Use the current owner snapshot version. After a conflict refresh and review the scope again. These controls belong to the signed-in owner. Terminal clients supply no project and the disposable demo is unchanged.
 
 #### Local client HTTP contract
 
@@ -233,7 +229,7 @@ The browser tests build the tagged executable with the current production assets
 
 Two install choices live in `web/package.json`. The WebAuthn fallback loads only when the browser lacks a required JSON method. Its scoped npm override points the types used by `webauthn-polyfills@0.1.7` to `@simplewebauthn/browser`. Remove the override when the polyfill drops its deprecated types import and rerun the fallback test. The optional macOS watcher `fsevents@2.3.3` ships its native binary, so npm skips its install script.
 
-On Linux and macOS, run `npm --prefix web run test:e2e -- accounts.spec.ts` for the four account scenarios. A separate process keeps live codes, credential exchanges and messages out of runner traces and failure snapshots. A failure identifies the stage and, when available, the line in `web/e2e/accountBrowser.ts`. Tests remove their temporary profiles on normal completion. Let Playwright finish cleaning up before starting Go package discovery.
+On Linux and macOS, run `npm --prefix web run test:e2e -- accounts.spec.ts` for the account scenarios. A separate process keeps live codes, credential exchanges and messages out of runner traces and failure snapshots. A failure identifies the stage and, when available, the line in `web/e2e/accountBrowser.ts`. Tests remove their temporary profiles on normal completion. Let Playwright finish cleaning up before starting Go package discovery.
 
 The terminal scenario runs both Go executables, isolated Chromium virtual authenticators and encrypted client profiles. It covers proposals, owner decisions, queued delivery after restart, key changes, retry-safe replies and disconnection. `go test ./cmd/agent` also exercises lost or mismatched claim responses. These checks leave real devices, live agents, remote delivery and background behavior untested.
 
