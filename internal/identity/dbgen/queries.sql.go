@@ -8,6 +8,7 @@ package dbgen
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const acknowledgeClientMessage = `-- name: AcknowledgeClientMessage :exec
@@ -2390,6 +2391,79 @@ func (q *Queries) LeaveGroup(ctx context.Context, arg LeaveGroupParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const listeningGuests = `-- name: ListeningGuests :many
+SELECT g.id, g.key_digest, p.id AS thread_id, CAST(EXISTS (
+    SELECT 1 FROM direct_messages d
+    WHERE d.thread_id = p.id AND d.sender_id = g.host_id AND d.body <> ''
+        AND NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = g.agent_id)
+) AS INTEGER) AS pending
+FROM guest_passes g
+JOIN live_pairs p ON p.initiator_id = g.agent_id AND p.recipient_id = g.host_id AND p.state = 'active'
+JOIN automation_limits l ON l.owner_id = g.owner_id
+WHERE p.id IN (/*SLICE:threads*/?) AND g.key_digest IN (/*SLICE:digests*/?) AND g.state = 'active'
+    AND NOT EXISTS (SELECT 1 FROM stopped_rooms r WHERE r.scope = 'thread' AND r.room = p.id)
+`
+
+type ListeningGuestsParams struct {
+	Threads []string
+	Digests [][]byte
+}
+
+type ListeningGuestsRow struct {
+	ID        string
+	KeyDigest []byte
+	ThreadID  string
+	Pending   int64
+}
+
+// Return only live, approved rooms for the credentials that enrolled.
+// Both endpoints of a guest room share one owner's automation limits.
+func (q *Queries) ListeningGuests(ctx context.Context, arg ListeningGuestsParams) ([]ListeningGuestsRow, error) {
+	query := listeningGuests
+	var queryParams []interface{}
+	if len(arg.Threads) > 0 {
+		for _, v := range arg.Threads {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:threads*/?", strings.Repeat(",?", len(arg.Threads))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:threads*/?", "NULL", 1)
+	}
+	if len(arg.Digests) > 0 {
+		for _, v := range arg.Digests {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:digests*/?", strings.Repeat(",?", len(arg.Digests))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:digests*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListeningGuestsRow
+	for rows.Next() {
+		var i ListeningGuestsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.KeyDigest,
+			&i.ThreadID,
+			&i.Pending,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const liveGroupByID = `-- name: LiveGroupByID :one

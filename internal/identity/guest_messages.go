@@ -24,9 +24,19 @@ func (r *Registry) GuestSend(ctx context.Context, secret, key, body, replyTo str
 // The guest's entire readable surface is one page of unacknowledged text
 // addressed to this pass. Acknowledging a message makes room for the next.
 func (r *Registry) GuestInbox(ctx context.Context, key string) ([]GuestMessage, error) {
+	return r.guestInbox(ctx, key, false)
+}
+
+// GuestCheck is the automated inbox read. A stop blocks it even if a
+// previously published wake board still signals pending text.
+func (r *Registry) GuestCheck(ctx context.Context, key string) ([]GuestMessage, error) {
+	return r.guestInbox(ctx, key, true)
+}
+
+func (r *Registry) guestInbox(ctx context.Context, key string, automated bool) ([]GuestMessage, error) {
 	var items []GuestMessage
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		g, pair, err := guestRoom(ctx, q, key, r.now().UnixNano())
+		g, pair, err := r.guestDeliveryRoom(ctx, q, key, automated)
 		if err != nil {
 			return err
 		}
