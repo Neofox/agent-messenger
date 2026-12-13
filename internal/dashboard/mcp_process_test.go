@@ -112,7 +112,7 @@ func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mc
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"ack", "fetch", "group-ack", "group-history", "group-inbox", "group-read", "group-send", "group-start", "groups", "history", "identity", "inbox", "read", "send", "sent", "share", "shares", "start", "threads", "unshare"}) {
+	if !slices.Equal(names, []string{"ack", "fetch", "group-ack", "group-fetch", "group-history", "group-inbox", "group-read", "group-send", "group-share", "group-shares", "group-start", "group-unshare", "groups", "history", "identity", "inbox", "read", "send", "sent", "share", "shares", "start", "threads", "unshare"}) {
 		t.Fatal("unexpected tool set")
 	}
 	h := mcpHost{t, ctx, session, stop}
@@ -743,4 +743,111 @@ func TestMCPProcessGroups(t *testing.T) {
 	applyOwner(t, s.http.Handler.(handler).service, "alex", Action{Kind: "pauseProject", Project: "kite"}, nil)
 	reader.denied("group-read", target)
 	sender.denied("group-history", group)
+}
+
+func TestMCPProcessGroupShares(t *testing.T) {
+	ctx, s, dbDir, enroll := prepareMCPProcess(t)
+	a := enroll("alex", "nova", "kite")
+	b := enroll("alex", "iris", "kite")
+	c := enroll("alex", "fern", "kite")
+	sender := a.launch(t, ctx, "")
+	id := sender.call("group-start", map[string]any{"name": "reviews", "key": "proposal", "peers": []string{b.address}}).ID
+	group := mcpArgs{"groupId": id}
+	manage := func(kind string) {
+		t.Helper()
+		v := Action{Kind: kind, GroupID: id}
+		if kind == "addMember" || kind == "removeMember" {
+			v.Member = c.address
+		}
+		applyOwner(t, s.http.Handler.(handler).service, "alex", v, nil)
+	}
+	manage("approveGroup")
+	audience := sender.list("groups", 1)[0].Audience
+
+	// One immutable binary folder, sent while both peers are offline. Only
+	// the original recipient can retrieve it when a third member joins.
+	dir := t.TempDir()
+	source := filepath.Join(dir, "bundle")
+	path := filepath.Join(source, "images", "pixel.bin")
+	raw := []byte{0, 255, 1}
+	if os.MkdirAll(filepath.Dir(path), 0700) != nil || os.WriteFile(path, raw, 0600) != nil || os.WriteFile(filepath.Join(source, "empty"), nil, 0600) != nil {
+		t.Fatal("prepare fixture")
+	}
+	var receipt mcpResult
+	args := []string{"group-share", id, audience, "upload", source}
+	if json.Unmarshal(a.transfer(t, ctx, "", args...), &receipt) != nil || receipt.ID == "" {
+		t.Fatal("no upload receipt")
+	}
+	if os.WriteFile(path, []byte("changed"), 0600) != nil {
+		t.Fatal("edit fixture")
+	}
+	a.transfer(t, ctx, "denied", args...)
+	manage("addMember")
+	s = restartMCPDashboard(t, s, dbDir, a.port)
+	reader := b.launch(t, ctx, "")
+	joined := c.launch(t, ctx, "")
+	target := mcpArgs{"groupId": id, "id": receipt.ID}
+	get := mcpArgs{"groupId": id, "id": receipt.ID, "path": "images/pixel.bin"}
+	if page := reader.call("group-inbox", group); len(page.Items) != 1 || page.Items[0].Attachment != "folder" || page.Items[0].ID != receipt.ID || page.Items[0].Files != nil || page.Items[0].Name != "" {
+		t.Fatal("expected generic group delivery")
+	}
+	if len(joined.call("group-shares", group).Items) != 0 {
+		t.Fatal("late join saw private names")
+	}
+	joined.denied("group-fetch", get)
+	c.transfer(t, ctx, "denied", "group-fetch", id, receipt.ID, filepath.Join(dir, "hidden"))
+	reader.denied("group-unshare", target)
+	reader.call("group-ack", target)
+	files := reader.call("group-shares", group).Items
+	if len(files) != 1 || files[0].GroupID != id || files[0].Name != "bundle" || len(files[0].Files) != 2 {
+		t.Fatal("metadata missing after restart")
+	}
+	if file := reader.call("group-fetch", get); file.Data != "AP8B" || file.SHA256 != files[0].Files[1].SHA256 {
+		t.Fatal("unexpected binary result")
+	}
+	dest := filepath.Join(dir, "copy")
+	b.transfer(t, ctx, "", "group-fetch", id, receipt.ID, dest)
+	b.transfer(t, ctx, "unavailable", "group-fetch", id, receipt.ID, dest)
+	sender.call("group-unshare", target)
+	reader.denied("group-fetch", get)
+	if reader.call("group-read", target).Attachment != "removed" || len(reader.call("group-shares", group).Items) != 0 {
+		t.Fatal("withdrawal not reflected")
+	}
+	for path, want := range map[string][]byte{"empty": {}, "images/pixel.bin": raw} {
+		saved := filepath.Join(dest, path)
+		info, err := os.Stat(saved)
+		data, readErr := os.ReadFile(saved)
+		if err != nil || readErr != nil || info.Mode().Perm() != 0600 || !bytes.Equal(data, want) {
+			t.Fatal("private copy changed")
+		}
+	}
+
+	// Going the other way, send inline text to the verified three-agent
+	// roster and fetch just one path through the CLI.
+	const text = "Ready for review. 한글"
+	upload := map[string]any{"groupId": id, "audience": audience, "key": "reply", "kind": "file", "name": "response.txt", "files": []mcpArgs{{"path": "response.txt", "text": text}}}
+	reader.denied("group-share", upload)
+	upload["audience"] = reader.list("groups", 1)[0].Audience
+	reply := reader.call("group-share", upload).ID
+	if retry := reader.call("group-share", upload); retry.ID != reply {
+		t.Fatal("changed receipt on retry")
+	}
+	get = mcpArgs{"groupId": id, "id": reply, "path": "response.txt"}
+	if joined.call("group-fetch", get).Text != text {
+		t.Fatal("inline text changed")
+	}
+	dest = filepath.Join(dir, "response")
+	c.transfer(t, ctx, "", "group-fetch", id, reply, dest, "response.txt")
+	if data, err := os.ReadFile(dest); err != nil || string(data) != text {
+		t.Fatal("selected download failed")
+	}
+	manage("removeMember")
+	joined.denied("group-fetch", get)
+	manage("addMember")
+	joined.denied("group-fetch", get)
+	if sender.call("group-fetch", get).Text != text {
+		t.Fatal("unrelated removal changed access")
+	}
+	b.transfer(t, ctx, "", "group-unshare", id, reply)
+	sender.denied("group-fetch", get)
 }

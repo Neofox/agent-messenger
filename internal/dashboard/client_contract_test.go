@@ -48,6 +48,7 @@ func TestClientContract(t *testing.T) {
 	doc := loadClientContract(t)
 	paths := contractAt(t, doc, "paths")
 	scopes := map[string][]any{
+		"group-share": {"send"}, "group-shares": {"read"}, "group-fetch": {"read"}, "group-unshare": {"send"},
 		"share": {"send"}, "shares": {"read"}, "fetch": {"read"}, "unshare": {"send"},
 		"history": {"read"}, "sent": {"read"},
 		"groups": {"read"}, "group-start": {"send"}, "group-send": {"send"},
@@ -169,7 +170,7 @@ func TestClientContractHTTP(t *testing.T) {
 		}
 		req := contractAt(t, op, "requestBody")
 		limit := 4096
-		if path == "/api/client/share" {
+		if path == "/api/client/share" || path == "/api/client/group-share" {
 			limit = sharing.MaxWire
 		}
 		if req["required"] != true || req["x-maxBytes"] != float64(limit) {
@@ -263,11 +264,9 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			}
 			var record contractObject
 			var optionalFields []string
-			if itemSchema, ok := field["items"].(contractObject); ok && itemSchema["$ref"] == "#/components/schemas/HistoryItem" {
+			if itemSchema, ok := field["items"].(contractObject); ok && (itemSchema["$ref"] == "#/components/schemas/HistoryItem" || itemSchema["$ref"] == "#/components/schemas/GroupItem") {
 				record = contractRef(t, doc, itemSchema, "schemas")
 				optionalFields = []string{"attachment"}
-			} else if itemSchema["$ref"] == "#/components/schemas/GroupItem" {
-				record = contractRef(t, doc, itemSchema, "schemas")
 			} else if slices.Contains(optional, "next") {
 				choices := []any{
 					contractObject{"items": contractObject{"$ref": "#/components/schemas/Metadata"}},
@@ -344,7 +343,7 @@ func contractExchange(t *testing.T, h handler) func(*http.Request) contractObjec
 			optionalRequest, optionalResponse = []string{"after"}, []string{"next"}
 		case "/api/client/history", "/api/client/group-history":
 			optionalRequest, optionalResponse = []string{"before"}, []string{"next"}
-		case "/api/client/read", "/api/client/sent":
+		case "/api/client/read", "/api/client/sent", "/api/client/group-read":
 			optionalResponse = []string{"attachment"}
 		case "/api/client/send", "/api/client/group-send":
 			optionalRequest = []string{"replyTo"}

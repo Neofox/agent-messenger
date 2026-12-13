@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-messenger/internal/identity"
+	"agent-messenger/internal/sharing"
 )
 
 var (
@@ -16,6 +17,15 @@ var (
 // Distinct request shapes prevent accepting a cursor, audience or recipient on
 // an operation that would ignore it.
 type groupCommand struct {
+	upload sharing.GroupUpload
+	shares struct {
+		GroupID string `json:"groupId"`
+	}
+	fetch struct {
+		GroupID string `json:"groupId"`
+		ID      string `json:"id"`
+		Path    string `json:"path"`
+	}
 	start struct {
 		Name  string   `json:"name"`
 		Key   string   `json:"key"`
@@ -62,7 +72,11 @@ func (g *groupCommand) decode(route string, decode func(any) bool) bool {
 		return decode(&g.inbox) && canonicalBase64(g.inbox.GroupID, 16) && (g.inbox.After == "" || canonicalBase64(g.inbox.After, 16))
 	case "group-history":
 		return decode(&g.history) && canonicalBase64(g.history.GroupID, 16) && (g.history.Before == "" || canonicalBase64(g.history.Before, 16))
-	case "group-read", "group-ack":
+	case "group-shares":
+		return decode(&g.shares) && canonicalBase64(g.shares.GroupID, 16)
+	case "group-fetch":
+		return decode(&g.fetch) && canonicalBase64(g.fetch.GroupID, 16) && canonicalBase64(g.fetch.ID, 16) && sharing.ValidPath(g.fetch.Path)
+	case "group-read", "group-ack", "group-unshare":
 		return decode(&g.target) && canonicalBase64(g.target.GroupID, 16) && canonicalBase64(g.target.ID, 16)
 	}
 	return false
@@ -79,11 +93,12 @@ type groupRoster struct {
 }
 
 type groupEntry struct {
-	GroupID string    `json:"groupId"`
-	ID      string    `json:"id"`
-	From    string    `json:"from"`
-	ReplyTo string    `json:"replyTo"`
-	At      time.Time `json:"at"`
+	GroupID    string    `json:"groupId"`
+	ID         string    `json:"id"`
+	From       string    `json:"from"`
+	ReplyTo    string    `json:"replyTo"`
+	At         time.Time `json:"at"`
+	Attachment string    `json:"attachment,omitempty"`
 }
 
 type groupMessage struct {
@@ -142,6 +157,25 @@ func (s *Service) runGroup(ctx context.Context, token, route string, g groupComm
 			return nil, err
 		}
 		return projectGroupMessage(m), nil
+	case "group-share":
+		id, err := s.registry.GroupShare(ctx, token, g.upload)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": id}, nil
+	case "group-shares":
+		items, err := s.registry.GroupShares(ctx, token, g.shares.GroupID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string][]sharing.GroupManifest{"items": items}, nil
+	case "group-fetch":
+		return s.registry.GroupFetch(ctx, token, g.fetch.GroupID, g.fetch.ID, g.fetch.Path)
+	case "group-unshare":
+		if err := s.registry.GroupUnshare(ctx, token, g.target.GroupID, g.target.ID); err != nil {
+			return nil, err
+		}
+		return g.target, nil
 	case "group-ack":
 		if err := s.registry.GroupAck(ctx, token, g.target.GroupID, g.target.ID); err != nil {
 			return nil, err
@@ -190,7 +224,7 @@ func (a Action) validGroupAction() bool {
 		return a.Member == "" && a.MessageID == ""
 	case "addMember", "removeMember":
 		return groupAddress.MatchString(a.Member) && a.MessageID == ""
-	case "markGroupRead":
+	case "markGroupRead", "unshareGroup":
 		return a.Member == "" && canonicalBase64(a.MessageID, 16)
 	}
 	return false

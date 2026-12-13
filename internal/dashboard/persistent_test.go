@@ -453,19 +453,21 @@ func editRegistry(t *testing.T, dir, statements string) int {
 
 func TestPersistentRefusesUnsupportedProfiles(t *testing.T) {
 	for name, statements := range map[string]string{
-		"future":             "PRAGMA user_version = 7",
-		"unversioned":        "PRAGMA user_version = 0",
-		"previous":           "PRAGMA user_version = 5",
-		"missing link table": "DROP TABLE client_links",
-		"missing membership": "DROP TABLE terminal_projects",
-		"missing read state": "DROP TABLE owner_reads",
-		"invalid read":       "INSERT INTO client_acks VALUES ('missing','missing')",
-		"altered read table": "ALTER TABLE owner_reads ADD COLUMN extra TEXT",
-		"missing messages":   "DROP TABLE direct_messages",
-		"altered agents":     "ALTER TABLE agents ADD COLUMN extra TEXT",
-		"trigger":            "CREATE TRIGGER unexpected BEFORE UPDATE ON owners BEGIN SELECT 1; END",
-		"wrong marker":       "",
-		"extra owner":        "INSERT INTO owners VALUES ('extra','extra',randomblob(32))",
+		"future":              "PRAGMA user_version = 8",
+		"unversioned":         "PRAGMA user_version = 0",
+		"previous":            "PRAGMA user_version = 6",
+		"missing link table":  "DROP TABLE client_links",
+		"missing membership":  "DROP TABLE terminal_projects",
+		"missing read state":  "DROP TABLE owner_reads",
+		"invalid read":        "INSERT INTO client_acks VALUES ('missing','missing')",
+		"altered read table":  "ALTER TABLE owner_reads ADD COLUMN extra TEXT",
+		"missing group posts": "DROP TABLE group_messages",
+		"missing snapshots":   "DROP TABLE shares",
+		"missing messages":    "DROP TABLE direct_messages",
+		"altered agents":      "ALTER TABLE agents ADD COLUMN extra TEXT",
+		"trigger":             "CREATE TRIGGER unexpected BEFORE UPDATE ON owners BEGIN SELECT 1; END",
+		"wrong marker":        "",
+		"extra owner":         "INSERT INTO owners VALUES ('extra','extra',randomblob(32))",
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "profile")
@@ -473,7 +475,7 @@ func TestPersistentRefusesUnsupportedProfiles(t *testing.T) {
 			if err := s.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if got := editRegistry(t, dir, ""); got != 6 {
+			if got := editRegistry(t, dir, ""); got != 7 {
 				t.Fatalf("schema version %d", got)
 			}
 			editRegistry(t, dir, statements)

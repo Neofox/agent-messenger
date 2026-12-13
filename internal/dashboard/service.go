@@ -300,9 +300,9 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 		} else {
 			err = s.registry.Approve(ctx, token, action.AgentID)
 		}
-	case "approveGroup", "declineGroup", "closeGroup", "addMember", "removeMember", "markGroupRead":
+	case "approveGroup", "declineGroup", "closeGroup", "addMember", "removeMember", "markGroupRead", "unshareGroup":
 		target := action.Member
-		if action.Kind == "markGroupRead" {
+		if action.Kind == "markGroupRead" || action.Kind == "unshareGroup" {
 			target = action.MessageID
 		}
 		err = s.registry.ManageGroup(ctx, token, action.Kind, action.GroupID, target)

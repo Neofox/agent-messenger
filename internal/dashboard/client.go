@@ -50,7 +50,8 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 	}
 	switch route {
 	case "claim", "identity", "start", "threads", "inbox", "history", "sent", "read", "ack", "send", "share", "shares", "fetch", "unshare",
-		"groups", "group-start", "group-send", "group-inbox", "group-history", "group-read", "group-ack":
+		"groups", "group-start", "group-send", "group-inbox", "group-history", "group-read", "group-ack",
+		"group-share", "group-shares", "group-fetch", "group-unshare":
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -83,7 +84,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	limit := int64(4 << 10)
-	if route == "share" {
+	if route == "share" || route == "group-share" {
 		limit = sharing.MaxWire
 	}
 	data, status := readJSON(w, r, limit)
@@ -177,6 +178,8 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 	case "threads", "groups":
 		var empty *struct{}
 		return decode(&empty) && empty != nil
+	case "group-share":
+		return json.Unmarshal(data, &c.group.upload, json.RejectUnknownMembers(true)) == nil && sharing.ValidGroupUpload(c.group.upload)
 	case "share":
 		return json.Unmarshal(data, &c.upload, json.RejectUnknownMembers(true)) == nil && sharing.ValidUpload(c.upload)
 	case "shares":
@@ -301,7 +304,7 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 	switch c.route {
 	case "identity":
 		scope = c.identity.Scope
-	case "send", "start", "share", "unshare", "group-start", "group-send":
+	case "send", "start", "share", "unshare", "group-start", "group-send", "group-share", "group-unshare":
 		scope = "send"
 	}
 	agent, err := s.registry.Authenticate(ctx, token, scope)

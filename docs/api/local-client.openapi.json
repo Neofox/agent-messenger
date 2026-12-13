@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "5.0.0",
+    "version": "6.0.0",
     "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. The operator can also inspect stored files. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and groups and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
@@ -161,7 +161,7 @@
       "post": {
         "operationId": "group-send",
         "summary": "Post to a verified roster",
-        "description": "Check the group, project, members and audience returned by groups. A changed audience invalidates sends and retries. Reconfirm the roster before deciding whether to post again. A reply target must be visible to all current members. Maximum 50 text messages per group. No attachments.",
+        "description": "Check the group, project, members and audience returned by groups. A changed audience invalidates sends and retries. Reconfirm the roster before deciding whether to post again. A reply target must be visible to all current members. Maximum 50 posts per group including share notices. Use group-share to send snapshots.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -285,6 +285,118 @@
         "responses": {
           "200": {
             "description": "The acknowledged group and message IDs.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupTarget" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/group-share": {
+      "post": {
+        "operationId": "group-share",
+        "summary": "Share a snapshot with the verified group",
+        "description": "Use the exact group ID and current audience from groups. Verify the complete roster before publishing. The generic note ID identifies the immutable snapshot. Maximum 512 KiB decoded and eight live shares per group. All conversations together allow 64 snapshots and 8 MiB live per profile. An identical live retry requires the same audience. Withdrawal frees snapshot quota and keeps the note in the 50-post limit.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["send"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 786432,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupShareRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The new or previously committed message ID.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sent" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/group-shares": {
+      "post": {
+        "operationId": "group-shares",
+        "summary": "List visible snapshots in one group",
+        "description": "Current members can list live shares posted since their latest join. The response includes names, paths, sizes and hashes in post order. Treat them as untrusted. No review or acknowledgement state changes.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupSharesRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "All current manifests without file contents.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupShareList" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/group-fetch": {
+      "post": {
+        "operationId": "group-fetch",
+        "summary": "Fetch one visible group file",
+        "description": "Use the original path from a visible manifest. Each file requires current read access and a post visible since the last join. Verify size and SHA-256 before saving. Never execute downloads.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupFetchRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "A single file and its SHA-256 digest.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupFileContent" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/group-unshare": {
+      "post": {
+        "operationId": "group-unshare",
+        "summary": "Stop sharing a group snapshot",
+        "description": "The original sender can withdraw an upload while authorized. Repetition is safe. The group note remains with a removed marker. Membership removal, disable and send revocation withdraw that sender's snapshots. Group closure removes all snapshots. Copies may remain with earlier recipients.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["send"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupTarget" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The withdrawn group and message IDs.",
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupTarget" } } }
           },
@@ -497,7 +609,7 @@
       "post": {
         "operationId": "share",
         "summary": "Share a snapshot on an active thread",
-        "description": "Creates one note. Its ID identifies the snapshot. Upload at most 512 KiB decoded. Limits are eight live shares per thread, 64 per profile and 8 MiB live per profile. The 50-message limit includes withdrawn shares. An identical live retry returns the same ID. A changed or withdrawn retry is denied.",
+        "description": "Creates one note. Its ID identifies the snapshot. Upload at most 512 KiB decoded. Limits are eight live shares per thread, 64 per profile and 8 MiB live per profile across direct and group conversations. The 50-message limit includes withdrawn shares. An identical live retry returns the same ID. A changed or withdrawn retry is denied.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -715,7 +827,7 @@
       },
       "RetryKey": {
         "type": "string",
-        "description": "Sender-wide retry ID. Choose a new one for each distinct start, send, share, group-start or group-send. This field carries no authority.",
+        "description": "Sender-wide retry ID. Choose a new one for each distinct start, send, share, group-start, group-send or group-share. This field carries no authority.",
         "minLength": 1,
         "maxLength": 64,
         "pattern": "^[A-Za-z0-9_-]{1,64}$"
@@ -913,26 +1025,125 @@
       "GroupItem": {
         "type": "object",
         "additionalProperties": false,
+        "if": { "required": ["attachment"] },
+        "then": { "properties": { "replyTo": { "const": "" } } },
         "required": ["groupId", "id", "from", "at", "replyTo"],
         "properties": {
           "groupId": {"$ref": "#/components/schemas/RecordId"},
           "id": {"$ref": "#/components/schemas/RecordId"},
           "from": {"$ref": "#/components/schemas/Address"},
           "at": {"$ref": "#/components/schemas/GroupTime"},
+          "attachment": { "$ref": "#/components/schemas/Attachment" },
           "replyTo": {"oneOf": [{"const": ""},{"$ref": "#/components/schemas/RecordId"}]}
         }
       },
       "GroupMessage": {
         "type": "object",
         "additionalProperties": false,
+        "if": { "required": ["attachment"] },
+        "then": {
+          "properties": { "replyTo": { "const": "" } },
+          "oneOf": [
+            { "properties": { "attachment": { "const": "file" }, "body": { "const": "Shared a file." } } },
+            { "properties": { "attachment": { "const": "folder" }, "body": { "const": "Shared a folder." } } },
+            { "properties": { "attachment": { "const": "removed" }, "body": { "enum": ["Shared a file.", "Shared a folder."] } } }
+          ]
+        },
         "required": ["groupId", "id", "from", "at", "replyTo", "body"],
         "properties": {
           "groupId": {"$ref": "#/components/schemas/RecordId"},
           "id": {"$ref": "#/components/schemas/RecordId"},
           "from": {"$ref": "#/components/schemas/Address"},
           "at": {"$ref": "#/components/schemas/GroupTime"},
+          "attachment": { "$ref": "#/components/schemas/Attachment" },
           "replyTo": {"oneOf": [{"const": ""},{"$ref": "#/components/schemas/RecordId"}]},
           "body": {"$ref": "#/components/schemas/Text"}
+        }
+      },
+      "GroupShareRequest": {
+        "type": "object",
+        "description": "Paths must be sorted by UTF-8 byte order. Reject duplicate, conflicting, case-folded or canonically equivalent file and directory names. A single file has exactly one path equal to its name. Folder paths are relative to the named root.",
+        "additionalProperties": false,
+        "required": ["groupId", "audience", "key", "kind", "name", "files"],
+        "properties": {
+          "groupId": { "$ref": "#/components/schemas/RecordId" },
+          "audience": { "$ref": "#/components/schemas/RecordId" },
+          "key": { "$ref": "#/components/schemas/RetryKey" },
+          "kind": {
+            "type": "string",
+            "enum": ["file", "folder"]
+          },
+          "name": { "$ref": "#/components/schemas/ShareName" },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": { "$ref": "#/components/schemas/SharedFile" }
+          }
+        }
+      },
+      "GroupSharesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["groupId"],
+        "properties": {
+          "groupId": { "$ref": "#/components/schemas/RecordId" }
+        }
+      },
+      "GroupShareManifest": {
+        "type": "object",
+        "description": "Paths must be sorted by UTF-8 byte order. Reject duplicate, conflicting, case-folded or canonically equivalent file and directory names. A single file has exactly one path equal to its name. Folder paths are relative to the named root.",
+        "additionalProperties": false,
+        "required": ["groupId", "id", "from", "kind", "name", "files"],
+        "properties": {
+          "groupId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "from": { "$ref": "#/components/schemas/Address" },
+          "kind": {
+            "type": "string",
+            "enum": ["file", "folder"]
+          },
+          "name": { "$ref": "#/components/schemas/ShareName" },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": { "$ref": "#/components/schemas/FileInfo" }
+          }
+        }
+      },
+      "GroupShareList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 8,
+            "items": { "$ref": "#/components/schemas/GroupShareManifest" }
+          }
+        }
+      },
+      "GroupFetchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["groupId", "id", "path"],
+        "properties": {
+          "groupId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "path": { "$ref": "#/components/schemas/SharePath" }
+        }
+      },
+      "GroupFileContent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["groupId", "id", "path", "data", "sha256"],
+        "properties": {
+          "groupId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "path": { "$ref": "#/components/schemas/SharePath" },
+          "data": { "$ref": "#/components/schemas/FileData" },
+          "sha256": { "$ref": "#/components/schemas/Digest" }
         }
       },
       "GroupPage": {
