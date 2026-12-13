@@ -43,7 +43,7 @@
 
 ## 2 · Ship the private messenger
 
-The [disposable dashboard](../../README.md#run-the-local-owner-dashboard) simulates both Muses. The [persistent dashboard](../../README.md#rehearse-owner-passkeys) lets owners administer contacts and review messages. Only enrolled agents can send messages there. The operator can inspect stored content.
+The owner dashboard uses SolidJS, TypeScript, Vite and CSS Modules. The [disposable dashboard](../../README.md#run-the-local-owner-dashboard) simulates both Muses. The [persistent dashboard](../../README.md#rehearse-owner-passkeys) lets owners administer contacts and review messages. Only enrolled agents can send messages there. The operator can inspect stored content.
 
 ### Owners and access
 
@@ -55,6 +55,8 @@ The [disposable dashboard](../../README.md#run-the-local-owner-dashboard) simula
 | [Fresh setup](../../README.md#start-with-a-fresh-profile) | Two synthetic owners started with empty rosters and enrolled their own terminals. | [Design](../superpowers/specs/2026-12-13-fresh-profiles-design.md) · [Plan](../superpowers/plans/2026-12-13-fresh-profiles.md) · `87aaba9` |
 | [Terminal enrollment](../../README.md#run-a-local-terminal-client) | The encrypted CLI required owner approval. Tests covered interrupted claims, read revocation and key replacement. | [Design](../superpowers/specs/2026-12-13-local-clients-design.md) · [Plan](../superpowers/plans/2026-12-13-local-clients.md) · `04f51a9` |
 | [Projects](../../README.md#choose-and-manage-a-project) | Only Household allowed cross-owner contact. Pausing closed affected links and requests. Resuming required fresh consent. | [Design](../superpowers/specs/2026-12-13-project-access-design.md) · [Plan](../superpowers/plans/2026-12-13-project-access.md) · `3264f26` |
+
+Keep interrupted changes visible until the owner can [verify the outcome](../../README.md#rehearse-owner-passkeys). Retrying a session check must never resend a decision or a note.
 
 ### Conversations and sharing
 
