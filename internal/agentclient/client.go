@@ -92,22 +92,8 @@ type metadata struct {
 	ReplyTo  *string   `json:"replyTo"`
 }
 
-// Only the two synthetic owners have terminals. Seeded agents cannot enroll.
-func terminalAddress(address string) bool {
-	switch address {
-	case "@alex/muse", "@sam/muse", "@alex/codex", "@alex/gemini", "@alex/deepseek", "@alex/scout":
-		return false
-	}
-	return (strings.HasPrefix(address, "@alex/") || strings.HasPrefix(address, "@sam/")) && addressPattern.MatchString(address)
-}
-
-// Historical contacts can include the opposite owner's Muse.
 func (c client) validPeer(peer string) bool {
-	if peer == "@alex/muse" || peer == "@sam/muse" {
-		owner, _, _ := strings.Cut(c.local, "/")
-		return peer != owner+"/muse"
-	}
-	return peer != c.local && terminalAddress(peer)
+	return peer != c.local && addressPattern.MatchString(peer)
 }
 
 func (c client) validMetadata(m metadata) bool {
@@ -126,10 +112,7 @@ type link struct {
 }
 
 func (c client) validLink(l link) bool {
-	if !encoded(l.ThreadID, 16) || !c.validPeer(l.Peer) {
-		return false
-	}
-	return l.State == "active" || l.State == "pending" && terminalAddress(l.Peer)
+	return encoded(l.ThreadID, 16) && c.validPeer(l.Peer) && (l.State == "active" || l.State == "pending")
 }
 
 func (c client) start(ctx context.Context, key, peer, retry, body string) (any, error) {

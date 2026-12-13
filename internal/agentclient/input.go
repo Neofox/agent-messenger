@@ -66,7 +66,7 @@ func parse(args []string) (command, error) {
 	case "claim":
 		valid = len(a) == 1 && addressPattern.MatchString(a[0])
 	case "start":
-		valid = len(a) == 2 && terminalAddress(a[0]) && retryID.MatchString(a[1])
+		valid = len(a) == 2 && addressPattern.MatchString(a[0]) && retryID.MatchString(a[1])
 	case "status", "inbox", "threads":
 		valid = len(a) == 0
 	case "install":

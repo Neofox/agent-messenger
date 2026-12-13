@@ -184,7 +184,8 @@ func TestIncomingPeerAddresses(t *testing.T) {
 	const thread, message = "-AAAAAAAAAAAAAAAAAAAAA", "--AAAAAAAAAAAAAAAAAAAA"
 	for peer, valid := range map[string]bool{
 		"@sam/reviewer": true, "@alex/nova": true, "@sam/muse": true,
-		"@alex/local": false, "@alex/muse": false, "@other/agent": false, "@alex/scout": false, "@sam/Nova": false,
+		"@alex/muse": true, "@alex/scout": true,
+		"@alex/local": false, "@other/agent": false, "@sam/Nova": false,
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -201,7 +202,7 @@ func TestIncomingPeerAddresses(t *testing.T) {
 		_, readErr := c.read(t.Context(), "key", thread, message)
 		server.Close()
 		if (inboxErr == nil) != valid || (readErr == nil) != valid {
-			t.Fatal("incorrect peer address validation")
+			t.Errorf("incorrect peer address validation for %s", peer)
 		}
 	}
 }
@@ -215,7 +216,7 @@ func TestContactResponseShapes(t *testing.T) {
 		"unexpected state": strings.Replace(link, "pending", "proposed", 1),
 		"substituted peer": strings.Replace(link, "@sam/nova", "@other/nova", 1),
 		"self":             strings.Replace(link, "@sam/nova", "@alex/local", 1),
-		"pending Muse":     strings.Replace(link, "@sam/nova", "@sam/muse", 1),
+		"invalid name":     strings.Replace(link, "@sam/nova", "@sam/Nova", 1),
 		"extra":            `{` + fields + `,"body":"fixture"}`,
 		"missing":          `{"peer":"@sam/nova","threadId":"` + thread + `"}`,
 		"duplicate":        `{` + fields + `,"state":"active"}`,

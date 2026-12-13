@@ -54,7 +54,7 @@ func tools() []*mcp.Tool {
 		"threadId": id,
 		"id":       id,
 		"replyTo":  id,
-		"peer":     {"type": "string", "pattern": "^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$", "description": "Exact address of a different enrolled terminal."},
+		"peer":     {"type": "string", "pattern": agentclient.TerminalAddressPattern, "description": "Exact address of a different enrolled terminal."},
 		"key":      {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "Use a new key for each distinct operation. Retry only with the original key and identical arguments."},
 		"body":     {"type": "string", "minLength": 1, "maxLength": 512, "description": "Nonblank message of at most 512 UTF-8 bytes."},
 	}

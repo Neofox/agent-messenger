@@ -39,7 +39,7 @@ func TestAgentProcess(t *testing.T) {
 	const thread = "-AAAAAAAAAAAAAAAAAAAAA"
 	const message = "--AAAAAAAAAAAAAAAAAAAA"
 	const sent = "BBBBBBBBBBBBBBBBBBBBBA"
-	const peer = "@alex/reviewer"
+	const peer = "@alex/muse"
 	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":""`
 	const text = "  fixture reply  "
 	token := func(b byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
@@ -136,7 +136,7 @@ func TestAgentProcess(t *testing.T) {
 			}
 			target := peer
 			if substitute.Load() {
-				target = "@sam/reviewer"
+				target = "@sam/muse"
 			}
 			io.WriteString(w, `{"threadId":"`+thread+`","peer":"`+target+`","state":"pending"}`)
 		case "/api/client/threads":
@@ -212,6 +212,9 @@ func TestAgentProcess(t *testing.T) {
 		run(false, input, "start", peer, "-first")
 	}
 	run(false, pass+text+"\n", "threads")
+	if got := run(false, pass+text+"\n", "start", address, "-first"); got["error"] != "invalid input" {
+		t.Fatal("self-contact must fail locally")
+	}
 	if requests.Load() != 1 {
 		t.Fatal("invalid local input reached server")
 	}

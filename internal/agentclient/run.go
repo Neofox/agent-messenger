@@ -94,6 +94,10 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		}
 		return p.summary(), nil
 	}
+	c.local = p.Address
+	if c.action == "start" && !c.validPeer(c.args[0]) {
+		return nil, errInput
+	}
 	scope := "read"
 	if c.action == "send" || c.action == "start" {
 		scope = "send"
@@ -102,7 +106,6 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	if err = c.verify(ctx, p.identity, scope, key); err != nil {
 		return nil, err
 	}
-	c.local = p.Address
 	switch c.action {
 	case "threads":
 		return c.threads(ctx, key)

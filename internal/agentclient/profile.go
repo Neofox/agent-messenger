@@ -11,9 +11,12 @@ import (
 	"agent-messenger/internal/clientid"
 )
 
+// TerminalAddressPattern is shared by the client and the MCP tool schema.
+const TerminalAddressPattern = `^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$`
+
 var (
 	errProfile     = errors.New("profile unavailable")
-	addressPattern = regexp.MustCompile(`^@[a-z][a-z0-9_-]{0,31}/[a-z][a-z0-9_-]{0,31}$`)
+	addressPattern = regexp.MustCompile(TerminalAddressPattern)
 	scopes         = []string{"read", "send", "listen"}
 )
 

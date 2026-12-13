@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
@@ -90,7 +90,7 @@
           "200": {
             "description": "Thread metadata only. Pending covers both review stages.",
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StartResult" } } }
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Link" } } }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
@@ -105,7 +105,7 @@
       "post": {
         "operationId": "threads",
         "summary": "List open contacts",
-        "description": "Poll with an empty object. Includes pending starts made by this terminal and all its active contacts, including any still-open historical Muse links in Household. No held notes, read state or reasons for closure.",
+        "description": "Poll with an empty object. Includes pending starts made by this terminal and all its active contacts. No held notes, read state or reasons for closure.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
@@ -299,18 +299,8 @@
       },
       "Address": {
         "type": "string",
-        "description": "Exact address under the inviting synthetic owner. Seeded names are reserved. Previously enrolled names remain unavailable even after disabling.",
-        "pattern": "^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$",
-        "not": {
-          "enum": [
-            "@alex/muse",
-            "@alex/codex",
-            "@alex/gemini",
-            "@alex/deepseek",
-            "@alex/scout",
-            "@sam/muse"
-          ]
-        }
+        "description": "Exact terminal address under a synthetic owner. Previously enrolled names remain unavailable even after disabling.",
+        "pattern": "^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$"
       },
       "RecordId": {
         "type": "string",
@@ -402,31 +392,13 @@
           "address": { "$ref": "#/components/schemas/Address" }
         }
       },
-      "Peer": {
-        "type": "string",
-        "description": "Exact address of the other terminal or a historical simulated Muse.",
-        "pattern": "^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$",
-        "not": { "enum": ["@alex/codex", "@alex/gemini", "@alex/deepseek", "@alex/scout"] }
-      },
-      "StartResult": {
+      "Link": {
         "type": "object",
         "additionalProperties": false,
         "required": ["threadId", "peer", "state"],
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "peer": { "$ref": "#/components/schemas/Address" },
-          "state": { "type": "string", "enum": ["pending", "active"] }
-        }
-      },
-      "Link": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["threadId", "peer", "state"],
-        "if": { "properties": { "state": { "const": "pending" } } },
-        "then": { "properties": { "peer": { "$ref": "#/components/schemas/Address" } } },
-        "properties": {
-          "threadId": { "$ref": "#/components/schemas/RecordId" },
-          "peer": { "$ref": "#/components/schemas/Peer" },
           "state": { "type": "string", "enum": ["pending", "active"] }
         }
       },
@@ -449,7 +421,7 @@
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
-          "from": { "$ref": "#/components/schemas/Peer" },
+          "from": { "$ref": "#/components/schemas/Address" },
           "at": {
             "type": "string",
             "description": "RFC 3339 UTC timestamp with up to nine fractional digits.",
@@ -469,7 +441,7 @@
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
-          "from": { "$ref": "#/components/schemas/Peer" },
+          "from": { "$ref": "#/components/schemas/Address" },
           "at": {
             "type": "string",
             "description": "RFC 3339 UTC timestamp with up to nine fractional digits.",

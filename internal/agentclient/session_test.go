@@ -91,7 +91,7 @@ func TestSessionUnlock(t *testing.T) {
 		}
 	}))
 	port := server.Listener.Addr().(*net.TCPAddr).Port
-	file, p := sessionProfile(t, "@alex/nova", port)
+	file, p := sessionProfile(t, "@alex/muse", port)
 	server.Start()
 	defer server.Close()
 	before, err := os.ReadFile(file)
@@ -121,7 +121,7 @@ func TestSessionUnlock(t *testing.T) {
 		path, addr string
 		port       int
 	}{
-		{file, p.Address, port + 1}, {file, "@sam/nova", port}, {file + "-missing", p.Address, port},
+		{file, p.Address, port + 1}, {file, "@sam/muse", port}, {file + "-missing", p.Address, port},
 	} {
 		if got, err := OpenSession(bad.path, bad.addr, bad.port, passPipe(t, sessionPass)); err == nil || got != nil {
 			t.Fatal("loaded unbound profile")
@@ -130,7 +130,7 @@ func TestSessionUnlock(t *testing.T) {
 	for _, bad := range []struct {
 		addr string
 		port int
-	}{{"@alex/muse", port}, {p.Address, 80}, {p.Address, 0}, {p.Address, 65536}} {
+	}{{"@other/muse", port}, {p.Address, 80}, {p.Address, 0}, {p.Address, 65536}} {
 		path, _ := sessionProfile(t, bad.addr, bad.port)
 		if got, err := OpenSession(path, bad.addr, bad.port, passPipe(t, sessionPass)); err == nil || got != nil {
 			t.Fatal("loaded invalid profile")
@@ -221,7 +221,7 @@ func TestSessionRejectsArgumentsBeforeContact(t *testing.T) {
 		{"threads", "null"}, {"inbox", "[]"}, {"inbox", " "}, {"threads", `{"key":null}`}, {"inbox", "{}{}"}, {"Inbox", "{}"},
 		{"read", ""}, {"read", `{"threadId":"` + threadID + `"}`}, {"ack", strings.Replace(targetJSON, "threadId", "threadID", 1)},
 		{"ack", strings.Replace(targetJSON, messageID, messageID[:21]+"B", 1)},
-		{"start", `{"peer":"@sam/muse","key":"one","body":"test"}`}, {"start", `{"peer":"@alex/nova","key":"one","body":"test"}`},
+		{"start", `{"peer":"@sam/Muse","key":"one","body":"test"}`}, {"start", `{"peer":"@alex/nova","key":"one","body":"test"}`},
 		{"send", strings.Replace(sendJSON, "-retry", strings.Repeat("x", 65), 1)},
 		{"send", strings.Replace(sendJSON, "test", strings.Repeat("가", 171), 1)},
 		{"send", strings.Replace(sendJSON, "test", " ", 1)},
@@ -239,13 +239,13 @@ func TestSessionRejectsArgumentsBeforeContact(t *testing.T) {
 }
 
 func TestSessionOperations(t *testing.T) {
-	const linkJSON = `{"threadId":"` + threadID + `","peer":"@sam/nova","state":"pending"}`
+	const linkJSON = `{"threadId":"` + threadID + `","peer":"@sam/muse","state":"pending"}`
 	const fields = `"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":""`
 	const sendResult = `{"id":"` + messageID + `"}`
 	for _, tc := range []struct{ name, scope, args, result string }{
 		{"identity", "read", `{"scope":"read"}`, ""},
 		{"identity", "send", `{"scope":"send"}`, ""},
-		{"start", "send", `{"peer":"@sam/nova","key":"first","body":"hello"}`, linkJSON},
+		{"start", "send", `{"peer":"@sam/muse","key":"first","body":"hello"}`, linkJSON},
 		{"threads", "read", "", `{"items":[` + linkJSON + `]}`},
 		{"inbox", "read", "{}", `{"items":[{` + fields + `}]}`},
 		{"read", "read", targetJSON, `{` + fields + `,"body":"private fixture"}`},

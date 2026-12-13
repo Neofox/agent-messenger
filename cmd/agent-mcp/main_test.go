@@ -40,7 +40,7 @@ func TestMain(m *testing.M) {
 
 const passphrase = "private fixture phrase"
 const publicID = "cli_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-const address = "@alex/nova"
+const address = "@alex/codex"
 const marker = "PRIVATE_CANARY"
 
 func fixture(t *testing.T, port int) []string {
@@ -109,7 +109,7 @@ func TestRefusedStartup(t *testing.T) {
 		{"missing address", passphrase, args[:2]},
 		{"missing profile", passphrase, args[2:]},
 		{"bad passphrase", "other private phrase", args},
-		{"wrong address", passphrase, []string{"-profile", args[1], "-address", "@sam/nova"}},
+		{"wrong address", passphrase, []string{"-profile", args[1], "-address", "@sam/codex"}},
 		{"wrong port", passphrase, append(args, "-port", "7374")},
 		{"unknown flag", passphrase, append(args, "-unknown", marker)},
 		{"duplicate", passphrase, append(args, "-profile", args[1])},
@@ -456,6 +456,7 @@ func TestCalls(t *testing.T) {
 	for _, params := range []string{
 		`{"name":"PRIVATE_CANARY"}`,
 		`{"name":"start","arguments":{"peer":"@sam/peer","key":"attempt","body":"\ud800"}}`,
+		`{"name":"start","arguments":{"peer":"` + address + `","key":"attempt","body":"PRIVATE_CANARY"}}`,
 		`{"name":"identity","arguments":{"scope":"PRIVATE_CANARY"},"arguments":{"scope":"read"}}`,
 		`{"name":"read","name":"ack","arguments":{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"--AAAAAAAAAAAAAAAAAAAA"}}`,
 		`{"name":"identity","arguments":{"scope":"PRIVATE_CANARY","scope":"send"}}`,
@@ -487,7 +488,7 @@ func TestCalls(t *testing.T) {
 	if h.request("tools/call", `{"name":"inbox","arguments":{}}`, nil) != "Operation unavailable" {
 		t.Error("expected unavailable for malformed dashboard response")
 	}
-	h.write(`{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"start","arguments":{"peer":"@sam/peer","key":"attempt","body":"PRIVATE_CANARY"}}}`)
+	h.write(`{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"start","arguments":{"peer":"@sam/muse","key":"attempt","body":"PRIVATE_CANARY"}}}`)
 	select {
 	case <-waiting:
 	case <-time.After(3 * time.Second):

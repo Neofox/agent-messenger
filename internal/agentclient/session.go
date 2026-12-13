@@ -21,7 +21,7 @@ type Session struct {
 // OpenSession unlocks an existing profile without contacting the dashboard.
 // The caller owns pipe and must close it.
 func OpenSession(file, address string, port int, pipe *os.File) (*Session, error) {
-	if !terminalAddress(address) || !ValidPort(port) || pipe == nil || pipe.Fd() < 3 {
+	if !addressPattern.MatchString(address) || !ValidPort(port) || pipe == nil || pipe.Fd() < 3 {
 		return nil, errProfile
 	}
 	info, err := pipe.Stat()
@@ -98,7 +98,7 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		}
 	case "start":
 		scope = "send"
-		if len(a) != 3 || !terminalAddress(a["peer"]) || a["peer"] == s.who.Address || !retryID.MatchString(a["key"]) || !validText(a["body"]) {
+		if len(a) != 3 || !s.client.validPeer(a["peer"]) || !retryID.MatchString(a["key"]) || !validText(a["body"]) {
 			return nil, errInput
 		}
 	case "send":
