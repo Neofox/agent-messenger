@@ -17,11 +17,13 @@ const decisions = {
 
 let session;
 let pending;
+let visibleVersion;
 let generation = 0;
-let writing = false;
+let uncertain = false;
 
 function clearQueue() {
   pending = null;
+  visibleVersion = undefined;
   dialog.close();
   byId("details").replaceChildren();
   byId("question").textContent = "";
@@ -94,6 +96,7 @@ function show(view, choice) {
         item.threadId === choice.threadId && item.status === expected[choice.decision])) throw new Error();
   }
   queue.replaceChildren(...items.map(item => cardFor(item, view.version)));
+  visibleVersion = view.version;
   byId("owner").textContent = "@" + view.owner;
   const count = items.filter(item => item.status === "pending").length;
   status.textContent = items.length ? count + " pending · " + items.length + " total"
@@ -113,18 +116,22 @@ async function request(path, headers = {}, body) {
   return response.json();
 }
 
-async function load(choice) {
+async function load(choice, background = false) {
   const current = ++generation;
-  clearQueue();
-  error.textContent = "";
-  writing = Boolean(choice);
-  refresh.disabled = true;
-  status.textContent = choice ? "Saving decision…" : "Checking approvals…";
+  let submitted = false;
+  if (!background) {
+    clearQueue();
+    error.textContent = "";
+    if (choice) uncertain = true;
+    refresh.disabled = true;
+    status.textContent = choice ? "Saving decision…" : "Checking approvals…";
+  }
   try {
     if (!session) {
       const account = await request("/api/session");
       if (current !== generation) return;
-      if (account.mode !== "accounts" || !["alex", "sam"].includes(account.owner) || !account.sessionId) {
+      if (account.mode !== "accounts" || !["alex", "sam"].includes(account.owner) ||
+          typeof account.sessionId !== "string" || !account.sessionId.trim()) {
         status.textContent = "Sign in with your passkey on the dashboard, then return here and refresh.";
         return;
       }
@@ -133,24 +140,44 @@ async function load(choice) {
     const headers = { "X-Owner-Session": session.sessionId };
     if (choice) headers["Content-Type"] = "application/json";
     const view = await request("/api/owners/" + session.owner + "/approvals", headers, choice);
-    if (current === generation) show(view, choice);
+    if (current !== generation) return;
+    // The cookie may have changed in another tab while the reply was in flight.
+    submitted = Boolean(choice);
+    const account = await request("/api/session");
+    if (current !== generation) return;
+    if (account.mode !== session.mode || account.owner !== session.owner ||
+        account.sessionId !== session.sessionId) throw 401;
+
+    // Only a changed audit version invalidates an open confirmation.
+    if (background && view.owner === session.owner && view.version === visibleVersion) return;
+    const interrupted = dialog.open || queue.contains(document.activeElement);
+    if (background) clearQueue();
+    show(view, choice);
+    uncertain = false;
+    if (interrupted) {
+      status.textContent = "Requests changed. Review the latest details. " + status.textContent;
+      status.focus();
+    }
   } catch (code) {
     if (current !== generation) return;
+    const interrupted = dialog.open || queue.contains(document.activeElement);
     clearQueue();
+    // Keep the warning across failed checks. Only a direct rejection or
+    // verified readback settles an interrupted decision.
+    if (choice && !submitted && [401, 403, 409].includes(code)) uncertain = false;
     if (code === 401) {
-      error.textContent = "Your session changed. Check the account on the dashboard, then reload this page.";
+      error.textContent = "Your session changed. " + (uncertain ? "The decision may have been saved. " : "") +
+        "Check the account on the dashboard, then reload this page.";
+    } else if (uncertain) {
+      error.textContent = "Couldn’t confirm the decision. Refresh to check the outcome before taking another action.";
     } else if (code === 409 || code === 403) {
       error.textContent = "This view is out of date. Refresh and review the request again.";
     } else {
-      error.textContent = choice ? "Couldn’t confirm the decision. Refresh to check the outcome before taking another action."
-        : "Couldn’t load approvals. Refresh to check again.";
+      error.textContent = "Couldn’t load approvals. Refresh to check again.";
     }
-    if (choice) error.focus();
+    if (choice || interrupted) error.focus();
   } finally {
-    if (current === generation) {
-      writing = false;
-      refresh.disabled = false;
-    }
+    if (current === generation) refresh.disabled = false;
   }
 }
 
@@ -158,8 +185,7 @@ async function load(choice) {
 function conceal() {
   generation++;
   clearQueue();
-  if (writing) error.textContent = "The decision may have been saved. Refresh to check the outcome.";
-  writing = false;
+  if (uncertain) error.textContent = "The decision may have been saved. Refresh to check the outcome.";
   refresh.disabled = false;
 }
 function resume() {
@@ -170,4 +196,8 @@ window.addEventListener("pagehide", conceal);
 window.addEventListener("pageshow", event => { if (event.persisted) resume(); });
 window.addEventListener("focus", resume);
 document.addEventListener("visibilitychange", () => document.hidden ? conceal() : resume());
+// A user action or tab change supersedes any pending background read.
+setInterval(() => {
+  if (!document.hidden && visibleVersion !== undefined) load(undefined, true);
+}, 30000);
 load();
