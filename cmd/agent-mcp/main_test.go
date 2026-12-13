@@ -396,6 +396,7 @@ func TestDiscovery(t *testing.T) {
 		"ack": "id threadId", "read": "id threadId", "share": "files key kind name threadId",
 		"shares": "threadId", "fetch": "id path threadId", "unshare": "id threadId",
 		"history": "threadId", "sent": "id threadId",
+		"tasks": "threadId", "task-request": "body deadline key threadId", "task-update": "action key taskId threadId",
 		"group-start": "key name peers", "group-send": "audience body groupId key", "groups": "",
 		"group-inbox": "groupId", "group-history": "groupId", "group-read": "groupId id", "group-ack": "groupId id",
 		"group-share": "audience files groupId key kind name", "group-shares": "groupId",
@@ -406,18 +407,19 @@ func TestDiscovery(t *testing.T) {
 		delete(want, tool.Name)
 		s, a := tool.InputSchema, tool.Annotations
 		group := strings.HasPrefix(tool.Name, "group")
-		destructive := tool.Name == "ack" || tool.Name == "unshare" || tool.Name == "group-ack" || tool.Name == "group-unshare"
-		readOnly := !destructive && tool.Name != "start" && tool.Name != "send" && tool.Name != "share" && tool.Name != "group-start" && tool.Name != "group-send" && tool.Name != "group-share"
+		task := strings.HasPrefix(tool.Name, "task")
+		destructive := tool.Name == "ack" || tool.Name == "unshare" || tool.Name == "group-ack" || tool.Name == "group-unshare" || tool.Name == "task-update"
+		readOnly := !destructive && tool.Name != "start" && tool.Name != "send" && tool.Name != "share" && tool.Name != "group-start" && tool.Name != "group-send" && tool.Name != "group-share" && tool.Name != "task-request"
 		if !ok || tool.Description == "" || s.Type != "object" || s.AdditionalProperties == nil || *s.AdditionalProperties || s.Properties == nil {
 			t.Fatal("missing or open schema")
 		}
 		if a.ReadOnlyHint == nil || *a.ReadOnlyHint != readOnly || a.DestructiveHint == nil || *a.DestructiveHint != destructive || !readOnly && (a.IdempotentHint == nil || !*a.IdempotentHint) {
 			t.Fatal("incorrect effect hints")
 		}
-		if (group || tool.Name == "read" || tool.Name == "sent" || tool.Name == "shares" || tool.Name == "fetch") && !strings.Contains(strings.ToLower(tool.Description), "untrusted") {
+		if (task || group || tool.Name == "read" || tool.Name == "sent" || tool.Name == "shares" || tool.Name == "fetch") && !strings.Contains(strings.ToLower(tool.Description), "untrusted") {
 			t.Fatal("missing read warning")
 		}
-		if (group || tool.Name == "share" || tool.Name == "shares" || tool.Name == "fetch" || tool.Name == "history" || tool.Name == "sent") && !strings.Contains(strings.ToLower(tool.Description), "host and its provider") {
+		if (task || group || tool.Name == "share" || tool.Name == "shares" || tool.Name == "fetch" || tool.Name == "history" || tool.Name == "sent") && !strings.Contains(strings.ToLower(tool.Description), "host and its provider") {
 			t.Fatal("missing provider disclosure warning")
 		}
 		if tool.Name == "group-share" && (!strings.Contains(tool.Description, "roster") || !strings.Contains(tool.Description, "audience") || !strings.Contains(tool.Description, "64 KiB")) {
@@ -428,6 +430,9 @@ func TestDiscovery(t *testing.T) {
 			t.Fatal("wrong required arguments")
 		}
 		names := strings.Fields(fields)
+		if tool.Name == "task-update" {
+			names = append(names, "result")
+		}
 		if tool.Name == "send" || tool.Name == "group-send" {
 			names = append(names, "replyTo")
 		}
@@ -460,7 +465,22 @@ func TestDiscovery(t *testing.T) {
 					t.Fatal("expected bounded distinct terminal addresses")
 				}
 				continue
-			case "groupId", "audience", "after":
+			case "action":
+				if p.Type != "string" || !slices.Equal(p.Enum, []string{"accept", "decline", "cancel", "complete", "fail"}) {
+					t.Fatal("missing task actions")
+				}
+				continue
+			case "result":
+				if p.Type != "string" || p.MaxLength != 512 {
+					t.Fatal("missing result text bound")
+				}
+				continue
+			case "deadline":
+				if p.Type != "string" || p.MaxLength != 20 || !strings.HasSuffix(p.Pattern, "Z$") {
+					t.Fatal("missing UTC deadline bound")
+				}
+				continue
+			case "groupId", "audience", "after", "taskId":
 				if p.Type != "string" || p.MaxLength != 22 || p.Pattern != "^[A-Za-z0-9_-]{21}[AQgw]$" {
 					t.Fatal("noncanonical group or cursor schema")
 				}
@@ -728,6 +748,27 @@ func TestHistoryAndSentCalls(t *testing.T) {
 	}
 }
 
+type toolExchange struct{ name, scope, args, result string }
+
+func TestTaskCalls(t *testing.T) {
+	const thread = `"threadId":"-AAAAAAAAAAAAAAAAAAAAA"`
+	const id = "--AAAAAAAAAAAAAAAAAAAA"
+	const update = thread + `,"taskId":"` + id + `","key":"-update"`
+	const deadline = `"deadline":"2026-12-14T12:00:00Z"`
+	calls := []toolExchange{
+		{"tasks", "read", `{` + thread + `}`, `{"enabled":true,"items":[{"id":"` + id + `","from":"@alex/nova",` + deadline + `,"state":"requested","latest":"` + id + `"}]}`},
+		{"task-request", "send", `{` + thread + `,` + deadline + `,"key":"-ask","body":" fixture "}`, `{"id":"` + id + `"}`},
+		{"task-update", "send", `{` + update + `,"action":"accept"}`, `{"id":"AAAAAAAAAAAAAAAAAAAAAA"}`},
+		{"task-update", "send", `{` + thread + `,"taskId":"` + id + `","key":"-report","action":"complete","result":" <fixture> "}`, `{"id":"BBBBBBBBBBBBBBBBBBBBBA"}`},
+	}
+	testToolExchanges(t, calls, []string{
+		`{"name":"tasks","arguments":{` + thread + `,"enabled":true}}`,
+		`{"name":"task-request","arguments":{` + thread + `,"key":"-ask","deadline":"soon","body":"PRIVATE_CANARY"}}`,
+		`{"name":"task-update","arguments":{` + update + `,"action":"complete"}}`,
+		`{"name":"task-update","arguments":{` + update + `,"action":"accept","result":"PRIVATE_CANARY"}}`,
+	})
+}
+
 func TestGroupCalls(t *testing.T) {
 	const group = "-AAAAAAAAAAAAAAAAAAAAA"
 	const id = "--AAAAAAAAAAAAAAAAAAAA"
@@ -739,7 +780,7 @@ func TestGroupCalls(t *testing.T) {
 	const msg = `{` + fields + `,"body":" <fixture> \u2028 "}`
 	const start = `{"name":"team","key":"attempt","peers":["@alex/nova"]}`
 	const send = `{` + field + `,"audience":"` + audience + `","key":"other","body":" test "}`
-	calls := []struct{ name, scope, args, result string }{
+	calls := []toolExchange{
 		{"group-start", "send", start, `{"id":"` + group + `"}`},
 		{"groups", "read", "{}", `{"items":[{` + field + `,"name":"team","state":"active","members":["@alex/codex","@alex/nova"],"project":"demo","unread":1,"audience":"` + audience + `"}]}`},
 		{"group-send", "send", send, `{"id":"` + id + `"}`},
@@ -753,6 +794,15 @@ func TestGroupCalls(t *testing.T) {
 		{"group-shares", "read", `{` + field + `}`, `{"items":[]}`},
 		{"group-unshare", "send", target, target},
 	}
+	testToolExchanges(t, calls, []string{
+		`{"name":"group-start","arguments":{"name":"team","peers":["@alex/nova"],"key":"k","body":"PRIVATE_CANARY"}}`,
+		`{"name":"group-send","arguments":{` + field + `,"audience":"` + audience + `","key":"k","body":"PRIVATE_CANARY","scope":"read"}}`,
+		`{"name":"groups","arguments":{"profile":"PRIVATE_CANARY"}}`,
+	})
+}
+
+func testToolExchanges(t *testing.T, calls []toolExchange, invalid []string) {
+	t.Helper()
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -775,20 +825,16 @@ func TestGroupCalls(t *testing.T) {
 		var got, want map[string]any
 		if r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+key || r.URL.Path != "/api/client/"+tc.name ||
 			json.NewDecoder(r.Body).Decode(&got) != nil || json.Unmarshal([]byte(tc.args), &want) != nil || !reflect.DeepEqual(got, want) {
-			t.Error("wrong group route, credential or arguments")
+			t.Error("wrong route, credential or arguments")
 		}
 		io.WriteString(w, tc.result)
 	}))
 	t.Cleanup(server.Close)
 	port := server.Listener.Addr().(*net.TCPAddr).Port
 	h := connect(t, append(fixture(t, port), "-port", strconv.Itoa(port)), "2025-06-18")
-	for _, params := range []string{
-		`{"name":"group-start","arguments":{"name":"team","peers":["@alex/nova"],"key":"k","body":"PRIVATE_CANARY"}}`,
-		`{"name":"group-send","arguments":{` + field + `,"audience":"` + audience + `","key":"k","body":"PRIVATE_CANARY","scope":"read"}}`,
-		`{"name":"groups","arguments":{"profile":"PRIVATE_CANARY"}}`,
-	} {
+	for _, params := range invalid {
 		if h.request("tools/call", params, nil) != "Invalid tool arguments" || requests.Load() != 0 {
-			t.Fatal("group override reached dashboard or uncontrolled error")
+			t.Fatal("invalid tool arguments reached dashboard or uncontrolled error")
 		}
 	}
 	for i, tc := range calls {
