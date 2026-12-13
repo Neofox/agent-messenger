@@ -10,17 +10,17 @@ Use Superpowers subagent-driven development and independent reviews. Follow the 
 - Use existing dashboard action locking and stale version handling. Ensure sweeps run before version checks and snapshots, and expose current audit versions. Stop idle cleanup before SQLite closes.
 
 ## 1. Storage and enforcement
-- [ ] Write identity tests with a controlled clock for deadlines, settings, stale retries, memberships, closed and held content, file-only deletion, counts, restart, atomicity and owner isolation.
-- [ ] Implement registry and queries under internal/identity, including schema 8 and startup. Regenerate SQL with sqlc and verify identity tests, vet and race.
+- [x] Write identity tests with a controlled clock for deadlines, settings, stale retries, memberships, closed and held content, file-only deletion, counts, restart, atomicity and owner isolation.
+- [x] Implement registry and queries under internal/identity, including schema 8 and startup. Regenerate SQL with sqlc and verify identity tests, vet and race.
 
 ## 2. Dashboard service
-- [ ] Test versioned policy actions, exact inputs, demo rejection, expiry, restart, old profile refusal and shutdown.
-- [ ] Implement persistent lifecycle, message projections, server expiration and version checks in internal/dashboard.
+- [x] Test versioned policy actions, exact inputs, demo rejection, expiry, restart, old profile refusal and shutdown.
+- [x] Implement persistent lifecycle, message projections, server expiration and version checks in internal/dashboard.
 
 ## 3. Administration
-- [ ] Add failing unit and browser tests for settings, confirmation, expiry, stale decisions and keyboard use.
-- [ ] Implement persistent-only Activity settings, expired messages, event display and refresh in web with Solid and CSS Modules. Check small screens, focus and accessibility.
+- [x] Add failing unit and browser tests for settings, confirmation, expiry, stale decisions and keyboard use.
+- [x] Implement persistent-only Activity settings, expired messages, event display and refresh in web with Solid and CSS Modules. Check small screens, focus and accessibility.
 
 ## 4. Guidance and verification
-- [ ] Update the README, agent and MCP guidance, roadmap and handbook. Explain cross-owner effects, timer origins, caps, remaining metadata and copies.
-- [ ] Independently review each area. Verify local synthetic owner settings and automatic expiry with actual clients, prior directory refusal, all Go checks, frontend tests, build and Chromium. Merge to local main and retest.
+- [x] Update the README, agent and MCP guidance, roadmap and handbook. Explain cross-owner effects, timer origins, caps, remaining metadata and copies.
+- [x] Independently review each area. Verify local synthetic owner settings and automatic expiry with actual clients, prior directory refusal, all Go checks, frontend tests, build and Chromium. Merge to local main and retest.
