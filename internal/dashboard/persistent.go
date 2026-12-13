@@ -25,6 +25,19 @@ var errProfile = errors.New("dashboard profile unavailable")
 // StartPersistent serves configured owners from a dedicated private
 // directory. Only the operator should see the returned one-time setup codes.
 func StartPersistent(assets fs.FS, dir string, port int, handles ...string) (*Server, map[string]string, error) {
+	return startPersistent(assets, dir, port, "", 0, handles)
+}
+
+// StartPersistentWithGuestProxy reserves a second IPv4 loopback listener
+// for a trusted HTTPS proxy. The guest origin stays fixed across restarts.
+func StartPersistentWithGuestProxy(assets fs.FS, dir string, port int, origin string, guestPort int, handles ...string) (*Server, map[string]string, error) {
+	if !validGuestOrigin(origin) || guestPort < 1 || guestPort > 65535 || guestPort == port {
+		return nil, nil, errors.New("invalid guest proxy configuration")
+	}
+	return startPersistent(assets, dir, port, origin, guestPort, handles)
+}
+
+func startPersistent(assets fs.FS, dir string, port int, origin string, guestPort int, handles []string) (*Server, map[string]string, error) {
 	if len(handles) != 0 && !identity.ValidOwners(handles) {
 		return nil, nil, ErrOwners
 	}
@@ -35,13 +48,29 @@ func StartPersistent(assets fs.FS, dir string, port int, handles ...string) (*Se
 	if err := validateAssets(assets); err != nil {
 		return nil, nil, err
 	}
+	// Reserve the fixed guest port first, before an ephemeral dashboard port
+	// can claim it. Neither listener serves until the profile is ready.
+	var upstream net.Listener
+	var err error
+	started := false
+	if origin != "" {
+		upstream, err = net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(guestPort))
+		if err != nil {
+			return nil, nil, errors.New("guest listen failed")
+		}
+		defer func() {
+			if !started {
+				upstream.Close()
+			}
+		}()
+	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
 	if err != nil {
 		return nil, nil, errors.New("dashboard listen failed")
 	}
 	host := "localhost:" + strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	s := &Server{served: make(chan error, 1), done: make(chan struct{})}
-	service, err := s.loadProfile(dir, handles)
+	s := &Server{done: make(chan struct{})}
+	service, err := s.loadProfile(dir, origin, handles)
 	if err != nil {
 		listener.Close()
 		if errors.Is(err, ErrOwners) {
@@ -49,20 +78,22 @@ func StartPersistent(assets fs.FS, dir string, port int, handles ...string) (*Se
 		}
 		return nil, nil, errors.Join(errProfile, s.Close())
 	}
+	service.guestOrigin = origin
 	a, codes, err := newAccounts(service, host)
 	if err != nil {
 		listener.Close()
 		return nil, nil, errors.Join(errProfile, s.Close())
 	}
-	s.serve(listener, handler{host: host, assets: assets, service: service, accounts: a})
+	started = true
+	s.serve(listener, upstream, handler{host: host, assets: assets, service: service, accounts: a})
 	return s, codes, nil
 }
 
 // Cooperative locks cover directory inspection and initialization, and the
 // database inode itself even if renamed. Release only after SQLite closes.
 type profile struct {
-	dir, db *os.File
-	marker  string
+	dir, db        *os.File
+	prefix, marker string
 }
 
 func (p *profile) Close() error {
@@ -141,11 +172,11 @@ func (p *profile) inspect(path string, e fs.DirEntry) error {
 	}
 	switch e.Name() {
 	case "profile":
-		if info.Size() != int64(len(profileVersion)+sha256.Size) {
+		if info.Size() != int64(len(p.prefix)+sha256.Size) {
 			return errProfile
 		}
 		data, err := os.ReadFile(filepath.Join(path, e.Name()))
-		if err != nil || !strings.HasPrefix(string(data), profileVersion) {
+		if err != nil || !strings.HasPrefix(string(data), p.prefix) {
 			return errProfile
 		}
 		p.marker = string(data)
@@ -282,12 +313,17 @@ func (p *profile) lock(path string, initialize bool) (bool, error) {
 	return fresh, nil
 }
 
-func (s *Server) loadProfile(dir string, handles []string) (*Service, error) {
+func (s *Server) loadProfile(dir, origin string, handles []string) (*Service, error) {
 	path, err := profilePath(dir)
 	if err != nil {
 		return nil, err
 	}
-	p := &profile{}
+	// Preserve the original local-only marker format. Compare the entire
+	// configured origin under the directory lock before opening SQLite.
+	p := &profile{prefix: profileVersion}
+	if origin != "" {
+		p.prefix += origin + "\x00"
+	}
 	s.profile = p
 	fresh, err := p.lock(path, len(handles) != 0)
 	if err != nil {
@@ -296,7 +332,7 @@ func (s *Server) loadProfile(dir string, handles []string) (*Service, error) {
 	ctx := context.Background()
 	if !fresh {
 		// inspect checked the marker's prefix and exact size under lock.
-		digest := [sha256.Size]byte([]byte(p.marker[len(profileVersion):]))
+		digest := [sha256.Size]byte([]byte(p.marker[len(p.prefix):]))
 		s.registry, err = identity.OpenProfile(p.db.Name(), digest, handles...)
 		if errors.Is(err, identity.ErrDenied) {
 			return nil, ErrOwners
@@ -323,6 +359,6 @@ func (s *Server) loadProfile(dir string, handles []string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = f.WriteString(profileVersion + string(digest[:]))
+	_, err = f.WriteString(p.prefix + string(digest[:]))
 	return service, errors.Join(err, f.Close())
 }

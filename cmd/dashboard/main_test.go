@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -88,5 +90,51 @@ func TestPersistentOwnerConfiguration(t *testing.T) {
 		if boot() != nil {
 			t.Fatal("mismatch corrupted profile")
 		}
+	}
+}
+
+func TestGuestProxyFlags(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	dir := filepath.Join(t.TempDir(), "new")
+	boot := func(extra ...string) (string, error) {
+		var out bytes.Buffer
+		args := []string{"-data", dir, "-port", "0", "-owners", "alex"}
+		err := run(ctx, append(args, extra...), &out)
+		return out.String(), err
+	}
+	const origin = "https://guest.example"
+	for _, flags := range [][]string{
+		{"-guest-origin", origin}, {"-guest-port", "7374"},
+		{"-guest-origin", "", "-guest-port", "7374"},
+		{"-guest-origin", origin, "-guest-port", "0"},
+		{"-guest-origin", origin, "-guest-origin", origin, "-guest-port", "7374"},
+		{"-guest-origin", origin, "-guest-port", "7374", "-guest-port", "7375"},
+	} {
+		if out, err := boot(flags...); err == nil || out != "" {
+			t.Fatal("accepted incomplete or repeated guest flags")
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("invalid guest flags created a profile")
+		}
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+	out, err := boot("-guest-origin", origin, "-guest-port", port)
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		if !errors.Is(err, errors.ErrUnsupported) || out != "" {
+			t.Fatal("guest proxy requires persistent profiles")
+		}
+		return
+	}
+	if err != nil || !regexp.MustCompile("^http://localhost:[1-9][0-9]*\nSetup alex [A-Za-z0-9_-]{43}\n$").MatchString(out) {
+		t.Fatal("paired flags did not start a persistent owner dashboard", err)
+	}
+	if out, err := boot(); err == nil || out != "" {
+		t.Fatal("flags failed to pin the guest origin")
 	}
 }

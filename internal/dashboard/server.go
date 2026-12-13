@@ -10,19 +10,20 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"agent-messenger/internal/identity"
 )
 
-// Server owns a loopback listener and either disposable or persistent storage.
+// Server owns its loopback listeners and either disposable or persistent storage.
 type Server struct {
 	url         string
 	dir         string // only disposable directories may be removed
 	profile     io.Closer
 	registry    *identity.Registry
-	http        *http.Server
+	http, guest *http.Server
 	cancel      context.CancelFunc
 	maintenance sync.WaitGroup
 	connections sync.WaitGroup
@@ -44,7 +45,7 @@ func start(assets fs.FS, listen func(string, string) (net.Listener, error)) (*Se
 	if err != nil {
 		return nil, errors.New("dashboard directory creation failed")
 	}
-	s := &Server{dir: dir, served: make(chan error, 1), done: make(chan struct{})}
+	s := &Server{dir: dir, done: make(chan struct{})}
 	s.registry, err = identity.Open(filepath.Join(dir, "registry.db"))
 	if err != nil {
 		return nil, errors.Join(errors.New("dashboard storage unavailable"), s.Close())
@@ -57,7 +58,7 @@ func start(assets fs.FS, listen func(string, string) (net.Listener, error)) (*Se
 	if err != nil {
 		return nil, errors.Join(errors.New("dashboard listen failed"), s.Close())
 	}
-	s.serve(listener, handler{host: listener.Addr().String(), assets: assets, service: service})
+	s.serve(listener, nil, handler{host: listener.Addr().String(), assets: assets, service: service})
 	return s, nil
 }
 
@@ -71,14 +72,26 @@ func validateAssets(assets fs.FS) error {
 	return nil
 }
 
-func (s *Server) serve(listener net.Listener, h handler) {
+func (s *Server) serve(listener, upstream net.Listener, h handler) {
 	s.url = "http://" + h.host
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	if h.service.persistent {
 		s.maintenance.Go(func() { h.service.maintainRetention(ctx) })
 	}
-	s.http = &http.Server{
+	// Finish setup before either Serve loop can trigger Close.
+	s.served = make(chan error, 2)
+	s.http = s.httpServer(ctx, h)
+	if upstream != nil {
+		host := strings.TrimPrefix(h.service.guestOrigin, "https://")
+		s.guest = s.httpServer(ctx, newGuestIngress(host, h.service))
+		go s.runHTTP(s.guest, upstream)
+	}
+	go s.runHTTP(s.http, listener)
+}
+
+func (s *Server) httpServer(ctx context.Context, h http.Handler) *http.Server {
+	return &http.Server{
 		Handler:                      h,
 		DisableGeneralOptionsHandler: true,
 		ErrorLog:                     log.New(io.Discard, "", 0),
@@ -97,14 +110,15 @@ func (s *Server) serve(listener net.Listener, h handler) {
 			}
 		},
 	}
-	go func() {
-		if err := s.http.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			s.served <- errors.New("dashboard service failed")
-			s.Close()
-			return
-		}
-		s.served <- nil
-	}()
+}
+
+func (s *Server) runHTTP(server *http.Server, listener net.Listener) {
+	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		s.served <- errors.New("dashboard service failed")
+		s.Close()
+		return
+	}
+	s.served <- nil
 }
 
 // Requests enforce their own deadlines. The timer also expires content
@@ -138,12 +152,20 @@ func (s *Server) Close() error {
 		defer close(s.done)
 		if s.http != nil {
 			s.cancel()
-			if s.http.Close() != nil {
-				s.err = errors.New("dashboard HTTP close failed")
+			servers := []*http.Server{s.http}
+			if s.guest != nil {
+				servers = append(servers, s.guest)
 			}
-			// Wait until Serve can no longer accept connections, then wait
-			// for handlers that may still be touching SQLite after Close.
-			s.err = errors.Join(s.err, <-s.served)
+			for _, server := range servers {
+				if server.Close() != nil {
+					s.err = errors.New("dashboard HTTP close failed")
+				}
+			}
+			// Wait for both Serve loops to stop accepting connections before
+			// waiting for handlers that may still be touching SQLite.
+			for range servers {
+				s.err = errors.Join(s.err, <-s.served)
+			}
 			s.connections.Wait()
 			s.maintenance.Wait()
 		}

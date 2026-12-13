@@ -23,20 +23,27 @@ type handler struct {
 const policy = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; " +
 	"script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'"
 
-func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func responseHeaders(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", policy)
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "same-origin")
+}
 
+func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	responseHeaders(w)
 	if r.Host != h.host || h.accounts != nil && h.host != "localhost:"+h.accounts.port {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	p := r.URL.Path
 	if h.accounts != nil && h.service.persistent && strings.HasPrefix(p, "/api/guest/") {
+		if h.service.guestOrigin != "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		h.guest(w, r)
 		return
 	}

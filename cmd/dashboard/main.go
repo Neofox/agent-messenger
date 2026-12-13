@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -20,7 +21,7 @@ import (
 	"agent-messenger/web"
 )
 
-var errUsage = errors.New("Usage: dashboard [-data DIR [-owners NAME[,NAME...]] [-port PORT]]")
+var errUsage = errors.New("Usage: dashboard [-data DIR [-owners NAME[,NAME...]] [-port PORT] [-guest-origin HTTPS_ORIGIN -guest-port PORT]]")
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -53,7 +54,25 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	})
 	dir := flags.String("data", "", "private owner directory")
 	port := flags.Int("port", 7373, "localhost port (0 selects an available port)")
-	if flags.Parse(args) != nil || flags.NArg() != 0 || len(args) > 0 && *dir == "" {
+	var guestOrigin string
+	var guestPort int
+	flags.Func("guest-origin", "canonical HTTPS origin of the guest proxy", func(value string) error {
+		if guestOrigin != "" || value == "" {
+			return errUsage
+		}
+		guestOrigin = value
+		return nil
+	})
+	flags.Func("guest-port", "IPv4 loopback port for the guest proxy", func(value string) error {
+		n, err := strconv.Atoi(value)
+		if guestPort != 0 || err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != value {
+			return errUsage
+		}
+		guestPort = n
+		return nil
+	})
+	if flags.Parse(args) != nil || flags.NArg() != 0 || len(args) > 0 && *dir == "" ||
+		(guestOrigin == "") != (guestPort == 0) {
 		return errUsage
 	}
 	assets, err := web.Assets()
@@ -64,6 +83,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	var codes map[string]string
 	if *dir == "" {
 		server, err = dashboard.Start(assets)
+	} else if guestOrigin != "" {
+		server, codes, err = dashboard.StartPersistentWithGuestProxy(assets, *dir, *port, guestOrigin, guestPort, handles...)
 	} else {
 		server, codes, err = dashboard.StartPersistent(assets, *dir, *port, handles...)
 	}

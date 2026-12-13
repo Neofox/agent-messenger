@@ -21,17 +21,18 @@ var (
 )
 
 type Snapshot struct {
-	Guests     []identity.GuestPass `json:"guests,omitzero"`
-	Automation *identity.Automation `json:"automation,omitempty"`
-	Retention  *identity.Retention  `json:"retention,omitempty"`
-	Owner      string               `json:"owner"`
-	Version    int64                `json:"version"`
-	Agents     []Agent              `json:"agents"`
-	Events     []Event              `json:"events"`
-	Thread     Thread               `json:"thread,omitzero"`
-	Clients    []ClientConversation `json:"clients,omitzero"`
-	Groups     []ownerGroup         `json:"groups,omitzero"`
-	Handoff    *Handoff             `json:"handoff,omitempty"`
+	GuestOrigin string               `json:"guestOrigin,omitempty"`
+	Guests      []identity.GuestPass `json:"guests,omitzero"`
+	Automation  *identity.Automation `json:"automation,omitempty"`
+	Retention   *identity.Retention  `json:"retention,omitempty"`
+	Owner       string               `json:"owner"`
+	Version     int64                `json:"version"`
+	Agents      []Agent              `json:"agents"`
+	Events      []Event              `json:"events"`
+	Thread      Thread               `json:"thread,omitzero"`
+	Clients     []ClientConversation `json:"clients,omitzero"`
+	Groups      []ownerGroup         `json:"groups,omitzero"`
+	Handoff     *Handoff             `json:"handoff,omitempty"`
 }
 
 type Handoff struct {
@@ -165,6 +166,7 @@ func (a Action) valid(persistent bool) bool {
 
 // Service serializes all registry access for the configured owners.
 type Service struct {
+	guestOrigin  string
 	persistent   bool
 	mu           sync.Mutex
 	inboxChanged chan struct{}
@@ -283,7 +285,8 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 		return Snapshot{}, err
 	}
 	snap := Snapshot{
-		Owner: owner, Version: int64(len(events)), Retention: retention,
+		GuestOrigin: s.guestOrigin,
+		Owner:       owner, Version: int64(len(events)), Retention: retention,
 		Agents: make([]Agent, len(agents)), Events: make([]Event, 0, len(events)),
 	}
 	for i, agent := range agents {
