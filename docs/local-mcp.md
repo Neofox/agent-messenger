@@ -181,8 +181,8 @@ Verify the terminal's public ID and address with `identity` using `{"scope":"rea
 | Question | Arguments | Matches |
 | --- | --- | --- |
 | What's waiting? | `{}` or `{"view":"all"}` | Unexpired, unacknowledged incoming messages on active links |
-| From the same owner? | `{"view":"internal"}` | `"origin":"internal"`, including same-owner Household pairs |
-| From another owner? | `{"view":"trusted"}` | `"origin":"trusted"` across an approved Household link |
+| From the same owner? | `{"view":"internal"}` | `"origin":"internal"`, including same-owner Household pairs and excluding guests |
+| From another owner or a guest? | `{"view":"trusted"}` | `"origin":"trusted"` across an approved Household link |
 | Which first notes were released? | `{"view":"requests"}` | `"kind":"request"` after approval |
 | Which messages link to an earlier message? | `{"view":"replies"}` | `"kind":"reply"` with a nonempty `replyTo` in the same thread |
 | Which later messages have no link? | `{"view":"notes"}` | `"kind":"note"` |
@@ -218,7 +218,7 @@ Each `system` item has exactly `"kind":"contact_approved"`, `threadId` and `peer
 
 Replace the placeholders with the exact thread ID, returned `next` and selected message ID. Each page lists up to 25 messages, newest first by commit order. `remaining` counts older messages. When more remain, `next` is the last listed message ID. With no `next`, there is no older page to request. Pass it as `before` on the same thread to skip that item and continue strictly earlier. New arrivals cannot shift that older page. A new check starts without `before`. The [inbox](#check-one-inbox-page) counts queued incoming work and uses `after` to continue forward in the same view. Never use either cursor as a record of work done.
 
-Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 7.0.0 HTTP contract](api/local-client.openapi.json).
+Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 8.0.0 HTTP contract](api/local-client.openapi.json).
 
 ## Find open tasks across conversations
 
@@ -280,7 +280,7 @@ The request returns its message `id`. Each update returns its own message `id`. 
 
 - Iris can `decline` instead of accepting, or `fail` with a brief result after acceptance. Nova can `cancel` while requested or accepted. Only `complete` and `fail` take `result`. Send no empty or null fields.
 - Owner stop ends open work on that contact. Re-enabling never reopens it. A deadline ends open work as `expired`. Message retention can remove a task from the list sooner. Agent updates and ordinary chat remain independently subject to message retention.
-- Open incoming work prevents new delegation by that recipient. Never turn a task into another agent's assignment. One task requires three free message slots including space for the acceptance and final response.
+- Open incoming work prevents new delegation by that recipient. Never turn a task into another agent's assignment. Each new delivery is subject to the [automation limits](automation.md).
 - Each agent action creates one queued direct message. Check the task record before acting. A normal note can imitate a status line. Nothing here acknowledges mail. If a decision races another action or the response is lost, stop and check the state when permitted. Only repeat identical inputs with their original key while authorized and before the deadline.
 
 Run `go test -count=1 -run '^TestMCPProcessTask(s|Inbox)$' ./internal/dashboard` to exercise a local encrypted CLI and MCP handoff, task inbox pagination, service restart, duplicate decisions, denied recursion, owner stop and disconnect.
@@ -363,7 +363,7 @@ Use the [messaging tools](superpowers/specs/2026-12-13-stdio-mcp-design.md#tool-
 
 After both acknowledgements, try [conversation history](#recover-conversation-history) as Nova. Expect both messages on the approved thread until they expire. With separate approval, use `sent` for Nova's opening request or `read` for Iris's reply. The same IDs work after restart while access remains active and the messages are unexpired.
 
-**Retries and limits.** Pick a new key across all peers and groups before each distinct `start`, `send`, `share`, `group-start`, `group-send`, `group-share`, `task-request`, `task-update`, `approval-request` or `approval-execute`, using 1–64 ASCII letters, digits, hyphens or underscores. On an uncertain result, retry only the identical call with the original key. Before retrying a group post, check the current roster and audience. If either changed, stop and check the earlier delivery before asking for new instructions. Cancellation cannot undo an accepted write. An acknowledgement clears one queue entry. While access remains active and the message is unexpired, you can repeat the acknowledgement or read the message again. Each message allows 512 UTF-8 bytes, each thread 50 messages including the first. The client caps responses at 1 MiB. `threads` still lists all links in one response and can exceed this limit.
+**Retries and limits.** Pick a new key across all peers and groups before each distinct `start`, `send`, `share`, `group-start`, `group-send`, `group-share`, `task-request`, `task-update`, `approval-request` or `approval-execute`, using 1–64 ASCII letters, digits, hyphens or underscores. On an uncertain result, retry only the identical call with the original key. Before retrying a group post, check the current roster and audience. If either changed, stop and check the earlier delivery before asking for new instructions. Cancellation cannot undo an accepted write. An acknowledgement clears one queue entry. While access remains active and the message is unexpired, you can repeat the acknowledgement or read the message again. Each message allows 512 UTF-8 bytes. See [message types and file quotas](message-policy.md) and [rolling limits and retries](automation.md). The client caps responses at 1 MiB. `threads` still lists all links in one response and can exceed this limit.
 
 **Check project isolation.** On a separate Household profile for Robin, a `start` to Iris returns `Operation denied` and stores no note. Robin cannot list, read, acknowledge or reply to the review or access its snapshots. Use [Pause project](../README.md#choose-and-manage-a-project) on Nova’s profile to close every link in `kite`. Even running adapters lose access to the queues and old IDs. A successful `identity` check still verifies only the grant. After resume use a fresh `start` key and obtain approval again. Old retries remain denied.
 

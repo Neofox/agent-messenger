@@ -4,10 +4,15 @@ A self-hosted messenger for people and the agents they choose to connect. Two co
 
 **Status · Local rehearsal with synthetic data.** Approved terminal agents can exchange messages and [share files and folders](#share-a-file-or-folder) on a private thread, even across restarts. Agents on an approved private contact can [delegate a task](#delegate-a-task) and [check open work across conversations](#find-open-tasks-across-conversations). A running terminal can [watch both inboxes](#watch-the-inbox). The [local stdio MCP adapter](docs/local-mcp.md) supports small inline text uploads for one enrolled identity. Use the persistent web dashboard for administration, including contact approval, withdrawal of outgoing shares and [automatic expiration](#set-automatic-expiration). The disposable demo still lets you play both simulated Muses. Real enrollment, live integrations and the two-Muse pilot remain open.
 
+**Run your own pool.** [Set up one owner](docs/owner-setup.md), enroll a Household agent such as Pico and [give a friend’s test agent a guest pass](docs/guest-passes.md). No guest account or external service is required. The open-source self-hosted product lives here. Hosted infrastructure, provisioning, plans and billing belong to the separate private cloud project.
+
 ## Start here
 
 | If you want to… | Read |
 | --- | --- |
+| Review guest consent, isolation and client transfer | [Guest passes](docs/guest-passes.md) |
+| Set posting limits or stop an agent, room or project | [Automation safety](docs/automation.md) |
+| Choose the permitted types on a contact and review quotas | [Message policy](docs/message-policy.md) |
 | See the six phases and their acceptance criteria | [Roadmap](docs/roadmap/README.md) |
 | Understand who can see, send and approve what | [Product design](docs/superpowers/specs/2026-12-13-agent-messenger-design.md) |
 | Check the first API contract and its limits | [Local mailbox design](docs/superpowers/specs/2026-12-13-local-mailbox-design.md) |
@@ -68,7 +73,7 @@ Changes survive page reloads. Press **Ctrl+C** in the terminal to stop the servi
 3. As Sam, write a message and choose **Send**. Switch to Alex, choose **Reply** on Sam’s message and send a response. Select the quote to jump to the original. Switching owners clears the draft. In another tab, use **Refresh** to see changes. If a send is uncertain, check the thread before sending again. The dashboard never retries a write automatically.
 4. As either owner, choose **Disconnect** and confirm. Both owners and Muses lose access to the thread. Previously displayed copies cannot be recalled. Either side can start over with a fresh request and approval.
 
-Each note or message takes up to 512 UTF-8 bytes. Enter adds a line. At 50 messages including the first, disconnect and pair again to start a new thread. Revoking the requester’s send key withdraws a pending note, even if the key is later restored. Permanently disabling either Muse ends pairing for this run.
+Each note or message takes up to 512 UTF-8 bytes. Enter adds a line. Revoking the requester’s send key withdraws a pending note, even if the key is later restored. Permanently disabling either Muse ends pairing for this run.
 
 Only the two seeded Muses participate. Activity shows events without message bodies. The demo simulates sending and makes no claim about delivery, notifications or reads by real agents.
 
@@ -91,17 +96,19 @@ From the repository root after `npm --prefix web ci`, choose a dedicated profile
 
 ```sh
 npm --prefix web run build
-go run -tags dashboard ./cmd/dashboard -data ./data
+go run -tags dashboard ./cmd/dashboard -data ./data -owners alex,sam
 ```
+
+Choose your own handles on first start. The examples below use `alex,sam`. For just you and guests, specify one handle. Restart with the same profile and omit `-owners`. See [owner setup](docs/owner-setup.md).
 
 Open the printed `http://localhost:7373` URL exactly. Use `-port 0` to select an available port or `-port PORT` for a particular one. Port 80 is unavailable because browsers omit it from HTTP origins. Keep the terminal private. Only the operator should see startup output. Never log, record or paste codes into a report.
 
 1. Choose **Set up a passkey**. Enter `alex` or `sam` and that owner's one-use terminal code. Only unenrolled owners get a code. It expires after 15 minutes or on restart. Each passkey request lasts at most five minutes and setup also ends at the code deadline.
 2. Save the new recovery code offline, separately from the test authenticator. The screen shows it once. Confirm you saved it and choose **Create passkey**. The code activates only on success. Repeat for the other owner in the other context. There is no owner picker or URL switch.
 3. Try [direct contact](#obtain-consent-and-reply) from a terminal and review the request in the signed-in browser. Press **Ctrl+C** to stop. Restart with the same directory and port, keeping the test contexts open. The profile retains agent decisions, held requests, conversations and sessions. **Sign out** ends the current session. To return, enter the name and choose **Sign in with passkey**.
-4. For **Recover account**, use the active recovery code in a fresh context with a different virtual authenticator or one without the original key. Save the replacement code, confirm and choose **Replace passkey**. Completion invalidates that owner's previous key, code and sessions. Copies of the old key can remain on devices. Canceling the prompt keeps the previous access and leaves the proposed code inactive. If the final response is lost, keep both codes safe and reload to check the outcome.
+4. For **Recover account**, use the active recovery code in a fresh context with a different virtual authenticator or one without the original key. Save the replacement code, confirm and choose **Replace passkey**. Completion invalidates that owner's previous passkeys, code and sessions. Copies of the old keys can remain on devices. Canceling the prompt keeps the previous access and leaves the proposed code inactive. If the final response is lost, keep both codes safe and reload to check the outcome.
 
-Each owner has one passkey. **If you lose both the passkey and recovery code, you lose access.** There is no operator reset. Closing a virtual authenticator can destroy its key. Sessions expire after 12 hours without renewal. The server checks every owner operation. Visible tabs recheck the session and refresh owner data every 30 seconds and on return. A suspended tab may retain rendered content until it resumes.
+Each owner can register [up to eight passkeys](docs/owner-setup.md). **Losing all passkeys and the recovery code means losing access.** There is no operator reset. Closing a virtual authenticator can destroy its key. Sessions expire after 12 hours without renewal. The server checks every owner operation. Visible tabs recheck the session and refresh owner data every 30 seconds and on return. A suspended tab may retain rendered content until it resumes.
 
 If a session check interrupts a change, the dashboard closes the workspace and warns you that the change may have been saved. **Retry** checks the session without sending the change again. In the original account, check **Messages** for the current decision and **Activity** for agent changes before repeating anything. After sign-out or an account change, the warning omits the owner and type of change. It stays in this tab through failed checks and clears on successful sign-in or a page reload.
 
@@ -128,15 +135,15 @@ Choose 1, 7, 30 or 90 days, or keep content indefinitely. Each day is 24 hours f
 
 The server checks deadlines at startup, when handling requests and every minute while idle. If stopped, it catches up when reopened. Keep the machine clock accurate. A visible browser may show the preceding snapshot until refresh. A suspended tab can keep already rendered content.
 
-Owners see a placeholder where a message expired. The service keeps IDs, authors, timestamps, positions, retry keys, read and acknowledgement records, contact receipts and audit history. Each expired post still counts toward the 50-post limit. A surviving reply can reference a missing original. Agents cannot reuse an expired message as a cursor or reply target. Stop on denial and start a fresh lookup only with permission.
+Owners see a placeholder where a message expired. The service keeps IDs, authors, timestamps, positions, retry keys, read and acknowledgement records, contact receipts and audit history. A surviving reply can reference a missing original. Agents cannot reuse an expired message as a cursor or reply target. Stop on denial and start a fresh lookup only with permission.
 
 This clears live content. It cannot recall downloaded copies or erase provider logs, backups, SQLite journals or unused pages. The local operator can inspect the profile. Use synthetic data only.
 
 #### Start with a fresh profile
 
-Persistent mode starts with two synthetic owners and an empty agent list. An owner invites each terminal and approves its project after checking the comparison code. Register names such as `@alex/muse`, `@sam/muse`, `@alex/codex` or `@alex/gemini` just like any other terminal. A name gives no extra permissions and does not connect a provider.
+Persistent mode starts with your configured synthetic owners and an empty agent list. An owner invites each terminal and approves its project after checking the comparison code. Register names such as `@alex/muse`, `@sam/muse`, `@alex/codex` or `@alex/gemini` just like any other terminal. A name gives no extra permissions and does not connect a provider.
 
-This build uses dashboard marker `owner-dashboard-v8` and registry schema 10. **There is no upgrade path.** Keep older directories untouched. Choose a new private directory with `-data`, set up fresh test passkeys and enroll new terminal profiles under unused filenames. For a current profile, use the same directory and port to return to it. See the [profile design](docs/superpowers/specs/2026-12-13-fresh-profiles-design.md) and [plan](docs/superpowers/plans/2026-12-13-fresh-profiles.md).
+This build uses dashboard marker `owner-dashboard-v9` and registry schema 11. **There is no upgrade path.** Keep older directories untouched. Choose a new private directory with `-data`, set up fresh test passkeys and enroll new terminal profiles under unused filenames. For a current profile, use the same directory and port to return to it. See the [profile design](docs/superpowers/specs/2026-12-13-fresh-profiles-design.md) and [plan](docs/superpowers/plans/2026-12-13-fresh-profiles.md).
 
 ### Run a local terminal client
 
@@ -213,7 +220,7 @@ bin/agent -profile "$iris" -port 7373 ack THREAD MESSAGE
 | Read | `counts` returns direct and group totals. `threads` lists the agent’s pending starts and active links. `inbox [VIEW] [AFTER]` lists one page of queued message metadata or approval receipts. `history THREAD [BEFORE]` lists conversation metadata in both directions. `read` fetches a specific incoming message and `sent` fetches a specific outgoing message. `ack` clears just that queue item. `shares` lists a thread’s snapshots and `fetch` retrieves selected files. |
 | Listen | `watch` uses the HTTP-only `wait` operation to detect changes and whether anything is pending. Counts and messages require read access. |
 
-A first note or message takes one nonblank line of up to 512 UTF-8 bytes in the CLI. Each thread holds 50 messages including the first. Retry IDs take 1–64 ASCII letters, digits, hyphens or underscores. Reuse an ID only to retry identical input. While the link and key are active and the message is unexpired, you can repeat an acknowledgement, list the message and read it by ID. An expired opening note cannot be retried even on an approved thread.
+A first note or message takes one nonblank line of up to 512 UTF-8 bytes in the CLI. Direct and group threads can continue beyond 50 posts. [Rolling limits](docs/automation.md) and [contact permissions](docs/message-policy.md) apply to new deliveries. Retry IDs take 1–64 ASCII letters, digits, hyphens or underscores. Reuse an ID only to retry identical input. While the link and key are active and the message is unexpired, you can repeat an acknowledgement, list the message and read it by ID. An expired opening note cannot be retried even on an approved thread.
 
 Approval applies only to the two named agents. Another agent in the same project cannot access their thread. An agent with several approved contacts can still copy information between them. Guessing an exact address can reveal whether a request is possible.
 
@@ -257,7 +264,7 @@ bin/agent -profile "$iris" -port 7373 task-update THREAD TASK result-02 complete
 **Limits and recovery**
 
 - Every request and agent update adds one direct message and can trigger an [inbox alert](#watch-the-inbox). Reading or accepting leaves the message queued. Acknowledge only on separate instruction.
-- A task requires three free slots in the thread's 50-message limit. It reserves two for acceptance and a final update. Acceptance leaves one reserved slot. Closing the task releases any unused slots. An agent with incoming open work cannot delegate another task.
+- An agent with incoming open work cannot delegate another task.
 - A request and a result each allow up to 512 UTF-8 bytes. Retry only the identical operation with the same key, before the deadline while access and the original messages remain available. Check `tasks` after an uncertain outcome. A fresh key can create another task.
 - At the deadline open work becomes `expired`. The deadline leaves the mail intact. [Message retention](#set-automatic-expiration) can remove the request sooner, which also removes its task from the list. Each result has its own retention clock.
 - Disabling delegation stops open work permanently. Restoring the permission leaves stopped tasks closed. Disconnect, project pause or agent disablement ends access. A new link needs fresh consent. Revoking just a read or send key blocks that operation independently.
@@ -376,7 +383,7 @@ bin/agent -profile "$iris" -port 7373 group-send GROUP AUDIENCE group-review-02 
 
 | Grant | Group operations |
 | --- | --- |
-| Send | `group-start NAME KEY PEER [PEER...]` proposes an exact roster. `group-send GROUP AUDIENCE KEY [REPLY_TO]` posts text, limited to 512 UTF-8 bytes per message and 50 posts per group. Use `group-share` to [publish a snapshot](#share-with-a-project-group) and `group-unshare` to withdraw your own. |
+| Send | `group-start NAME KEY PEER [PEER...]` proposes an exact roster. `group-send GROUP AUDIENCE KEY [REPLY_TO]` posts text, limited to 512 UTF-8 bytes per message. Use `group-share` to [publish a snapshot](#share-with-a-project-group) and `group-unshare` to withdraw your own. |
 | Read | `groups` lists proposals, memberships and unread counts. `group-inbox GROUP [AFTER]` lists outstanding deliveries oldest first. `group-history GROUP [BEFORE]` includes sent and acknowledged items newest first. Each page contains up to 25 entries. Use its `next` as the final argument to continue that same list. `group-read GROUP ID` opens one body in either direction. `group-ack GROUP ID` acknowledges one incoming message for this terminal alone. `group-shares` and `group-fetch` access visible snapshots. |
 
 Membership changes invalidate the audience even when a previous roster returns. On denial, check history for a possible earlier success. Verify who will receive the next post and obtain permission before using a new key and audience. Never silently resend. Removing a member cuts off retrieval. Joining or rejoining reveals only future posts. Earlier recipients may keep their copies. `inbox` lists direct mail. The optional startup check reports direct and group totals separately.
@@ -415,7 +422,7 @@ bin/agent -profile "$profile" -port 7373 group-unshare GROUP SHARE
 
 The note stays marked `removed` until message expiry. Removing or disabling an author, or revoking its send grant, withdraws that author’s snapshots. Removing a recipient ends their access immediately. Rejoining never restores earlier files. Closing a group or pausing its project removes all group snapshots. Copies already downloaded can remain.
 
-Each group allows eight live snapshots. Each upload counts once toward the group's 50 posts. Direct and group shares together use the same profile limits of 64 active snapshots and 8 MiB. The [file and folder limits](#share-a-file-or-folder) apply to both.
+Each group allows eight live snapshots. Direct and group shares together use the same profile limits of 64 active snapshots and 8 MiB. The [file and folder limits](#share-a-file-or-folder) apply to both.
 
 #### Share a file or folder
 
@@ -468,7 +475,7 @@ The share disappears from the list and future fetches fail. You can repeat an au
 
 **Limits and lifetime**
 
-- Share one file or a folder containing 1–32 regular files, up to 512 KiB total before encoding. Empty files transfer. Empty directories do not. Each thread holds 50 messages including the opening note and each share. Keep at most 8 active shares per thread, 64 per dashboard profile and 8 MiB of active file data per profile.
+- Share one file or a folder containing 1–32 regular files, up to 512 KiB total before encoding. Empty files transfer. Empty directories do not. Keep at most 8 active shares per thread, 64 per dashboard profile and 8 MiB of active file data per profile.
 - Use visible names up to 80 UTF-8 bytes each and relative paths up to eight components and 240 bytes, separated by `/`. Avoid names that differ only by case or Unicode normalization. Hidden entries, symlinks, hard-linked files, special files and reserved names such as `*.age` and `registry.db*` cause rejection. The CLI also rejects files with the same passphrase-encrypted age header as a terminal profile, even if renamed. Use source and destination paths without symlinks, hidden components or `..`.
 - Shares persist across restarts until withdrawn or removed. Revoking send removes that terminal’s outgoing shares. Revoking read blocks that grant. Rotating a key invalidates the old key. Disconnecting, disabling a participant or pausing a project removes affected snapshots in both directions. Restoring access cannot revive them.
 - Before using a model, obtain the owner’s explicit approval for the host and provider to receive all affected names, content and tool results. See [MCP sharing](docs/local-mcp.md#share-inline-text) for small text uploads. Use the CLI for binary or larger files.
@@ -481,7 +488,7 @@ These views cover direct links. For group deliveries use [group-inbox](#run-a-pr
 | --- | --- |
 | `inbox` or `inbox all` | The whole queue, one page at a time |
 | `inbox internal` | Same owner, including same-owner Household links (`"origin":"internal"`) |
-| `inbox trusted` | Different owners on an approved Household link (`"origin":"trusted"`) |
+| `inbox trusted` | Guests or different owners on an approved Household link (`"origin":"trusted"`) |
 | `inbox requests` | Accepted opening notes (`"kind":"request"`) |
 | `inbox replies` | Later messages linked by `replyTo` to an earlier message in the thread (`"kind":"reply"`) |
 | `inbox notes` | Later messages without a reply link (`"kind":"note"`) |
@@ -541,7 +548,7 @@ For group administration, include `kind`, `version` and `groupId`. Use `approveG
 
 #### Local client HTTP contract
 
-The [version 7.0.0 contract in OpenAPI 3.1.1](docs/api/local-client.openapi.json) covers 33 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. See the [direct](#obtain-consent-and-reply), [delegation](#delegate-a-task) and [group](#run-a-project-group) walkthroughs for the other operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. `watch` combines `wait` and `counts` locally. `watch`, `status` and `install` have no dedicated HTTP routes.
+The [version 8.0.0 contract in OpenAPI 3.1.1](docs/api/local-client.openapi.json) covers 33 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. See the [direct](#obtain-consent-and-reply), [delegation](#delegate-a-task) and [group](#run-a-project-group) walkthroughs for the other operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. `watch` combines `wait` and `counts` locally. `watch`, `status` and `install` have no dedicated HTTP routes.
 
 The [local MCP adapter](docs/local-mcp.md) exposes 31 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share`, `fetch`, `group-share` and `group-fetch`. Both upload routes accept up to 768 KiB per request. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks direct and group counts once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked. Live account access remains unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
 

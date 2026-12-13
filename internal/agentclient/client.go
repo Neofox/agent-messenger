@@ -149,7 +149,7 @@ type metadata struct {
 
 func (c client) sameOwner(address string) bool {
 	owner, _, _ := strings.Cut(c.local, "/")
-	return strings.HasPrefix(address, owner+"/")
+	return strings.HasPrefix(address, owner+"/") && !strings.Contains(address, "/guest-")
 }
 
 func (c client) validPeer(peer string) bool {
@@ -161,7 +161,7 @@ func (c client) validMetadata(m metadata) bool {
 		return false
 	}
 	origin := "trusted"
-	if c.sameOwner(m.From) && !strings.Contains(m.From, "/guest-") {
+	if c.sameOwner(m.From) {
 		origin = "internal"
 	}
 	return m.Origin == origin

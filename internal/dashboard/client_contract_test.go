@@ -60,7 +60,7 @@ func TestClientContract(t *testing.T) {
 		"claim": {}, "identity": {"read", "send", "listen"},
 		"inbox": {"read"}, "read": {"read"}, "ack": {"read"}, "send": {"send"},
 	}
-	if contractAt(t, doc, "info")["version"] != "7.0.0" || len(paths) != len(scopes) {
+	if contractAt(t, doc, "info")["version"] != "8.0.0" || len(paths) != len(scopes) {
 		t.Fatal("unexpected client version or route count")
 	}
 	if clientapi.Scope("unknown") != "" {

@@ -60,7 +60,7 @@ For an approved conversation history request, follow the recovery steps below. F
 | --- | --- |
 | All queued direct messages | `{}` or `{"view":"all"}` |
 | Same owner, including Household | `{"view":"internal"}` |
-| Different owners on an approved Household link | `{"view":"trusted"}` |
+| Guest or different owner on an approved Household link | `{"view":"trusted"}` |
 | Accepted first notes | `{"view":"requests"}` |
 | Linked replies | `{"view":"replies"}` |
 | Later unlinked messages | `{"view":"notes"}` |

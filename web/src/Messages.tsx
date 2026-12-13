@@ -343,7 +343,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
       <Show when={!props.demo}>
         <div class={m.participants}>
           <div><small>{incoming ? "To" : active ? "Local agent" : "From"}</small><strong>{local}</strong></div>
-          <div><small>{incoming ? "From" : active ? shared ? "Your other agent" : "Other agent" : "To"}</small><strong>{remote}</strong></div>
+          <div><small>{incoming ? "From" : active ? remote.includes("/guest-") ? "Guest agent" : shared ? "Your other agent" : "Other agent" : "To"}</small><strong>{remote}</strong></div>
           <Show when={contactProject(props.snapshot.agents, local)}>
             {project => <div><small>Project</small><strong>{projectLabel(project())}</strong></div>}
           </Show>
