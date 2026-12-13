@@ -112,7 +112,7 @@ Require an explicit user request and an existing `active` link from `threads` wi
 
 ## Before creating a message or share
 
-Keep the task bounded and include only permitted project details. Exclude credentials and other projects’ data. Preserve exact supplied text. For `start` and `send` require a nonblank `body` of at most 512 UTF-8 bytes. Ask before changing it. Choose a fresh unique `key` per distinct `start`, `send`, `share`, `group-start`, `group-send` or `group-share` across all peers and groups, using 1–64 ASCII letters, digits, hyphens or underscores.
+Keep the task bounded and include only permitted project details. Exclude credentials and other projects’ data. Preserve exact supplied text. For `start` and `send` require a nonblank `body` of at most 512 UTF-8 bytes. Ask before changing it. Choose a fresh unique `key` per distinct `start`, `send`, `share`, `group-start`, `group-send`, `group-share`, `task-request`, `task-update`, `approval-request` or `approval-execute` across all peers and groups, using 1–64 ASCII letters, digits, hyphens or underscores.
 
 ## Check the outcome
 
