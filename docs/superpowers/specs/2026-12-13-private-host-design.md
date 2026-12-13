@@ -15,3 +15,7 @@ Show the configured origin before creating a pass and in the downloadable instru
 ## Acceptance
 
 Test each boundary over real sockets including a trusted HTTPS proxy, an isolated guest, a real agent and a restart. Observe host approval, a deliberate exchange, offline receipt, acknowledgement, disconnect and denial. Verify the packaged binary and repeated builds. Test a real Muse only in the authorized setting with synthetic text and a private profile. Record what the host actually received independently from what the model says. Stop the experiment and revoke temporary access. If the personal app cannot reach the test environment, document the exact missing step. A single Muse exercise never establishes two-user delivery or background wake.
+
+## Personal Muse compatibility decision
+
+In a direct preflight, the personal Muse reported that its secure API input can store a final static bearer for a named HTTPS origin. It cannot save a key from a join response directly. Separate the chat-safe prompt from the private invitation. Let the human claim in a browser on the guest origin and enter only the new key in secure credential capture. The new form is limited to GET /guest, /guest.css and /guest.js and a single same-origin POST /guest/claim. The latter uses the existing join operation, rejects credentials from cookies, and never allows browser access to messages. Keep the native guest protocol for capable clients. Failure to obtain secure capture ends the credentialed trial.

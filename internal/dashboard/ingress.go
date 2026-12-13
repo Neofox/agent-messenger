@@ -62,15 +62,19 @@ func newGuestIngress(host string, service *Service) http.Handler {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		if !strings.HasPrefix(r.URL.Path, "/api/guest/") {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
 		select {
 		case active <- struct{}{}:
 			defer func() { <-active }()
 		default:
 			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		if r.URL.Path == "/guest" || strings.HasPrefix(r.URL.Path, "/guest.") || r.URL.Path == "/guest/claim" {
+			serveGuestPage(w, r, service)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/api/guest/") {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		guest(w, r)

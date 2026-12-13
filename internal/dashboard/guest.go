@@ -25,6 +25,12 @@ func (h handler) guest(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
+	h.guestOperation(w, r, strings.TrimPrefix(r.URL.Path, "/api/guest/"))
+}
+
+// Each transport selects its allowed operation before entering the common
+// bearer and body checks. The consent form can only invoke join.
+func (h handler) guestOperation(w http.ResponseWriter, r *http.Request, route string) {
 	auth := r.Header.Values("Authorization")
 	if len(auth) != 1 {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -40,7 +46,6 @@ func (h handler) guest(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	route := strings.TrimPrefix(r.URL.Path, "/api/guest/")
 	var op guestCommand
 	switch route {
 	case "join", "redeem", "status", "transfer", "leave", "send", "inbox", "ack":
