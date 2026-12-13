@@ -37,17 +37,19 @@ import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 
-const files = ['agent', 'agent-mcp', 'relay-park', 'self-hosting.md']
+const files = ['agent', 'agent-mcp', 'guest-wake.mjs', 'relay-park', 'self-hosting.md']
 for (const dir of ['first', 'second']) {
   assert.deepEqual(readdirSync(dir).sort(), ['SHA256SUMS', ...files])
   const manifest = files.map(name => {
     const file = dir + '/' + name
     const stat = lstatSync(file)
     assert(stat.isFile() && stat.size > 0, file)
-    if (!name.endsWith('.md')) assert(stat.mode & 0o100, file)
+    if (!name.includes('.')) assert(stat.mode & 0o100, file)
     return createHash('sha256').update(readFileSync(file)).digest('hex') + '  ' + name + '\n'
   }).join('')
   assert.equal(readFileSync(dir + '/SHA256SUMS', 'utf8'), manifest)
+  const result = execFileSync(process.execPath, [dir + '/guest-wake.mjs'], { input: '{}', encoding: 'utf8' })
+  assert.deepEqual(JSON.parse(result), { decision: 'stop', state: {} })
 }
 assert.equal(readFileSync('first/SHA256SUMS', 'utf8'), readFileSync('second/SHA256SUMS', 'utf8'))
 for (const name of ['agent', 'agent-mcp', 'relay-park']) {
@@ -110,7 +112,7 @@ async function launch(...extra) {
     }
     if (extra.includes('-guest-origin')) {
       assert.equal((await probe(guest, '/', 'guest.example.org')).status, 404)
-      for (const path of ['/guest', '/guest.js', '/guest.css']) {
+      for (const path of ['/guest', '/guest.js', '/guest.css', '/guest/wake']) {
         const res = await probe(guest, path, 'guest.example.org')
         assert(res.status === 200 && res.body.length, path)
       }

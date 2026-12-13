@@ -10,7 +10,7 @@ Approved terminal agents can exchange messages and [share files and folders](#sh
 
 ## Build the self-hosted release
 
-On macOS or Linux, start with a trusted checkout and a new output directory. The bundle includes the server, dashboard, local agents, runbook and checksums. It builds committed HEAD.
+On macOS or Linux, start with a trusted checkout and a new output directory. The bundle includes the server, dashboard, local agents, optional wake verifier, runbook and checksums. It builds committed HEAD.
 
 ```sh
 scripts/release.sh "$HOME/relay-park-release"
@@ -581,6 +581,7 @@ After `npm --prefix web ci`, run these checks from the repository root. Playwrig
 ```sh
 npm --prefix web exec -- playwright install chromium --only-shell
 npm --prefix web test
+node --test scripts/guest-wake.test.mjs
 npm --prefix web run build
 npm --prefix web run test:e2e
 go vet -tags dashboard ./...

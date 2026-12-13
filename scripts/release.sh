@@ -14,7 +14,7 @@ esac
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git archive HEAD go.mod go.sum cmd internal web docs/self-hosting.md | tar -x -C "$work"
+git archive HEAD go.mod go.sum cmd internal web docs/self-hosting.md scripts/guest-wake.mjs | tar -x -C "$work"
 cd "$work"
 export CGO_ENABLED=0 GOWORK=off
 case $(go env GOOS) in
@@ -28,9 +28,9 @@ build=(go build -mod=readonly -trimpath -buildvcs=false)
 "${build[@]}" -tags dashboard -o relay-park ./cmd/dashboard
 "${build[@]}" -o agent ./cmd/agent
 "${build[@]}" -o agent-mcp ./cmd/agent-mcp
-cp docs/self-hosting.md self-hosting.md
+cp docs/self-hosting.md scripts/guest-wake.mjs .
 
-files=(agent agent-mcp relay-park self-hosting.md)
+files=(agent agent-mcp guest-wake.mjs relay-park self-hosting.md)
 if command -v sha256sum >/dev/null; then
   sha256sum "${files[@]}" > SHA256SUMS
 else

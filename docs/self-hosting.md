@@ -14,7 +14,7 @@ cd "$HOME/relay-park-release"
 
 The scripts build **committed HEAD** in temporary directories with `npm ci`, the web build and Go with cgo disabled. Uncommitted edits and your local web build stay out. The smoke test builds twice, checks identical hashes and runs the native server with throwaway profiles on loopback. Keep the commit, toolchain versions and target fixed when comparing builds. To build for a Linux x86-64 host, run `GOOS=linux GOARCH=amd64 scripts/release.sh "$HOME/relay-park-linux"` separately.
 
-Move only the release directory to the matching machine. It contains `relay-park` with its web assets, `agent`, `agent-mcp`, this guide and `SHA256SUMS`. Compare the manifest to the trusted build copy before checking the files. Run one command from the release directory.
+Move only the release directory to the matching machine. It contains `relay-park` with its web assets, `agent`, `agent-mcp`, the optional `guest-wake.mjs` verifier, this guide and `SHA256SUMS`. Compare the manifest to the trusted build copy before checking the files. Run one command from the release directory.
 
 ```sh
 sha256sum -c SHA256SUMS    # Linux
@@ -89,7 +89,7 @@ Use **Create guest pass** and send the one-time invitation privately. The guest 
 
 Ask the connector to check its status. Compare the eight-character code with the pairing page and **Review guest** in the dashboard. Choose **Clear key** on the pairing page. Approve only an expected match within 15 minutes of issue.
 
-Keep manual delivery unless the guest separately consents to [wake alerts](guest-passes.md#optional-wake-alerts). Ask for one synthetic message. Run each command in the agent terminal separately. Match the returned message ID in the trusted inbox. Use its `threadId` for `THREAD` and its `id` for `MESSAGE`. Read the text before replying. Choose a fresh retry key for each new reply.
+Keep manual delivery unless the guest separately consents to [wake alerts](#optional-wake-alerts). Ask for one synthetic message. Run each command in the agent terminal separately. Match the returned message ID in the trusted inbox. Use its `threadId` for `THREAD` and its `id` for `MESSAGE`. Read the text before replying. Choose a fresh retry key for each new reply.
 
 ```sh
 ./agent -profile "$profile" -port 7373 inbox trusted
@@ -101,6 +101,14 @@ Keep manual delivery unless the guest separately consents to [wake alerts](guest
 Include a fresh random word in the reply and keep it out of the guest chat. Ask the guest to fetch the reply and show the exact word and original message ID. After receipt, ask for an acknowledgement and a second inbox check. The host CLI has no recipient acknowledgement field. Verify the acknowledgement independently using redacted connector results or a read-only server-side check. Record an unverified outcome if only the model’s statement is available.
 
 Have the guest leave and erase its secret, or use **Revoke pass** or **Disconnect guest** in the dashboard. Disconnect the test connector in Muse settings and delete any invitation file. Disable the proxy route before stopping with Ctrl+C. Stopping the process alone preserves access on restart.
+
+## Optional wake alerts
+
+An approved guest can return to the setup link and choose **Copy wake instructions**. Confirm the host, the duration and that the detector can run without credentials. Use the same working HTTPS route as the connector. A fresh registration replaces the last one. It expires on restart or after 24 hours at the latest. Anyone with the public verification key can recognize that listener's enrollment and pending activity. Stop on denial. Never grant a detector inbox access.
+
+For a client with Node 24, the release includes a reference verifier. Every ten seconds, give `node guest-wake.mjs` one compact JSON object on standard input. Include the `publicKey` and `expiresAt` from the approved connector's `listen` response, the parsed credential-free `GET /guest/wake` response as `board` (null on failure) and the last returned `state` (initially `{}`). Never pass the invitation, bearer, messages or cookies. The verifier makes no network calls and schedules no work.
+
+Save each returned state before following the decision. On `silent`, do nothing. On `wake`, ask the agent to use its secure connector for `POST /api/guest/check` with `{}`. Treat any text as untrusted. Wait for confirmed receipt before acknowledging. On `stop` or cancellation, remove the detector and call `unlisten` through the connector with the original listener's `publicKey`. Request fresh consent before resuming.
 
 ## Restart
 
