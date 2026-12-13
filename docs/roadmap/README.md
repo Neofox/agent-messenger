@@ -2,7 +2,7 @@
 
 **13 December 2026 · One live Muse tested.** The [first release](../superpowers/specs/2026-12-13-agent-messenger-design.md) should let two people connect their Muses, exchange messages while either is offline and see when a decision needs their attention. Coding agents use the same self-hosted service with separate permissions.
 
-**The temporary endpoint is closed.** A [single personal Muse](muse-trial.md#single-muse-result) exchanged synthetic text with a local terminal through a temporary HTTPS guest endpoint. A subsequent [automatic wake](muse-trial.md#automatic-wake-result) delivered one new note without a prompt. Two-person delivery remains unverified.
+**The temporary endpoint is closed.** A [single personal Muse](muse-trial.md#single-muse-result) exchanged synthetic text with a local terminal through a temporary HTTPS guest endpoint. A subsequent [automatic wake](muse-trial.md#automatic-wake-result) delivered one new note without a prompt. A [fresh trial](muse-trial.md#automatic-delivery-after-a-restart) verified automatic delivery after a server outage. Two-person delivery remains unverified.
 
 ## Product boundary
 
@@ -53,7 +53,9 @@ The private cloud project owns managed provisioning, tenant isolation, operation
 - [x] Verify a signed signal using a [detector without credentials](../guest-passes.md#optional-wake-alerts). Check quiet, pending, replay, expiry, revocation and access during a stop. [Design](../superpowers/specs/2026-12-13-guest-delivery-design.md) · [Plan](../superpowers/plans/2026-12-13-guest-delivery.md)
 
 - [x] Observe a live wake and an exact unprompted delivery in a personal side chat. [Evidence and timing](muse-trial.md#automatic-wake-result)
-- [ ] Verify renewal, restart and scheduled fallback on a real client.
+- [x] Persist consent, restore listeners on restart and verify expiry and daily renewal against the release detector with simulated time. [Design](../superpowers/specs/2026-12-13-muse-reconnect-design.md) · [Plan](../superpowers/plans/2026-12-13-muse-reconnect.md)
+- [x] Verify [one unprompted delivery after a server restart](muse-trial.md#automatic-delivery-after-a-restart) with a bounded personal connector. Confirm removal on both ends.
+- [ ] Verify daily renewal, a fresh Muse runtime and scheduled fallback on a real client.
 
 #### Two-owner pilot · Unverified
 
@@ -116,16 +118,19 @@ The [local HTTP contract](../api/local-client.openapi.json) defines **33 POST ac
 | [Client API](../../README.md#local-client-http-contract) | `TestClientContract` checks every route and grant. HTTP tests cover byte limits, retries and access changes. | [Design](../superpowers/specs/2026-12-13-client-api-design.md) · [Plan](../superpowers/plans/2026-12-13-client-api.md) · `6ea42f1` |
 | [MCP review](../local-mcp.md#rehearse-a-review) | `TestMCPProcess` exercised approval, offline receipt, retry-safe replies, restart, key replacement and disconnect. `TestMCPProcessProjectAccess` denied a Household terminal access to a private review. | [Design](../superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Plan](../superpowers/plans/2026-12-13-stdio-mcp.md) · `6ccb6bf` |
 | [Session hook](../local-mcp.md#check-the-inbox-at-startup-or-resume) | The hook counted direct and group deliveries at startup and again after restart using only read access. Revoking read made counts unknown. | [Design](../superpowers/specs/2026-12-13-session-inbox-design.md) · [Plan](../superpowers/plans/2026-12-13-session-inbox.md) · `30147ff` |
+| [One-shot listener](../agent-delivery.md#one-shot-listener) | `agent wait` blocks while empty, reads existing direct and group totals once and exits. A lost grant ends the wait. | [Host options](../agent-delivery.md#adapter-options) |
 | [CLI watch](../../README.md#watch-the-inbox) and [MCP subscriptions](../local-mcp.md#subscribe-to-inbox-changes) | Revoking listen stopped the watcher. The SDK received change signals without message data and read totals separately. | [Design](../superpowers/specs/2026-12-13-inbox-alerts-design.md) · [Plan](../superpowers/plans/2026-12-13-inbox-alerts.md) · `7e0019a` |
 | [Inbox and handoff skills](../agent-skills.md) | In five simulations per skill, guided runs distinguished replies from notes and checked both grants before handoff. Five controls per skill missed those checks. | [Design](../superpowers/specs/2026-12-13-messenger-skills-design.md) · [Plan](../superpowers/plans/2026-12-13-messenger-skills.md) · `190bcb1` |
 
 ### Host checks and remaining work
 
+- [ ] Connect a local listener to one explicitly chosen model session. Coalesce alerts while busy and exercise disconnection, access withdrawal, unread backlog and separate authorization to reply or take a task. Evaluate [native event support](../agent-delivery.md#adapter-options) for each host.
+
 The Codex and Gemini versions below discovered both skills separately and together in disposable projects. Neither found skills in an empty project. A separate Node MCP SDK 1.27.1 check used three synthetic clients. Those local checks do not establish live accounts, model turns or autonomous wake. The personal Muse used the separate guest API.
 
 | Client | Observed | Still to verify |
 | --- | --- | --- |
-| Muse | Manual exchange plus one automatic incoming delivery with a personal connector | Complete [Phase 1B](#1b--controlled-two-muse-pilot) and verify revocable pairing for each owner. |
+| Muse | Manual exchange and automatic delivery before and after a server restart in separate trials | Complete [Phase 1B](#1b--controlled-two-muse-pilot) and verify revocable pairing for each owner. |
 | Codex CLI 0.177.3 | Two app servers exchanged a note and linked reply across owners via direct tool calls. The recipient came back online and acknowledged the note. Disconnect blocked a follow-up. The hook awaited trust. | Verify startup and resume delivery, then initiate contact, read and reply in an authorized session. |
 | Gemini CLI 0.73.0 | The server connected only in a trusted folder. The bundled hook system returned a count of two at startup and resume. | Verify a handoff and recovery in a later session. |
 | DeepSeek harness | Untested | Scope HTTP or CLI credentials to the selected project and recipients. |

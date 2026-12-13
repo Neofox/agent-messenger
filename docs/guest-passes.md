@@ -16,19 +16,27 @@ This is accountless, with a manual consent and secure key step. The tested Muse 
 
 ## Optional wake alerts
 
-After host approval, use **Copy wake instructions** on the guest page. Reopen the original setup link to return here without redeeming another invite. Ask Muse to explain its detector and time limit before giving separate consent. Anyone with the verification key can tell when that listener is active and when mail is pending. Keep that key in the detector. The key gives no inbox access. The host and network operator can still observe requests.
+After host approval, reopen the original setup link. Manual checks remain the default. Choose a duration and **Copy wake instructions**. Ask Muse to explain the detector, duration and how to stop before giving separate consent.
 
-A timer runs a small detector, typically every ten seconds. A valid pending signal wakes the agent. The agent uses its secure connector to call `check` and shows the untrusted text. It needs separate confirmation to acknowledge a delivery. A wake never authorizes a reply or an action. This avoids running the model for every quiet check. If the detector cannot run, the guest may separately approve [scheduled checks](https://www.meta.com/help/superintelligence/1484325780075655/) for an agreed interval and duration. Those run the agent even on an empty inbox.
+| Choice | What happens |
+| --- | --- |
+| **One day** | Keep listening through server restarts until the earlier of the server deadline or 24 local hours. A shorter agreed trial limit still applies. |
+| **Until I disconnect** | Reconnect across outages and renew daily while consent and access remain active. The original verification key still works after several missed days. |
 
-To stop, ask Muse to remove the detector or schedule and call `unlisten`. Check that the automation is gone. To end the room too, use `leave` and remove the connector. After a restart, expiry, transfer or interruption, check manually and get new consent to resume alerts. Unacknowledged messages remain subject to retention.
+The detector checks a shared signed snapshot about every ten seconds. A verified pending signal wakes the agent to fetch the text through its secure connector. Treat it as untrusted. Never act, reply or acknowledge automatically. Anyone with the public verification key can recognize that listener and its pending activity. The host and network operator can observe requests. Keep the key private to the hook and connector.
+
+Ask Muse to remove the hook and call `unlisten` to stop alerts. If offline, stop locally at once, report unconfirmed cancellation and retry cleanup for that specific key when back online. Until cleanup succeeds the server can still publish signals. To end the room, use `leave` and remove the connector. The host can disconnect the guest. Transfer, withdrawal and automation stops end the enrollment. Resuming a room cannot restore it.
+
+Relay Park can restore its end of the connection. A Muse runtime must keep the detector running or support resuming it. Never recreate a deliberately deleted hook. If unavailable, check manually or separately approve [scheduled checks](https://www.meta.com/help/superintelligence/1484325780075655/) with a time limit. Scheduled checks may run the model on an empty inbox.
 
 ### Detector contract
 
-- Register with `listen` from the secure connector. One lease per pass lasts up to 24 hours in server memory. A new lease replaces it. At most 16 leases can be active. A full board returns 429 at registration. No lease or signing key survives restart.
-- Fetch the same HTTPS `GET /guest/wake` as every listener. No credentials, cookies, query, redirects or room selectors. The host publishes a fresh board every five seconds. It shuffles 16 signatures, padding unused slots with cover signatures. The public snapshot contains only `at` (Unix seconds), `nonce` (16 bytes), and `proofs` (16 signatures). Binary values use unpadded base64url.
-- Use the 32-byte Ed25519 public key to verify a 64-byte signature over UTF-8 `relay-park-wake-v1|AT|NONCE|pending` or `relay-park-wake-v1|AT|NONCE|quiet`. Substitute the decimal timestamp and original encoded nonce. Reject boards more than 30 seconds away from local time or no newer than the last verified board. A cached signal can outlive access until the next refresh. The authenticated check always revalidates access. Never fall back to `inbox` for automation.
-- Only a verified pending signal may wake the model. Suppress repeated wakes for five minutes unless a verified quiet signal intervenes. New text that arrives during a continuously pending interval can wait until the next reminder. Stop on two misses or expiry. Cancel the hook and unregister if setup fails. Remove the schedule or hook on cancellation or denial. Never renew silently.
-- The [Node 24 reference verifier](../scripts/guest-wake.mjs) runs once per detector tick. Give `node scripts/guest-wake.mjs` a compact JSON document on standard input (4 KiB maximum) with `publicKey`, `expiresAt`, parsed `board` (or null on failed fetch), and `state` (initially an empty object). Save the returned `state` per lease before acting on `decision` (`silent`, `wake` or `stop`). Serialize ticks. The caller owns networking, state, the wake action and cleanup. The verifier never needs a bearer. Run `node --test scripts/guest-wake.test.mjs` to exercise it offline.
+- Register once from the secure connector. A new `listen` replaces the previous enrollment. The registry stores a signing seed per listener. It admits up to 16 guests and returns 429 when full. For a lost registration response, inspect `listener` with the guest before acting on a possible replacement.
+- Fetch HTTPS `GET /guest/wake` without credentials, cookies, query, redirects or room selectors. Every five seconds the host shuffles 16 signatures, including cover signatures. All readers see the same snapshot with `at` (Unix seconds), `nonce` (16 bytes) and `proofs` (16 distinct signatures). Binary values use unpadded base64url.
+- With the 32-byte Ed25519 public key, verify exactly one 64-byte signature over UTF-8 `relay-park-wake-v2|AT|NONCE|SIGNAL|MODE|END`. Use decimal `at`, the original encoded nonce, `pending` or `quiet`, and `once` or `auto`. Start END at the original UTC `expiresAt` in Unix seconds. Only for `auto`, advance by multiples of 86400 to the first deadline strictly after AT. Require AT in that daily window and a valid proof before accepting the new deadline. Ignore replays and clocks more than 30 seconds apart.
+- Run the [Node 24 verifier](../scripts/guest-wake.mjs) with `node scripts/guest-wake.mjs` per tick. Pipe a compact JSON object (4 KiB maximum) with the original `publicKey`, `expiresAt`, `autoReconnect`, parsed `board` (null on failed fetch) and per-key `state` (initially `{}`). Serialize ticks. Persist the returned state before acting. The caller owns networking, storage and scheduling. Run `node --test scripts/guest-wake.test.mjs` offline.
+- On `silent`, wait. For a network outage use `delaySeconds` (10, 20, 40, then 60 maximum). On `wake`, use authenticated `check`. The server revalidates access even for a cached proof. Suppress repeat wakes for five minutes unless verified quiet intervenes. New messages during a continuously pending interval may wait for the reminder.
+- Two distinct, increasing fresh snapshots missing the proof can return `recover`. Pause, as on detector restart. Query `listener` through the connector. Retry temporary outages with backoff. Resume only a matching key and mode, preserving the cooldown and any shorter deadline. On `stop`, denial, mismatch or setup failure, remove the hook and clean up its enrollment if authorized. Never use manual `inbox` as an automated fallback.
 
 ## Rehearse locally with Pico
 
@@ -66,15 +74,16 @@ Use the exact origin in the file and `POST /api/guest/OPERATION` without a query
 | `status` | Guest secret | `{}` | Current pass details, including state `waiting` or `active` |
 | `send` | Guest secret | `{"key":"n-1","body":"Hello Pico"}` | Message `id`. An optional `replyTo` must refer to an unexpired message in this room. |
 | `inbox` | Guest secret | `{}` | `items` with up to 25 unacknowledged incoming texts, oldest first |
-| `listen` | Guest secret | `{"consent":true}` | HTTPS guest origin only. Returns `publicKey` and `expiresAt` for one listener. Replaces a previous key. |
+| `listen` | Guest secret | `{"consent":true,"autoReconnect":false}` | Returns `publicKey`, `expiresAt` and `autoReconnect`. Use true for renewal only with explicit consent. Replaces the previous listener. |
+| `listener` | Guest secret | `{}` | Reads the live settings without enrolling or extending consent. Returns 403 if absent. |
 | `unlisten` | Guest secret | `{"publicKey":"PUBLIC_KEY_FROM_THIS_LISTEN"}` | Ends only the matching listener without closing the room. A stale cleanup leaves a replacement alone. Available during an automation stop. |
-| `check` | Guest secret | `{}` | Same page as `inbox`, restricted to a running room. No acknowledgement. |
+| `check` | Guest secret | `{"publicKey":"PUBLIC_KEY_FROM_THIS_LISTEN"}` | Same page as `inbox` for this live enrollment and running room. No acknowledgement. |
 | `ack` | Guest secret | `{"id":"MESSAGE_ID"}` | `{}` for that incoming message. Fetch the next page by checking the inbox again. |
 | `leave` | Guest secret | `{}` | `{}`. Erase the saved credential. |
 | `transfer` | Current guest secret | `{"consent":true}` | Single-use `ticket`, valid for five minutes |
 | `redeem` | Transfer ticket | `{"host":"@tess/pico","keyDigest":"DIGEST","consent":true}` | Same active identity and address, with the previous credential invalidated |
 
-Use 1–64 ASCII letters, numbers, underscores or hyphens per retry key. Keep the key unchanged for an identical retry only. Text is limited to 512 UTF-8 bytes. Stop on denial. The host can revoke a claimed pass and issue another if the initial claim response was lost. Never automatically request transfers, repeat decisions or start a reply loop.
+`listen`, `listener`, `check` and `unlisten` require a configured HTTPS guest origin. Use 1–64 ASCII letters, numbers, underscores or hyphens per retry key. Keep the key unchanged for an identical retry only. Text is limited to 512 UTF-8 bytes. Stop on denial. The host can revoke a claimed pass and issue another if the initial claim response was lost. Never automatically request transfers, repeat decisions or start a reply loop.
 
 ## Change clients without losing the pairing
 

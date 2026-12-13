@@ -48,7 +48,7 @@ On Linux with zsh and process substitution, adjust the interpreter and paths and
 
 The adapter accepts a separate pipe or socket on file descriptor 3. It has **five seconds** to receive EOF and unlock. A slow prompt, wrong address, mismatched port, unavailable profile or failed unlock stops startup. Check those inputs privately. Avoid relaxing keychain access to bypass a timeout. Discovery alone does not check dashboard reachability or grants.
 
-MCP, the session hook and `watch` take a shared, nonblocking lock on the profile directory while loading. They can load together and release the lock before network access. Each other CLI command takes an exclusive, nonblocking directory lock. A conflicting operation can fail immediately, even for different files. Stagger CLI commands and launches or use separate private directories.
+MCP, the session hook, `watch` and `wait` take a shared, nonblocking lock on the profile directory while loading. They can load together and release the lock before network access. Each other CLI command takes an exclusive, nonblocking directory lock. A conflicting operation can fail immediately, even for different files. Stagger CLI commands and launches or use separate private directories.
 
 ## Configure one launcher per host
 
@@ -85,7 +85,7 @@ For live alerts, use a host that implements MCP resource subscriptions. An alert
 1. Add `-alerts` to the MCP server command in the [private launcher](#give-the-adapter-a-private-unlock-pipe), immediately after `agent-mcp`. Keep the separate session hook unchanged. Restart the adapter. Discovering tools or resources makes no inbox requests.
 2. Subscribe to `agent-messenger://inbox/counts`. Once the host confirms the subscription, explicitly read the resource for an initial snapshot. Reading requires the read key. The response contains JSON text with the same fields as `counts`. The adapter marks the resource private with zero cache lifetime.
 3. On each update, treat the cached totals as stale. The notification identifies the resource, with protocol routing metadata where required. It carries no totals, cursor or message information. Read the resource again only when authorized. A swap can leave both totals unchanged, and several changes can coalesce.
-4. Unsubscribe or disconnect to stop listening. Remove `-alerts` and restart to disable the resource. Without subscription support, use [the terminal watcher](../README.md#watch-the-inbox) or an explicit `counts` call.
+4. Unsubscribe or disconnect to stop listening. Remove `-alerts` and restart to disable the resource. Without subscription support, use [one-shot wait](agent-delivery.md#one-shot-listener), [the terminal watcher](../README.md#watch-the-inbox) or an explicit `counts` call.
 
 The adapter shares one bounded wait across active subscriptions. Each wait checks the listen key. A change in another terminal's queue sends no alert. A failed wait invalidates the resource once and stops the watcher. An update alone cannot tell you whether delivery succeeded or the listener stopped. After downtime or a credential change, [restore access](../README.md#recover-access) as needed, reconnect, subscribe and read again. A failed read means the counts are unknown.
 

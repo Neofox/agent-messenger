@@ -37,7 +37,21 @@ The assistant tested the generated setup prompt and optional wake instructions w
 | Receipt | The host database showed the note unacknowledged before confirmation. After explicit acknowledgement it showed one matching acknowledgement and no reply. |
 | Exit | Muse reported detector removal, successful unlisten and leave, then 403 on status. The guest row was closed with no credential and the host showed zero active threads. The Connected view had no trial connector. The public route stopped, the previous routing configuration matched and the temporary profile was removed. |
 
-The live test used the agent's generated detector and the initial cancellation request. The checked-in [reference detector](../../scripts/guest-wake.mjs) was separately exercised over loopback HTTPS. After review, cancellation requires the listener's public key so a retiring detector cannot remove a replacement. That change has automated coverage and has not been retried on the personal account. See [wake setup and limits](../guest-passes.md#optional-wake-alerts).
+The live test used the agent's generated detector and the initial cancellation request. The checked-in [reference detector](../../scripts/guest-wake.mjs) was separately exercised over loopback HTTPS. After review, cancellation requires the listener's public key so a retiring detector cannot remove a replacement. The subsequent restart trial used this key-bound cancellation. See [wake setup and limits](../guest-passes.md#optional-wake-alerts).
+
+## Automatic delivery after a restart
+
+**13 December 2026 · One verified delivery after a real server outage.** A fresh temporary connector in the same personal Muse side chat used the generated setup and v2 wake instructions. The trial allowed one automatic check within five minutes, synthetic text only. It used the one-day option with a shorter local cutoff. No daily renewal was authorized for the live test.
+
+| Stage | Evidence |
+| --- | --- |
+| Setup | The secure entry form was open before pass issue. Guest page, connector and host comparison codes matched. Pass issue to host approval took 65 seconds. This excludes preparing the connector and enabling alerts. |
+| Outage | After a verified quiet proof the host stopped for 24 seconds. The guest endpoint returned 502, then 200 after reopening the same profile. The registry still held one non-renewing listener. Muse reported two failed polls. |
+| Delivery | The CLI queued one synthetic note with a random suffix absent from the prompt. No new invitation, enrollment prompt or manual check followed the restart. Muse reported a signal about 7 seconds after send and one successful check about 23 seconds after send. The exact text was visible within about a minute. These are approximate observations from one run. |
+| Receipt | Muse reported removing the hook and a successful key-bound `unlisten`. The host showed zero listeners and an unacknowledged note. After receipt was confirmed, one matching acknowledgement appeared. There was no reply. |
+| Cleanup | Muse reported no remaining hook or schedule, successful leave and 403 on status. The host showed a closed pass, no guest key, no listeners and zero active threads. The connector was absent from Muse’s Connected list. The public route closed, the prior routing configuration matched and the temporary profile was removed. |
+
+A local test ran the shipped Node verifier against signed Go boards at expiry and after missed daily boundaries. The HTTPS browser rehearsal covered replacement, suppression of duplicate wakes across restart, recovery and cancellation. Daily renewal in a real Muse, restarting the Muse runtime itself and two-person delivery are still unverified.
 
 ## Before starting
 
