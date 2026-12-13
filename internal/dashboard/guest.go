@@ -48,12 +48,12 @@ func (h handler) guestOperation(w http.ResponseWriter, r *http.Request, route st
 	}
 	var op guestCommand
 	switch route {
-	case "listen", "unlisten":
+	case "listen", "unlisten", "listener", "check":
 		if h.service.guestOrigin == "" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-	case "join", "redeem", "status", "transfer", "leave", "send", "inbox", "ack", "check":
+	case "join", "redeem", "status", "transfer", "leave", "send", "inbox", "ack":
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -66,7 +66,7 @@ func (h handler) guestOperation(w http.ResponseWriter, r *http.Request, route st
 	switch {
 	case errors.Is(err, identity.ErrDenied):
 		w.WriteHeader(http.StatusForbidden)
-	case errors.Is(err, errWakeCapacity):
+	case errors.Is(err, identity.ErrWakeCapacity):
 		w.WriteHeader(http.StatusTooManyRequests)
 	case err != nil:
 		w.WriteHeader(http.StatusInternalServerError)
@@ -81,7 +81,11 @@ type guestCommand struct {
 		Consent   bool   `json:"consent"`
 		KeyDigest string `json:"keyDigest"`
 	}
-	unlisten struct {
+	listen struct {
+		Consent       bool  `json:"consent"`
+		AutoReconnect *bool `json:"autoReconnect"`
+	}
+	wake struct {
 		PublicKey string `json:"publicKey"`
 	}
 	optIn struct {
@@ -105,15 +109,17 @@ func (c *guestCommand) decode(route string, data []byte) bool {
 	case "join", "redeem":
 		return parse(&c.pair) && c.pair.Consent && clientapi.ValidAddress(c.pair.Host) &&
 			(route == "join" && c.pair.KeyDigest == "" || route == "redeem" && clientapi.ValidToken(c.pair.KeyDigest))
-	case "transfer", "listen":
+	case "listen":
+		return parse(&c.listen) && c.listen.Consent && c.listen.AutoReconnect != nil
+	case "transfer":
 		return parse(&c.optIn) && c.optIn.Consent
 	case "send":
 		return parse(&c.send) && clientapi.ValidMessage(c.send.Key, c.send.Body) && (c.send.ReplyTo == "" || clientapi.ValidID(c.send.ReplyTo))
 	case "ack":
 		return parse(&c.ack) && clientapi.ValidID(c.ack.ID)
-	case "unlisten":
-		return parse(&c.unlisten) && clientapi.ValidToken(c.unlisten.PublicKey)
-	case "status", "leave", "inbox", "check":
+	case "unlisten", "check":
+		return parse(&c.wake) && clientapi.ValidToken(c.wake.PublicKey)
+	case "status", "leave", "inbox", "listener":
 		var empty *struct{}
 		return parse(&empty) && empty != nil
 	}
@@ -148,11 +154,13 @@ func (s *Service) runGuest(ctx context.Context, route, token string, c guestComm
 		}
 		return map[string]string{"id": id}, err
 	case "listen":
-		return s.listenGuest(ctx, token)
+		return reg.ListenGuest(ctx, token, *c.listen.AutoReconnect)
+	case "listener":
+		return reg.CurrentGuestLease(ctx, token)
 	case "unlisten":
-		return struct{}{}, s.unlistenGuest(ctx, token, c.unlisten.PublicKey)
+		return struct{}{}, reg.UnlistenGuest(ctx, token, c.wake.PublicKey)
 	case "check":
-		items, err := reg.GuestCheck(ctx, token)
+		items, err := reg.GuestCheck(ctx, token, c.wake.PublicKey)
 		return map[string][]identity.GuestMessage{"items": items}, err
 	case "inbox":
 		items, err := reg.GuestInbox(ctx, token)

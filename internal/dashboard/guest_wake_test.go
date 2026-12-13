@@ -39,12 +39,14 @@ func TestGuestWake(t *testing.T) {
 		t.Helper()
 		return do(guestRequest(route, g.Secret, body), want)
 	}
-	const yes = `{"consent":true}`
+	const yes = `{"consent":true,"autoReconnect":true}`
 	call("listen", yes, 403)
+	call("listener", "{}", 403)
 	if err := s.registry.ReviewGuest(ctx, s.tokens["alex"], g.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	for _, body := range []string{"{}", `{"consent":false}`, `{"consent":true,"host":"other"}`} {
+	call("listener", "{}", 403)
+	for _, body := range []string{"{}", `{"consent":true}`, `{"consent":false,"autoReconnect":true}`, `{"consent":true,"autoReconnect":null}`, `{"consent":true,"autoReconnect":true,"host":"other"}`} {
 		call("listen", body, 400)
 	}
 	get := func(path string) *http.Request { return httptest.NewRequest("GET", path, nil) }
@@ -56,14 +58,27 @@ func TestGuestWake(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	var size int
 	seen := map[string]bool{}
-	board := func(key ed25519.PublicKey, want string) {
+	type leaseInfo struct {
+		PublicKey     string    `json:"publicKey"`
+		ExpiresAt     time.Time `json:"expiresAt"`
+		AutoReconnect *bool     `json:"autoReconnect"`
+	}
+	board := func(lease leaseInfo, want string) {
+		key, err := base64.RawURLEncoding.DecodeString(lease.PublicKey)
+		if err != nil || len(key) != 32 {
+			t.Fatal("invalid key")
+		}
+		mode := "once"
+		if *lease.AutoReconnect {
+			mode = "auto"
+		}
 		t.Helper()
 		s.publishGuestWake(ctx, now)
 		raw := do(get("/guest/wake"), 200)
 		if size == 0 {
 			size = len(raw)
 		}
-		if len(raw) != size || strings.Contains(raw, g.Secret) || strings.Contains(raw, g.Address) || strings.Contains(raw, "quiet") || strings.Contains(raw, "pending") || strings.Contains(raw, "hello") {
+		if len(raw) != size || strings.Contains(raw, g.Secret) || strings.Contains(raw, g.Address) || strings.Contains(raw, "quiet") || strings.Contains(raw, "pending") || strings.Contains(raw, lease.PublicKey) {
 			t.Fatal("board shape or content")
 		}
 		var b struct {
@@ -83,7 +98,7 @@ func TestGuestWake(t *testing.T) {
 			}
 			seen[proof] = true
 			for _, state := range []string{"quiet", "pending"} {
-				input := fmt.Sprintf("relay-park-wake-v1|%d|%s|%s", b.At, b.Nonce, state)
+				input := fmt.Sprintf("relay-park-wake-v2|%d|%s|%s|%s|%d", b.At, b.Nonce, state, mode, lease.ExpiresAt.Unix())
 				if ed25519.Verify(key, []byte(input), sig) {
 					got += state
 				}
@@ -94,26 +109,22 @@ func TestGuestWake(t *testing.T) {
 		}
 		now = now.Add(time.Second)
 	}
-	listen := func() ed25519.PublicKey {
+	listen := func(auto bool) leaseInfo {
 		t.Helper()
-		var lease struct {
-			PublicKey string    `json:"publicKey"`
-			ExpiresAt time.Time `json:"expiresAt"`
+		var lease leaseInfo
+		raw := call("listen", fmt.Sprintf(`{"consent":true,"autoReconnect":%t}`, auto), 200)
+		if json.Unmarshal([]byte(raw), &lease, json.RejectUnknownMembers(true)) != nil || lease.AutoReconnect == nil || *lease.AutoReconnect != auto || time.Until(lease.ExpiresAt) < 23*time.Hour || time.Until(lease.ExpiresAt) > 24*time.Hour || lease.ExpiresAt.Nanosecond() != 0 {
+			t.Fatal("unexpected lease")
 		}
-		if json.Unmarshal([]byte(call("listen", yes, 200)), &lease, json.RejectUnknownMembers(true)) != nil || time.Until(lease.ExpiresAt) < 23*time.Hour || time.Until(lease.ExpiresAt) > 24*time.Hour {
-			t.Fatal("bad lease")
+		if call("listener", "{}", 200) != raw {
+			t.Fatal("restoring changed the enrollment")
 		}
-
-		key, err := base64.RawURLEncoding.DecodeString(lease.PublicKey)
-		if err != nil || len(key) != 32 {
-			t.Fatal("invalid verification key")
-		}
-		return key
+		return lease
 	}
-	unknown, _, _ := ed25519.GenerateKey(nil)
-	board(unknown, "")
-	key := listen()
-	do(guestRequest("check", base64.RawURLEncoding.EncodeToString(key), "{}"), 403)
+	reference := func(l leaseInfo) string { return fmt.Sprintf(`{"publicKey":%q}`, l.PublicKey) }
+	key := listen(true)
+	do(guestRequest("check", key.PublicKey, reference(key)), 403)
+	call("check", "{}", 400)
 	board(key, "quiet")
 	links, err := s.registry.ClientThreads(ctx, host.read)
 	if err != nil || len(links) != 1 {
@@ -124,38 +135,36 @@ func TestGuestWake(t *testing.T) {
 		t.Fatal(err)
 	}
 	board(key, "pending")
-	if !strings.Contains(call("check", "{}", 200), "hello") {
+	if !strings.Contains(call("check", reference(key), 200), "hello") {
 		t.Fatal("missed message")
 	}
 	board(key, "pending")
-	fresh := listen()
-	unlisten := func(k ed25519.PublicKey) string {
-		return fmt.Sprintf(`{"publicKey":%q}`, base64.RawURLEncoding.EncodeToString(k))
+	fresh := listen(false)
+	if key.PublicKey == fresh.PublicKey {
+		t.Fatal("replacement reused the verifier")
 	}
+	call("check", reference(key), 403)
 	ingress = newGuestIngress("room.example", s)
 	call("unlisten", "{}", 400)
-	call("unlisten", unlisten(key), 200)
+	call("unlisten", reference(key), 200)
 	board(key, "")
 	board(fresh, "pending")
 	call("ack", fmt.Sprintf(`{"id":%q}`, id), 200)
 	board(fresh, "quiet")
-	call("unlisten", unlisten(fresh), 200)
+	call("unlisten", reference(fresh), 200)
 	board(fresh, "")
 	call("inbox", "{}", 200)
+	call("listener", "{}", 403)
+	call("check", reference(fresh), 403)
 	ingress = newGuestIngress("room.example", s)
-	expired := listen()
-	registration := s.wake.registrations[g.ID]
-	registration.expires = now
-	s.wake.registrations[g.ID] = registration
-	board(expired, "")
-	final := listen()
+	final := listen(true)
 	if _, err := s.registry.SendDirect(ctx, host.send, links[0].ThreadID, "second", "hello", ""); err != nil {
 		t.Fatal(err)
 	}
 	board(final, "pending")
 	call("leave", "{}", 200)
 	// The detector may still have the last valid pending snapshot in hand.
-	call("check", "{}", 403)
+	call("check", reference(final), 403)
 	board(final, "")
 }
 
@@ -181,7 +190,7 @@ func TestGuestWakeCapacity(t *testing.T) {
 	ingress := newGuestIngress("room.example", s)
 	enroll := func(secret string, want int) {
 		t.Helper()
-		r := guestRequest("listen", secret, `{"consent":true}`)
+		r := guestRequest("listen", secret, `{"consent":true,"autoReconnect":true}`)
 		r.Host = "room.example"
 		r.Header.Set("X-Forwarded-Proto", "https")
 		w := httptest.NewRecorder()

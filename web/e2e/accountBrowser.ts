@@ -870,11 +870,19 @@ async function guestFlow(setup: string) {
     const waiting = await post("status", key);
     expect(waiting.state).toBe("waiting");
     await expect(guestPage.locator("#code")).toHaveText(waiting.code);
+    await expect(guestPage.getByRole("radio", { name: "One day", exact: true })).toBeChecked();
+    await button(guestPage, "Copy wake instructions").click();
+    const fixed = await guestPage.evaluate(() => navigator.clipboard.readText());
+    expect(fixed).toContain('{"consent":true,"autoReconnect":false}');
+    await guestPage.getByRole("radio", { name: "Until I disconnect", exact: true }).check();
     await button(guestPage, "Copy wake instructions").click();
     const wake = await guestPage.evaluate(() => navigator.clipboard.readText());
     for (const clause of ["is active", "explicit consent", "/guest/wake", "/guest/check", "/guest/unlisten"]) {
       expect(wake).toContain(clause);
     }
+    expect(wake).toContain('{"consent":true,"autoReconnect":true}');
+    expect(wake).toContain("relay-park-wake-v2");
+    expect(wake).toContain("/guest/listener");
     expect(wake).not.toContain(secret);
     expect(wake).not.toContain(key);
     await button(guestPage, "Clear key").click();
@@ -885,6 +893,7 @@ async function guestFlow(setup: string) {
     await button(guestPage, "Copy wake instructions").click();
     const renewal = await guestPage.evaluate(() => navigator.clipboard.readText());
     expect(renewal).toContain("@sam/new");
+    expect(renewal).toContain('"autoReconnect":false');
     expect(renewal).not.toContain(consent.host);
     expect(renewal).toContain('{"publicKey":');
     await expect(keyField).toBeHidden();
@@ -893,7 +902,7 @@ async function guestFlow(setup: string) {
   } else guest = await post("join", secret, consent);
   await post("join", secret, consent, 403);
   await post("inbox", guest.secret, {}, 403);
-  await post("check", guest.secret, {}, 403);
+  await post("listener", guest.secret, {}, proxy ? 403 : 404);
   await refreshData(page);
   await button(page, "Review guest").click();
   const dialog = page.getByRole("dialog");
@@ -909,7 +918,7 @@ async function guestFlow(setup: string) {
   const message = run(["inbox", "trusted"]).items.find((m: {id: string}) => m.id === sent.id);
   expect(message.from).toBe(guest.address);
   expect(run(["inbox", "internal"]).items).toHaveLength(0);
-  const lease = proxy && await post("listen", guest.secret, { consent: true });
+  const lease = proxy && await post("listen", guest.secret, { consent: true, autoReconnect: true });
   const answer = run(["send", message.threadId, crypto.randomUUID(), message.id], "Welcome");
   if (proxy) {
     stage = "guest wake";
@@ -937,14 +946,23 @@ async function guestFlow(setup: string) {
     expect(detector(board, notification.state).decision).toBe("silent");
     stage = "guest offline restart";
     await restart();
-    const missed = detector(await pollBoard());
-    expect(missed.decision).toBe("silent");
-    expect(detector(await pollBoard(), missed.state).decision).toBe("stop");
+    const recovered = await post("listener", guest.secret);
+    expect(recovered).toEqual(lease);
+    expect(recovered.autoReconnect).toBe(true);
+    const afterRestart = await pollBoard();
+    // A cold hook catches pending work. A running hook remembers its recent alert.
+    expect(detector(afterRestart).decision).toBe("wake");
+    expect(detector(afterRestart, notification.state).decision).toBe("silent");
+    const ref = { publicKey: recovered.publicKey };
+    expect((await post("check", guest.secret, ref)).items).toMatchObject([{ id: answer.id, body: "Welcome" }]);
+    await post("unlisten", guest.secret, ref);
+    await restart();
+    await post("listener", guest.secret, {}, 403);
+    await post("check", guest.secret, ref, 403);
     await page.reload();
     await button(page, "Guests").click();
   }
   expect((await post("inbox", guest.secret)).items).toMatchObject([{ id: answer.id, body: "Welcome" }]);
-  expect((await post("check", guest.secret)).items).toMatchObject([{ id: answer.id, body: "Welcome" }]);
   await post("ack", guest.secret, { id: answer.id });
   expect((await post("inbox", guest.secret)).items).toEqual([]);
   await post("leave", guest.secret);
