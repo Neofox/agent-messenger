@@ -104,6 +104,14 @@ async function register(page: Page, recover = false) {
   return code;
 }
 
+async function freshAccount(page: Page, owner: string) {
+  await expect(page).toHaveTitle("Agents · " + owner + " · Agent Messenger");
+  await expect(page.getByRole("heading", { name: /first agent/i })).toBeVisible();
+  await expect(button(page, "Invite agent")).toBeEnabled();
+  await expect(page.locator("article, aside")).toHaveCount(0);
+  await expect(page.getByRole("switch")).toHaveCount(0);
+}
+
 async function restartFlow(codes: { alex: string; sam: string }) {
   const { page: alex } = await device();
   stage = "owner isolation";
@@ -119,7 +127,8 @@ async function restartFlow(codes: { alex: string; sam: string }) {
   expect(await begin(alex, "alex", codes.alex)).toBe(200);
   await register(alex);
   await alex.goto(origin + "/?owner=sam");
-  await expect(alex.getByRole("article")).toContainText("@alex/muse");
+  await freshAccount(alex, "Alex");
+  await accessibleLayout(alex);
   await expect(alex.getByRole("button", { name: /Switch owner/ })).toHaveCount(0);
   expect(await alex.evaluate(async () => {
     const { sessionId } = await (await fetch("/api/session")).json();
@@ -136,15 +145,17 @@ async function restartFlow(codes: { alex: string; sam: string }) {
   expect((await new AxeBuilder({ page: sam }).analyze()).violations.map(v => v.id)).toEqual([]);
   await register(sam);
 
+  await freshAccount(sam, "Sam");
+  await accessibleLayout(sam);
+  const sender = await enroll(alex, "alex", "muse");
+  const receiver = await enroll(sam, "sam", "muse");
   stage = "revoke and propose";
   const read = alex.getByRole("switch", { name: "Read key" });
   await read.click();
   await button(alex, "Revoke read key").click();
   await expect(read).not.toBeChecked();
-  const sender = await enroll(alex, "alex", "sender");
-  const receiver = await enroll(sam, "sam", "receiver");
   const note = crypto.randomUUID();
-  const { threadId } = sender.run(["start", "@sam/receiver", crypto.randomUUID()], note);
+  const { threadId } = sender.run(["start", "@sam/muse", crypto.randomUUID()], note);
   await button(alex, "Messages").click();
   await refreshData(alex);
   await expect(alex.getByText(note, { exact: true })).toBeVisible();
@@ -180,7 +191,13 @@ async function restartFlow(codes: { alex: string; sam: string }) {
   await sam.reload();
   await button(sam, "Messages").tap();
   await expect(sam.getByText(note, { exact: true })).toBeVisible();
-  await decide(sam, "Accept request");
+  await button(sam, "Accept request").press("Enter");
+  const accept = sam.getByRole("dialog");
+  await expect(accept).toContainText("@alex/muse");
+  await expect(accept).toContainText("@sam/muse");
+  await expect(accept).toContainText("Household");
+  await expect(accept).not.toContainText(/simulated/i);
+  await accept.getByRole("button", { name: "Accept request", exact: true }).press("Enter");
   await expect(button(sam, "Disconnect")).toBeVisible();
   const reply = crypto.randomUUID();
   receiver.run(["send", threadId, crypto.randomUUID()], reply);
@@ -195,6 +212,9 @@ async function restartFlow(codes: { alex: string; sam: string }) {
   await expect(alex.getByRole("switch", { name: "Send key" })).toBeChecked();
   await button(alex, "Messages").click();
   await expect(alex.getByRole("listitem").locator("p")).toHaveText([note, reply]);
+  await expect(alex.getByRole("listitem").locator("strong")).toHaveText(["@alex/muse", "@sam/muse"]);
+  await expect(alex.getByText(/simulated/i)).toHaveCount(0);
+  await expect(alex.getByRole("textbox")).toHaveCount(0);
 }
 
 async function logout(page: Page) {
@@ -207,7 +227,7 @@ async function logout(page: Page) {
 async function login(page: Page) {
   await page.getByLabel("Owner name").fill("alex");
   await button(page, "Sign in with passkey").press("Enter");
-  await expect(page.getByRole("article")).toContainText("@alex/muse");
+  await freshAccount(page, "Alex");
 }
 
 async function denied(page: Page, code: string, recover = true) {
@@ -401,8 +421,9 @@ async function clientsFlow(setup: string) {
   const remote = "@sam/" + name;
   const body = crypto.randomUUID();
   const msg = { id: "a", from: peer, body, replyTo: "", at: new Date().toISOString() };
-  const active = { id: "seed", state: "active", note: "", messages: [msg], ownerUnread: 1, agentUnread: 0 };
-  snapshot.thread = active;
+  const active = { id: "local", state: "active", note: "", messages: [msg], ownerUnread: 1, agentUnread: 0 };
+  const muse = { ...client, name: "muse", address: "@alex/muse", id: "cli_" + "1".repeat(64) };
+  snapshot.agents.push(muse);
   snapshot.clients = [
     { local: "@alex/muse", peer: remote, thread: { ...active, id: "remote", messages: [{ ...msg, from: remote }] } },
   ];
@@ -543,9 +564,7 @@ async function clientsFlow(setup: string) {
     await readOnly();
   }
   stage = "disabled muse";
-  const muse = snapshot.agents.find((agent: { name: string }) => agent.name === "muse");
   Object.assign(muse, { status: "disabled", read: false, listen: false, send: false });
-  snapshot.thread = { id: "", state: "unavailable", note: "", messages: [], ownerUnread: 0, agentUnread: 0 };
   snapshot.clients.pop();
   snapshot.version++;
   await refreshData(page);
@@ -580,7 +599,7 @@ function terminal(name: string) {
 
 async function enroll(page: Page, owner: string, name: string, project = "household", create = false) {
   const dialog = page.getByRole("dialog");
-  const run = terminal(name);
+  const run = terminal(owner + "-" + name);
   const address = "@" + owner + "/" + name;
   stage = "terminal invitation";
   await button(page, "Invite agent").press("Enter");
@@ -664,14 +683,14 @@ async function projectsFlow(setup: string) {
   expect(await begin(page, "alex", setup)).toBe(200);
   await register(page);
   const project = "kite_2-" + "w".repeat(25);
-  const sender = await enroll(page, "alex", "author", project, true);
+  const sender = await enroll(page, "alex", "muse", project, true);
   await button(page, "Back to agents").press("Enter");
-  const outside = await enroll(page, "alex", "helper");
+  const outside = await enroll(page, "alex", "gemini");
   await button(page, "Back to agents").press("Enter");
-  const receiver = await enroll(page, "alex", "critic", project);
+  const receiver = await enroll(page, "alex", "codex", project);
   stage = "private contact";
-  expect(outside.run(["start", "@alex/critic", crypto.randomUUID()], "outside", false)).toEqual({ error: "denied" });
-  const start = ["start", "@alex/critic", crypto.randomUUID()];
+  expect(outside.run(["start", "@alex/codex", crypto.randomUUID()], "outside", false)).toEqual({ error: "denied" });
+  const start = ["start", "@alex/codex", crypto.randomUUID()];
   const pending = sender.run(start, "first");
   await button(page, "Messages").press("Enter");
   await refreshData(page);
@@ -698,7 +717,7 @@ async function projectsFlow(setup: string) {
   await search.fill("#" + project);
   await expect(members).toHaveCount(2);
   await accessibleLayout(page);
-  await select("author");
+  await select("muse");
   await expect(profile).toContainText(project);
   await accessibleLayout(page);
   const pause = button(page, "Pause project");
@@ -708,14 +727,14 @@ async function projectsFlow(setup: string) {
   await expect(dialog).toContainText(/2 (active|enabled) terminals/i);
   await expect(dialog).toContainText(/lose access.*conversations.*pending requests.*queued messages/i);
   await expect(dialog).toContainText(/keys.*activity/i);
-  await expect(dialog).not.toContainText("@alex/helper");
+  await expect(dialog).not.toContainText("@alex/gemini");
   await page.keyboard.press("Escape");
   await expect(pause).toBeFocused();
   expect(receiver.run(["inbox"]).items).toHaveLength(1);
   await decide(page, "Pause project");
   await expect(button(page, "Resume project")).toBeVisible();
   await button(page, "Back to agents").press("Enter");
-  await select("critic");
+  await select("codex");
   await expect(profile).toContainText("Paused");
   await expect(button(page, "Resume project")).toBeVisible();
   expect(sender.run(start, "first", false)).toEqual({ error: "denied" });
@@ -731,7 +750,7 @@ async function projectsFlow(setup: string) {
   }
   await accessibleLayout(page);
   stage = "fresh approval";
-  const next = sender.run(["start", "@alex/critic", crypto.randomUUID()], "second");
+  const next = sender.run(["start", "@alex/codex", crypto.randomUUID()], "second");
   expect(next.threadId).not.toEqual(pending.threadId);
   await button(page, "Messages").press("Enter");
   await refreshData(page);

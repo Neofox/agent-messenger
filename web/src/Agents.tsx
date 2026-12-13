@@ -1,7 +1,7 @@
 import { createMemo, createUniqueId, For, Show } from "solid-js";
 import {
   ArrowRight, Bell, ChevronRight, Ellipsis, Inbox, LockKeyhole, RotateCw,
-  Search, Send, ShieldBan, X,
+  Search, Send, ShieldBan, Plus, X,
 } from "lucide-solid";
 import { comparisonCode, type Agent, type Snapshot } from "./api";
 import { groups, projectLabel, roster } from "./workspace";
@@ -12,6 +12,20 @@ import scene from "./art/signal-valley.png";
 import s from "./App.module.css";
 
 const labels = { pending: "Needs approval", active: "Active", disabled: "Disabled" };
+
+export function Enrollment(props: { busy: boolean; invite: () => void }) {
+  return <section class={s.panel + " " + s.enrollment}>
+    <img class={s.banner} src={scene} width={384} height={88} alt="" />
+    <div>
+      <h2>Connect your first agent</h2>
+      <p>Create a one-time invitation, then run the claim command in your terminal.</p>
+      <button type="button" id="invite" class={s.primary} aria-haspopup="dialog" disabled={props.busy} onClick={props.invite}>
+        <Plus size={18} aria-hidden="true" />Invite agent
+      </button>
+      <p><strong>Already claimed?</strong> Refresh Agents, compare the 16 digits with your terminal and choose a project before approving.</p>
+    </div>
+  </section>;
+}
 
 export function Roster(props: {
   agents: Agent[];
@@ -40,7 +54,7 @@ export function Roster(props: {
       </Show>
     </search>
     <Show when={matches().length} fallback={
-      <p class={s.empty} role="status">{props.agents.length ? "No matching agents." : "Invite your first agent."}</p>
+      <p class={s.empty} role="status">No matching agents.</p>
     }>
       <For each={groups}>{status => {
         const list = createMemo(() => matches().filter(agent => agent.status === status));

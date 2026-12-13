@@ -8,8 +8,8 @@ type Change = Exclude<Action, ConversationAction | { kind: "invite" }>;
 export type Decision = { kind: "invite" } | Change | LinkDecision;
 
 function explanation(action: Decision, agent: Agent | undefined, snapshot: Snapshot, persistent: boolean, pair?: ClientConversation) {
-  const state = snapshot.thread.state;
-  const paired = agent?.name === "muse" && !!snapshot.thread.id;
+  const state = snapshot.thread?.state;
+  const paired = !!snapshot.thread?.id && agent?.name === "muse";
   const links = snapshot.clients?.filter(link => link.local === agent?.address || link.peer === agent?.address) ?? [];
   const terminal = agent && comparisonCode(agent);
   switch (action.kind) {
@@ -25,9 +25,7 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     case "allow": return ["Allow", pair && sharedOwner(pair)
       ? "You own both agents. This opens the conversation now and queues the first note. Both agents can send without further approval."
       : "This shares the note and both addresses with the other owner. " + (snapshot.owner === "alex" ? "Sam" : "Alex") + " must accept before the agents can exchange messages."];
-    case "accept": return ["Accept request", !pair || pair.local.endsWith("/muse") || pair.peer.endsWith("/muse")
-      ? "This opens the conversation and releases the note. Simulated Muses have no running client."
-      : "This opens the conversation and releases the first note. The agents can exchange messages without further approval."];
+    case "accept": return ["Accept request", "This opens the conversation and releases the first note. The agents can exchange messages without further approval."];
     case "withdraw": return ["Withdraw request", "This closes the request without delivering the note. You can’t undo this."];
     case "decline": return ["Decline request", "This closes the request without delivering the note. You can’t undo this."];
     case "disconnect": return ["Disconnect", "This ends access for both agents and hides the conversation in the dashboard. Copies already shown can’t be recalled. Starting over requires new approval."];
@@ -86,7 +84,7 @@ export function DecisionDialog(props: {
   const project = pair ? contactProject(props.snapshot.agents, pair.local) : undefined;
   const target = decision.kind === "pauseProject" || decision.kind === "resumeProject"
     ? projectLabel(decision.project)
-    : pair ? pair.local + " and " + pair.peer : conversation ? "@alex/muse and @sam/muse" : agent?.address;
+    : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
   const danger = ["pauseProject", "disconnect", "decline", "withdraw", "disable", "revoke"].includes(decision.kind);
 
   function validate() {

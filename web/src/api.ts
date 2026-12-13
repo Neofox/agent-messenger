@@ -52,18 +52,21 @@ export type Handoff = { address: string; secret: string } & (
 // HTML pattern uses Unicode sets, where a literal hyphen must be escaped.
 export const namePattern = String.raw`[a-z][a-z0-9_\-]{0,31}`;
 
+export const validName = new RegExp("^" + namePattern + "$");
+
 export function comparisonCode(agent: Agent) {
   return /^cli_[0-9a-f]{64}$/.test(agent.id) ? agent.id.slice(4, 20) : "";
 }
 
-export interface Snapshot {
-  clients?: ClientConversation[];
-  thread: Thread;
+export type Snapshot = {
   owner: Owner;
   version: number;
   agents: Agent[];
   events: AuditEvent[];
-}
+} & (
+  | { clients: ClientConversation[]; thread?: never }
+  | { thread: Thread; clients?: never }
+);
 
 export type LinkDecision = { kind: "allow" | "accept" | "decline" | "withdraw" | "disconnect"; threadId: string };
 
@@ -133,24 +136,36 @@ export function sharedOwner(link: ClientConversation) {
   return link.local.split("/")[0] === link.peer.split("/")[0];
 }
 
-function validConversations(snapshot: Snapshot) {
+function validConversations(snapshot: Snapshot, persistent: boolean) {
   const { owner, thread, clients, agents } = snapshot;
-  const localMuse = "@" + owner + "/muse";
-  const otherMuse = owner === "alex" ? "@sam/muse" : "@alex/muse";
-  if (thread?.state === "proposed" || !validThread(thread, localMuse, otherMuse)) return false;
-  if (clients === undefined) return true;
-  const ids = new Set([thread.id]);
-  const terminals = new Set(agents.filter(a => a.status === "active" && comparisonCode(a)).map(a => a.address));
-  return Array.isArray(clients) && clients.every(link => {
+  if (!persistent) {
+    const local = "@" + owner + "/muse";
+    const peer = owner === "alex" ? "@sam/muse" : "@alex/muse";
+    return clients === undefined && !!thread && thread.state !== "proposed" &&
+      agents.some(agent => agent.name === "muse" && agent.address === local) && validThread(thread, local, peer);
+  }
+
+  if (thread !== undefined || !Array.isArray(clients)) return false;
+  const projects = new Map<string, string | undefined>();
+  const agentIds = new Set<string>();
+  for (const agent of agents) {
+    if (!comparisonCode(agent) || !validName.test(agent.name) || agent.address !== "@" + owner + "/" + agent.name ||
+        agentIds.has(agent.id) || projects.has(agent.address)) return false;
+    const active = agent.status === "active";
+    if (active && (!agent.project || !validName.test(agent.project))) return false;
+    agentIds.add(agent.id);
+    projects.set(agent.address, active && !agent.projectPaused ? agent.project : undefined);
+  }
+  const threadIds = new Set<string>();
+  return clients.every(link => {
     const { local, peer, thread } = link;
-    if (!agentAddress.test(local) || !agentAddress.test(peer) || local === peer || !local.startsWith("@" + owner + "/") ||
-        (local !== localMuse && !terminals.has(local)) || !validThread(thread, local, peer) || !thread.id || ids.has(thread.id)) return false;
-    ids.add(thread.id);
-    // A legacy link can have one simulated Muse, always across owners.
-    if (sharedOwner(link)) return terminals.has(peer) && local !== localMuse &&
-      (thread.state === "proposed" || thread.state === "active");
-    if (local === localMuse || peer === otherMuse) return thread.state !== "proposed" && !(local === localMuse && peer === otherMuse);
-    return true;
+    const project = projects.get(local);
+    if (!project || !agentAddress.test(peer) || local === peer ||
+        !validThread(thread, local, peer) || !thread.id || threadIds.has(thread.id)) return false;
+    threadIds.add(thread.id);
+    return sharedOwner(link)
+      ? projects.get(peer) === project && (thread.state === "proposed" || thread.state === "active")
+      : project === "household";
   });
 }
 
@@ -159,7 +174,7 @@ export async function request(owner: Owner, action?: Action & { version: number 
     await json("/api/owners/" + owner + (action ? "/actions" : ""), action, { sessionId });
   if (snapshot.owner !== owner || !Number.isInteger(snapshot.version) ||
       !Array.isArray(snapshot.agents) || !Array.isArray(snapshot.events) ||
-      (!sessionId && snapshot.clients !== undefined) || !validConversations(snapshot)) {
+      !validConversations(snapshot, !!sessionId)) {
     throw new Error("Invalid owner snapshot");
   }
 

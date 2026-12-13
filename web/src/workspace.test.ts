@@ -3,7 +3,7 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   activity, attention, compose, createSession, createStatus, createWorkspace, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
 } from "./workspace";
-import { comparisonCode, type Agent, type Snapshot } from "./api";
+import { comparisonCode, type Agent, type Snapshot, type Thread } from "./api";
 
 function agent(name: string, status: Agent["status"], owner = "alex"): Agent {
   const active = status === "active";
@@ -16,7 +16,7 @@ function agent(name: string, status: Agent["status"], owner = "alex"): Agent {
 const muse = agent("muse", "active");
 const scout = agent("scout", "disabled");
 const deepseek = agent("deepseek", "pending");
-const idle: Snapshot["thread"] = { id: "", state: "idle", note: "", messages: [], ownerUnread: 0, agentUnread: 0 };
+const idle: Thread = { id: "", state: "idle", note: "", messages: [], ownerUnread: 0, agentUnread: 0 };
 const alex: Snapshot = {
   thread: idle,
   owner: "alex", version: 3, agents: [scout, muse, deepseek],
@@ -90,11 +90,16 @@ it("requires a new private name and never turns private text into shared access"
   }
 });
 
-it("labels mixed Muse reviews as Household while preserving exact terminal projects", () => {
-  const agents = [muse, { ...agent("nova", "active"), project: "kite_2-x" }];
-  expect(contactProject(agents, "@alex/muse")).toBe("household");
-  expect(contactProject(agents, "@alex/nova")).toBe("kite_2-x");
+it("uses the registered project for every local name, including muse", () => {
+  const agents = [{ ...muse, project: "kite_2-x" }, { ...agent("nova", "active"), project: "household" }];
+  expect(contactProject(agents, "@alex/muse")).toBe("kite_2-x");
+  expect(contactProject(agents, "@alex/nova")).toBe("household");
   expect(contactProject(agents, "@alex/unknown")).toBeUndefined();
+  expect(contactProject([muse], "@alex/muse")).toBeUndefined();
+});
+
+it.each(["muse", "codex", "gemini", "deepseek", "scout"])("allows %s on an empty account", name => {
+  expect(inviteError(name, [])).toBe("");
 });
 
 // Control the order of HTTP replies to exercise races and response loss.
@@ -250,7 +255,7 @@ it("observes a disabled peer even when the local owner's event count is unchange
   const before = app.snapshot()!;
   requests.mockResolvedValueOnce(Response.json({ ...alex, thread: { ...idle, state: "unavailable" } }));
   await app.refresh();
-  expect(app.snapshot()?.thread.state).toBe("unavailable");
+  expect(app.snapshot()?.thread?.state).toBe("unavailable");
   await app.submit(before, { kind: "request", agentId: muse.id, body: "Hello", key: crypto.randomUUID() });
   expect(requests).toHaveBeenCalledTimes(2);
 });
@@ -381,9 +386,54 @@ it("clears on logout before the server responds and ignores a late session check
   expect(auth.session()).toEqual(signedOut);
 });
 
-function ownerTransport() {
-  return transport().mockResolvedValueOnce(Response.json(signedIn));
+const emptyAccount: Snapshot = {
+  owner: "alex", version: 1, agents: [], clients: [],
+  events: [{ sequence: 1, at: "2026-12-13T00:00:00Z", agentId: "", name: "", kind: "owner_created", scope: "" }],
+};
+function terminal(name: string, hex: string, project = "household") {
+  return { ...agent(name, "active"), id: "cli_" + hex.repeat(64), project, projectPaused: false };
 }
+
+const registeredMuse = terminal("muse", "1");
+const account = { ...emptyAccount, agents: [registeredMuse], version: 3 };
+const revokeKey = { ...revoke, agentId: registeredMuse.id };
+const revoked = { ...account, version: 4, agents: [{ ...registeredMuse, send: false }] };
+
+function ownerTransport(initial: Snapshot = account) {
+  const requests = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(initial))
+    .mockResolvedValueOnce(Response.json(signedIn));
+  vi.stubGlobal("fetch", requests);
+  return requests;
+}
+
+it("opens a fresh account with no agents, demo thread, or authoring", async () => {
+  ownerTransport(emptyAccount);
+  const { app } = bound();
+  await app.refresh();
+  expect(app.snapshot()).toEqual(emptyAccount);
+  expect(attention(app.snapshot()!)).toEqual({ requests: 0, messages: 0, agents: 0, needsYou: 0 });
+  expect(compose(app.snapshot()!, "hello", "")).toBeUndefined();
+});
+
+it("rejects missing client lists, simulated identities and mixed snapshots in accounts", async () => {
+  for (const invalid of [alex, { ...account, clients: undefined }, { ...account, thread: idle },
+    { ...account, agents: [muse] }, { ...account, agents: [{ ...registeredMuse, project: "" }] }]) {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(invalid))
+      .mockResolvedValueOnce(Response.json(signedIn)));
+    const { app, auth } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+    expect(auth.session()).toBeUndefined();
+  }
+});
+
+it("rejects client lists in the demo", async () => {
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...alex, clients: [] })));
+  const app = createWorkspace("alex");
+  await app.refresh();
+  expect(app.snapshot()).toBeUndefined();
+  expect(app.error()).toBeTruthy();
+});
 
 it("binds reads and actions to the public session and closes on 401 without reconciliation", async () => {
   const requests = ownerTransport();
@@ -397,10 +447,10 @@ it("binds reads and actions to the public session and closes on 401 without reco
   const before = app.snapshot()!;
   await app.switchOwner("sam");
   expect(app.owner()).toBe("alex");
-  await app.submit(before, revoke);
+  await app.submit(before, revokeKey);
   expect(denied).toBe(true);
   expect(app.snapshot()).toBeUndefined();
-  await app.submit(before, revoke);
+  await app.submit(before, revokeKey);
   expect(requests.mock.calls.map(([path]) => path)).toEqual([
     "/api/owners/alex", "/api/session", "/api/owners/alex/actions",
   ]);
@@ -419,12 +469,12 @@ it("discards late actions and rejects stale callbacks after the workspace unmoun
   }));
   await app.refresh();
   const before = app.snapshot()!;
-  const earlier = app.submit(before, revoke);
+  const earlier = app.submit(before, revokeKey);
   dispose();
-  delayed.resolve(Response.json(changed));
+  delayed.resolve(Response.json(revoked));
   expect(await earlier).toBeUndefined();
   expect(app.snapshot()).toBeUndefined();
-  await app.submit(before, revoke);
+  await app.submit(before, revokeKey);
   await app.refresh();
   expect(requests.mock.calls.map(([path]) => path)).toEqual([
     "/api/owners/alex", "/api/session", "/api/owners/alex/actions",
@@ -445,7 +495,7 @@ it("clears a verified workspace on a failed session check without claiming sign 
 
 const allow = { kind: "allow", threadId: "proposal" } as const;
 const mark = { kind: "markRead", threadId: "pair", messageId: "first" } as const;
-it.each([[allow, "Messages"], [mark, "Messages"], [revoke, "Activity"]] as const)(
+it.each([[allow, "Messages"], [mark, "Messages"], [revokeKey, "Activity"]] as const)(
   "warns where to check a lost command result without repeating the write (#%#)",
   async (command, destination) => {
     const requests = ownerTransport().mockRejectedValueOnce(new Error("lost response"));
@@ -465,7 +515,7 @@ it.each([[allow, "Messages"], [mark, "Messages"], [revoke, "Activity"]] as const
 const nova = { ...agent("nova", "pending"), id: "cli_a0b1c2d3e4f56789" + "f".repeat(48) };
 const invite = { kind: "invite", name: "nova" } as const;
 const issued = {
-  ...alex, version: 4, clients: [],
+  ...account, version: 4,
   handoff: { kind: "invite", address: "@alex/nova", scope: "", secret: "x".repeat(43) },
 };
 
@@ -486,7 +536,8 @@ const client = { local: "@alex/nova", peer: "@sam/muse", thread: { ...pair, id: 
 it("counts each incoming decision once and separates terminal backlog from owner attention", () => {
   expect(attention(alex)).toEqual({ requests: 0, messages: 0, needsYou: 0, agents: 0 });
   expect(attention({
-    ...alex, thread: pair, clients: [
+    ...account, agents: [...terminals, terminal("star", "4")], clients: [
+      { local: "@alex/muse", peer: "@sam/muse", thread: pair },
       client,
       { ...client, local: "@alex/orbit", thread: { ...pair, id: "orbit", ownerUnread: 0, agentUnread: 1 } },
       { ...client, local: "@alex/star", thread: { ...idle, state: "incoming", id: "in", note: "Hello" } },
@@ -501,8 +552,11 @@ it("refreshes terminal and owner counts independently without an audit event", a
   const { app } = bound();
   for (const [direct, owner, agent] of [[1, 1, 1], [1, 1, 0], [1, 0, 0], [0, 0, 0]]) {
     const snapshot = {
-      ...alex, agents: terminals, thread: { ...pair, ownerUnread: direct },
-      clients: [{ ...client, thread: { ...client.thread, ownerUnread: owner, agentUnread: agent } }],
+      ...account, agents: terminals,
+      clients: [
+        { local: "@alex/muse", peer: "@sam/muse", thread: { ...pair, ownerUnread: direct } },
+        { ...client, thread: { ...client.thread, ownerUnread: owner, agentUnread: agent } },
+      ],
     };
     requests.mockResolvedValueOnce(Response.json(snapshot)).mockResolvedValueOnce(Response.json(signedIn));
     const original = app.snapshot();
@@ -569,11 +623,11 @@ it("warns on session expiry during a write and discards a late handoff after a n
 
 it("does not warn about a completed write if a slower session check fails afterward", async () => {
   const checking = Promise.withResolvers<Response>();
-  ownerTransport().mockResolvedValueOnce(Response.json(changed))
+  ownerTransport().mockResolvedValueOnce(Response.json(revoked))
     .mockReturnValueOnce(checking.promise).mockResolvedValueOnce(Response.json(signedIn));
   const { auth, app } = bound();
   await app.refresh();
-  const save = app.submit(app.snapshot()!, revoke);
+  const save = app.submit(app.snapshot()!, revokeKey);
   const check = auth.check(app.pendingChange);
   await save;
   expect(app.snapshot()?.version).toBe(4);
@@ -588,7 +642,7 @@ it.each([400, 401, 403, 404, 405, 409, 413, 415])("does not report a rejected wr
     .mockRejectedValueOnce(new Error("offline"));
   const { auth, app } = bound();
   await app.refresh();
-  await app.submit(app.snapshot()!, revoke);
+  await app.submit(app.snapshot()!, revokeKey);
   expect(auth.error()).toMatch(status === 401 ? /changed/i : /verify/i);
   expect(auth.error()).not.toMatch(/Messages|Activity/);
 });
@@ -627,10 +681,10 @@ it("keeps the sign-out confirmation and safe retry advice when a write is interr
   ownerTransport().mockReturnValueOnce(writing.promise).mockResolvedValueOnce(Response.json(signedOut));
   const { auth, app, dispose } = bound();
   await app.refresh();
-  const save = app.submit(app.snapshot()!, revoke);
+  const save = app.submit(app.snapshot()!, revokeKey);
   await auth.logout(app.pendingChange());
   dispose();
-  writing.resolve(Response.json(changed));
+  writing.resolve(Response.json(revoked));
   await save;
   expect(auth.notice()).toMatch(/signed out.*Activity.*before/i);
   expect(auth.notice()).not.toMatch(/alex|revoke/i);
@@ -638,7 +692,7 @@ it("keeps the sign-out confirmation and safe retry advice when a write is interr
 
 it("delivers an invitation separately, never through a snapshot or a later read", async () => {
   ownerTransport().mockResolvedValueOnce(Response.json(issued)).mockResolvedValueOnce(Response.json(signedIn))
-    .mockResolvedValueOnce(Response.json({ ...alex, version: 4, clients: [] }))
+    .mockResolvedValueOnce(Response.json({ ...account, version: 4 }))
     .mockResolvedValueOnce(Response.json(signedIn));
   const { app } = bound();
   await app.refresh();
@@ -699,12 +753,10 @@ it("uses the original 16 hexadecimal digits only for terminal identities", () =>
   expect(comparisonCode(deepseek)).toBe("");
 });
 
-const terminals = [...alex.agents,
-  { ...agent("nova", "active"), id: nova.id },
-  { ...agent("orbit", "active"), id: "cli_" + "0".repeat(64) }];
+const terminals = [registeredMuse, { ...terminal("nova", "a"), id: nova.id }, terminal("orbit", "0")];
 const proposal = { ...idle, id: "proposal", state: "proposed" as const, note: crypto.randomUUID() };
 const link = { local: "@alex/nova", peer: "@alex/orbit", thread: proposal };
-const proposalSnapshot = { ...alex, agents: terminals, clients: [link] };
+const proposalSnapshot = { ...account, agents: terminals, clients: [link] };
 
 it("counts proposals before release and both directions after shared approval", () => {
   expect(attention(proposalSnapshot)).toEqual({ requests: 1, messages: 0, needsYou: 1, agents: 0 });
@@ -716,10 +768,15 @@ it("counts proposals before release and both directions after shared approval", 
   ] })).toEqual({ requests: 0, messages: 2, needsYou: 2, agents: 2 });
 });
 
-it.each(["@alex/orbit", "@sam/nova"])("reviews the exact terminal pair with %s once", async peer => {
-  const before = { ...proposalSnapshot, clients: [{ ...link, peer }] };
-  const after = { ...before, version: 4, clients: [{ ...link, peer, thread: peer === "@alex/orbit"
-    ? { ...pair, id: proposal.id, agentUnread: 1, messages: [{ ...received, from: link.local }] }
+it.each([
+  ["@alex/nova", "@alex/orbit", "household"],
+  ["@alex/muse", "@alex/orbit", "kite"],
+  ["@alex/muse", "@sam/muse", "household"],
+])("reviews the exact terminal pair %s and %s in %s once", async (local, peer, project) => {
+  const agents = terminals.map(agent => ({ ...agent, project }));
+  const before = { ...account, agents, clients: [{ local, peer, thread: proposal }] };
+  const after = { ...before, version: 4, clients: [{ local, peer, thread: peer === "@alex/orbit"
+    ? { ...pair, id: proposal.id, agentUnread: 1, messages: [{ ...received, from: local }] }
     : { ...proposal, state: "outgoing" } }] };
   const requests = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json(before)).mockResolvedValueOnce(Response.json(signedIn))
@@ -741,7 +798,9 @@ it("keeps all authoring in the disposable demo", async () => {
   const { app } = bound();
   await app.refresh();
   const before = app.snapshot()!;
-  for (const action of [request, { kind: "send", threadId: "seed", key: "unique", body: crypto.randomUUID() }] as const) {
+  expect(before).toEqual(account);
+  expect(compose(before, "hello", "")).toBeUndefined();
+  for (const action of [{ ...request, agentId: registeredMuse.id }, { kind: "send", threadId: "pair", key: "unique", body: crypto.randomUUID() }] as const) {
     await app.submit(before, action);
   }
   expect(requests.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
@@ -753,16 +812,16 @@ it("keeps a delayed private read off screen after the cookie switches accounts",
     .mockResolvedValueOnce(Response.json({ ...signedIn, owner: "sam", sessionId: "other" })));
   const { app, auth } = bound();
   const reading = app.refresh();
-  delayed.resolve(Response.json({ ...alex, clients: [] }));
+  delayed.resolve(Response.json(account));
   await reading;
   expect(!!app.snapshot()).toBe(false);
   expect(auth.session()).toBeUndefined();
 });
 
 it("never interpolates a noncanonical address from a replacement into a terminal command", async () => {
-  const active = { ...nova, status: "active", address: "@alex/other name" };
+  const active = { ...terminal("nova", "a"), id: nova.id, address: "@alex/other name" };
   const value = {
-    ...issued, agents: [...alex.agents, active],
+    ...issued, agents: [registeredMuse, active],
     handoff: { ...issued.handoff, kind: "rotate", scope: "send", address: active.address },
   };
   ownerTransport().mockResolvedValueOnce(Response.json(value)).mockResolvedValueOnce(Response.json(signedIn));
@@ -777,16 +836,40 @@ it("never interpolates a noncanonical address from a replacement into a terminal
 it("rejects ambiguous or unrelated links and third-party message authors", async () => {
   for (const change of [
     { peer: "@alex/nova" }, { peer: "@sam/" }, { peer: "@sam/not valid" },
-    { local: "@sam/nova" }, { peer: "@alex/missing" }, { peer: "@sam/muse" },
+    { local: "@sam/nova" }, { peer: "@alex/missing" }, { local: "@alex/missing" },
     { peer: "@alex/muse", thread: { ...pair, id: "a" } }, { peer: "@sam/other", thread: { ...pair, id: "b" } },
     { peer: "@sam/other", thread: idle },
     { thread: { ...proposal, state: "incoming" } }, { thread: { ...proposal, messages: [received] } },
   ]) {
-    const invalid = { ...proposalSnapshot, thread: pair, clients: [{ ...link, ...change }] };
+    const invalid = { ...proposalSnapshot, clients: [{ ...link, ...change }] };
     vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(invalid))
       .mockResolvedValueOnce(Response.json(signedIn)));
     const { app } = bound();
     await app.refresh();
     expect(!!app.snapshot()).toBe(false);
+  }
+});
+
+it("blocks contacts outside an active terminal’s exact project", async () => {
+  const privateMuse = { ...registeredMuse, project: "kite" };
+  const local = privateMuse.address;
+  const peer = "@alex/orbit";
+  const conversation = { local, peer, thread: proposal };
+  const orbit = terminal("orbit", "0", "kite");
+  for (const invalid of [
+    { agents: [privateMuse], clients: [{ ...conversation, peer: "@sam/muse" }] },
+    { agents: [privateMuse, terminal("muse", "2")], clients: [{ ...conversation, peer: "@sam/muse" }] },
+    { agents: [privateMuse, { ...orbit, id: privateMuse.id }], clients: [conversation] },
+    { agents: [privateMuse, { ...orbit, project: "kite-run" }], clients: [conversation] },
+    { agents: [privateMuse, { ...orbit, projectPaused: true }], clients: [conversation] },
+    { agents: [{ ...privateMuse, projectPaused: true }, orbit], clients: [conversation] },
+    { agents: [privateMuse, { ...orbit, status: "disabled" }], clients: [conversation] },
+    { agents: [registeredMuse, { ...orbit, project: "household" }], clients: [conversation, conversation] },
+  ]) {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...account, ...invalid }))
+      .mockResolvedValueOnce(Response.json(signedIn)));
+    const { app } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
   }
 });

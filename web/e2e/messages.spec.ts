@@ -129,16 +129,27 @@ test("releasing Space after a refresh cannot mark a later arrival", async ({ pag
 for (const [focused, overlap] of [["mark", false], ["disconnect", false], ["mark", true]] as const) {
   const timing = overlap ? " during a pending session check" : "";
   test(`another tab clears the mark while the ${focused} has focus${timing}`, async ({ page, demo }) => {
-    await request(page, "A sketch");
-    await accept(page, "Sam");
-    // Exercise the private dashboard's concealment during a delayed session
-    // check. Only the session is simulated; both tabs share the demo registry.
+    // Both tabs share a terminal thread. Delay verification independently of
+    // the owner read decision to exercise concealment and focus restoration.
     const session = { mode: "accounts", owner: "sam", sessionId: "first" };
-    await page.route("**/api/session", route => route.fulfill({ json: session }));
+    const agent = { id: "cli_" + "1".repeat(64), name: "muse", address: "@sam/muse", project: "household",
+      projectPaused: false, status: "active", read: true, send: true, listen: true };
+    const message = { id: "one", from: "@alex/muse", at: "2026-12-13T00:00:00Z", replyTo: "", body: "A sketch" };
+    const thread = { id: "pair", state: "active", note: "", messages: [message], ownerUnread: 1, agentUnread: 0 };
+    const snapshot = { owner: "sam", agents: [agent], events: [], version: 5,
+      clients: [{ local: agent.address, peer: message.from, thread }] };
+    const context = page.context();
+    await context.route("**/api/session", route => route.fulfill({ json: session }));
+    await context.route("**/api/owners/sam", route => route.fulfill({ json: snapshot }));
+    await context.route("**/api/owners/sam/actions", route => {
+      expect(route.request().postDataJSON()).toEqual({ kind: "markRead", version: 5, threadId: "pair", messageId: "one" });
+      thread.ownerUnread = 0;
+      return route.fulfill({ json: snapshot });
+    });
     await page.reload();
     await button(page, "Messages").click();
-    const other = await page.context().newPage();
-    await other.goto(demo + "/?owner=sam");
+    const other = await context.newPage();
+    await other.goto(demo);
     await button(other, "Messages").click();
     await expect(editor(page)).toHaveCount(0);
     const disconnect = button(page, "Disconnect");

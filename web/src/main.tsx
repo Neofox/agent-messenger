@@ -5,7 +5,7 @@ import { Account, SessionCheck } from "./Account";
 import { attention, createSession, createStatus, createWorkspace, initialOwner, watchSession, type SessionBinding } from "./workspace";
 import type { Action, Agent, Handoff, Owner, Snapshot } from "./api";
 import { Disclosure, display } from "./Identity";
-import { Profile, Roster } from "./Agents";
+import { Enrollment, Profile, Roster } from "./Agents";
 import { HandoffDialog } from "./HandoffDialog";
 import { MessageSummary, Messages } from "./Messages";
 import { Activity } from "./Activity";
@@ -69,7 +69,7 @@ function Dashboard(props: {
   const agent = createMemo(() => {
     const agents = app.snapshot()?.agents ?? [];
     return agents.find(agent => agent.id === selected()) ??
-      agents.find(agent => agent.name === "muse") ?? agents[0];
+      (account ? agents.find(agent => agent.status === "pending") : agents.find(agent => agent.name === "muse")) ?? agents[0];
   });
 
   createEffect(() => {
@@ -195,7 +195,7 @@ function Dashboard(props: {
       } else if (action.kind === "markRead") {
         setMessage("Marked as read for you.");
       } else {
-        if (action.kind === "disconnect") setMessage(before.thread.id === action.threadId ? "Muses disconnected." : "Conversation disconnected.");
+        if (action.kind === "disconnect") setMessage(before.thread?.id === action.threadId ? "Muses disconnected." : "Conversation disconnected.");
         if (action.kind === "allow") {
           const pair = result.clients?.find(link => link.thread.id === action.threadId);
           setMessage(pair?.thread.state === "active" ? "Conversation opened." : "Request shared for review.");
@@ -273,11 +273,11 @@ function Dashboard(props: {
         <h1 tabIndex={-1}>{page()}</h1>
         <button class={s.back} onClick={back}><ArrowLeft size={17} />Back to agents</button>
         <Show when={page() === "Messages" && counts()}>
-          {summary => <MessageSummary counts={summary()} agents={app.snapshot()!.agents} />}
+          {summary => <MessageSummary counts={summary()} snapshot={app.snapshot()!} />}
         </Show>
         <button class={s.iconButton} aria-label="Refresh" title="Refresh" aria-disabled={app.busy()}
           onClick={() => void refresh(true)}><RefreshCw size={17} /></button>
-        <Show when={page() === "Agents"}>
+        <Show when={page() === "Agents" && (!account || app.snapshot()?.agents.length)}>
           <button id="invite" class={s.primary} aria-haspopup="dialog" disabled={!app.snapshot() || app.busy()} onClick={() => decide({ kind: "invite" })}>
             <Plus size={18} />Invite agent
           </button>
@@ -297,10 +297,14 @@ function Dashboard(props: {
       <Show when={app.snapshot()} fallback={app.busy() && <p class={s.empty}>Loading…</p>}>
         {snapshot => <Switch>
           <Match when={page() === "Messages"}>
-            <Messages demo={!account} snapshot={snapshot()} busy={app.busy()} saving={app.saving()} submit={submit} decide={decide} leaveView={leaveView} />
+            <Messages demo={!account} snapshot={snapshot()} busy={app.busy()} saving={app.saving()} submit={submit}
+              decide={decide} leaveView={leaveView} showAgents={() => navigate("Agents")} />
           </Match>
           <Match when={page() === "Activity"}>
             <Activity snapshot={snapshot()} filter={filter()} setFilter={setFilter} select={select} />
+          </Match>
+          <Match when={page() === "Agents" && !snapshot().agents.length}>
+            <Enrollment busy={app.busy()} invite={() => decide({ kind: "invite" })} />
           </Match>
           <Match when={page() === "Agents"}>
             <div class={s.workspace}>

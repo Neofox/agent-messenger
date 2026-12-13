@@ -141,6 +141,7 @@
 }
 .empty > div { padding: var(--pad); }
 .empty p { font-size: .9375rem; color: var(--muted); margin-block-start: .75rem; line-height: 1.65; }
+.empty button { margin-block-start: 1rem; }
 .empty code {
   display: flex;
   align-items: center;

@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { test } from "./demo";
 
 // Drive session failures independently of an authenticator. All fixtures here
@@ -7,9 +7,43 @@ import { test } from "./demo";
 const signedIn = { mode: "accounts", owner: "alex", sessionId: "first" };
 const anonymous = { mode: "accounts", owner: "", sessionId: "" };
 
+const empty = {
+  owner: "alex", version: 1, agents: [], clients: [],
+  events: [{ sequence: 1, at: "2026-12-13T00:00:00Z", agentId: "", name: "", kind: "owner_created", scope: "" }],
+};
+const terminal = {
+  id: "cli_" + "1".repeat(64), name: "muse", address: "@alex/muse",
+  project: "kite", projectPaused: false, status: "active", read: true, send: true, listen: true,
+};
+
+async function ownerView(page: Page, agent = terminal) {
+  await page.route("**/api/owners/alex", route => route.fulfill({ json: { ...empty, agents: [agent] } }));
+}
+
+test("an empty account offers enrollment and makes no simulated agents or contacts visible", async ({ page, demo }) => {
+  await page.route("**/api/session", route => route.fulfill({ json: signedIn }));
+  await page.route("**/api/owners/alex", route => route.fulfill({ json: empty }));
+  await page.goto(demo);
+  await expect(page.getByRole("heading", { name: /first agent/i })).toBeVisible();
+  await expect(page.getByRole("searchbox")).toHaveCount(0);
+  await expect(page.getByRole("article")).toHaveCount(0);
+  const invite = page.getByRole("button", { name: "Invite agent" });
+  await invite.press("Enter");
+  await expect(page.getByLabel("Agent name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(invite).toBeFocused();
+  await page.getByRole("button", { name: "Messages", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "No conversations yet" })).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByText(/muse|simulated|@alex\//i)).toHaveCount(0);
+  await page.getByRole("button", { name: "Go to Agents" }).click();
+  await expect(invite).toBeVisible();
+});
+
 test("a replaced session closes a private dialog and requires explicit review", async ({ page, demo }) => {
   let sessionId = "first";
   await page.route("**/api/session", route => route.fulfill({ json: { ...signedIn, sessionId } }));
+  await ownerView(page);
   await page.goto(demo + "/?owner=sam");
   await expect(page.getByRole("article")).toContainText("@alex/muse");
   await expect(page.getByRole("button", { name: /Switch owner/ })).toHaveCount(0);
@@ -29,6 +63,7 @@ test("a failed visible check clears the decision even on return to the same sess
   await page.clock.install();
   let offline = false;
   await page.route("**/api/session", route => offline ? route.abort() : route.fulfill({ json: signedIn }));
+  await ownerView(page);
   await page.goto(demo);
   await page.getByRole("switch", { name: "Send key" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -43,6 +78,7 @@ test("a failed visible check clears the decision even on return to the same sess
 
 test("persistent owners can only inspect and administer conversations", async ({ page, demo }) => {
   await page.route("**/api/session", route => route.fulfill({ json: signedIn }));
+  await ownerView(page);
   await page.goto(demo);
   await page.getByRole("button", { name: "Messages", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
@@ -55,9 +91,11 @@ test("a lost decision response stays visible through sign-in checks without repl
   let session = signedIn;
   let writes = 0;
   await page.route("**/api/session", route => route.fulfill({ json: session }));
+  await ownerView(page);
   await page.route("**/api/owners/alex/actions", async route => {
     writes++;
-    expect((await route.fetch({ maxRetries: 0 })).status()).toBe(200);
+    expect(route.request().postDataJSON()).toEqual({ kind: "revoke", agentId: terminal.id, version: 1, scope: "send" });
+    await ownerView(page, { ...terminal, send: false });
     await route.abort();
   });
   await page.goto(demo);
@@ -128,6 +166,7 @@ test("resuming conceals both workspace and modal while verification is delayed",
     if (resume) await delayed.promise;
     await route.fulfill({ json: resume ? anonymous : signedIn });
   });
+  await ownerView(page);
   await page.goto(demo);
   await page.getByRole("button", { name: "Invite agent" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();

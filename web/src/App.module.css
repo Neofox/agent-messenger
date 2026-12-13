@@ -238,6 +238,12 @@ small { display: block; font-weight: 440; font-size: .8125rem; color: var(--mute
 .empty { text-align: center; color: var(--muted); padding: 40px 8px; }
 
 .banner { height: clamp(120px, 12vw, 156px); object-fit: cover; object-position: 65% 33%; border-radius: 16px 16px 0 0; }
+.enrollment { inline-size: min(100%, 40rem); margin: 0 auto 2rem; overflow-wrap: anywhere; }
+.enrollment > div { padding: clamp(18px, 3vw, 32px); }
+.enrollment p { color: var(--muted); line-height: 1.65; margin-block-start: .75rem; font-size: .9375rem; }
+.enrollment .primary { margin-block: 1.25rem; min-block-size: 44px; max-inline-size: 100%; }
+.enrollment p:last-child { border-block-start: 1px solid var(--line); padding-block-start: 1rem; margin: 0; font-size: .875rem; }
+.enrollment strong { color: var(--text); }
 .profile { padding: 0 28px 18px; }
 .identity { gap: 17px; margin-bottom: 21px; align-items: flex-start; }
 .identity .avatar { position: relative; margin-top: -27px; width: 96px; height: 96px; box-shadow: 0 0 0 5px var(--surface); border-radius: 21px; font-size: 2.375rem; }

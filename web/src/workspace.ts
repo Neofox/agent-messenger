@@ -1,6 +1,6 @@
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
-import { namePattern, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot, type Thread } from "./api";
+import { validName, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot, type Thread } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -24,7 +24,6 @@ export function activity(events: AuditEvent[], agent?: Agent) {
 }
 
 export const nameHint = "Use 1–32 lowercase letters, numbers, hyphens or underscores. Start with a letter.";
-const validName = new RegExp(`^${namePattern}$`);
 
 export function inviteError(name: string, agents: Agent[]) {
   if (!name) return "Enter an agent name.";
@@ -46,10 +45,8 @@ export function projectLabel(project: string) {
   return project === "household" ? "Household" : project;
 }
 
-// Legacy contact reviews can have a local simulated Muse and a remote terminal.
 export function contactProject(agents: Agent[], local: string) {
-  const agent = agents.find(agent => agent.address === local);
-  return agent?.name === "muse" ? "household" : agent?.project;
+  return agents.find(agent => agent.address === local)?.project;
 }
 
 export function muse(snapshot: Snapshot) {
@@ -58,7 +55,8 @@ export function muse(snapshot: Snapshot) {
 
 export function attention(snapshot: Snapshot) {
   let requests = 0, messages = 0, agents = 0;
-  for (const thread of [snapshot.thread, ...(snapshot.clients ?? []).map(link => link.thread)]) {
+  const threads = snapshot.thread ? [snapshot.thread] : snapshot.clients.map(link => link.thread);
+  for (const thread of threads) {
     if (thread.state === "proposed" || thread.state === "incoming") requests++;
     if (thread.state === "active") {
       messages += thread.ownerUnread;
@@ -81,9 +79,10 @@ function checkMessages(kind: Action["kind"]) {
 }
 
 export function compose(snapshot: Snapshot, body: string, replyTo: string) {
-  const local = muse(snapshot);
-  if (!local.send || snapshot.clients) return;
   const { thread } = snapshot;
+  if (!thread) return;
+  const local = muse(snapshot);
+  if (!local.send) return;
   const key = crypto.randomUUID();
   if (thread.state === "idle") return { kind: "request", agentId: local.id, key, body } as const;
   if (thread.state !== "active") return;
@@ -310,7 +309,8 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
       }
       // A restarted demo may have the same event count but different identities.
       const current = snapshot();
-      if ((action && action.kind !== "markRead") || next.version !== current?.version || !sameThread(next.thread, current.thread) ||
+      if ((action && action.kind !== "markRead") || next.version !== current?.version ||
+          (next.thread && !sameThread(next.thread, current.thread)) ||
           next.clients?.length !== current.clients?.length ||
           next.clients?.some((link, i) => {
             const old = current.clients?.[i];
@@ -323,7 +323,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
         // Read progress can change without an audit event. Keep the snapshot
         // that binds pending decisions and handoffs, and the focused message.
         batch(() => {
-          setData("snapshot", "thread", unread(next.thread));
+          if (next.thread) setData("snapshot", "thread", unread(next.thread));
           next.clients?.forEach(({ thread }, i) => setData("snapshot", "clients", i, "thread", unread(thread)));
         });
       }

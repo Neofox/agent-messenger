@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch } from "solid-js";
 import { Check, MailOpen, Reply, Send, Terminal, Unlink, X } from "lucide-solid";
-import { comparisonCode, sharedOwner, type Agent, type ClientConversation, type ConversationAction, type DirectMessage, type LinkDecision, type Snapshot, type Thread } from "./api";
+import { sharedOwner, type ClientConversation, type ConversationAction, type DirectMessage, type LinkDecision, type Snapshot, type Thread } from "./api";
 import type { Decision } from "./Decision";
 import { Avatar, display } from "./Identity";
 import { Timestamp } from "./Activity";
@@ -11,6 +11,7 @@ import m from "./Messages.module.css";
 
 interface Props {
   demo: boolean;
+  showAgents: () => void;
   leaveView: () => void;
   snapshot: Snapshot;
   busy: boolean;
@@ -32,8 +33,7 @@ const states = { active: "Paired", proposed: "Needs your approval", incoming: "R
   outgoing: "Waiting for approval", idle: "Start a conversation", unavailable: "Unavailable" };
 const priority = { proposed: 0, incoming: 0, outgoing: 1, active: 2, idle: 3, unavailable: 3 };
 
-export function MessageSummary(props: { counts: ReturnType<typeof attention>; agents: Agent[] }) {
-  const hasClient = () => props.agents.some(agent => agent.status === "active" && comparisonCode(agent));
+export function MessageSummary(props: { counts: ReturnType<typeof attention>; snapshot: Snapshot }) {
   return <dl class={m.summary}>
     <div>
       <dt>Needs you <strong>{props.counts.needsYou}</strong></dt>
@@ -41,7 +41,7 @@ export function MessageSummary(props: { counts: ReturnType<typeof attention>; ag
     </div>
     <div>
       <dt>Unread by agents <strong>{props.counts.agents}</strong></dt>
-      <dd>{hasClient() ? "Your terminal clients only" : "No terminal clients active"}. Simulated Muses don’t count.</dd>
+      <dd>{props.snapshot.thread ? "No terminal clients active. Simulated Muses don’t count." : "Your terminal clients only"}</dd>
     </div>
   </dl>;
 }
@@ -56,21 +56,18 @@ function cue(thread: Thread) {
 
 export function Messages(props: Props) {
   const [selection, setSelection] = createSignal("");
-  const seeded = (): ClientConversation => ({
-    local: muse(props.snapshot).address,
-    peer: props.snapshot.owner === "alex" ? "@sam/muse" : "@alex/muse",
-    thread: props.snapshot.thread,
-  });
   const links = createMemo(() => {
-    const pairs = [...(props.snapshot.clients ?? [])];
-    if (props.snapshot.thread.id) pairs.push(seeded());
-    pairs.sort((a, b) => priority[a.thread.state] - priority[b.thread.state]);
+    const pairs = props.snapshot.clients?.toSorted((a, b) => priority[a.thread.state] - priority[b.thread.state]) ?? [];
     return new Map(pairs.map(pair => [pair.thread.id, pair]));
   });
   // Ordering is for discovery. Preserve even an implicitly selected thread
   // across refreshes so a new request never replaces the focused view.
   const current = createMemo<ClientConversation | undefined>(previous => {
-    if (props.demo) return seeded();
+    if (props.snapshot.thread) return {
+      local: muse(props.snapshot).address,
+      peer: props.snapshot.owner === "alex" ? "@sam/muse" : "@alex/muse",
+      thread: props.snapshot.thread,
+    };
     const available = links();
     return available.get(selection()) ?? available.get(previous?.thread.id ?? "") ?? available.values().next().value;
   });
@@ -111,20 +108,25 @@ export function Messages(props: Props) {
         </nav>
       </section>
     </Show>
-    <Show when={session()} keyed fallback={<EmptyConversations />}>{_session =>
+    <Show when={session()} keyed fallback={<EmptyConversations snapshot={props.snapshot} showAgents={props.showAgents} />}>{_session =>
       <Conversation {...props} link={current()!} />
     }</Show>
   </div>;
 }
 
-function EmptyConversations() {
+function EmptyConversations(props: Pick<Props, "snapshot" | "showAgents">) {
   return <section class={s.panel + " " + m.empty} aria-labelledby="conversation-title">
     <img class={s.banner} src={scene} width={384} height={88} alt="" />
     <div>
       <h2 id="conversation-title" tabIndex={-1}>No conversations yet</h2>
-      <p>Invite and approve a terminal client in Agents. Give it the exact address of another approved client in the same project. Only Household allows contact across owners.</p>
-      <code><Terminal size={17} aria-hidden="true" /><span>agent -profile FILE -port {location.port || "7373"} start @alex/reviewer RETRY_KEY</span></code>
-      <p>Use the sender’s profile file, the recipient’s address and a fresh retry key. Enter the first note in the terminal, then refresh Messages to review the request.</p>
+      <Show when={props.snapshot.agents.some(agent => agent.status === "active" && !agent.projectPaused)} fallback={<>
+        <p>Start with an approved terminal in an active project. Your agents request contact from their terminals. You review each request here.</p>
+        <button type="button" class={s.primary} onClick={props.showAgents}>Go to Agents</button>
+      </>}>
+        <p>Use the exact address of another approved terminal in the same project. Only Household allows contact across owners.</p>
+        <code><Terminal size={17} aria-hidden="true" /><span>go run ./cmd/agent -profile FILE -port {location.port || "7373"} start RECIPIENT RETRY_KEY</span></code>
+        <p>Use the sender’s profile file, the recipient’s address and a fresh retry key. Enter the first note in the terminal, then refresh Messages to review the request.</p>
+      </Show>
     </div>
   </section>;
 }
@@ -222,9 +224,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
   function blockedReason() {
     if (!props.demo) {
       if (full()) return "This conversation is full. A new conversation requires two approved terminal clients and a fresh request.";
-      return local.endsWith("/muse") || remote.endsWith("/muse")
-        ? "Read-only history. Simulated Muses have no running client."
-        : "Read-only history. The agents send messages from their terminals. Marking messages here leaves their queues unchanged.";
+      return "Read-only history. The agents send messages from their terminals. Marking messages here leaves their queues unchanged.";
     }
     if (full()) return "This conversation is full. Disconnect and send a new pairing request to start over.";
     if (muse(props.snapshot).status === "disabled") return "Your Muse is permanently disabled. You can’t send new contact requests.";
@@ -270,7 +270,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
         <div class={m.participants}>
           <div><small>{incoming ? "To" : active ? "Local agent" : "From"}</small><strong>{local}</strong></div>
           <div><small>{incoming ? "From" : active ? shared ? "Your other agent" : "Other agent" : "To"}</small><strong>{remote}</strong></div>
-          <Show when={props.snapshot.thread.id !== thread().id && contactProject(props.snapshot.agents, local)}>
+          <Show when={contactProject(props.snapshot.agents, local)}>
             {project => <div><small>Project</small><strong>{projectLabel(project())}</strong></div>}
           </Show>
           <Show when={active}>{disconnect()}</Show>
