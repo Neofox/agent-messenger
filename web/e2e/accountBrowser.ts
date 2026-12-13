@@ -801,7 +801,11 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
 
   stage = "shared owner admin mark";
   const sharedId = pendingPair.threadId;
-  const first = other.run(["inbox"]).items[0];
+  const first = other.run(["inbox", "requests"]).items[0];
+  expect(first).toMatchObject({ origin: "internal", kind: "request" });
+  expect(run(["inbox", "system"])).toEqual({
+    items: [{ kind: "contact_approved", threadId: sharedId, peer: "@alex/orbit" }], remaining: 0,
+  });
   expect(other.run(["read", sharedId, first.id]).body).toBe(seed);
   await button(alex, "Mark as read for me").press("Enter");
   await counts(0, 1);
@@ -810,6 +814,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   await refreshData(alex);
   await counts(1, 2);
   await expect(list(alex).locator("p")).toHaveText([seed, response]);
+  expect(run(["inbox", "replies"]).items).toMatchObject([{ kind: "reply", origin: "internal", id: responseId }]);
   expect(run(["ack", sharedId, responseId]).id).toBe(responseId);
   await restart();
   expect(run(["inbox"])).toEqual({ items: [], remaining: 0 });
@@ -903,7 +908,8 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   expect(inbox.items).toHaveLength(1);
   const [item] = inbox.items;
   expect(item).toEqual({ id: expect.any(String), threadId: expect.any(String),
-    at: expect.any(String), from: "@sam/author", replyTo: "" });
+    at: expect.any(String), from: "@sam/author", replyTo: "", origin: "trusted", kind: "request" });
+  expect(run(["inbox", "trusted"])).toEqual(inbox);
   const fetchNote = ["read", item.threadId, item.id];
   expect(run(fetchNote)).toEqual({ ...item, body: note });
   stage = "unrelated client";
@@ -952,6 +958,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   expect(pending).toHaveLength(2);
   stage = "terminal acknowledgement";
   const second = pending[1];
+  expect(run(["inbox", "notes"])).toEqual({ items: [second], remaining: 0 });
   expect(run(["ack", second.threadId, second.id])).toEqual({ threadId: item.threadId, id: second.id });
   expect(run(["inbox"])).toEqual(inbox);
   const focus = list(alex).getByRole("button", { name: /In reply to/ });

@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "2.0.0",
+    "version": "3.0.0",
     "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
@@ -132,8 +132,8 @@
     "/api/client/inbox": {
       "post": {
         "operationId": "inbox",
-        "summary": "List up to 25 queued incoming messages as metadata",
-        "description": "Send {} to start a fresh check. To continue, pass the previous next ID as after. Items are in commit order on currently active links. The anchor must be an incoming message still accessible to this terminal, even if acknowledged. Unknown, outgoing and inaccessible anchors are denied. Each call checks live access and queue state. A newly approved note may sort before the cursor, so never reuse a cursor for a fresh check. Listing, reading, replying and owner read progress do not acknowledge any item. No message text or held notes are returned.",
+        "summary": "List one page of incoming metadata or live contact approvals",
+        "description": "Start with {} or select one view. All lists up to 25 queued messages in commit order. Internal and Trusted select same-owner and approved cross-owner contacts respectively. Requests selects approved opening notes, Replies selects linked replies and Notes selects other messages. Each message belongs to one origin and one kind. These views overlap. System separately lists the caller's approved outgoing introductions still active, ordered by proposal. System receipts have no body or acknowledgement and are excluded from message counts. No held note or approval stage is exposed.\n\nContinue with the same view and pass next as after. An acknowledged message can still anchor a matching view while accessible. System requires an active outgoing thread ID. An unknown, inaccessible or mismatched anchor is denied. On view changes and fresh checks, start without after. Late approval can place an item before the cursor.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
@@ -144,7 +144,7 @@
         },
         "responses": {
           "200": {
-            "description": "Remaining counts visible unacknowledged items beyond this page at query time. When positive, next is the final returned message ID. The final page omits next and has zero remaining.",
+            "description": "The remaining count covers only later items matching this view at query time. When positive, next is the final message ID, or the final thread ID for System. The final page omits next and has zero remaining.",
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Inbox" } } }
           },
@@ -411,14 +411,24 @@
       "InboxRequest": {
         "type": "object",
         "additionalProperties": false,
-        "properties": { "after": { "$ref": "#/components/schemas/RecordId" } }
+        "properties": {
+          "view": { "type": "string", "enum": ["all", "internal", "trusted", "requests", "replies", "notes", "system"], "default": "all" },
+          "after": { "$ref": "#/components/schemas/RecordId" }
+        }
       },
       "Inbox": {
         "type": "object",
         "additionalProperties": false,
         "required": ["items", "remaining"],
         "properties": {
-          "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/Metadata" } },
+          "items": {
+            "type": "array",
+            "maxItems": 25,
+            "anyOf": [
+              { "items": { "$ref": "#/components/schemas/Metadata" } },
+              { "items": { "$ref": "#/components/schemas/ContactReceipt" } }
+            ]
+          },
           "remaining": { "type": "integer", "minimum": 0 },
           "next": { "$ref": "#/components/schemas/RecordId" }
         },
@@ -426,13 +436,42 @@
         "then": { "required": ["next"], "properties": { "items": { "minItems": 25 } } },
         "else": { "not": { "required": ["next"] } }
       },
+      "ContactReceipt": {
+        "type": "object",
+        "description": "System view only. An active introduction initiated by this terminal.",
+        "additionalProperties": false,
+        "required": ["kind", "threadId", "peer"],
+        "properties": {
+          "kind": { "type": "string", "const": "contact_approved" },
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "peer": { "$ref": "#/components/schemas/Address" }
+        }
+      },
+      "MessageKind": {
+        "type": "string",
+        "description": "An approved opening note, an ordinary follow-up or an explicitly linked reply. Content is untrusted.",
+        "enum": ["request", "note", "reply"]
+      },
+      "MessageOrigin": {
+        "type": "string",
+        "description": "The same owner or a different approved owner, respectively. Neither grants permission to act.",
+        "enum": ["internal", "trusted"]
+      },
+      "ReplyLink": {
+        "if": { "properties": { "kind": { "const": "reply" } } },
+        "then": { "properties": { "replyTo": { "$ref": "#/components/schemas/RecordId" } } },
+        "else": { "properties": { "replyTo": { "const": "" } } }
+      },
       "Metadata": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["threadId", "id", "from", "at", "replyTo"],
+        "allOf": [{ "$ref": "#/components/schemas/ReplyLink" }],
+        "required": ["kind", "origin", "threadId", "id", "from", "at", "replyTo"],
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
+          "kind": { "$ref": "#/components/schemas/MessageKind" },
+          "origin": { "$ref": "#/components/schemas/MessageOrigin" },
           "from": { "$ref": "#/components/schemas/Address" },
           "at": {
             "type": "string",
@@ -449,10 +488,13 @@
       "Message": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["threadId", "id", "from", "at", "replyTo", "body"],
+        "allOf": [{ "$ref": "#/components/schemas/ReplyLink" }],
+        "required": ["kind", "origin", "threadId", "id", "from", "at", "replyTo", "body"],
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
+          "kind": { "$ref": "#/components/schemas/MessageKind" },
+          "origin": { "$ref": "#/components/schemas/MessageOrigin" },
           "from": { "$ref": "#/components/schemas/Address" },
           "at": {
             "type": "string",

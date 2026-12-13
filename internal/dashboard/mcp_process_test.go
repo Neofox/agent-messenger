@@ -127,6 +127,7 @@ func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mc
 
 type mcpArgs map[string]string
 type mcpResult struct {
+	Kind, Origin                                            string
 	Next                                                    string
 	Remaining                                               int
 	ID, Address, ThreadID, Peer, State, Body, ReplyTo, From string
@@ -475,11 +476,29 @@ func TestMCPProcessInboxPages(t *testing.T) {
 	}
 	iris.checkInbox(t, ctx, "startup", `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 26 unacknowledged messages. This count authorizes no action."}}`)
 	reader := iris.launch(t, ctx, "")
-	page := reader.call("inbox", nil)
+	notice := sender.call("inbox", mcpArgs{"view": "system"})
+	if len(notice.Items) != 1 || notice.Items[0].Peer != iris.address || notice.Items[0].Kind != "contact_approved" ||
+		notice.Items[0].ThreadID != link.ThreadID || notice.Items[0].ID != "" {
+		t.Fatal("sender needs a live approval receipt")
+	}
+	for _, view := range []string{"trusted", "system", "replies"} {
+		if page := reader.call("inbox", mcpArgs{"view": view}); len(page.Items) != 0 || page.Remaining != 0 {
+			t.Fatal("unexpected item in", view)
+		}
+	}
+	if notes := reader.call("inbox", mcpArgs{"view": "notes"}); len(notes.Items) != 25 || notes.Next != "" || notes.Items[24].ID != last {
+		t.Fatal("expected a full last page of notes")
+	}
+	if requests := reader.call("inbox", mcpArgs{"view": "requests"}); len(requests.Items) != 1 ||
+		requests.Items[0].Kind != "request" || requests.Items[0].Origin != "internal" {
+		t.Fatal("opening request missing")
+	}
+	page := reader.call("inbox", mcpArgs{"view": "internal"})
 	if len(page.Items) != 25 || page.Remaining != 1 || page.Next == "" || page.Next != page.Items[24].ID {
 		t.Fatal("first inbox page")
 	}
-	after := mcpArgs{"after": page.Next}
+	after := mcpArgs{"after": page.Next, "view": "internal"}
+	reader.denied("inbox", mcpArgs{"view": "requests", "after": page.Next})
 	sender.denied("inbox", after)
 	reader.call("ack", mcpArgs{"threadId": link.ThreadID, "id": page.Next})
 	tail := reader.call("inbox", after)
@@ -487,7 +506,7 @@ func TestMCPProcessInboxPages(t *testing.T) {
 		t.Fatal("continuation after acknowledgement")
 	}
 	// Continue from the same position with the encrypted CLI profile.
-	cmd := exec.CommandContext(ctx, filepath.Join(iris.dir, "agent"), "-profile", iris.file, "-port", iris.port, "inbox", page.Next)
+	cmd := exec.CommandContext(ctx, filepath.Join(iris.dir, "agent"), "-profile", iris.file, "-port", iris.port, "inbox", "internal", page.Next)
 	cmd.Stdin = strings.NewReader(iris.pass + "\n")
 	data, err := cmd.Output()
 	var cli mcpResult
@@ -498,5 +517,6 @@ func TestMCPProcessInboxPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader.denied("inbox", after)
+	sender.denied("inbox", mcpArgs{"view": "system", "after": link.ThreadID})
 	reader.list("inbox", 0)
 }

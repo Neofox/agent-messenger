@@ -101,6 +101,8 @@ func TestClientHTTPBoundary(t *testing.T) {
 			`{"after":"AAAAAAAAAAAAAAAAAAAAAB"}`, `{"After":"AAAAAAAAAAAAAAAAAAAAAA"}`,
 			`{"after":"AAAAAAAAAAAAAAAAAAAAAA","after":"AAAAAAAAAAAAAAAAAAAAAA"}`,
 			`{"after":"AAAAAAAAAAAAAAAAAAAAAA","limit":25}`,
+			`{"view":""}`, `{"view":null}`, `{"view":"Internal"}`, `{"view":"trusted "}`, `{"view":{}}`,
+			`{"view":"pending"}`, `{"view":"all","view":"notes"}`, `{"view":"notes","after":null}`,
 		},
 		"send": {`{"key":"a","body":"b"}`, `{"threadId":"t","key":"a","body":"b","replyTo":null}`, `{"threadId":"t","key":"a","body":"b","replyTo":""}`, `{"threadId":"t","key":"a","body":"` + strings.Repeat("x", 513) + `"}`},
 		"read": {`{"id":"m"}`, `{"threadID":"t","id":"m"}`},
@@ -492,10 +494,10 @@ func TestPersistentClientConsent(t *testing.T) {
 	}
 	note := accepted.Clients[0].Thread.Messages[0]
 	item := inbox(1)[0]
-	if len(item) != 5 || item["threadId"] != thread || item["id"] != note.ID || item["from"] != "@sam/muse" || item["at"] != note.At.UTC().Format(time.RFC3339Nano) || item["replyTo"] != "" {
+	if len(item) != 7 || item["origin"] != "trusted" || item["kind"] != "request" || item["threadId"] != thread || item["id"] != note.ID || item["from"] != "@sam/muse" || item["at"] != note.At.UTC().Format(time.RFC3339Nano) || item["replyTo"] != "" {
 		t.Fatal("incorrect metadata")
 	}
-	fields := responseFields(t, checkResponse(t, h, read(note.ID), 200), 6)
+	fields := responseFields(t, checkResponse(t, h, read(note.ID), 200), 8)
 	if fields["body"] != "note" || fields["id"] != note.ID || fields["threadId"] != thread {
 		t.Fatal("wrong note")
 	}

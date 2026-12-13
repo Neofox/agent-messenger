@@ -12,6 +12,7 @@ import (
 
 	"agent-messenger/internal/clientid"
 	"agent-messenger/internal/identity"
+	"agent-messenger/internal/inbox"
 )
 
 func clientHeaders(r *http.Request) bool {
@@ -109,6 +110,7 @@ type clientCommand struct {
 		Scope string `json:"scope"`
 	}
 	inbox *struct {
+		View  string `json:"view"`
 		After string `json:"after"`
 	}
 	read struct {
@@ -145,7 +147,13 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 	case "identity":
 		return decode(&c.identity) && (c.identity.Scope == "read" || c.identity.Scope == "send" || c.identity.Scope == "listen")
 	case "inbox":
-		return decode(&c.inbox) && c.inbox != nil && (c.inbox.After == "" || canonicalBase64(c.inbox.After, 16))
+		if !decode(&c.inbox) || c.inbox == nil {
+			return false
+		}
+		if c.inbox.View == "" {
+			c.inbox.View = "all"
+		}
+		return inbox.ValidView(c.inbox.View) && (c.inbox.After == "" || canonicalBase64(c.inbox.After, 16))
 	case "threads":
 		var empty *struct{}
 		return decode(&empty) && empty != nil
@@ -170,6 +178,8 @@ func (c *clientCommand) digests() clientid.Digests {
 // The metadata type has no body field, even when a future registry call
 // supplies one. Only a successful single-message read can include text.
 type clientMetadata struct {
+	Origin   string    `json:"origin"`
+	Kind     string    `json:"kind"`
 	ThreadID string    `json:"threadId"`
 	ID       string    `json:"id"`
 	From     string    `json:"from"`
@@ -178,7 +188,46 @@ type clientMetadata struct {
 }
 
 func metadata(m identity.ClientMessage) clientMetadata {
-	return clientMetadata{ThreadID: m.ThreadID, ID: m.ID, From: m.From, At: m.At, ReplyTo: m.ReplyTo}
+	return clientMetadata{
+		Origin: m.Origin, Kind: m.Kind, ThreadID: m.ThreadID, ID: m.ID,
+		From: m.From, At: m.At, ReplyTo: m.ReplyTo,
+	}
+}
+
+type clientPage[T any] struct {
+	Items     []T    `json:"items"`
+	Remaining int    `json:"remaining"`
+	Next      string `json:"next,omitempty"`
+}
+
+// Live approval receipts have neither a message target nor an acknowledgement.
+type contactReceipt struct {
+	Kind     string `json:"kind"`
+	ThreadID string `json:"threadId"`
+	Peer     string `json:"peer"`
+}
+
+func (s *Service) clientInbox(ctx context.Context, token, view, after string) (any, error) {
+	if view == "system" {
+		page, err := s.registry.ClientNotices(ctx, token, after)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]contactReceipt, len(page.Items))
+		for i, n := range page.Items {
+			items[i] = contactReceipt{Kind: "contact_approved", ThreadID: n.ThreadID, Peer: n.Peer}
+		}
+		return clientPage[contactReceipt]{items, page.Remaining, page.Next}, nil
+	}
+	page, err := s.registry.ClientInbox(ctx, token, view, after)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]clientMetadata, len(page.Items))
+	for i, m := range page.Items {
+		items[i] = metadata(m)
+	}
+	return clientPage[clientMetadata]{items, page.Remaining, page.Next}, nil
 }
 
 type clientLink struct {
@@ -231,19 +280,7 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 		}
 		return map[string][]clientLink{"items": items}, nil
 	case "inbox":
-		page, err := s.registry.ClientInbox(ctx, token, c.inbox.After)
-		if err != nil {
-			return nil, err
-		}
-		items := make([]clientMetadata, len(page.Items))
-		for i, m := range page.Items {
-			items[i] = metadata(m)
-		}
-		return struct {
-			Items     []clientMetadata `json:"items"`
-			Remaining int              `json:"remaining"`
-			Next      string           `json:"next,omitempty"`
-		}{items, page.Remaining, page.Next}, nil
+		return s.clientInbox(ctx, token, c.inbox.View, c.inbox.After)
 	case "ack":
 		if err := s.registry.ClientAck(ctx, token, c.read.ThreadID, c.read.ID); err != nil {
 			return nil, err

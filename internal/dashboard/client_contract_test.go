@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"agent-messenger/internal/inbox"
 )
 
 type contractObject = map[string]any
@@ -198,7 +200,7 @@ func TestClientContractHTTP(t *testing.T) {
 }
 
 // Compare the fields actually exchanged with the closed shapes in the document.
-func checkContractFields(t *testing.T, doc, schema, data contractObject, optional string) {
+func checkContractFields(t *testing.T, doc, schema, data contractObject, optional ...string) {
 	t.Helper()
 	props := contractAt(t, schema, "properties")
 	required, _ := schema["required"].([]any)
@@ -206,9 +208,9 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 		t.Fatal("expected a closed JSON object")
 	}
 	wantRequired := len(props)
-	if optional != "" {
-		if props[optional] == nil {
-			t.Fatalf("missing optional field %s", optional)
+	for _, field := range optional {
+		if props[field] == nil {
+			t.Fatalf("missing optional field %s", field)
 		}
 		wantRequired--
 	}
@@ -220,7 +222,7 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 		if _, ok := field["$ref"]; ok {
 			field = contractRef(t, doc, field, "schemas")
 		}
-		if name == "replyTo" && optional != "replyTo" {
+		if name == "replyTo" && !slices.Contains(optional, "replyTo") {
 			choices := []any{contractObject{"const": ""}, contractObject{"$ref": "#/components/schemas/RecordId"}}
 			if !reflect.DeepEqual(field["oneOf"], choices) {
 				t.Fatal("unexpected incoming replyTo schema")
@@ -241,13 +243,29 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			if !ok || field["type"] != "array" {
 				t.Fatal("expected metadata array")
 			}
-			if optional == "next" && (field["maxItems"] != float64(25) || len(items) > 25) {
+			if slices.Contains(optional, "next") && (field["maxItems"] != float64(25) || len(items) > 25) {
 				t.Fatal("expected at most 25 metadata entries")
 			}
-			metadata := contractRef(t, doc, contractAt(t, field, "items"), "schemas")
+			var record contractObject
+			if slices.Contains(optional, "next") {
+				choices := []any{
+					contractObject{"items": contractObject{"$ref": "#/components/schemas/Metadata"}},
+					contractObject{"items": contractObject{"$ref": "#/components/schemas/ContactReceipt"}},
+				}
+				if !reflect.DeepEqual(field["anyOf"], choices) {
+					t.Fatal("expected homogeneous message or receipt pages")
+				}
+				name := "Metadata"
+				if len(items) > 0 && items[0].(contractObject)["kind"] == "contact_approved" {
+					name = "ContactReceipt"
+				}
+				record = contractAt(t, doc, "components", "schemas", name)
+			} else {
+				record = contractRef(t, doc, contractAt(t, field, "items"), "schemas")
+			}
 			for _, item := range items {
 				entry, _ := item.(contractObject)
-				checkContractFields(t, doc, metadata, entry, "")
+				checkContractFields(t, doc, record, entry)
 				if _, ok := entry["body"]; ok {
 					t.Fatal("message text in metadata")
 				}
@@ -260,6 +278,10 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			if name == "body" {
 				if field["x-maxUtf8Bytes"] != float64(512) || len(text) > 512 {
 					t.Fatal("incorrect UTF-8 byte limit")
+				}
+			} else if fixed, ok := field["const"]; ok {
+				if text != fixed {
+					t.Fatal("wrong constant")
 				}
 			} else if options, ok := field["enum"].([]any); ok {
 				if !slices.Contains(options, value) {
@@ -274,7 +296,7 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 		}
 	}
 	for name := range props {
-		mandatory := name != optional
+		mandatory := !slices.Contains(optional, name)
 		if slices.Contains(required, any(name)) != mandatory || mandatory && data[name] == nil {
 			t.Fatal("required fields differ from exchange")
 		}
@@ -293,22 +315,38 @@ func contractExchange(t *testing.T, h handler) func(*http.Request) contractObjec
 			t.Fatal("bad request fixture")
 		}
 		requestSchema := clientContractSchema(t, doc, contractAt(t, op, "requestBody"))
-		var optionalRequest, optionalResponse string
+		var optionalRequest, optionalResponse []string
 		switch r.URL.Path {
 		case "/api/client/send":
-			optionalRequest = "replyTo"
+			optionalRequest = []string{"replyTo"}
 		case "/api/client/inbox":
-			optionalRequest, optionalResponse = "after", "next"
+			optionalRequest, optionalResponse = []string{"view", "after"}, []string{"next"}
 		}
-		checkContractFields(t, doc, requestSchema, input, optionalRequest)
+		checkContractFields(t, doc, requestSchema, input, optionalRequest...)
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		w := checkResponse(t, h, r, 200)
 		if w.Header().Get("Content-Type") != "application/json" || json.Unmarshal(w.Body.Bytes(), &output) != nil {
 			t.Fatal("expected JSON result")
 		}
 		responseSchema := clientContractSchema(t, doc, contractAt(t, op, "responses", "200"))
-		checkContractFields(t, doc, responseSchema, output, optionalResponse)
+		checkContractFields(t, doc, responseSchema, output, optionalResponse...)
 		return output
+	}
+}
+
+func TestInboxViewContract(t *testing.T) {
+	doc := loadClientContract(t)
+	op := contractAt(t, doc, "paths", "/api/client/inbox", "post")
+	request := clientContractSchema(t, doc, contractAt(t, op, "requestBody"))
+	view := contractAt(t, request, "properties", "view")
+	values, ok := view["enum"].([]any)
+	if !ok || view["default"] != "all" || len(values) != len(inbox.Views()) {
+		t.Fatal("incorrect inbox views or default")
+	}
+	for _, name := range inbox.Views() {
+		if !slices.Contains(values, any(name)) {
+			t.Fatalf("missing view %q", name)
+		}
 	}
 }
 
@@ -346,6 +384,65 @@ func TestClientInboxPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkResponse(t, h, clientRequest("inbox", b.read, after), 403)
+}
+
+func TestClientInboxViews(t *testing.T) {
+	h, _ := accountHandler(t)
+	ctx, s := t.Context(), h.service
+	a := approvedClient(t, h, "alex", "system")
+	b := approvedClient(t, h, "sam", "muse")
+	thread := startContact(t, h, "alex", a, "@sam/muse", "start")
+	post := contractExchange(t, h)
+	list := func(key, view string, count int) []any {
+		t.Helper()
+		page := post(clientRequest("inbox", key, fmt.Sprintf(`{"view":%q}`, view)))
+		items := page["items"].([]any)
+		if len(page) != 2 || page["remaining"] != float64(0) || len(items) != count {
+			t.Fatalf("unexpected page for %s", view)
+		}
+		return items
+	}
+	for _, view := range []string{"requests", "trusted", "system"} {
+		list(a.read, view, 0)
+		list(b.read, view, 0)
+	}
+	if err := s.registry.DecidePair(ctx, s.tokens["sam"], thread, "accept"); err != nil {
+		t.Fatal(err)
+	}
+	notice := list(a.read, "system", 1)[0]
+	if !reflect.DeepEqual(notice, contractObject{"kind": "contact_approved", "threadId": thread, "peer": "@sam/muse"}) {
+		t.Fatal("unexpected system notice")
+	}
+	list(a.read, "all", 0)
+	list(b.read, "system", 0)
+	first := list(b.read, "requests", 1)[0].(contractObject)
+	if first["kind"] != "request" || first["origin"] != "trusted" || first["from"] != "@alex/system" {
+		t.Fatal("ordinary peer misclassified")
+	}
+	for _, m := range []struct{ kind, view, reply string }{{"note", "notes", ""}, {"reply", "replies", first["id"].(string)}} {
+		if _, err := s.registry.SendDirect(ctx, a.send, thread, m.kind, "contact_approved", m.reply); err != nil {
+			t.Fatal(err)
+		}
+		if item := list(b.read, m.view, 1)[0].(contractObject); item["kind"] != m.kind || item["replyTo"] != m.reply {
+			t.Fatal("incorrect message kind")
+		}
+	}
+	list(b.read, "internal", 0)
+	list(b.read, "trusted", 3)
+	after := func(view string) *http.Request {
+		return clientRequest("inbox", b.read, fmt.Sprintf(`{"view":%q,"after":%q}`, view, first["id"]))
+	}
+	checkResponse(t, h, after("notes"), 403)
+	checkResponse(t, h, after("system"), 403)
+	if len(post(after("trusted"))["items"].([]any)) != 2 {
+		t.Fatal("missing later messages")
+	}
+	if err := s.registry.DecidePair(ctx, s.tokens["sam"], thread, "disconnect"); err != nil {
+		t.Fatal(err)
+	}
+	list(a.read, "system", 0)
+	list(b.read, "trusted", 0)
+	checkResponse(t, h, clientRequest("inbox", a.read, fmt.Sprintf(`{"view":"system","after":%q}`, thread)), 403)
 }
 
 func TestClientContractExchange(t *testing.T) {
