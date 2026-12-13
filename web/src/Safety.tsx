@@ -41,7 +41,7 @@ export function Safety(props: {
                 return <li>
                   <div>
                     <strong>{row().label}</strong>
-                    <small>{row().used} of {limits()[limit]} {unit} in the last hour</small>
+                    <small>{row().used}{scope !== "thread" && " of " + limits()[limit]} {unit} in the last hour</small>
                     <Show when={stopped() || row().blocked}>
                       <small class={c.stopped}>{stopped() ? "Stopped" : "Blocked by another stop"}</small>
                     </Show>
@@ -79,7 +79,7 @@ function LimitForm(props: { current: AutomationLimits; busy: boolean; save: (lim
 
   return <section class={s.panel + " " + c.panel}>
     <h2 id={id}><Gauge size={21} aria-hidden="true" />Automation limits</h2>
-    <p>These rolling limits apply across your projects. Shared conversations use the lower turn and speaker change limits.</p>
+    <p>These rolling limits apply across your projects. Household conversations between two owners use the lower limits for turns and rapid speaker changes.</p>
     <form method="post" aria-labelledby={id} onSubmit={event => {
       event.preventDefault();
       if (props.busy || !changed()) return;
@@ -97,7 +97,6 @@ function LimitForm(props: { current: AutomationLimits; busy: boolean; save: (lim
             min={1} max={max} step={1} required aria-invalid={invalid()}
             aria-describedby={field + "-hint" + (invalid() ? " " + field + "-error" : "")}
             onInvalid={() => setInvalid(true)}
-            onBlur={e => setInvalid(!e.currentTarget.validity.valid)}
             onInput={e => {
               if (e.currentTarget.validity.valid) setInvalid(false);
               setDraft({ ...draft(), [key]: e.currentTarget.valueAsNumber });

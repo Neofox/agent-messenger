@@ -970,8 +970,18 @@ GROUP BY m.scope, m.room HAVING count(*) >= 2
     AND NOT EXISTS (SELECT 1 FROM stopped_rooms r WHERE r.scope = sqlc.arg(scope) AND r.room = sqlc.arg(room));
 
 -- name: RecentSpeakers :many
-SELECT sender_id, at_ns FROM automation_posts
-WHERE scope = ? AND room = ? AND at_ns > ? ORDER BY position;
+-- A change belongs to the newer post. Its immediate predecessor can be
+-- outside the hourly window, so look it up by room and committed position.
+SELECT p.sender_id, CAST(CASE WHEN p.at_ns > sqlc.arg(burst_cutoff) THEN coalesce(p.sender_id <>
+    CASE WHEN p.scope = 'thread' THEN (
+        SELECT d.sender_id FROM direct_messages d WHERE d.thread_id = p.room AND d.sequence < p.position
+        ORDER BY d.sequence DESC LIMIT 1
+    ) ELSE (
+        SELECT g.sender_id FROM group_messages g WHERE g.group_id = p.room AND g.position = p.position - 1
+    ) END, 0) ELSE 0 END AS INTEGER) AS changed
+FROM automation_posts p
+WHERE p.scope = sqlc.arg(scope) AND p.room = sqlc.arg(room) AND p.at_ns > sqlc.arg(hour_cutoff)
+ORDER BY p.position;
 
 -- name: SenderAllowance :one
 SELECT l.messages, l.executions, a.owner_id, CAST(coalesce(t.project,'') AS TEXT) AS project,

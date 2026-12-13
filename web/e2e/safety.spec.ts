@@ -30,6 +30,8 @@ test("Safety binds immediate stops, confirmed resumes and limits to the owner se
   await page.reload();
   await button("Safety").click();
   await expect(page.getByRole("heading", { name: "Emergency stops" })).toBeVisible();
+  await expect(page.getByText("4 turns in the last hour", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Household.*lower limits/i)).toBeVisible();
   await button("Stop kite").press("Enter");
   await expect(page.getByText("Blocked by another stop")).toBeVisible();
   await button("Resume kite").click();

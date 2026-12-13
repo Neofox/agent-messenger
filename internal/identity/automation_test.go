@@ -266,3 +266,31 @@ func TestAutomationStopRollback(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomationBurstAcrossHourBoundary(t *testing.T) {
+	ctx := t.Context()
+	r, a, b, _, _ := groupClients(t)
+	now := r.now()
+	r.now = func() time.Time { return now }
+	setLimits(t, r, a, AutomationLimits{Messages: 50, Turns: 2, Burst: 1, Executions: 1})
+	thread := shareThread(t, r, a, b, "open")
+	g := activeGroup(t, r, a, b)
+	postGroup(t, r, a, g, "a", "hello", "")
+	now = now.Add(time.Hour - time.Second)
+	if _, err := r.SendDirect(ctx, b.Keys.Send, thread, "reply", "hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	postGroup(t, r, b, g, "b", "hello", "")
+	now = now.Add(2 * time.Second)
+	// The first post no longer counts as a turn. The change to B is still
+	// only two seconds old, so another change must wait 28 more seconds.
+	if _, err := r.SendDirect(ctx, a.Keys.Send, thread, "last", "hello", ""); err != ErrDenied {
+		t.Fatal("hour cutoff reset the burst counter", err)
+	}
+	denyPost(t, r, a.Keys.Send, g, "c", "hello", "")
+	now = now.Add(28 * time.Second)
+	if _, err := r.SendDirect(ctx, a.Keys.Send, thread, "last", "hello", ""); err != nil {
+		t.Fatal("expired post still charged as an hourly turn", err)
+	}
+	postGroup(t, r, a, g, "c", "hello", "")
+}
