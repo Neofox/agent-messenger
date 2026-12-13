@@ -489,3 +489,23 @@ func TestApprovalReplyTombstones(t *testing.T) {
 		now = now.Add(time.Hour)
 	}
 }
+
+func TestApprovalAcceptanceClockRollback(t *testing.T) {
+	r, a, b, _, _ := groupClients(t)
+	thread := allowTasks(t, r, a, b, "open")
+	requested := r.now()
+	now := requested
+	r.now = func() time.Time { return now }
+	p := reservation(t, r, a, b, thread, "request")
+
+	now = requested.Add(-time.Nanosecond)
+	denyTask(t, r, b.Keys.Send, thread, p.TaskID, "yes", "accept", "")
+	checkApprovals(t, r, a.Owner)
+
+	now = requested
+	accepted := updateTask(t, r, b, thread, p.TaskID, "yes", "accept", "")
+	now = requested.Add(-time.Nanosecond)
+	if got := updateTask(t, r, b, thread, p.TaskID, "yes", "accept", ""); got != accepted {
+		t.Fatal("clock rollback changed an existing acceptance")
+	}
+}

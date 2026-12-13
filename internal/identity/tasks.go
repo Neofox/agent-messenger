@@ -206,7 +206,7 @@ func (r *Registry) postTask(ctx context.Context, sendKey, threadID, key string, 
 			if now.UnixNano() >= task.DeadlineNs || task.State == "stopped" || task.State == "expired" {
 				return ErrDenied
 			}
-			if err := post.checkApproval(ctx, q, contact, task); err != nil {
+			if err := post.checkApproval(ctx, q, contact, task, now); err != nil {
 				return err
 			}
 			if id != "" {
@@ -294,7 +294,7 @@ func (p taskPost) allowed(current string, requester bool) bool {
 
 // Apply the same operation and target checks to new posts and retries.
 // Only acceptance, decline and cancellation are shared with ordinary tasks.
-func (p taskPost) checkApproval(ctx context.Context, q *dbgen.Queries, contact dbgen.TaskContact, task dbgen.ThreadTaskRow) error {
+func (p taskPost) checkApproval(ctx context.Context, q *dbgen.Queries, contact dbgen.TaskContact, task dbgen.ThreadTaskRow, now time.Time) error {
 	if task.Decision == "" {
 		if p.proposal != "" {
 			return ErrDenied
@@ -308,6 +308,12 @@ func (p taskPost) checkApproval(ctx context.Context, q *dbgen.Queries, contact d
 	switch p.state {
 	case "requested":
 		if p.proposal != row.Body {
+			return ErrDenied
+		}
+	case "accepted":
+		// A new review must not age out before the proposal. Exact retries
+		// keep the timestamp of the original acceptance.
+		if !row.AcceptedID.Valid && now.UnixNano() < row.AtNs {
 			return ErrDenied
 		}
 	case "completed":
