@@ -122,7 +122,11 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	case "tasks":
 		return c.tasks(ctx, key, c.args[0])
 	case "task-inbox":
-		return c.taskInbox(ctx, key, c.inboxArgs)
+		return c.taskInbox(ctx, key, c.fields)
+	case "approval-request":
+		return c.appendMessage(ctx, c.action, key, c.fields)
+	case "approval-execute":
+		return c.taskReply(ctx, c.action, key, c.fields)
 	case "task-request":
 		return c.appendMessage(ctx, c.action, key, map[string]string{"threadId": c.args[0], "key": c.args[1], "deadline": c.args[2], "body": value})
 	case "task-update":
@@ -130,7 +134,7 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		if taskNeedsResult(c.args[3]) {
 			request["result"] = value
 		}
-		return c.taskUpdate(ctx, key, request)
+		return c.taskReply(ctx, c.action, key, request)
 	case "groups":
 		return c.groups(ctx, key)
 	case "group-start":
@@ -152,7 +156,7 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	case "start":
 		return c.start(ctx, key, c.args[0], c.args[1], value)
 	case "inbox":
-		return c.inbox(ctx, key, c.inboxArgs)
+		return c.inbox(ctx, key, c.fields)
 	case "history", "group-inbox", "group-history":
 		var anchor string
 		if len(c.args) == 2 {

@@ -9,7 +9,7 @@ func Scope(route string) string {
 	case "threads", "inbox", "history", "sent", "read", "ack", "counts", "shares", "fetch", "tasks", "task-inbox",
 		"groups", "group-inbox", "group-history", "group-read", "group-ack", "group-shares", "group-fetch":
 		return "read"
-	case "start", "send", "share", "unshare", "task-request", "task-update",
+	case "start", "send", "share", "unshare", "task-request", "task-update", "approval-request", "approval-execute",
 		"group-start", "group-send", "group-share", "group-unshare":
 		return "send"
 	case "wait":

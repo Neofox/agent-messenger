@@ -91,11 +91,39 @@ func TestTasksValidateMetadata(t *testing.T) {
 	changed := strings.Replace(page, `"latest":"`+messageID, `"latest":"`+historyOutgoingID, 1)
 	accepted := strings.Replace(changed, "requested", "accepted", 1)
 	other := strings.ReplaceAll(taskItemJSON, messageID, historyOutgoingID)
+	approval := func(state, status string) string {
+		base := changed
+		if state == "requested" {
+			base = page
+		}
+		return strings.Replace(base, `"state":"requested"`, `"state":"`+state+`","approval":"`+status+`"`, 1)
+	}
 	for _, tc := range []struct {
 		name, response string
 		ok             bool
 	}{
 		{"requested", page, true},
+		{"review", approval("requested", "review"), true},
+		{"pending", approval("accepted", "pending"), true},
+		{"approved", approval("accepted", "approved"), true},
+		{"refused", approval("stopped", "refused"), true},
+		{"withdrawn", approval("stopped", "withdrawn"), true},
+		{"used", approval("completed", "used"), true},
+		{"stopped", approval("stopped", "closed"), true},
+		{"declined proposal", approval("declined", "closed"), true},
+		{"cancelled proposal", approval("cancelled", "closed"), true},
+		{"expired proposal", approval("expired", "closed"), true},
+		{"null approval", strings.Replace(page, "}]", `,"approval":null}]`, 1), false},
+		{"empty approval", approval("requested", ""), false},
+		{"unknown approval", approval("accepted", "other"), false},
+		{"unreviewed", approval("requested", "approved"), false},
+		{"already reviewed", approval("accepted", "review"), false},
+		{"still pending", approval("completed", "pending"), false},
+		{"failed proposal", approval("failed", "closed"), false},
+		{"unconsumed", approval("completed", "approved"), false},
+		{"cancelled after use", approval("cancelled", "used"), false},
+		{"refused without review", strings.Replace(approval("stopped", "refused"), historyOutgoingID, messageID, 1), false},
+		{"leaked venue", strings.Replace(approval("accepted", "approved"), "}]", `,"venue":"juniper"}]`, 1), false},
 		{"outgoing", strings.Replace(page, "@alex/muse", "@alex/nova", 1), true},
 		{"accepted", accepted, true},
 		{"declined", strings.Replace(changed, "requested", "declined", 1), true},

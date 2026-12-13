@@ -2,6 +2,7 @@ package agentclient
 
 import (
 	"context"
+	"encoding/json/v2"
 	"time"
 
 	"agent-messenger/internal/clientapi"
@@ -22,11 +23,24 @@ func validTaskUpdate(thread, task, key, action string) bool {
 		(action == "accept" || action == "decline" || action == "cancel" || taskNeedsResult(action))
 }
 
-func (c client) taskUpdate(ctx context.Context, key string, args map[string]string) (any, error) {
+func validApprovalArgs(route string, a map[string]string) bool {
+	if len(a) != 5 || !clientapi.ValidID(a["threadId"]) || !clientapi.ValidRetryKey(a["key"]) {
+		return false
+	}
+	switch route {
+	case "approval-request":
+		return clientapi.ValidProposal(a["venue"], a["slot"], a["deadline"])
+	case "approval-execute":
+		return clientapi.ValidID(a["taskId"]) && clientapi.ValidReservation(a["venue"], a["slot"])
+	}
+	return false
+}
+
+func (c client) taskReply(ctx context.Context, route, key string, args map[string]string) (any, error) {
 	var out struct {
 		ID string `json:"id"`
 	}
-	if err := c.post(ctx, "task-update", key, args, &out); err != nil {
+	if err := c.post(ctx, route, key, args, &out); err != nil {
 		return nil, err
 	}
 	if !clientapi.ValidID(out.ID) || out.ID == args["taskId"] {
@@ -35,12 +49,43 @@ func (c client) taskUpdate(ctx context.Context, key string, args map[string]stri
 	return out, nil
 }
 
+// Absence means an ordinary task. Explicit null and empty values are invalid.
+type approvalStatus string
+
+func (a *approvalStatus) UnmarshalJSON(data []byte) error {
+	var value string
+	if json.Unmarshal(data, &value) != nil || value == "" {
+		return errUnavailable
+	}
+	*a = approvalStatus(value)
+	return nil
+}
+
 type taskItem struct {
-	ID       string `json:"id"`
-	From     string `json:"from"`
-	Deadline string `json:"deadline"`
-	State    string `json:"state"`
-	Latest   string `json:"latest"`
+	ID       string         `json:"id"`
+	From     string         `json:"from"`
+	Deadline string         `json:"deadline"`
+	State    string         `json:"state"`
+	Latest   string         `json:"latest"`
+	Approval approvalStatus `json:"approval,omitempty"`
+}
+
+func (t taskItem) validApproval() bool {
+	switch t.Approval {
+	case "":
+		return true
+	case "review":
+		return t.State == "requested"
+	case "pending", "approved":
+		return t.State == "accepted"
+	case "refused", "withdrawn":
+		return t.State == "stopped" && t.Latest != t.ID
+	case "used":
+		return t.State == "completed"
+	case "closed":
+		return t.State == "declined" || t.State == "cancelled" || t.State == "expired" || t.State == "stopped"
+	}
+	return false
 }
 
 func (t taskItem) validState(enabled bool) bool {
@@ -63,7 +108,7 @@ type taskMessages map[string]bool
 
 func (seen taskMessages) add(t taskItem, enabled bool) bool {
 	if !clientapi.ValidID(t.ID) || !clientapi.ValidID(t.Latest) || seen[t.ID] || seen[t.Latest] ||
-		!validTaskDeadline(t.Deadline) || !t.validState(enabled) {
+		!validTaskDeadline(t.Deadline) || !t.validState(enabled) || !t.validApproval() {
 		return false
 	}
 	seen[t.ID], seen[t.Latest] = true, true

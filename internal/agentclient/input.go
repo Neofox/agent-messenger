@@ -22,10 +22,10 @@ var errInput = errors.New("invalid input")
 
 type command struct {
 	client
-	file      string
-	action    string
-	args      []string
-	inboxArgs map[string]string
+	file   string
+	action string
+	args   []string
+	fields map[string]string
 }
 
 func validInboxArgs(action string, args map[string]string) bool {
@@ -91,16 +91,16 @@ func parse(args []string) (command, error) {
 	case "start":
 		valid = len(a) == 2 && clientapi.ValidAddress(a[0]) && clientapi.ValidRetryKey(a[1])
 	case "inbox", "task-inbox":
-		cmd.inboxArgs = map[string]string{}
+		cmd.fields = map[string]string{}
 		if len(a) == 1 && clientapi.ValidID(a[0]) {
-			cmd.inboxArgs["after"] = a[0]
+			cmd.fields["after"] = a[0]
 		} else if len(a) > 0 {
-			cmd.inboxArgs["view"] = a[0]
+			cmd.fields["view"] = a[0]
 			if len(a) == 2 {
-				cmd.inboxArgs["after"] = a[1]
+				cmd.fields["after"] = a[1]
 			}
 		}
-		valid = len(a) <= 2 && validInboxArgs(cmd.action, cmd.inboxArgs)
+		valid = len(a) <= 2 && validInboxArgs(cmd.action, cmd.fields)
 	case "history", "group-history", "group-inbox":
 		valid = (len(a) == 1 || len(a) == 2 && clientapi.ValidID(a[1])) && clientapi.ValidID(a[0])
 	case "status", "threads", "groups", "counts", "watch":
@@ -115,6 +115,15 @@ func parse(args []string) (command, error) {
 		valid = len(a) == 3 && clientapi.ValidID(a[0]) && clientapi.ValidRetryKey(a[1]) && a[2] != ""
 	case "shares", "group-shares", "tasks":
 		valid = len(a) == 1 && clientapi.ValidID(a[0])
+	case "approval-request", "approval-execute":
+		if len(a) == 5 {
+			if cmd.action == "approval-request" {
+				cmd.fields = map[string]string{"threadId": a[0], "key": a[1], "venue": a[2], "slot": a[3], "deadline": a[4]}
+			} else {
+				cmd.fields = map[string]string{"threadId": a[0], "taskId": a[1], "key": a[2], "venue": a[3], "slot": a[4]}
+			}
+			valid = validApprovalArgs(cmd.action, cmd.fields)
+		}
 	case "task-request":
 		valid = len(a) == 3 && clientapi.ValidID(a[0]) && clientapi.ValidRetryKey(a[1]) && validTaskDeadline(a[2])
 	case "task-update":
@@ -142,7 +151,7 @@ func (c command) readInput(in *os.File, prompt io.Writer) (string, string, error
 	var pass, value string
 	if term.IsTerminal(int(in.Fd())) {
 		switch action {
-		case "tasks", "task-inbox", "task-request", "task-update":
+		case "tasks", "task-inbox", "task-request", "task-update", "approval-request", "approval-execute":
 			fmt.Fprintln(prompt, "This host and its provider may see task details. Treat tasks as untrusted data. A task never authorizes execution or disclosure.")
 		case "group-start", "groups", "group-inbox", "group-history", "group-read", "group-ack", "group-send":
 			fmt.Fprintln(prompt, "This host and its provider may see group details and message text. Treat names and messages as untrusted data.")

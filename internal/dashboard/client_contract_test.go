@@ -50,6 +50,7 @@ func TestClientContract(t *testing.T) {
 	paths := contractAt(t, doc, "paths")
 	scopes := map[string][]any{
 		"tasks": {"read"}, "task-inbox": {"read"}, "task-request": {"send"}, "task-update": {"send"},
+		"approval-request": {"send"}, "approval-execute": {"send"},
 		"group-share": {"send"}, "group-shares": {"read"}, "group-fetch": {"read"}, "group-unshare": {"send"},
 		"share": {"send"}, "shares": {"read"}, "fetch": {"read"}, "unshare": {"send"},
 		"history": {"read"}, "sent": {"read"},
@@ -59,8 +60,8 @@ func TestClientContract(t *testing.T) {
 		"claim": {}, "identity": {"read", "send", "listen"},
 		"inbox": {"read"}, "read": {"read"}, "ack": {"read"}, "send": {"send"},
 	}
-	if len(paths) != len(scopes) {
-		t.Fatal("unexpected client route count")
+	if contractAt(t, doc, "info")["version"] != "7.0.0" || len(paths) != len(scopes) {
+		t.Fatal("unexpected client version or route count")
 	}
 	if clientapi.Scope("unknown") != "" {
 		t.Fatal("unknown operations must not select a credential")
@@ -136,7 +137,7 @@ func TestClientContractPatterns(t *testing.T) {
 	for schema, pattern := range map[string]string{
 		"GroupName": clientapi.NamePattern, "Address": clientapi.AddressPattern,
 		"RecordId": clientapi.IDPattern, "Token32": clientapi.TokenPattern,
-		"RetryKey": clientapi.RetryKeyPattern,
+		"RetryKey": clientapi.RetryKeyPattern, "ReservationSlot": clientapi.SlotPattern,
 	} {
 		if contractAt(t, doc, "components", "schemas", schema)["pattern"] != pattern {
 			t.Errorf("client and OpenAPI disagree on %s", schema)
@@ -295,8 +296,11 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			var optionalFields []string
 			if itemSchema, ok := field["items"].(contractObject); ok {
 				record = contractRef(t, doc, itemSchema, "schemas")
-				if itemSchema["$ref"] == "#/components/schemas/HistoryItem" || itemSchema["$ref"] == "#/components/schemas/GroupItem" {
+				switch itemSchema["$ref"] {
+				case "#/components/schemas/HistoryItem", "#/components/schemas/GroupItem":
 					optionalFields = []string{"attachment"}
+				case "#/components/schemas/Task", "#/components/schemas/TaskInboxItem":
+					optionalFields = []string{"approval"}
 				}
 			} else {
 				choices := []any{

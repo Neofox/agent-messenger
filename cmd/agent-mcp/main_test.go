@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-messenger/internal/clientapi"
+
 	"filippo.io/age"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -396,6 +398,7 @@ func TestDiscovery(t *testing.T) {
 		"ack": "id threadId", "read": "id threadId", "share": "files key kind name threadId",
 		"shares": "threadId", "fetch": "id path threadId", "unshare": "id threadId",
 		"history": "threadId", "sent": "id threadId",
+		"approval-request": "deadline key slot threadId venue", "approval-execute": "key slot taskId threadId venue",
 		"tasks": "threadId", "task-inbox": "", "task-request": "body deadline key threadId", "task-update": "action key taskId threadId",
 		"group-start": "key name peers", "group-send": "audience body groupId key", "groups": "",
 		"group-inbox": "groupId", "group-history": "groupId", "group-read": "groupId id", "group-ack": "groupId id",
@@ -407,9 +410,9 @@ func TestDiscovery(t *testing.T) {
 		delete(want, tool.Name)
 		s, a := tool.InputSchema, tool.Annotations
 		group := strings.HasPrefix(tool.Name, "group")
-		task := strings.HasPrefix(tool.Name, "task")
-		destructive := tool.Name == "ack" || tool.Name == "unshare" || tool.Name == "group-ack" || tool.Name == "group-unshare" || tool.Name == "task-update"
-		readOnly := !destructive && tool.Name != "start" && tool.Name != "send" && tool.Name != "share" && tool.Name != "group-start" && tool.Name != "group-send" && tool.Name != "group-share" && tool.Name != "task-request"
+		task := strings.HasPrefix(tool.Name, "task") || strings.HasPrefix(tool.Name, "approval-")
+		destructive := tool.Name == "ack" || tool.Name == "unshare" || tool.Name == "group-ack" || tool.Name == "group-unshare" || tool.Name == "task-update" || tool.Name == "approval-execute"
+		readOnly := !destructive && tool.Name != "start" && tool.Name != "send" && tool.Name != "share" && tool.Name != "group-start" && tool.Name != "group-send" && tool.Name != "group-share" && tool.Name != "task-request" && tool.Name != "approval-request"
 		if !ok || tool.Description == "" || s.Type != "object" || s.AdditionalProperties == nil || *s.AdditionalProperties || s.Properties == nil {
 			t.Fatal("missing or open schema")
 		}
@@ -473,6 +476,16 @@ func TestDiscovery(t *testing.T) {
 			case "result":
 				if p.Type != "string" || p.MaxLength != 512 {
 					t.Fatal("missing result text bound")
+				}
+				continue
+			case "slot":
+				if p.Type != "string" || p.MaxLength != 20 || p.Pattern != clientapi.SlotPattern {
+					t.Fatal("missing UTC whole-minute reservation constraint")
+				}
+				continue
+			case "venue":
+				if p.Type != "string" || !slices.Equal(p.Enum, []string{"juniper", "willow"}) {
+					t.Fatal("missing simulated venue choices")
 				}
 				continue
 			case "deadline":
@@ -749,6 +762,23 @@ func TestHistoryAndSentCalls(t *testing.T) {
 }
 
 type toolExchange struct{ name, scope, args, result string }
+
+func TestApprovalCalls(t *testing.T) {
+	const thread = `"threadId":"-AAAAAAAAAAAAAAAAAAAAA"`
+	const task = `"taskId":"--AAAAAAAAAAAAAAAAAAAA"`
+	const fields = thread + `,"venue":"juniper","slot":"2032-02-29T12:00:00Z"`
+	const request = `{` + fields + `,"key":"-ask","deadline":"2032-02-29T11:59:59Z"}`
+	const execute = `{` + fields + `,` + task + `,"key":"-book"}`
+	testToolExchanges(t, []toolExchange{
+		{"approval-request", "send", request, `{"id":"--AAAAAAAAAAAAAAAAAAAA"}`},
+		{"approval-execute", "send", execute, `{"id":"BBBBBBBBBBBBBBBBBBBBBA"}`},
+	}, []string{
+		`{"name":"approval-request","arguments":` + execute + `}`,
+		`{"name":"approval-execute","arguments":` + request + `}`,
+		`{"name":"approval-request","arguments":` + strings.Replace(request, "juniper", marker, 1) + `}`,
+		`{"name":"approval-execute","arguments":{"approval":"PRIVATE_CANARY",` + execute[1:] + `}`,
+	})
+}
 
 func TestTaskCalls(t *testing.T) {
 	const thread = `"threadId":"-AAAAAAAAAAAAAAAAAAAAA"`

@@ -92,9 +92,17 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 }
 
 type clientCommand struct {
-	route string
-	group groupCommand
-	task  taskCommand
+	route    string
+	group    groupCommand
+	task     taskCommand
+	approval struct {
+		ThreadID string `json:"threadId"`
+		TaskID   string `json:"taskId"`
+		Key      string `json:"key"`
+		Venue    string `json:"venue"`
+		Slot     string `json:"slot"`
+		Deadline string `json:"deadline"`
+	}
 	claim struct {
 		Address    string `json:"address"`
 		Invitation string `json:"invitation"`
@@ -178,6 +186,15 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 		return json.Unmarshal(data, &c.upload, json.RejectUnknownMembers(true)) == nil && sharing.ValidUpload(c.upload)
 	case "task-inbox":
 		return decode(&c.taskInbox) && c.taskInbox != nil && (c.taskInbox.After == "" || clientapi.ValidID(c.taskInbox.After))
+	case "approval-request", "approval-execute":
+		a := &c.approval
+		if !decode(a) || !clientapi.ValidID(a.ThreadID) || !clientapi.ValidRetryKey(a.Key) {
+			return false
+		}
+		if route == "approval-request" {
+			return a.TaskID == "" && clientapi.ValidProposal(a.Venue, a.Slot, a.Deadline)
+		}
+		return a.Deadline == "" && clientapi.ValidID(a.TaskID) && clientapi.ValidReservation(a.Venue, a.Slot)
 	case "task-request", "task-update":
 		return c.task.decode(route, decode)
 	case "tasks", "shares":
@@ -293,7 +310,7 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 	result, err := s.runClientLocked(ctx, token, c)
 	if err == nil {
 		switch c.route {
-		case "task-request", "task-update", "send", "share", "ack", "group-send", "group-share", "group-ack":
+		case "approval-request", "approval-execute", "task-request", "task-update", "send", "share", "ack", "group-send", "group-share", "group-ack":
 			s.notifyInboxLocked()
 		}
 	}
@@ -327,6 +344,18 @@ func (s *Service) runClientLocked(ctx context.Context, token string, c clientCom
 		return s.registry.ClientTasks(ctx, token, c.thread.ThreadID)
 	case "task-inbox":
 		return s.registry.ClientTaskInbox(ctx, token, c.taskInbox.After)
+	case "approval-request", "approval-execute":
+		a := c.approval
+		var id string
+		if c.route == "approval-request" {
+			id, err = s.registry.RequestApproval(ctx, token, a.ThreadID, a.Key, a.Venue, a.Slot, a.Deadline)
+		} else {
+			id, err = s.registry.ExecuteApproval(ctx, token, a.ThreadID, a.TaskID, a.Key, a.Venue, a.Slot)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": id}, nil
 	case "task-request":
 		task := c.task.request
 		id, err := s.registry.RequestTask(ctx, token, task.ThreadID, task.Key, task.Deadline, task.Body)

@@ -56,6 +56,7 @@ func TestAgentProcess(t *testing.T) {
 	page[24] = "{" + metadata + "}"
 	const text = "  fixture reply  "
 	const deadline = "2026-12-14T12:00:00Z"
+	const slot = "2026-12-14T14:00:00Z"
 	token := func(b byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 	invitation, replacement, foreign := token(1), token(2), token(3)
 	var requests, sends atomic.Int32
@@ -143,6 +144,16 @@ func TestAgentProcess(t *testing.T) {
 				responseID = "cli_" + strings.Repeat("0", 64)
 			}
 			io.WriteString(w, `{"id":"`+responseID+`","address":"`+address+`"}`)
+		case "/api/client/approval-request":
+			if scope != "send" || len(q) != 5 || q["threadId"] != thread || q["key"] != "-propose" || q["venue"] != "willow" || q["slot"] != slot || q["deadline"] != deadline {
+				t.Error("unexpected proposal")
+			}
+			io.WriteString(w, `{"id":"`+message+`"}`)
+		case "/api/client/approval-execute":
+			if scope != "send" || len(q) != 5 || q["threadId"] != thread || q["taskId"] != message || q["key"] != "-book" || q["venue"] != "willow" || q["slot"] != slot {
+				t.Error("unexpected execution")
+			}
+			io.WriteString(w, `{"id":"`+sent+`"}`)
 		case "/api/client/task-request":
 			if scope != "send" || len(q) != 4 || q["threadId"] != thread || q["key"] != "-ask" || q["deadline"] != deadline || q["body"] != text {
 				t.Error("unexpected task request")
@@ -397,6 +408,8 @@ func TestAgentProcess(t *testing.T) {
 		run(false, input, "task-update", thread, message, "-complete", "complete")
 		run(false, input, "task-update", thread, message, "-fail", "fail")
 	}
+	run(false, pass+text+"\n", "approval-request", thread, "-propose", "willow", slot, deadline)
+	run(false, pass+text+"\n", "approval-execute", thread, message, "-book", "willow", slot)
 	run(false, pass+text+"\n", "tasks", thread)
 	run(false, pass+text+"\n", "task-inbox")
 	run(false, pass, "task-inbox", "all")
@@ -435,6 +448,9 @@ func TestAgentProcess(t *testing.T) {
 	if got := run(false, pass, "task-inbox"); got["error"] != "denied" {
 		t.Fatal("expected read denial")
 	}
+	if got := run(false, pass, "approval-execute", thread, message, "-book", "willow", slot); len(got) != 1 || got["error"] != "denied" {
+		t.Fatal("expected controlled send denial")
+	}
 	active.Store(true)
 	run(false, pass+foreign+"\n", "install", "read")
 	run(false, pass+replacement+"\n", "install", "send")
@@ -444,6 +460,16 @@ func TestAgentProcess(t *testing.T) {
 	rotated.Store(true)
 	run(true, pass+replacement+"\n", "install", "read")
 	status("active")
+	beforeApprovals := requests.Load()
+	if got := run(true, pass, "approval-request", thread, "-propose", "willow", slot, deadline); len(got) != 1 || got["id"] != message {
+		t.Fatal("proposal did not return only the task ID")
+	}
+	if got := run(true, pass, "approval-execute", thread, message, "-book", "willow", slot); len(got) != 1 || got["id"] != sent {
+		t.Fatal("execution did not return only the receipt ID")
+	}
+	if requests.Load() != beforeApprovals+4 {
+		t.Fatal("missing verification or extra approval request")
+	}
 	beforeTasks := requests.Load()
 	if got := run(true, pass+text+"\n", "task-request", thread, "-ask", deadline); got["id"] != message {
 		t.Fatal("task request missing ID")

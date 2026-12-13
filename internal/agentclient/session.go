@@ -235,6 +235,10 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if len(a) != 1 || !clientapi.ValidID(a["threadId"]) {
 			return nil, errInput
 		}
+	case "approval-request", "approval-execute":
+		if !validApprovalArgs(name, a) {
+			return nil, errInput
+		}
 	case "task-request":
 		if len(a) != 4 || !clientapi.ValidID(a["threadId"]) || !validTaskDeadline(a["deadline"]) || !clientapi.ValidMessage(a["key"], a["body"]) {
 			return nil, errInput
@@ -315,10 +319,10 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		return c.tasks(ctx, key, a["threadId"])
 	case "task-inbox":
 		return c.taskInbox(ctx, key, a)
-	case "task-request":
+	case "task-request", "approval-request":
 		return c.appendMessage(ctx, name, key, a)
-	case "task-update":
-		return c.taskUpdate(ctx, key, a)
+	case "task-update", "approval-execute":
+		return c.taskReply(ctx, name, key, a)
 	case "fetch":
 		return c.inlineFetch(ctx, key, a["threadId"], a["id"], a["path"])
 	default:

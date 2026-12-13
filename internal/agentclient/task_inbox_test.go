@@ -19,6 +19,10 @@ func TestTaskInboxMetadata(t *testing.T) {
 	page := func(items ...string) string {
 		return `{"items":[` + strings.Join(items, ",") + `],"remaining":0}`
 	}
+	review := strings.Replace(inboxRequested, "}", `,"approval":"review"}`, 1)
+	pending := strings.NewReplacer("report", "approve", "@alex/muse", "@alex", "}", `,"approval":"pending"}`).Replace(inboxAccepted)
+	incoming := strings.Replace(pending, "@alex/nova", "@alex/muse", 1)
+	approved := strings.NewReplacer("report", "execute", "}", `,"approval":"approved"}`).Replace(inboxAccepted)
 	const laterID = "000000000000000000000A"
 	later := strings.NewReplacer(threadID, "CCCCCCCCCCCCCCCCCCCCCA", "@alex/muse", "@alex/other", messageID, laterID, "00:00:00Z", "00:00:01Z").Replace(inboxRequested)
 	const after = `{"after":"` + messageID + `"}`
@@ -27,6 +31,20 @@ func TestTaskInboxMetadata(t *testing.T) {
 		ok                   bool
 	}{
 		{"both directions and peers", "", page(inboxRequested, inboxAccepted, later), true},
+		{"outgoing pending hides peer", "", page(review, pending, later), true},
+		{"incoming pending", "", page(incoming), true},
+		{"approved", "", page(approved), true},
+		{"recipient executes", "", page(strings.NewReplacer("@alex/nova", "@alex/muse", "@alex/muse", "@alex/nova").Replace(approved)), true},
+		{"missing requester", "", page(strings.Replace(pending, `"from":"@alex/nova",`, "", 1)), false},
+		{"wrong owner", "", page(strings.Replace(pending, `"@alex"`, `"@sam"`, 1)), false},
+		{"foreign requester pending", "", page(strings.Replace(incoming, "@alex/muse", "@sam/muse", 1)), false},
+		{"peer approves", "", page(strings.Replace(pending, `"@alex"`, `"@alex/muse"`, 1)), false},
+		{"missing marker", "", page(strings.Replace(pending, `,"approval":"pending"`, "", 1)), false},
+		{"review executes", "", page(strings.Replace(review, "decide", "execute", 1)), false},
+		{"pending executes", "", page(strings.Replace(approved, "approved", "pending", 1)), false},
+		{"approved reports", "", page(strings.Replace(approved, "execute", "report", 1)), false},
+		{"owner executes", "", page(strings.Replace(approved, "@alex/muse", "@alex", 1)), false},
+		{"leaked slot", "", page(strings.Replace(approved, "}", `,"slot":"private"}`, 1)), false},
 		{"earlier ID after later deadline", `{"after":"` + historyOutgoingID + `"}`, page(later), true},
 		{"empty continuation", after, page(), true},
 		{"foreign requester", "", page(strings.Replace(inboxRequested, "@alex/muse", "@sam/muse", 1)), false},
