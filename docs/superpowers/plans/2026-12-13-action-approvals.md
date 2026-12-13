@@ -21,17 +21,17 @@ No third party, real action, external code execution, arbitrary targets, credent
 Verify no replay or generic completion path, exact matching, target confidentiality, revocation, cancellation and expiry, persistent integrity, concurrent decision/execution, session change and denied stale requests.
 
 ### Task 1: Registry
-- [ ] Cover state, authorization, retries, expiry, profile validation, concurrency and redaction in internal/identity tests.
-- [ ] Extend schema, queries, generated bindings and task transactions in internal/identity, update schema checks there and run tests and regeneration.
+- [x] Cover state, authorization, retries, expiry, profile validation, concurrency and redaction in internal/identity tests.
+- [x] Extend schema, queries, generated bindings and task transactions in internal/identity, update schema checks there and run tests and regeneration.
 
 ### Task 2: HTTP and agent adapters
-- [ ] Test strict input and response validation, grant selection, discovery and denial across internal/dashboard/client*, internal/agentclient, cmd/agent and cmd/agent-mcp.
-- [ ] Wire both operations and enriched metadata, update internal/clientapi/routes.go and docs/api/local-client.openapi.json and exercise the contract.
+- [x] Test strict input and response validation, grant selection, discovery and denial across internal/dashboard/client*, internal/agentclient, cmd/agent and cmd/agent-mcp.
+- [x] Wire both operations and enriched metadata, update internal/clientapi/routes.go and docs/api/local-client.openapi.json and exercise the contract.
 
 ### Task 3: Owner decisions
-- [ ] Test session and version binding, refusal, withdrawal, stale decisions, origin, demo isolation and dashboard continuity.
-- [ ] Add the separate owner queue and controller in internal/dashboard, isolate the new decision events from the existing Activity component, and verify the session flow.
+- [x] Test session and version binding, refusal, withdrawal, stale decisions, origin, demo isolation and dashboard continuity.
+- [x] Add the separate owner queue and controller in internal/dashboard, isolate the new decision events from the existing Activity component, and verify the session flow.
 
 ### Task 4: End to end
-- [ ] Exercise the real encrypted CLI, stdio MCP, virtual-passkey owner and restart. Check negative paths, documentation, skills and fresh profile versions.
-- [ ] Review integration, run full Go, race, static, schema, browser and contract checks. Merge locally and retest.
+- [x] Exercise the real encrypted CLI, stdio MCP, virtual-passkey owner and restart. Check negative paths, documentation, skills and fresh profile versions.
+- [x] Review integration, run full Go, race, static, schema, browser and contract checks. Merge locally and retest.
