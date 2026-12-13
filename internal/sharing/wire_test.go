@@ -6,7 +6,7 @@ import (
 )
 
 func TestWire(t *testing.T) {
-	for _, wire := range []string{`{}`, `{"data":null}`, `{"data":"AB=="}`, `{"data":"YQ==\n"}`, `{"data":"","extra":1}`, `{"data":"","data":""}`} {
+	for _, wire := range []string{`{"data":null}`, `{"data":"AB=="}`, `{"data":"YQ==\n"}`, `{"data":"","extra":1}`, `{"data":"","data":""}`} {
 		wire = `{"path":"a",` + wire[1:]
 		if json.Unmarshal([]byte(wire), new(File)) == nil || json.Unmarshal([]byte(wire), new(Content)) == nil {
 			t.Error("accepted missing or noncanonical file bytes")

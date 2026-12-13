@@ -131,10 +131,12 @@ type mcpResult struct {
 	Next                                                    string
 	Remaining                                               int
 	ID, Address, ThreadID, Peer, State, Body, ReplyTo, From string
-	Items                                                   []mcpResult
+	Items, Files                                            []mcpResult
+	Attachment, Path, Name, Data, Text, SHA256              string
+	Size                                                    int
 }
 
-func (h mcpHost) invoke(name string, args mcpArgs) *mcp.CallToolResult {
+func (h mcpHost) invoke(name string, args any) *mcp.CallToolResult {
 	h.t.Helper()
 	p := &mcp.CallToolParams{Name: name}
 	if args != nil {
@@ -147,7 +149,7 @@ func (h mcpHost) invoke(name string, args mcpArgs) *mcp.CallToolResult {
 	return r
 }
 
-func (h mcpHost) denied(name string, args mcpArgs) {
+func (h mcpHost) denied(name string, args any) {
 	h.t.Helper()
 	r := h.invoke(name, args)
 	text, ok := r.Content[0].(*mcp.TextContent)
@@ -156,7 +158,7 @@ func (h mcpHost) denied(name string, args mcpArgs) {
 	}
 }
 
-func (h mcpHost) call(name string, args mcpArgs) mcpResult {
+func (h mcpHost) call(name string, args any) mcpResult {
 	h.t.Helper()
 	r := h.invoke(name, args)
 	text, ok := r.Content[0].(*mcp.TextContent)
@@ -519,4 +521,102 @@ func TestMCPProcessInboxPages(t *testing.T) {
 	reader.denied("inbox", after)
 	sender.denied("inbox", mcpArgs{"view": "system", "after": link.ThreadID})
 	reader.list("inbox", 0)
+}
+
+// Run the CLI with encrypted profiles and a real dashboard. Keep both the
+// unlock input and command results off the terminal, even on failure.
+func (p mcpProfile) transfer(t *testing.T, ctx context.Context, wantError string, args ...string) []byte {
+	t.Helper()
+	flags := []string{"-profile", p.file, "-port", p.port}
+	cmd := exec.CommandContext(ctx, filepath.Join(p.dir, "agent"), append(flags, args...)...)
+	cmd.Stdin = strings.NewReader(p.pass + "\n")
+	out, err := cmd.Output()
+	if (err == nil) != (wantError == "") || ctx.Err() != nil || wantError != "" && strings.TrimSpace(string(out)) != `{"error":"`+wantError+`"}` {
+		t.Fatalf("unexpected terminal %s result", args[0])
+	}
+	return out
+}
+
+func TestMCPProcessPrivateShares(t *testing.T) {
+	ctx, s, _, enroll := prepareMCPProcess(t)
+	alex := s.http.Handler.(handler).service.tokens["alex"]
+	a := enroll("alex", "nova", "kite")
+	b := enroll("alex", "iris", "kite")
+	sender := a.launch(t, ctx, "")
+	thread := sender.call("start", mcpArgs{"peer": b.address, "key": "start", "body": "synthetic request"}).ThreadID
+	if s.registry.DecidePair(ctx, alex, thread, "allow") != nil {
+		t.Fatal("approve pair")
+	}
+
+	// Publish a folder while the recipient is offline. A later local edit
+	// must not change the bytes the other terminal receives.
+	dir := t.TempDir()
+	source := filepath.Join(dir, "fixtures")
+	bin := filepath.Join(source, "sub", "raw.bin")
+	raw := []byte{0, 255, 1}
+	if os.MkdirAll(filepath.Dir(bin), 0700) != nil || os.WriteFile(bin, raw, 0700) != nil ||
+		os.WriteFile(filepath.Join(source, "empty"), nil, 0600) != nil {
+		t.Fatal("create fixtures")
+	}
+	var posted struct{ ID string }
+	if json.Unmarshal(a.transfer(t, ctx, "", "share", thread, "drop", source), &posted) != nil || posted.ID == "" {
+		t.Fatal("expected a message ID")
+	}
+	if os.WriteFile(bin, []byte("edited"), 0600) != nil {
+		t.Fatal("edit original")
+	}
+	a.transfer(t, ctx, "denied", "share", thread, "drop", source)
+
+	reader := b.launch(t, ctx, "2025-11-25")
+	if note := reader.list("inbox", 2)[1]; note.ID != posted.ID || note.Attachment != "folder" || note.Name != "" || note.Files != nil {
+		t.Fatal("expected generic folder note")
+	}
+	list := mcpArgs{"threadId": thread}
+	items := reader.call("shares", list).Items
+	if len(items) != 1 || items[0].ID != posted.ID || items[0].Name != "fixtures" || len(items[0].Files) != 2 || items[0].Files[1].Size != len(raw) {
+		t.Fatal("expected one manifest")
+	}
+	target := mcpArgs{"threadId": thread, "id": posted.ID}
+	reader.call("ack", target)
+	get := mcpArgs{"threadId": thread, "id": posted.ID, "path": "sub/raw.bin"}
+	if file := reader.call("fetch", get); file.Data != "AP8B" || file.Path != get["path"] || file.SHA256 != items[0].Files[1].SHA256 {
+		t.Fatal("exact binary fetch")
+	}
+
+	dest := filepath.Join(dir, "copy")
+	var saved struct{ Files, Bytes int }
+	if json.Unmarshal(b.transfer(t, ctx, "", "fetch", thread, posted.ID, dest), &saved) != nil || saved.Files != 2 || saved.Bytes != len(raw) {
+		t.Fatal("save folder")
+	}
+	b.transfer(t, ctx, "unavailable", "fetch", thread, posted.ID, dest)
+	reader.denied("unshare", target)
+	sender.call("unshare", target)
+	reader.denied("fetch", get)
+	if len(reader.call("shares", list).Items) != 0 || reader.call("read", target).Attachment != "removed" {
+		t.Fatal("live marker after withdrawal")
+	}
+	for path, want := range map[string][]byte{"sub/raw.bin": raw, "empty": nil} {
+		filename := filepath.Join(dest, path)
+		info, statErr := os.Stat(filename)
+		data, err := os.ReadFile(filename)
+		if err != nil || statErr != nil || info.Mode().Perm() != 0600 || !bytes.Equal(data, want) {
+			t.Fatal("private copy did not survive withdrawal intact")
+		}
+	}
+
+	// Reverse direction with explicit inline text and pause the project
+	// while both adapters are still attached.
+	const text = "review <example> 한글"
+	upload := map[string]any{"threadId": thread, "key": "result", "kind": "file", "name": "review.md",
+		"files": []mcpArgs{{"path": "review.md", "text": text}}}
+	id := reader.call("share", upload).ID
+	get = mcpArgs{"threadId": thread, "id": id, "path": "review.md"}
+	if sender.call("fetch", get).Text != text {
+		t.Fatal("inline text was altered")
+	}
+	if err := s.registry.SetProjectPaused(ctx, alex, "kite", true); err != nil {
+		t.Fatal("pause")
+	}
+	sender.denied("fetch", get)
+	reader.denied("share", upload)
 }
