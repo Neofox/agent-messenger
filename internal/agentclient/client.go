@@ -107,12 +107,29 @@ func (c client) inbox(key string) (any, error) {
 	return out, nil
 }
 
+type messageTarget struct {
+	ThreadID string `json:"threadId"`
+	ID       string `json:"id"`
+}
+
+func (c client) ack(key, thread, id string) (any, error) {
+	in := messageTarget{ThreadID: thread, ID: id}
+	var out messageTarget
+	if err := c.post("ack", key, in, &out); err != nil {
+		return nil, err
+	}
+	if out != in {
+		return nil, errUnavailable
+	}
+	return out, nil
+}
+
 func (c client) read(key, thread, id string) (any, error) {
 	var out struct {
 		metadata
 		Body string `json:"body"`
 	}
-	if err := c.post("read", key, map[string]string{"threadId": thread, "id": id}, &out); err != nil {
+	if err := c.post("read", key, messageTarget{ThreadID: thread, ID: id}, &out); err != nil {
 		return nil, err
 	}
 	if !out.valid() || out.ID != id || out.ThreadID != thread || !validText(out.Body) {

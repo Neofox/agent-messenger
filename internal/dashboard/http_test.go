@@ -182,7 +182,7 @@ func TestHTTPRejectsMalformedActions(t *testing.T) {
 	base := fmt.Sprintf(`{"version":%d,"kind":"invite","name":"test"`, before.Version)
 	disable := fmt.Sprintf(`{"version":%d,"kind":"disable","agentId":%q`, before.Version, findAgent(t, before, "muse").ID)
 	for i, body := range []string{
-		"", "null", "[]", "{}", base, base + "}{}", base + "}x", base + `,"unknown":1}`, base + `,"scope":""}`,
+		"", "null", "[]", "{}", base, base + "}{}", base + "}x", base + `,"unknown":1}`, base + `,"messageId":"x"}`, base + `,"scope":""}`,
 		base + `,"agentId":null}`, base + `,"name":"test"}`, base + `,"n\u0061me":"test"}`,
 		base + `,"Kind":"invite"}`, strings.Replace(base, "name", "Name", 1) + "}",
 		disable + `,"name":""}`, disable + `,"scope":"read"}`, disable + `,"scope":false}`,
@@ -293,6 +293,9 @@ func TestHTTPConversation(t *testing.T) {
 		alex.Thread.Note != "private-note\n안녕 🙂" || sam.Thread.Note != alex.Thread.Note || len(sam.Thread.Messages)+len(alex.Thread.Messages) != 0 {
 		t.Fatal("wrong pending owner views")
 	}
+	const mark = `"kind":"markRead","threadId":%q,"messageId":%q`
+	post(sam, 403, mark, thread, "held")
+	post(sam, 400, accept+`,"messageId":"x"`, thread)
 	post(sam, 400, accept+`,"agentId":%q`, thread, id)
 	post(sam, 403, accept, "wrong")
 	sam = post(sam, 200, accept, thread)
@@ -304,6 +307,7 @@ func TestHTTPConversation(t *testing.T) {
 		t.Fatal("wrong first message")
 	}
 	const send = `"kind":"send","threadId":%q,"key":%q,"body":"private-reply","replyTo":%q`
+	post(sam, 400, send+`,"messageId":"x"`, thread, replyKey, first.ID)
 	post(sam, 400, send+`,"agentId":%q`, thread, replyKey, first.ID, id)
 	post(sam, 403, send, thread, replyKey, "wrong")
 	sam = post(sam, 200, send, thread, replyKey, first.ID)
@@ -320,8 +324,21 @@ func TestHTTPConversation(t *testing.T) {
 			t.Fatal("message text in activity")
 		}
 	}
+	post(sam, 400, `"kind":"markRead","threadId":%q`, thread)
+	post(sam, 400, `"kind":"markRead","messageId":%q`, first.ID)
+	post(sam, 400, mark, thread, "")
+	for _, extra := range []string{`"replyTo":"x"`, `"body":"x"`, `"agentId":"x"`, `"scope":"read"`, `"name":"x"`, `"key":"x"`, `"messageId":"x"`} {
+		post(sam, 400, mark+","+extra, thread, first.ID)
+	}
+	post(alex, 403, mark, thread, first.ID)
+	post(sam, 403, mark, "other", first.ID)
+	post(sam, 403, mark, thread, "other")
+	marked := post(sam, 200, mark, thread, first.ID)
+	checkThreadCounts(t, marked.Thread, 0, 0)
+	checkThreadCounts(t, get(alexPath).Thread, 1, 0)
 	alex = post(alex, 200, `"kind":"disconnect","threadId":%q`, thread)
 	post(sam, 409, send, thread, replyKey, first.ID)
+	post(get(samPath), 403, mark, thread, first.ID)
 	for _, view := range []Snapshot{alex, get(samPath)} {
 		if view.Thread.State != "idle" || view.Thread.ID != "" || view.Thread.Note != "" || len(view.Thread.Messages) != 0 {
 			t.Fatal("disconnect left content visible")

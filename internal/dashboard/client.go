@@ -47,7 +47,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch route {
-	case "claim", "identity", "inbox", "read", "send":
+	case "claim", "identity", "inbox", "read", "ack", "send":
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -139,7 +139,7 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 	case "inbox":
 		var empty *struct{}
 		return decode(&empty) && empty != nil
-	case "read":
+	case "read", "ack":
 		return decode(&c.read) && c.read.ThreadID != "" && c.read.ID != ""
 	case "send":
 		return decode(&c.send) && c.send.ThreadID != "" && clientRetryKey.MatchString(c.send.Key) && len(c.send.Body) <= 512 && strings.TrimSpace(c.send.Body) != ""
@@ -202,6 +202,11 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 			items[i] = metadata(m)
 		}
 		return map[string][]clientMetadata{"items": items}, nil
+	case "ack":
+		if err := s.registry.ClientAck(ctx, token, c.read.ThreadID, c.read.ID); err != nil {
+			return nil, err
+		}
+		return c.read, nil
 	case "read":
 		m, err := s.registry.ClientRead(ctx, token, c.read.ThreadID, c.read.ID)
 		if err != nil {

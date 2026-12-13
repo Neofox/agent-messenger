@@ -152,3 +152,30 @@ func TestTransportRefusesUnsafeResponses(t *testing.T) {
 		}
 	}
 }
+
+func TestAckRejectsUntrustedEcho(t *testing.T) {
+	const thread, message = "-AAAAAAAAAAAAAAAAAAAAA", "--AAAAAAAAAAAAAAAAAAAA"
+	const fields = `"threadId":"` + thread + `","id":"` + message + `"`
+	for name, body := range map[string]string{
+		"wrong thread":  `{"threadId":"` + message + `","id":"` + message + `"}`,
+		"wrong message": `{"threadId":"` + thread + `","id":"` + thread + `"}`,
+		"missing":       `{"threadId":"` + thread + `"}`,
+		"extra":         `{` + fields + `,"body":"unexpected"}`,
+		"duplicate":     `{` + fields + `,"id":"` + message + `"}`,
+		"malformed":     `{` + fields,
+		"null":          `null`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				io.WriteString(w, body)
+			}))
+			defer server.Close()
+			c := client{port: server.Listener.Addr().(*net.TCPAddr).Port}
+			if out, err := c.ack(strings.Repeat("A", 43), thread, message); err != errUnavailable || out != nil {
+				t.Fatal("accepted an unsafe acknowledgement")
+			}
+		})
+	}
+}

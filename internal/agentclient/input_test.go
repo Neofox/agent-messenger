@@ -48,3 +48,22 @@ func TestArgumentsAndPipe(t *testing.T) {
 		}
 	}
 }
+
+func TestAckArguments(t *testing.T) {
+	const thread, message = "-AAAAAAAAAAAAAAAAAAAAA", "--AAAAAAAAAAAAAAAAAAAA"
+	parseAck := func(args ...string) error {
+		_, err := parse(append([]string{"-profile", "a", "ack"}, args...))
+		return err
+	}
+	if parseAck(thread, message) != nil {
+		t.Fatal("refused a valid acknowledgement")
+	}
+	for _, bad := range [][]string{
+		{}, {thread}, {thread, message, "extra"}, {"invalid", message}, {thread, "invalid"},
+		{thread + "=", message}, {thread, message[:21] + "B"},
+	} {
+		if parseAck(bad...) == nil {
+			t.Fatal("accepted invalid acknowledgement arguments")
+		}
+	}
+}

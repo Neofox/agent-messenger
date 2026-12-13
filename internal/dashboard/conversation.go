@@ -12,10 +12,12 @@ type muse struct {
 }
 
 type Thread struct {
-	ID       string    `json:"id"`
-	State    string    `json:"state"`
-	Note     string    `json:"note"`
-	Messages []Message `json:"messages"`
+	ID          string    `json:"id"`
+	State       string    `json:"state"`
+	Note        string    `json:"note"`
+	OwnerUnread int       `json:"ownerUnread"`
+	AgentUnread int       `json:"agentUnread"`
+	Messages    []Message `json:"messages"`
 }
 
 type ClientConversation struct {
@@ -76,7 +78,10 @@ func (s *Service) clientConversations(ctx context.Context, owner string) ([]Clie
 }
 
 func projectThread(view identity.Thread, firstID, firstAddress, secondID, secondAddress string) (Thread, error) {
-	thread := Thread{ID: view.ID, State: view.State, Note: view.Note, Messages: make([]Message, len(view.Messages))}
+	thread := Thread{
+		ID: view.ID, State: view.State, Note: view.Note, Messages: make([]Message, len(view.Messages)),
+		OwnerUnread: view.OwnerUnread, AgentUnread: view.AgentUnread,
+	}
 	for i, m := range view.Messages {
 		var from string
 		switch m.SenderID {
@@ -131,6 +136,9 @@ func (s *Service) applyConversation(ctx context.Context, owner string, action Ac
 	}
 	if !allowed {
 		return identity.ErrDenied
+	}
+	if action.Kind == "markRead" {
+		return s.registry.MarkOwnerRead(ctx, token, action.ThreadID, action.MessageID)
 	}
 	if action.Kind == "send" {
 		_, err = s.registry.SendDirect(ctx, local.sendKey, action.ThreadID, action.Key, action.Body, action.ReplyTo)

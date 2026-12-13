@@ -64,7 +64,7 @@ func parse(args []string) (command, error) {
 		valid = len(a) == 0
 	case "install":
 		valid = len(a) == 1 && slices.Contains(scopes, a[0])
-	case "read":
+	case "read", "ack":
 		valid = len(a) == 2 && encoded(a[0], 16) && encoded(a[1], 16)
 	case "send":
 		valid = (len(a) == 2 || len(a) == 3 && encoded(a[2], 16)) && encoded(a[0], 16) && retryID.MatchString(a[1])

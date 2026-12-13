@@ -41,6 +41,11 @@ func TestDemoSession(t *testing.T) {
 func accountHandler(t *testing.T) (handler, map[string]string) {
 	t.Helper()
 	s, _ := demoService(t)
+	return accountHandlerForService(t, s)
+}
+
+func accountHandlerForService(t *testing.T, s *Service) (handler, map[string]string) {
+	t.Helper()
 	if err := s.registry.InitializeProfile(t.Context()); err != nil {
 		t.Fatal(err)
 	}

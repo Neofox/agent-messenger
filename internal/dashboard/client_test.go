@@ -3,10 +3,12 @@ package dashboard
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +92,7 @@ func TestClientHTTPBoundary(t *testing.T) {
 		"inbox": {"null", `{"threadId":"x"}`},
 		"send":  {`{"key":"a","body":"b"}`, `{"threadId":"t","key":"a","body":"b","replyTo":null}`, `{"threadId":"t","key":"a","body":"b","replyTo":""}`, `{"threadId":"t","key":"a","body":"` + strings.Repeat("x", 513) + `"}`},
 		"read":  {`{"id":"m"}`, `{"threadID":"t","id":"m"}`},
+		"ack":   {`{"id":"m"}`, `{"threadId":"t"}`, `{"threadID":"t","id":"m"}`, `{"threadId":"t","id":null}`, `{"threadId":"t","id":""}`, `{"threadId":"t","id":"m","id":"m"}`, `{"threadId":"t","id":"m","body":"x"}`},
 	} {
 		token := key
 		if route == "claim" {
@@ -439,4 +442,122 @@ func TestClientClaimRace(t *testing.T) {
 		t.Fatal("wrong winning identity")
 	}
 	checkResponse(t, h, owner.request(actions, second.action(invite)), 409)
+}
+
+func TestClientAck(t *testing.T) {
+	ctx := t.Context()
+	s, path := demoService(t)
+	h, codes := accountHandlerForService(t, s)
+	a := ownerSession(t, h, "alex", codes["alex"])
+	b := ownerSession(t, h, "sam", codes["sam"])
+	alex := func() accountView { t.Helper(); return viewAccount(t, h, a, alexPath, "") }
+	sam := func() accountView { t.Helper(); return viewAccount(t, h, b, samPath, "") }
+	enroll := func(name string) (testClient, string) {
+		t.Helper()
+		c := clientFixture()
+		v := viewAccount(t, h, a, actions, alex().action(`"kind":"invite","name":%q`, name))
+		id := responseFields(t, checkResponse(t, h, c.claim("@alex/"+name, v.Handoff.Secret), 200), 2)["id"]
+		viewAccount(t, h, a, actions, alex().action(`"kind":"approve","agentId":%q`, id))
+		return c, id
+	}
+	c, id := enroll("nova")
+	other, _ := enroll("other")
+	peer := s.muses["sam"]
+	thread, err := s.registry.RequestPair(ctx, s.tokens["sam"], peer.sendKey, id, noteKey, "fixture")
+	if err != nil {
+		t.Fatal("pair request failed")
+	}
+	target := func(id string) string { return fmt.Sprintf(`{"threadId":%q,"id":%q}`, thread, id) }
+	ack := func(key, id string, want int) {
+		t.Helper()
+		w := checkResponse(t, h, clientRequest("ack", key, target(id)), want)
+		if want == 200 {
+			got := responseFields(t, w, 2)
+			if got["threadId"] != thread || got["id"] != id {
+				t.Fatal("ack returned the wrong identifiers")
+			}
+		}
+	}
+	// Exercise a genuine pending target even though neither API reveals its ID.
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal("open held fixture")
+	}
+	defer db.Close()
+	var held string
+	if err := db.QueryRowContext(ctx, "SELECT id FROM direct_messages WHERE thread_id = ?", thread).Scan(&held); err != nil {
+		t.Fatal("missing held fixture")
+	}
+	const mark = `"kind":"markRead","threadId":%q,"messageId":%q`
+	ack(c.read, held, 403)
+	checkResponse(t, h, a.request(actions, alex().action(mark, thread, held)), 403)
+	checkThreadCounts(t, alex().Clients[0].Thread, 0, 0)
+	accepted := viewAccount(t, h, a, actions, alex().action(`"kind":"accept","threadId":%q`, thread))
+	first := accepted.Clients[0].Thread.Messages[0].ID
+	if first != held {
+		t.Fatal("released note changed identity")
+	}
+	second, err := s.registry.SendDirect(ctx, peer.sendKey, thread, "second", "fixture", "")
+	if err != nil {
+		t.Fatal("incoming message failed")
+	}
+	out, err := s.registry.SendDirect(ctx, c.send, thread, "reply", "fixture", first)
+	if err != nil {
+		t.Fatal("client reply failed")
+	}
+	before, remote := alex(), sam()
+	checkThreadCounts(t, before.Clients[0].Thread, 2, 2)
+	checkThreadCounts(t, remote.Clients[0].Thread, 1, 0)
+	ack("", second, 401)
+	for _, key := range []string{c.send, c.listen, other.read} {
+		ack(key, second, 403)
+	}
+	ack(c.read, out, 403)
+	r := clientRequest("ack", c.read, target(second))
+	r.Header.Set("Origin", origin)
+	checkResponse(t, h, r, 403)
+	r = clientRequest("ack", c.read, target(second))
+	r.Header.Del("X-Agent-Client")
+	checkResponse(t, h, r, 403)
+	if !reflect.DeepEqual(before, alex()) {
+		t.Fatal("refused requests changed unread state")
+	}
+	for range 2 {
+		ack(c.read, second, 200)
+	}
+	checkResponse(t, h, clientRequest("read", c.read, target(second)), 200)
+	now := alex()
+	checkThreadCounts(t, now.Clients[0].Thread, 2, 1)
+	if now.Version != before.Version {
+		t.Fatal("ack changed the owner version")
+	}
+	body := before.action(mark, thread, second)
+	checkResponse(t, h, browser{}.request(actions, body), 401)
+	checkResponse(t, h, b.request(actions, body), 403)
+	checkResponse(t, h, a.request(actions, accepted.action(mark, thread, first)), 409)
+	checkResponse(t, h, a.request(actions, before.action(mark+`,"peer":"@sam/muse"`, thread, second)), 400)
+	marked := viewAccount(t, h, a, actions, body)
+	checkThreadCounts(t, marked.Clients[0].Thread, 0, 1)
+	if !reflect.DeepEqual(remote, sam()) {
+		t.Fatal("local mark or ack visible to peer")
+	}
+	w := checkResponse(t, h, clientRequest("inbox", c.read, "{}"), 200)
+	var inbox struct{ Items []map[string]string }
+	if json.Unmarshal(w.Body.Bytes(), &inbox) != nil || len(inbox.Items) != 1 || inbox.Items[0]["id"] != first {
+		t.Fatal("ack or owner mark lost earlier work")
+	}
+	rotate := func() string {
+		t.Helper()
+		return viewAccount(t, h, a, actions, alex().action(`"kind":"rotate","agentId":%q,"scope":"read"`, id)).Handoff.Secret
+	}
+	key := rotate()
+	ack(c.read, second, 403)
+	ack(key, second, 200)
+	viewAccount(t, h, a, actions, alex().action(`"kind":"revoke","agentId":%q,"scope":"read"`, id))
+	ack(key, second, 403)
+	key = rotate()
+	ack(key, second, 200)
+	closed := viewAccount(t, h, a, actions, alex().action(`"kind":"disconnect","threadId":%q`, thread))
+	ack(key, second, 403)
+	checkResponse(t, h, a.request(actions, closed.action(mark, thread, second)), 403)
 }

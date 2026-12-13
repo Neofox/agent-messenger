@@ -2,8 +2,8 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "1.0.0",
-    "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake, acknowledgement or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
+    "version": "1.1.0",
+    "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
     {
@@ -76,8 +76,8 @@
     "/api/client/inbox": {
       "post": {
         "operationId": "inbox",
-        "summary": "List incoming metadata",
-        "description": "Send an empty object. Results include only messages from the other owner's simulated Muse on accepted, active links, oldest first in commit order. No message text, pending requests, closed links or acknowledgements.",
+        "summary": "List pending incoming metadata",
+        "description": "Poll with an empty object. Only unacknowledged messages from the other owner's simulated Muse on accepted, active links appear, oldest first in commit order. Polling, reading, replying and owner actions do not acknowledge messages. No message text or held notes are returned.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
@@ -105,7 +105,7 @@
       "post": {
         "operationId": "read",
         "summary": "Read one incoming message",
-        "description": "Use the thread and message IDs together. Access must still be active. Reading leaves the message unacknowledged. This is the only result that includes message text.",
+        "description": "Use the thread and message IDs together. Access must still be active. Exact reads remain available after acknowledgement and never change the queue. This is the only result that includes message text.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
@@ -119,6 +119,34 @@
             "description": "One incoming message with its metadata.",
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Message" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/ack": {
+      "post": {
+        "operationId": "ack",
+        "summary": "Acknowledge one incoming message",
+        "description": "Use the read key to remove exactly one incoming message from the client inbox. No prior read is required. Earlier messages, history and owner read state are unchanged. If the response is lost, retry the same pair of IDs. Each attempt requires current read authority and an active link, including after a successful acknowledgement.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReadRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The acknowledged thread and message IDs only, including on authorized retries.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReadRequest" } } }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },

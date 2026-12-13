@@ -44,7 +44,7 @@ func TestAgentProcess(t *testing.T) {
 	token := func(b byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 	invitation, replacement, foreign := token(1), token(2), token(3)
 	var requests, sends atomic.Int32
-	var active, rotated atomic.Bool
+	var active, rotated, mismatched atomic.Bool
 	var id string
 	var staged []byte
 	claimReply := "lost"
@@ -124,7 +124,7 @@ func TestAgentProcess(t *testing.T) {
 				return
 			}
 			responseID := id
-			if key == foreign {
+			if key == foreign || mismatched.Load() {
 				responseID = "cli_" + strings.Repeat("0", 64)
 			}
 			io.WriteString(w, `{"id":"`+responseID+`","address":"`+address+`"}`)
@@ -140,6 +140,12 @@ func TestAgentProcess(t *testing.T) {
 				return
 			}
 			io.WriteString(w, `{`+metadata+`,"body":"\u001b[0m\u009b\u007f\u202e"}`)
+		case "/api/client/ack":
+			if scope != "read" || len(q) != 2 || q["threadId"] != thread || q["id"] != message {
+				t.Error("bad acknowledgement")
+				return
+			}
+			io.WriteString(w, `{"id":"`+message+`","threadId":"`+thread+`"}`)
 		case "/api/client/send":
 			if scope != "send" || len(q) != 4 || q["threadId"] != thread || q["key"] != "-retry" || q["replyTo"] != message || q["body"] != text {
 				t.Error("bad linked reply")
@@ -180,6 +186,7 @@ func TestAgentProcess(t *testing.T) {
 	run(false, "another fixture unlock\n", "status")
 	run(false, pass+text+"\nsecond line\n", "send", thread, "-retry", message)
 	run(false, pass+strings.Repeat("x", 513)+"\n", "send", thread, "-retry", message)
+	run(false, pass+text+"\n", "ack", thread, message)
 	if requests.Load() != 1 {
 		t.Fatal("invalid local input reached server")
 	}
@@ -209,6 +216,23 @@ func TestAgentProcess(t *testing.T) {
 	}
 	if run(true, pass, "read", thread, message)["body"] != "\x1b[0m\u009b\x7f\u202e" {
 		t.Fatal("read lost text")
+	}
+	saved, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal("profile missing")
+	}
+	start := requests.Load()
+	ack := run(true, pass, "ack", thread, message)
+	if len(ack) != 2 || ack["threadId"] != thread || ack["id"] != message || requests.Load() != start+2 {
+		t.Fatal("wrong acknowledgement or missing identity check")
+	}
+	mismatched.Store(true)
+	if got := run(false, pass, "ack", thread, message); len(got) != 1 || got["error"] != "denied" || requests.Load() != start+3 {
+		t.Fatal("ack did not stop on identity mismatch")
+	}
+	mismatched.Store(false)
+	if after, err := os.ReadFile(file); err != nil || !bytes.Equal(saved, after) {
+		t.Fatal("ack changed profile")
 	}
 	for range 2 {
 		if run(true, pass+text+"\n", "send", thread, "-retry", message)["id"] != sent {

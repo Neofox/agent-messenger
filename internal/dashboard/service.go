@@ -55,22 +55,26 @@ type Event struct {
 }
 
 type Action struct {
-	Version  int64  `json:"version"`
-	Kind     string `json:"kind"`
-	Name     string `json:"name,omitempty"`
-	AgentID  string `json:"agentId,omitempty"`
-	Scope    string `json:"scope,omitempty"`
-	ThreadID string `json:"threadId,omitempty"`
-	Key      string `json:"key,omitempty"`
-	Body     string `json:"body,omitempty"`
-	ReplyTo  string `json:"replyTo,omitempty"`
-	Peer     string `json:"peer,omitempty"`
+	Version   int64  `json:"version"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name,omitempty"`
+	AgentID   string `json:"agentId,omitempty"`
+	Scope     string `json:"scope,omitempty"`
+	ThreadID  string `json:"threadId,omitempty"`
+	MessageID string `json:"messageId,omitempty"`
+	Key       string `json:"key,omitempty"`
+	Body      string `json:"body,omitempty"`
+	ReplyTo   string `json:"replyTo,omitempty"`
+	Peer      string `json:"peer,omitempty"`
 }
 
 var uuidKey = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func (a Action) valid(persistent bool) bool {
 	if a.Version <= 0 || a.Peer != "" && (!persistent || a.Kind != "request") {
+		return false
+	}
+	if (a.Kind == "markRead") != (a.MessageID != "") {
 		return false
 	}
 	noMessage := a.ThreadID == "" && a.Key == "" && a.Body == "" && a.ReplyTo == ""
@@ -85,7 +89,7 @@ func (a Action) valid(persistent bool) bool {
 	case "request":
 		return a.AgentID != "" && a.Name == "" && a.Scope == "" && a.ThreadID == "" &&
 			a.ReplyTo == "" && uuidKey.MatchString(a.Key) && a.Body != ""
-	case "accept", "decline", "withdraw", "disconnect":
+	case "accept", "decline", "withdraw", "disconnect", "markRead":
 		return noAgent && a.ThreadID != "" && a.Key == "" && a.Body == "" && a.ReplyTo == ""
 	case "send":
 		return noAgent && a.ThreadID != "" && uuidKey.MatchString(a.Key) && a.Body != ""

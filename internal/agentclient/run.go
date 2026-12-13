@@ -103,6 +103,8 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	switch c.action {
 	case "inbox":
 		return c.inbox(key)
+	case "ack":
+		return c.ack(key, c.args[0], c.args[1])
 	case "read":
 		return c.read(key, c.args[0], c.args[1])
 	default:

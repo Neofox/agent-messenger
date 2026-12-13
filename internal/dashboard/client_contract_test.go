@@ -46,7 +46,7 @@ func TestClientContract(t *testing.T) {
 	paths := contractAt(t, doc, "paths")
 	scopes := map[string][]any{
 		"claim": {}, "identity": {"read", "send", "listen"},
-		"inbox": {"read"}, "read": {"read"}, "send": {"send"},
+		"inbox": {"read"}, "read": {"read"}, "ack": {"read"}, "send": {"send"},
 	}
 	if len(paths) != len(scopes) {
 		t.Fatal("unexpected client route count")
@@ -348,6 +348,12 @@ func TestClientContractExchange(t *testing.T) {
 	result := post(clientRequest("read", c.read, readReply))
 	if result["id"] != replyID || result["replyTo"] != target {
 		t.Fatal("incorrect read reply target")
+	}
+	if got := post(clientRequest("ack", c.read, readReply)); !reflect.DeepEqual(got, contractObject{"threadId": thread, "id": replyID}) {
+		t.Fatal("incorrect acknowledgement")
+	}
+	if !reflect.DeepEqual(inbox(), []any{item}) || !reflect.DeepEqual(post(clientRequest("read", c.read, readReply)), result) {
+		t.Fatal("acknowledgement changed earlier work or prevented an exact read")
 	}
 	original := fmt.Sprintf(`{"threadId":%q,"key":"fresh","body":"fixture"}`, thread)
 	if post(clientRequest("send", c.send, original))["id"] == linked["id"] {

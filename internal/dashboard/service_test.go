@@ -3,6 +3,7 @@ package dashboard
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -128,7 +129,7 @@ func checkSnapshotJSON(t *testing.T, s *Service, snap Snapshot) {
 		t.Fatal("unexpected snapshot fields")
 	}
 	var thread map[string]json.RawMessage
-	if json.Unmarshal(fields["thread"], &thread) != nil || len(thread) != 4 ||
+	if json.Unmarshal(fields["thread"], &thread) != nil || len(thread) != 6 || thread["ownerUnread"] == nil || thread["agentUnread"] == nil ||
 		thread["id"] == nil || thread["state"] == nil || thread["note"] == nil || thread["messages"] == nil || string(thread["messages"]) == "null" {
 		t.Fatal("missing thread fields or possible credential exposure")
 	}
@@ -386,10 +387,14 @@ func TestCompetingPairDecisions(t *testing.T) {
 		winner, loser = loser, winner
 	}
 	after := readOwner(t, s, "sam")
-	if winner.err != nil || loser.err != ErrStale || after.Version != sam.Version+1 || !reflect.DeepEqual(after.Thread, readOwner(t, s, "alex").Thread) {
+	sender := readOwner(t, s, "alex").Thread
+	wantSender := after.Thread
+	wantSender.OwnerUnread = 0
+	if winner.err != nil || loser.err != ErrStale || after.Version != sam.Version+1 || !reflect.DeepEqual(wantSender, sender) {
 		t.Fatal("expected one committed decision and one stale conflict")
 	}
 	if winner.kind == "accept" {
+		checkThreadCounts(t, after.Thread, 1, 0)
 		if after.Thread.State != "active" || len(after.Thread.Messages) != 1 {
 			t.Fatal("wrong release count")
 		}
@@ -415,7 +420,44 @@ func TestRejectOtherAgentThread(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyOwner(t, s, "sam", Action{Kind: "send", ThreadID: thread, Key: replyKey, Body: "outside"}, identity.ErrDenied)
+	hidden, err := s.registry.Conversation(ctx, s.tokens["sam"], s.muses["sam"].id, codex)
+	if err != nil || len(hidden.Messages) != 1 {
+		t.Fatal("missing hidden conversation fixture")
+	}
+	applyOwner(t, s, "sam", Action{Kind: "markRead", ThreadID: thread, MessageID: hidden.Messages[0].ID}, identity.ErrDenied)
 	if readOwner(t, s, "sam").Thread.State != "idle" {
 		t.Fatal("unrelated conversation exposed")
+	}
+}
+
+func checkThreadCounts(t *testing.T, thread Thread, owner, agent int) {
+	t.Helper()
+	if thread.OwnerUnread != owner || thread.AgentUnread != agent {
+		t.Fatalf("owner/agent unread = %d/%d, want %d/%d", thread.OwnerUnread, thread.AgentUnread, owner, agent)
+	}
+}
+
+func TestOwnerMarksFullReadOnlyThread(t *testing.T) {
+	s, _ := demoService(t)
+	thread := applyOwner(t, s, "sam", Action{Kind: "request", AgentID: s.muses["sam"].id, Key: noteKey, Body: "note"}, nil).Thread.ID
+	active := applyOwner(t, s, "alex", Action{Kind: "accept", ThreadID: thread}, nil)
+	mark := Action{Kind: "markRead", ThreadID: thread, MessageID: active.Thread.Messages[0].ID, Version: active.Version}
+	for i := 1; i < 50; i++ {
+		if _, err := s.registry.SendDirect(t.Context(), s.muses["sam"].sendKey, thread, fmt.Sprint(i), "fixture", ""); err != nil {
+			t.Fatal("could not fill conversation")
+		}
+	}
+	before := applyOwner(t, s, "alex", Action{Kind: "revoke", AgentID: s.muses["alex"].id, Scope: "send"}, nil)
+	peer := readOwner(t, s, "sam")
+	if _, err := s.Apply(t.Context(), "alex", mark); err != ErrStale {
+		t.Fatal("stale mark did not conflict")
+	}
+	checkThreadCounts(t, before.Thread, 50, 0)
+	for range 2 {
+		got := applyOwner(t, s, "alex", mark, nil)
+		checkThreadCounts(t, got.Thread, 49, 0)
+		if got.Version != before.Version || !reflect.DeepEqual(peer, readOwner(t, s, "sam")) {
+			t.Fatal("mark changed version or peer snapshot")
+		}
 	}
 }
