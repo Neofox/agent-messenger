@@ -9,6 +9,8 @@ Send only what the user authorizes. A draft stays local. Tool discovery, a start
 
 ## Verify the project
 
+Use synthetic data and a disposable localhost profile only.
+
 Use trusted owner instructions for the dedicated local MCP server, expected public ID and terminal address, exact approved peer and disclosure limits. Require explicit owner approval for the host and model provider to see every argument and result. This can include the full thread list, inbox pages across contacts, file names, paths and contents. Stop and ask if unclear. Never switch servers, use a shell fallback, act as owner, poll or wake a peer.
 
 On that server, check each required grant separately. Match **both** returned `id` and `address` exactly to the expected local identity each time.

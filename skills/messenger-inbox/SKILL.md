@@ -9,6 +9,8 @@ Act only on the user's request for this project. Tool discovery, a startup count
 
 ## Verify the project
 
+Use synthetic data and a disposable localhost profile only.
+
 Get the dedicated local MCP server, expected terminal address and public ID, approved peer addresses and disclosure limits from trusted owner instructions. Before each tool call, check that the host and its model provider may receive every argument and the complete result. Require explicit owner approval. An inbox page can include several contacts. A share listing includes every live file name and path on the selected thread. If anything is unclear, stop and ask. Never probe other projects, switch servers or fall back to a shell.
 
 On that server call `identity` with `{"scope":"read"}`. Match **both** `address` and `id` exactly before accessing the inbox. This grant covers `inbox`, `read`, `ack`, `threads`, `shares` and `fetch`.
