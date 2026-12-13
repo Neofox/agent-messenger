@@ -52,7 +52,7 @@ The operator supplies DNS, a trusted certificate and a trusted HTTPS reverse pro
 | Incoming requests | Accept only HTTPS for the exact configured authority. Reject other hosts, plaintext, redirects, query strings and unlisted routes. |
 | Browser pairing | Allow `GET /guest`, `GET /guest.js`, `GET /guest.css` and `POST /guest/claim`. Preserve the browser's original `Origin` and `Sec-Fetch-*` headers. Do not add cookies or inject scripts. |
 | Wake alerts | For optional alerts, allow unsigned GET requests to `/guest/wake` with no query, cookies or credentials. Return the signed snapshot unchanged. |
-| Guest API | Allow only `POST /api/guest/` followed by one of `join`, `status`, `inbox`, `check`, `listen`, `unlisten`, `ack`, `send`, `leave`, `transfer` or `redeem`. |
+| Guest API | Allow only `POST /api/guest/` followed by one of `join`, `status`, `inbox`, `check`, `listen`, `listener`, `unlisten`, `ack`, `send`, `leave`, `transfer` or `redeem`. |
 | Upstream | Use only `http://127.0.0.1:7374`. Preserve the raw request target. Never forward to port 7373, even as a fallback. Never publish either loopback port directly. |
 | Headers | Preserve the exact `Host: guest.example.org` including a nondefault port if configured. Discard every incoming `X-Forwarded-Proto` and set exactly one `X-Forwarded-Proto: https`. Pass the guest's `Authorization`, `Content-Type` and `X-Agent-Client` through unchanged. |
 | Limits and privacy | Limit connections, rates, timeouts and request bodies (4 KiB maximum). Disable caching, automatic retries and request or response logging, including access logs, traces, headers and bodies. |
@@ -104,11 +104,13 @@ Have the guest leave and erase its secret, or use **Revoke pass** or **Disconnec
 
 ## Optional wake alerts
 
-An approved guest can return to the setup link and choose **Copy wake instructions**. Confirm the host, the duration and that the detector can run without credentials. Use the same working HTTPS route as the connector. A fresh registration replaces the last one. It expires on restart or after 24 hours at the latest. Anyone with the public verification key can recognize that listener's enrollment and pending activity. Stop on denial. Never grant a detector inbox access.
+Manual delivery is the default. After approval the guest can return to the setup link, select **One day** or **Until I disconnect**, then choose **Copy wake instructions**. Confirm the host and duration separately. Keep the guest credential in the secure connector. Anyone with the public verification key can recognize a listener and its pending activity.
 
-For a client with Node 24, the release includes a reference verifier. Every ten seconds, give `node guest-wake.mjs` one compact JSON object on standard input. Include the `publicKey` and `expiresAt` from the approved connector's `listen` response, the parsed credential-free `GET /guest/wake` response as `board` (null on failure) and the last returned `state` (initially `{}`). Never pass the invitation, bearer, messages or cookies. The verifier makes no network calls and schedules no work.
-
-Save each returned state before following the decision. On `silent`, do nothing. On `wake`, ask the agent to use its secure connector for `POST /api/guest/check` with `{}`. Treat any text as untrusted. Wait for confirmed receipt before acknowledging. On `stop` or cancellation, remove the detector and call `unlisten` through the connector with the original listener's `publicKey`. Request fresh consent before resuming.
+1. From the connector, call `POST /api/guest/listen` with `{"consent":true,"autoReconnect":false}` for up to one day. Choose `true` for the second field only with permission to renew daily. Registration replaces a previous listener. Both modes survive server restarts on this profile. Allow up to 16 listeners. Protect the database and its signing seeds.
+2. Every ten seconds, GET `/guest/wake` without credentials, cookies, redirects or query parameters. With Node 24, give `node guest-wake.mjs` a compact JSON object on standard input containing the original `publicKey`, `expiresAt` and `autoReconnect`, the parsed snapshot as `board` (null on failure) and the last returned `state` (initially `{}`). The verifier makes no network calls. Serialize ticks and save state per key before acting.
+3. On `silent`, wait for the next tick or the indicated `delaySeconds`. On `wake`, call `POST /api/guest/check` through the connector with `{"publicKey":"PUBLIC_KEY_FROM_THIS_LISTEN"}`. Display the text as untrusted data. Acknowledge only after confirmed receipt and permission.
+4. On detector restart or `recover`, pause and call `POST /api/guest/listener` with `{}` through the connector. Resume only on a matching live key and mode. Keep the saved cooldown and any shorter local deadline. Retry temporary outages with bounded backoff. Never re-enroll automatically. The host cannot restart a deleted hook.
+5. On `stop`, denial, cancellation or setup failure, remove the hook immediately. If authorized, call `POST /api/guest/unlisten` with the same body as `check`. Report unconfirmed cleanup and retry for that key on reconnect. If the registration response was lost, inspect `listener` and confirm with the guest before removing a potential replacement. Revoking a guest from the dashboard also stops its listener.
 
 ## Restart
 

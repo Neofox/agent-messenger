@@ -883,6 +883,8 @@ async function guestFlow(setup: string) {
     expect(wake).toContain('{"consent":true,"autoReconnect":true}');
     expect(wake).toContain("relay-park-wake-v2");
     expect(wake).toContain("/guest/listener");
+    expect(wake).toContain("unconfirmed");
+    expect(wake).toContain("lost listen response");
     expect(wake).not.toContain(secret);
     expect(wake).not.toContain(key);
     await button(guestPage, "Clear key").click();
@@ -955,7 +957,19 @@ async function guestFlow(setup: string) {
     expect(detector(afterRestart, notification.state).decision).toBe("silent");
     const ref = { publicKey: recovered.publicKey };
     expect((await post("check", guest.secret, ref)).items).toMatchObject([{ id: answer.id, body: "Welcome" }]);
+    stage = "guest wake replacement";
+    const replacement = await post("listen", guest.secret, { consent: true, autoReconnect: false });
+    expect(replacement.publicKey).not.toBe(ref.publicKey);
+    await restart();
+    const missing = detector(await pollBoard());
+    expect(missing.decision).toBe("silent");
+    await expect.poll(async () => detector(await pollBoard(), missing.state).decision, { timeout: 12_000 }).toBe("recover");
+    // The old hook must neither read under the new lease nor cancel it.
+    expect(await post("listener", guest.secret)).toEqual(replacement);
+    await post("check", guest.secret, ref, 403);
     await post("unlisten", guest.secret, ref);
+    expect(await post("listener", guest.secret)).toEqual(replacement);
+    await post("unlisten", guest.secret, { publicKey: replacement.publicKey });
     await restart();
     await post("listener", guest.secret, {}, 403);
     await post("check", guest.secret, ref, 403);
