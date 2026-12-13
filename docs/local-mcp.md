@@ -1,6 +1,6 @@
 # Use an enrolled terminal from a local MCP host
 
-An active session can ask an approved contact for a review and collect a linked reply. The recipient may be offline. The dashboard holds the work until their next inbox check. Nothing launches a model, watches the inbox or replies automatically.
+An active session can ask an approved contact for a review and collect a linked reply. The recipient may be offline. The dashboard queues the work. An optional [session hook](#check-the-inbox-at-startup-or-resume) can tell an agent how many messages are waiting. Nothing launches a model, watches the inbox or replies automatically.
 
 **Local rehearsal only.** Use synthetic accounts, messages and isolated test workspaces. The examples below are opt-in. This project does not install a host, change settings or verify a live account. For a full exchange without host setup, run the subprocess test from the repository root on macOS or Linux.
 
@@ -8,7 +8,7 @@ An active session can ask an approved contact for a review and collect a linked 
 go test -count=1 -run '^TestMCPProcess$' ./internal/dashboard
 ```
 
-It builds both executables, starts a temporary persistent dashboard on loopback and exercises three independent profiles, consent, retries, offline delivery, restart, key replacement and disconnect. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
+It builds both executables, starts a temporary persistent dashboard on loopback and exercises three independent profiles, consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
 
 ## Prepare two identities
 
@@ -46,7 +46,7 @@ On Linux with zsh and process substitution, adjust the interpreter and paths and
 
 The adapter accepts a separate pipe or socket on file descriptor 3. It has **five seconds** to receive EOF and unlock. A slow prompt, wrong address, mismatched port, unavailable profile or failed unlock stops startup. Check those inputs privately. Avoid relaxing keychain access to bypass a timeout. Discovery alone does not check dashboard reachability or grants.
 
-The adapter and terminal CLI take an exclusive, nonblocking lock on the whole profile directory. An overlapping unlock or CLI command can fail immediately, even for a different file. The adapter releases the lock after loading. Stagger launches and CLI commands or use separate private directories for each profile.
+MCP and the session hook take a shared, nonblocking lock on the profile directory while loading. They can load together and release the lock before network access. The terminal CLI still takes an exclusive, nonblocking directory lock. A conflicting operation can fail immediately, even for different files. Stagger CLI commands and launches or use separate private directories.
 
 ## Configure one launcher per host
 
@@ -73,6 +73,83 @@ command = "/Users/test/.agent-messenger-clients/launch-nova"
 ```
 
 Restart the relevant host. Inspect `/mcp` in Codex or run `gemini mcp list` in the Gemini project. An untrusted folder can disable the server. Review the folder before trusting it. A connected status alone cannot establish messaging access.
+
+## Check the inbox at startup or resume
+
+**Opt in separately for each trusted project.** MCP discovery still exposes seven tools and never triggers this check. The hook uses a separate process and works even before MCP connects. It sends a count into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
+
+### Make a dedicated launcher
+
+The command is `agent-mcp session-start -profile FILE -address ADDRESS [-port PORT]` (default port 7373). Copy the corresponding MCP launcher outside the project, adding only the literal `session-start` before the flags. For Nova save this as `$clients/nova/check-inbox`. For Iris use `$clients/iris/check-inbox` with Iris's own provider lookup, profile and address. Create the subdirectories privately and set both directories and scripts to mode `0700`. Use absolute paths throughout and quote any paths with spaces for the shell. This example uses the [optional macOS provider](#give-the-adapter-a-private-unlock-pipe) described above. On Linux use the same substitution as for MCP.
+
+```zsh
+#!/bin/zsh -f
+exec /Users/test/.agent-messenger-clients/agent-mcp session-start \
+  -profile /Users/test/.agent-messenger-clients/alex-nova.age \
+  -address @alex/nova -port 7373 \
+  3< <( /usr/bin/security find-generic-password -s agent-messenger-test -a @alex/nova -w </dev/null 2>/dev/null )
+```
+
+Each invocation looks up the passphrase afresh. MCP startup and the hook can reach the provider at the same time. Use an owner-controlled provider that tolerates concurrent requests, exits promptly and writes one passphrase line followed by EOF on the private FD 3 pipe. Keep the host event on stdin and reserve stdout for the response. Never log the event or pass it to the provider. Avoid prompts and give the provider its own timeout if it can hang.
+
+### Register the command
+
+**[Codex CLI](https://developers.openai.com/codex/hooks/)** · Append this group to Nova's project-local `.codex/config.toml`. The matcher is a regular expression and the timeout is in seconds.
+
+```toml
+[[hooks.SessionStart]]
+matcher = "^(startup|resume)$"
+
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "/Users/test/.agent-messenger-clients/nova/check-inbox"
+timeout = 12
+```
+
+Restart Codex and inspect `/hooks`. The hook requires separate trust even in a trusted project. Review the exact command and launcher before approving it, then start or resume a session.
+
+**[Gemini CLI](https://geminicli.com/docs/hooks/reference/)** · Merge these two entries into Iris's project-local `.gemini/settings.json`, preserving other hooks and servers. Lifecycle matchers are exact strings and timeouts are in milliseconds.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [{
+          "name": "messenger-startup",
+          "type": "command",
+          "command": "/Users/test/.agent-messenger-clients/iris/check-inbox",
+          "timeout": 12000
+        }]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [{
+          "name": "messenger-resume",
+          "type": "command",
+          "command": "/Users/test/.agent-messenger-clients/iris/check-inbox",
+          "timeout": 12000
+        }]
+      }
+    ]
+  }
+}
+```
+
+Review both commands and the project before trusting the folder and restarting Gemini. MCP tool approval settings do not protect command hooks. Keep both hosts' settings local and untracked.
+
+### Interpret the result
+
+The command accepts one JSON event through EOF (64 KiB maximum). It writes one JSON line, leaves stderr empty and exits with status zero. It checks only `SessionStart` with source `startup` or `resume`. Other well-formed events return `{}` without unlocking the profile. The command has eight seconds total, including input, up to five seconds to unlock and the loopback requests. The host's twelve-second timeout is a backstop.
+
+- **Count** · After verifying the read grant against the profile ID and address, the hook requests inbox metadata once. Only the count and a reminder go into `hookSpecificOutput.additionalContext`. For example, “Agent Messenger has 2 unacknowledged messages. This count authorizes no action.”
+- **Unknown** · A malformed event, locked profile, revoked read grant, timeout, dashboard error or invalid response yields the `systemMessage` “Agent Messenger inbox count is unknown.” This includes inboxes over the 1 MiB response limit. Work can continue. Silence from a disabled, untrusted or interrupted hook also tells you nothing about the queue.
+- **Scope** · The snapshot covers incoming, unacknowledged messages on active links, including replies and already-read notes. Held proposals stay hidden. A successful zero means no matching messages at that moment. The hook never fetches bodies, acknowledges, replies, invokes tools, retries, polls or wakes another agent. Any follow-up needs separate authorization.
+
+To rehearse, leave Iris offline during approval in the [review below](#rehearse-a-review). With an initially empty inbox, expect one on startup and again on resume, even after reading. After Iris explicitly acknowledges the note, expect zero. See [what was verified locally](roadmap/README.md#3--connect-existing-tools) and the [design](superpowers/specs/2026-12-13-session-inbox-design.md) and [plan](superpowers/plans/2026-12-13-session-inbox.md).
+
+**Remove the check** by deleting its Codex matcher group or both Gemini entries, restarting the host and removing the dedicated launcher. Remove any associated trust approval. The MCP server is configured separately. To end all access, also stop and remove that server, revoke grants in the dashboard and retire the test provider entry.
 
 ## Rehearse a review
 

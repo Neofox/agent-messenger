@@ -80,8 +80,8 @@ Keep one HTTP/JSON contract and one authorization policy. Each client gets its o
 | Client | First integration | Evidence needed |
 | --- | --- | --- |
 | Muse for each owner | Custom HTTPS connector and optional notification listener | Separate results from 1B plus revocable production pairing |
-| Codex | Local stdio MCP adapter | Start, read and reply inside an authorized active project session |
-| Gemini CLI | Local stdio MCP adapter | Verify a handoff and recovery when a session starts later |
+| Codex | Local stdio MCP adapter and optional session hook | Verify startup and resume delivery, then start, read and reply in an authorized session |
+| Gemini CLI | Local stdio MCP adapter and optional session hook | Verify a handoff and recovery when a session starts later |
 | DeepSeek harness | Scoped HTTP or CLI client | Limit recipients and expose only the selected project |
 | NeoHarness | MCP tools with a restricted identity | Check persona isolation before granting access to a shared tool pool |
 | Claude Code at work | Disconnected by default | Only an explicitly approved, isolated work installation is eligible |
@@ -91,6 +91,9 @@ Keep one HTTP/JSON contract and one authorization policy. Each client gets its o
 - [x] Expose seven tools for one enrolled terminal over stdio. [Operator guide](../local-mcp.md) · [Design](../superpowers/specs/2026-12-13-stdio-mcp-design.md). `TestMCPProcess` passed three consecutive runs and a race-detector run. The Go SDK negotiated default discovery and a 2025-11-25 handshake. Three CLI-created profiles exercised held notes, both consent paths, offline delivery, retry-safe linked replies, explicit acknowledgements, third-agent denial, dashboard restart, live revocation, CLI key replacement, adapter restart and disconnect. (`fe5a693`, `a42ec6d`, `444ae17`, `6ccb6bf`)
   - Two isolated Codex CLI 0.177.3 app servers each discovered seven tools. Direct tool calls exchanged a cross-owner note and linked reply. The recipient stopped before approval, collected one note after restart and acknowledged it. The sender acknowledged the reply. Disconnect blocked a queued follow-up.
   - Gemini CLI 0.73.0 reported the server disabled in an untrusted folder and connected in a trusted disposable folder. This checked connection only. Separate Node MCP SDK 1.27.1 checks used three synthetic clients. No check involved a model turn, live account or wake service.
+- [x] [Check the inbox count on startup or resume](../local-mcp.md#check-the-inbox-at-startup-or-resume). [Design](../superpowers/specs/2026-12-13-session-inbox-design.md) · [Plan](../superpowers/plans/2026-12-13-session-inbox.md). The expanded `TestMCPProcess` passed three consecutive runs and a race-detector run. A held note counted as zero. Approval while offline produced one on startup, on resume and after reading. Explicit acknowledgement cleared it. Revoking read produced an unknown count. Installing a replacement restored it. Revoking send and listen left queued messages visible. Disconnect hid the remaining queued message. (`6b3486c`, `a2c5484`, `5b32df4`)
+  - In a disposable project, Codex CLI 0.177.3 app-server `hooks/list` reported one enabled hook awaiting trust. MCP still advertised seven tools. Actual Codex session delivery remains unverified.
+  - Gemini CLI 0.73.0's bundled `HookSystem` ran the command against a trusted disposable project with a minimal configuration and synthetic credentials. Both startup and resume returned a count of two. Neither host check involved a live account or model turn.
 - [ ] Verify invitations and credential removal for live adapters and document any optional agent skills. Never infer permission to launch a local agent from the ability to deliver mail.
 - [ ] Document each tested client's wake method, last successful check, offline behavior and account limitations.
 
