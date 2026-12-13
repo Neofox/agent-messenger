@@ -52,12 +52,19 @@ func (f *FileInfo) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func verifiedBytes(path string, data *string, sha string) ([]byte, error) {
-	if !ValidPath(path) {
+type contentFields struct {
+	ID     string  `json:"id"`
+	Path   string  `json:"path"`
+	Data   *string `json:"data"`
+	SHA256 string  `json:"sha256"`
+}
+
+func (f contentFields) verifiedBytes(conversation string) ([]byte, error) {
+	if !recordID.MatchString(conversation) || !recordID.MatchString(f.ID) || !ValidPath(f.Path) {
 		return nil, invalid
 	}
-	b, err := decodeBytes(data)
-	if err != nil || Digest(b) != sha {
+	b, err := decodeBytes(f.Data)
+	if err != nil || Digest(b) != f.SHA256 {
 		return nil, invalid
 	}
 	return b, nil
@@ -65,18 +72,15 @@ func verifiedBytes(path string, data *string, sha string) ([]byte, error) {
 
 func (c *Content) UnmarshalJSON(data []byte) error {
 	var wire struct {
-		ThreadID string  `json:"threadId"`
-		ID       string  `json:"id"`
-		Path     string  `json:"path"`
-		Data     *string `json:"data"`
-		SHA256   string  `json:"sha256"`
+		ThreadID string `json:"threadId"`
+		contentFields
 	}
 	if json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)) != nil {
 		return invalid
 	}
-	b, err := verifiedBytes(wire.Path, wire.Data, wire.SHA256)
+	b, err := wire.verifiedBytes(wire.ThreadID)
 	if err != nil {
-		return invalid
+		return err
 	}
 	*c = Content{ThreadID: wire.ThreadID, ID: wire.ID, Path: wire.Path, Data: b, SHA256: wire.SHA256}
 	return nil

@@ -40,16 +40,13 @@ func ValidGroupManifest(m GroupManifest) bool {
 
 func (c *GroupContent) UnmarshalJSON(data []byte) error {
 	var wire struct {
-		GroupID string  `json:"groupId"`
-		ID      string  `json:"id"`
-		Path    string  `json:"path"`
-		Data    *string `json:"data"`
-		SHA256  string  `json:"sha256"`
+		GroupID string `json:"groupId"`
+		contentFields
 	}
-	if json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)) != nil || !recordID.MatchString(wire.GroupID) || !recordID.MatchString(wire.ID) {
+	if json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)) != nil {
 		return invalid
 	}
-	b, err := verifiedBytes(wire.Path, wire.Data, wire.SHA256)
+	b, err := wire.verifiedBytes(wire.GroupID)
 	if err != nil {
 		return err
 	}

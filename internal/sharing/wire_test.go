@@ -5,6 +5,32 @@ import (
 	"testing"
 )
 
+func TestFetchRequiresCanonicalIDs(t *testing.T) {
+	for _, field := range []string{"threadId", "groupId"} {
+		for _, target := range []string{field, "id"} {
+			for _, bad := range []string{"", thread + "=", thread[:21] + "B"} {
+				wire := map[string]string{field: thread, "id": message, "data": "", "path": "a", "sha256": emptySHA}
+				if bad == "" {
+					delete(wire, target)
+				} else {
+					wire[target] = bad
+				}
+				data, err := json.Marshal(wire)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out any = new(Content)
+				if field == "groupId" {
+					out = new(GroupContent)
+				}
+				if json.Unmarshal(data, out) == nil {
+					t.Errorf("accepted invalid %s in %s", target, data)
+				}
+			}
+		}
+	}
+}
+
 func TestWire(t *testing.T) {
 	for _, wire := range []string{`{"data":null}`, `{"data":"AB=="}`, `{"data":"YQ==\n"}`, `{"data":"","extra":1}`, `{"data":"","data":""}`} {
 		wire = `{"path":"a",` + wire[1:]
