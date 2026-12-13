@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"agent-messenger/internal/clientid"
+	"agent-messenger/internal/sharing"
 )
 
 // Every action starts the actual command afresh. Keep all private inputs and
@@ -40,6 +41,8 @@ func TestAgentProcess(t *testing.T) {
 	const thread = "-AAAAAAAAAAAAAAAAAAAAA"
 	const message = "--AAAAAAAAAAAAAAAAAAAA"
 	const sent = "BBBBBBBBBBBBBBBBBBBBBA"
+	const digestABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	const shared = `"threadId":"` + thread + `","id":"` + sent + `"`
 	const peer = "@alex/muse"
 	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"internal","kind":"note"`
 	page := make([]string, 25)
@@ -70,7 +73,7 @@ func TestAgentProcess(t *testing.T) {
 			return
 		}
 		var q map[string]string
-		if json.Unmarshal(data, &q) != nil {
+		if r.URL.Path != "/api/client/share" && json.Unmarshal(data, &q) != nil {
 			t.Error("bad request")
 			return
 		}
@@ -186,6 +189,33 @@ func TestAgentProcess(t *testing.T) {
 				return
 			}
 			io.WriteString(w, `{"id":"`+message+`","threadId":"`+thread+`"}`)
+		case "/api/client/share":
+			var upload sharing.Upload
+			if scope != "send" || json.Unmarshal(data, &upload, json.RejectUnknownMembers(true)) != nil ||
+				upload.ThreadID != thread || upload.Key != "-snapshot" || upload.Kind != "file" || upload.Name != "patch.txt" ||
+				len(upload.Files) != 1 || upload.Files[0].Path != "patch.txt" || string(upload.Files[0].Data) != "abc" {
+				t.Error("unexpected upload or local path disclosure")
+				return
+			}
+			io.WriteString(w, `{"id":"`+sent+`"}`)
+		case "/api/client/shares":
+			if scope != "read" || len(q) != 1 || q["threadId"] != thread {
+				t.Error("invalid manifest query")
+				return
+			}
+			io.WriteString(w, `{"items":[{`+shared+`,"from":"`+address+`","kind":"file","name":"patch.txt","files":[{"path":"patch.txt","size":3,"sha256":"`+digestABC+`"}]}]}`)
+		case "/api/client/fetch":
+			if scope != "read" || len(q) != 3 || q["threadId"] != thread || q["id"] != sent || q["path"] != "patch.txt" {
+				t.Error("invalid fetch or local destination disclosure")
+				return
+			}
+			io.WriteString(w, `{`+shared+`,"path":"patch.txt","data":"YWJj","sha256":"`+digestABC+`"}`)
+		case "/api/client/unshare":
+			if scope != "send" || len(q) != 2 || q["threadId"] != thread || q["id"] != sent {
+				t.Error("invalid withdrawal")
+				return
+			}
+			io.WriteString(w, `{`+shared+`}`)
 		case "/api/client/send":
 			if scope != "send" || len(q) != 4 || q["threadId"] != thread || q["key"] != "-retry" || q["replyTo"] != message || q["body"] != text {
 				t.Error("bad linked reply")
@@ -343,6 +373,28 @@ func TestAgentProcess(t *testing.T) {
 	}
 	if sends.Load() != 2 {
 		t.Fatal("implicit retry or skipped submission")
+	}
+	work := t.TempDir()
+	source, dest := filepath.Join(work, "patch.txt"), filepath.Join(work, "download.txt")
+	if os.WriteFile(source, []byte("abc"), 0600) != nil {
+		t.Fatal("cannot prepare source file")
+	}
+	n := requests.Load()
+	if got := run(true, pass, "share", thread, "-snapshot", source); len(got) != 1 || got["id"] != sent || requests.Load() != n+2 {
+		t.Fatal("unexpected upload result or missing verification")
+	}
+	listed, _ := run(true, pass, "shares", thread)["items"].([]any)
+	if len(listed) != 1 || requests.Load() != n+4 {
+		t.Fatal("unexpected share list")
+	}
+	fetched := run(true, pass, "fetch", thread, sent, dest)
+	if data, err := os.ReadFile(dest); err != nil || string(data) != "abc" || len(fetched) != 4 ||
+		fetched["threadId"] != thread || fetched["id"] != sent || fetched["files"] != float64(1) ||
+		fetched["bytes"] != float64(3) || requests.Load() != n+7 {
+		t.Fatal("wrong file, unexpected fetch output or missing checks")
+	}
+	if got := run(true, pass, "unshare", thread, sent); len(got) != 2 || got["id"] != sent || got["threadId"] != thread || requests.Load() != n+9 {
+		t.Fatal("invalid withdrawal result or missing send verification")
 	}
 	// A claim response cannot replace the identity prepared before submission.
 	// Unlock each file again in a fresh process, including after a mismatch.

@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"syscall"
+
+	"agent-messenger/internal/sharing"
 )
 
 // Session is a concurrent-safe snapshot of one terminal's messaging grants.
@@ -76,7 +78,8 @@ func (s *Session) InboxCount(ctx context.Context) (int, error) {
 // number of fields alongside all required values closes each argument set.
 func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any, error) {
 	var a map[string]string
-	if len(arguments) != 0 {
+	var upload sharing.Upload
+	if name != "share" && len(arguments) != 0 {
 		if json.Unmarshal(arguments, &a) != nil || a == nil {
 			return nil, errInput
 		}
@@ -97,6 +100,26 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 			return nil, errInput
 		}
 	case "ack", "read":
+		if len(a) != 2 || !encoded(a["threadId"], 16) || !encoded(a["id"], 16) {
+			return nil, errInput
+		}
+	case "share":
+		scope = "send"
+		var err error
+		upload, err = inlineUpload(arguments)
+		if err != nil {
+			return nil, err
+		}
+	case "shares":
+		if len(a) != 1 || !encoded(a["threadId"], 16) {
+			return nil, errInput
+		}
+	case "fetch":
+		if len(a) != 3 || !encoded(a["threadId"], 16) || !encoded(a["id"], 16) || !sharing.ValidPath(a["path"]) {
+			return nil, errInput
+		}
+	case "unshare":
+		scope = "send"
 		if len(a) != 2 || !encoded(a["threadId"], 16) || !encoded(a["id"], 16) {
 			return nil, errInput
 		}
@@ -144,6 +167,14 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		return c.start(ctx, key, a["peer"], a["key"], a["body"])
 	case "send":
 		return c.send(ctx, key, a["threadId"], a["key"], a["body"], a["replyTo"])
+	case "share":
+		return c.appendMessage(ctx, "share", key, upload)
+	case "shares":
+		return c.shares(ctx, key, a["threadId"])
+	case "fetch":
+		return c.inlineFetch(ctx, key, a["threadId"], a["id"], a["path"])
+	case "unshare":
+		return c.confirm(ctx, "unshare", key, a["threadId"], a["id"])
 	default:
 		return nil, errInput
 	}

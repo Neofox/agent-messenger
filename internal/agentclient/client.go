@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"agent-messenger/internal/sharing"
 )
 
 var (
@@ -31,8 +33,12 @@ func (c client) post(ctx context.Context, route, key string, input, output any) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	requestLimit := 4096
+	if route == "share" {
+		requestLimit = sharing.MaxWire
+	}
 	data, err := json.Marshal(input)
-	if err != nil || len(data) > 4096 {
+	if err != nil || len(data) > requestLimit {
 		return errUnavailable
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -86,14 +92,42 @@ func (c client) verify(ctx context.Context, want identity, scope, key string) er
 	return nil
 }
 
+// A missing marker is an ordinary message. Explicit null or empty markers
+// are invalid and must not be mistaken for omission.
+type attachment string
+
+func (a *attachment) UnmarshalJSON(data []byte) error {
+	var kind string
+	if json.Unmarshal(data, &kind) != nil || kind != "file" && kind != "folder" && kind != "removed" {
+		return errUnavailable
+	}
+	*a = attachment(kind)
+	return nil
+}
+
+func (a attachment) validBody(body string) bool {
+	switch a {
+	case "":
+		return validText(body)
+	case "file":
+		return body == "Shared a file."
+	case "folder":
+		return body == "Shared a folder."
+	case "removed":
+		return body == "Shared a file." || body == "Shared a folder."
+	}
+	return false
+}
+
 type metadata struct {
-	ThreadID string    `json:"threadId"`
-	ID       string    `json:"id"`
-	From     string    `json:"from"`
-	At       time.Time `json:"at"`
-	ReplyTo  *string   `json:"replyTo"`
-	Origin   string    `json:"origin"`
-	Kind     string    `json:"kind"`
+	ThreadID   string     `json:"threadId"`
+	ID         string     `json:"id"`
+	From       string     `json:"from"`
+	At         time.Time  `json:"at"`
+	ReplyTo    *string    `json:"replyTo"`
+	Origin     string     `json:"origin"`
+	Kind       string     `json:"kind"`
+	Attachment attachment `json:"attachment,omitempty"`
 }
 
 func (c client) validPeer(peer string) bool {
@@ -113,6 +147,9 @@ func (c client) validMetadata(m metadata) bool {
 	}
 	if m.Origin != origin {
 		return false
+	}
+	if m.Attachment != "" {
+		return m.Kind == "note" && *m.ReplyTo == ""
 	}
 	if *m.ReplyTo == "" {
 		return m.Kind == "request" || m.Kind == "note"
@@ -254,9 +291,13 @@ type messageTarget struct {
 }
 
 func (c client) ack(ctx context.Context, key, thread, id string) (any, error) {
+	return c.confirm(ctx, "ack", key, thread, id)
+}
+
+func (c client) confirm(ctx context.Context, route, key, thread, id string) (any, error) {
 	in := messageTarget{ThreadID: thread, ID: id}
 	var out messageTarget
-	if err := c.post(ctx, "ack", key, in, &out); err != nil {
+	if err := c.post(ctx, route, key, in, &out); err != nil {
 		return nil, err
 	}
 	if out != in {
@@ -273,7 +314,7 @@ func (c client) read(ctx context.Context, key, thread, id string) (any, error) {
 	if err := c.post(ctx, "read", key, messageTarget{ThreadID: thread, ID: id}, &out); err != nil {
 		return nil, err
 	}
-	if !c.validMetadata(out.metadata) || out.ID != id || out.ThreadID != thread || !validText(out.Body) {
+	if !c.validMetadata(out.metadata) || out.ID != id || out.ThreadID != thread || !out.Attachment.validBody(out.Body) {
 		return nil, errUnavailable
 	}
 	return out, nil
@@ -284,10 +325,14 @@ func (c client) send(ctx context.Context, key, thread, retry, text, replyTo stri
 	if replyTo != "" {
 		in["replyTo"] = replyTo
 	}
+	return c.appendMessage(ctx, "send", key, in)
+}
+
+func (c client) appendMessage(ctx context.Context, route, key string, in any) (any, error) {
 	var out struct {
 		ID string `json:"id"`
 	}
-	if err := c.post(ctx, "send", key, in, &out); err != nil {
+	if err := c.post(ctx, route, key, in, &out); err != nil {
 		return nil, err
 	}
 	if !encoded(out.ID, 16) {

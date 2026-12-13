@@ -137,3 +137,31 @@ func TestContactArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestShareArguments(t *testing.T) {
+	const thread, id = "-AAAAAAAAAAAAAAAAAAAAA", "--AAAAAAAAAAAAAAAAAAAA"
+	for _, args := range [][]string{
+		{"share", thread, "-retry", "/tmp/source"},
+		{"shares", thread},
+		{"fetch", thread, id, "copy"},
+		{"fetch", thread, id, "copy", "docs/notes.txt"},
+		{"unshare", thread, id},
+	} {
+		if _, err := parse(append([]string{"-profile", "a"}, args...)); err != nil {
+			t.Errorf("refused valid %s arguments", args[0])
+		}
+	}
+	for _, args := range [][]string{
+		{"share", thread, "retry"}, {"share", thread, "", "dir"}, {"share", thread, "retry", ""},
+		{"share", thread, "retry", "dir", "extra"}, {"share", thread[:21] + "B", "retry", "dir"},
+		{"shares"}, {"shares", thread + "="}, {"shares", thread, id},
+		{"fetch", thread, id}, {"fetch", thread, id, ""}, {"fetch", thread, id[:21] + "B", "copy"},
+		{"fetch", thread, id, "copy", ""}, {"fetch", thread, id, "copy", "../file"},
+		{"fetch", thread, id, "copy", "/dir/file"}, {"fetch", thread, id, "copy", "dir/file", "extra"},
+		{"unshare", thread}, {"unshare", thread, id + "="}, {"unshare", thread, id, "extra"},
+	} {
+		if _, err := parse(append([]string{"-profile", "a"}, args...)); err != errInput {
+			t.Errorf("accepted invalid %s arguments", args[0])
+		}
+	}
+}

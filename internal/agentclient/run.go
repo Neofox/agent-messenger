@@ -9,8 +9,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"unicode"
+
+	"agent-messenger/internal/sharing"
 )
 
 type summary struct {
@@ -99,7 +102,8 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		return nil, errInput
 	}
 	scope := "read"
-	if c.action == "send" || c.action == "start" {
+	switch c.action {
+	case "send", "start", "share", "unshare":
 		scope = "send"
 	}
 	key := p.Keys[scope]
@@ -117,6 +121,22 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		return c.ack(ctx, key, c.args[0], c.args[1])
 	case "read":
 		return c.read(ctx, key, c.args[0], c.args[1])
+	case "share":
+		kind, name, files, err := captureSource(c.args[2], c.file)
+		if err != nil {
+			return nil, err
+		}
+		upload := sharing.Upload{ThreadID: c.args[0], Key: c.args[1], Kind: kind, Name: name, Files: files}
+		if !sharing.ValidUpload(upload) {
+			return nil, errInput
+		}
+		return c.appendMessage(ctx, "share", key, upload)
+	case "shares":
+		return c.shares(ctx, key, c.args[0])
+	case "fetch":
+		return c.download(ctx, key)
+	case "unshare":
+		return c.confirm(ctx, "unshare", key, c.args[0], c.args[1])
 	case "send":
 		var replyTo string
 		if len(c.args) == 3 {
@@ -126,6 +146,45 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	default:
 		return nil, errInput
 	}
+}
+
+// Keep the destination private to this process. Only publish once every
+// requested file has matched the same manifest and passed a live fetch.
+func (c command) download(ctx context.Context, key string) (any, error) {
+	thread, id, dest := c.args[0], c.args[1], c.args[2]
+	items, err := c.manifests(ctx, key, thread)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(items, func(m sharing.Manifest) bool { return m.ID == id })
+	if i < 0 {
+		return nil, errDenied
+	}
+	kind, wanted := items[i].Kind, items[i].Files
+	if len(c.args) == 4 {
+		j := slices.IndexFunc(wanted, func(f sharing.FileInfo) bool { return f.Path == c.args[3] })
+		if j < 0 {
+			return nil, errInput
+		}
+		kind, wanted = "file", wanted[j:j+1]
+	}
+	files := make([]sharing.File, 0, len(wanted))
+	total := 0
+	for _, info := range wanted {
+		content, err := c.fetch(ctx, key, thread, id, info.Path)
+		if err != nil {
+			return nil, err
+		}
+		if content.SHA256 != info.SHA256 || len(content.Data) != info.Size {
+			return nil, errUnavailable
+		}
+		files = append(files, sharing.File{Path: info.Path, Data: content.Data})
+		total += info.Size
+	}
+	if err := saveDownload(dest, c.file, kind, files); err != nil {
+		return nil, err
+	}
+	return map[string]any{"threadId": thread, "id": id, "files": len(files), "bytes": total}, nil
 }
 
 // Run emits a single JSON result. Only controlled errors and validated typed

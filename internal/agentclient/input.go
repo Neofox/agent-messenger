@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"agent-messenger/internal/inbox"
+	"agent-messenger/internal/sharing"
 
 	"golang.org/x/term"
 )
@@ -103,8 +104,14 @@ func parse(args []string) (command, error) {
 		valid = len(a) == 0
 	case "install":
 		valid = len(a) == 1 && slices.Contains(scopes, a[0])
-	case "read", "ack":
+	case "read", "ack", "unshare":
 		valid = len(a) == 2 && encoded(a[0], 16) && encoded(a[1], 16)
+	case "share":
+		valid = len(a) == 3 && encoded(a[0], 16) && retryID.MatchString(a[1]) && a[2] != ""
+	case "shares":
+		valid = len(a) == 1 && encoded(a[0], 16)
+	case "fetch":
+		valid = (len(a) == 3 || len(a) == 4 && sharing.ValidPath(a[3])) && encoded(a[0], 16) && encoded(a[1], 16) && a[2] != ""
 	case "send":
 		valid = (len(a) == 2 || len(a) == 3 && encoded(a[2], 16)) && encoded(a[0], 16) && retryID.MatchString(a[1])
 	}

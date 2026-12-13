@@ -372,30 +372,45 @@ func TestDiscovery(t *testing.T) {
 				Type                 string
 				AdditionalProperties *bool
 				Properties           map[string]struct {
-					Type      string
-					Enum      []string
-					Pattern   string
-					MaxLength int
+					Type               string
+					Enum               []string
+					Pattern            string
+					MaxLength          int
+					MinItems, MaxItems int
+					Items              struct {
+						Type                 string
+						Required             []string
+						AdditionalProperties *bool
+						Properties           map[string]struct{ Type string }
+					}
 				}
 				Required []string
 			}
 		}
 	}
 	h.request("tools/list", "{}", &list)
-	want := map[string]string{"identity": "scope", "threads": "", "inbox": "", "start": "body key peer", "send": "body key threadId", "ack": "id threadId", "read": "id threadId"}
+	want := map[string]string{
+		"identity": "scope", "threads": "", "inbox": "", "start": "body key peer", "send": "body key threadId",
+		"ack": "id threadId", "read": "id threadId", "share": "files key kind name threadId",
+		"shares": "threadId", "fetch": "id path threadId", "unshare": "id threadId",
+	}
 	for _, tool := range list.Tools {
 		fields, ok := want[tool.Name]
 		delete(want, tool.Name)
 		s, a := tool.InputSchema, tool.Annotations
-		readOnly := tool.Name != "ack" && tool.Name != "start" && tool.Name != "send"
+		destructive := tool.Name == "ack" || tool.Name == "unshare"
+		readOnly := !destructive && tool.Name != "start" && tool.Name != "send" && tool.Name != "share"
 		if !ok || tool.Description == "" || s.Type != "object" || s.AdditionalProperties == nil || *s.AdditionalProperties || s.Properties == nil {
 			t.Fatal("missing or open schema")
 		}
-		if a.ReadOnlyHint == nil || *a.ReadOnlyHint != readOnly || a.DestructiveHint == nil || *a.DestructiveHint != (tool.Name == "ack") || !readOnly && (a.IdempotentHint == nil || !*a.IdempotentHint) {
+		if a.ReadOnlyHint == nil || *a.ReadOnlyHint != readOnly || a.DestructiveHint == nil || *a.DestructiveHint != destructive || !readOnly && (a.IdempotentHint == nil || !*a.IdempotentHint) {
 			t.Fatal("incorrect effect hints")
 		}
-		if tool.Name == "read" && !strings.Contains(strings.ToLower(tool.Description), "untrusted") {
+		if (tool.Name == "read" || tool.Name == "shares" || tool.Name == "fetch") && !strings.Contains(strings.ToLower(tool.Description), "untrusted") {
 			t.Fatal("missing read warning")
+		}
+		if (tool.Name == "share" || tool.Name == "shares" || tool.Name == "fetch") && !strings.Contains(strings.ToLower(tool.Description), "provider") {
+			t.Fatal("missing provider disclosure warning")
 		}
 		slices.Sort(s.Required)
 		if strings.Join(s.Required, " ") != fields {
@@ -419,6 +434,28 @@ func TestDiscovery(t *testing.T) {
 		}
 		for _, name := range names {
 			p := s.Properties[name]
+			switch name {
+			case "files":
+				item := p.Items
+				slices.Sort(item.Required)
+				if p.Type != "array" || p.MinItems != 1 || p.MaxItems != 32 || item.Type != "object" ||
+					item.AdditionalProperties == nil || *item.AdditionalProperties || len(item.Properties) != 2 ||
+					!slices.Equal(item.Required, []string{"path", "text"}) || item.Properties["path"].Type != "string" ||
+					item.Properties["text"].Type != "string" {
+					t.Fatal("expected only a bounded array of inline files")
+				}
+				continue
+			case "kind":
+				if p.Type != "string" || !slices.Equal(p.Enum, []string{"file", "folder"}) {
+					t.Fatal("missing share kind choices")
+				}
+				continue
+			case "path", "name":
+				if p.Type != "string" || p.MaxLength == 0 {
+					t.Fatal("missing path bound")
+				}
+				continue
+			}
 			needsPattern := name != "scope" && name != "body" && name != "view"
 			if p.Type != "string" || name == "scope" && !slices.Equal(p.Enum, []string{"read", "send"}) || name == "body" && p.MaxLength != 512 || needsPattern && p.Pattern == "" {
 				t.Fatal("missing property constraint")
@@ -593,5 +630,79 @@ func TestInboxPages(t *testing.T) {
 	}
 	if h.request("tools/call", `{"name":"inbox","arguments":{}}`, nil) != "Operation unavailable" || requests.Load() != 8 {
 		t.Fatal("expected controlled error for invalid page")
+	}
+}
+
+func TestShareAndFetchInline(t *testing.T) {
+	const thread = "-AAAAAAAAAAAAAAAAAAAAA"
+	const id = "--AAAAAAAAAAAAAAAAAAAA"
+	const target = `"threadId":"` + thread + `","id":"` + id + `"`
+	const inline = `"threadId":"` + thread + `","key":"fixture","kind":"file","name":"notes.txt"`
+	const hash = "428563c771fc477b4e5bea7345a976b3758dd09c4d807c60185da1be605aaf14"
+	const payload = "PHVudHJ1c3RlZD4="
+	const fetch = target + `,"path":"notes.txt"`
+	var n atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		step := n.Add(1)
+		var want, reply string
+		switch step {
+		case 1, 3:
+			want = `{"scope":"send"}`
+			if step == 3 {
+				want = `{"scope":"read"}`
+			}
+			reply = `{"id":"` + publicID + `","address":"` + address + `"}`
+		case 2:
+			want = `{` + inline + `,"files":[{"path":"notes.txt","data":"` + payload + `"}]}`
+			reply = `{"id":"` + id + `"}`
+		case 4:
+			want = `{` + fetch + `}`
+			reply = `{` + fetch + `,"sha256":"` + hash + `","data":"` + payload + `"}`
+		default:
+			t.Error("unexpected dashboard access")
+			return
+		}
+		var request, expected map[string]any
+		if json.NewDecoder(r.Body).Decode(&request) != nil || json.Unmarshal([]byte(want), &expected) != nil || !reflect.DeepEqual(request, expected) {
+			t.Error("unexpected inline payload")
+		}
+		io.WriteString(w, reply)
+	}))
+	t.Cleanup(server.Close)
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	h := connect(t, append(fixture(t, port), "-port", strconv.Itoa(port)), "2025-06-18")
+	for _, bad := range []string{
+		`{"name":"share","arguments":{` + inline + `,"source":"PRIVATE_CANARY"}}`,
+		`{"name":"share","arguments":{` + inline + `,"files":[{"path":"notes.txt","text":null}]}}`,
+		`{"name":"share","arguments":{` + inline + `,"files":[{"path":"notes.txt","text":"PRIVATE_CANARY","text":""}]}}`,
+		`{"name":"fetch","arguments":{` + fetch + `,"dest":"PRIVATE_CANARY"}}`,
+	} {
+		h.request("tools/call", bad, nil)
+	}
+	if n.Load() != 0 {
+		t.Fatal("invalid inline call reached the dashboard")
+	}
+	for _, tc := range []struct {
+		params string
+		want   map[string]string
+	}{
+		{`{"name":"share","arguments":{` + inline + `,"files":[{"path":"notes.txt","text":"<untrusted>"}]}}`, map[string]string{"id": id}},
+		{`{"name":"fetch","arguments":{` + fetch + `}}`, map[string]string{"threadId": thread, "id": id, "path": "notes.txt", "text": "<untrusted>", "sha256": hash}},
+	} {
+		var got struct {
+			Content           []struct{ Type, Text string }
+			StructuredContent map[string]string
+		}
+		h.request("tools/call", tc.params, &got)
+		var text map[string]string
+		if len(got.Content) != 1 || got.Content[0].Type != "text" || json.Unmarshal([]byte(got.Content[0].Text), &text) != nil ||
+			!reflect.DeepEqual(text, tc.want) || !reflect.DeepEqual(got.StructuredContent, tc.want) {
+			t.Fatal("inline result differed from the supplied content")
+		}
+		if strings.ContainsAny(got.Content[0].Text, "<>") {
+			t.Fatal("untrusted markup was emitted verbatim into the textual result")
+		}
 	}
 }
