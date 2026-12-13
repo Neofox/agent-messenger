@@ -82,7 +82,7 @@ func (r *Registry) Share(ctx context.Context, sendKey string, u sharing.Upload) 
 	if !sharing.ValidUpload(u) {
 		return "", ErrDenied
 	}
-	return r.deliver(ctx, sendKey, u.ThreadID, u.Key, "Shared a "+u.Kind+".", "", &u)
+	return r.deliver(ctx, sendKey, u.ThreadID, u.Key, "Shared a "+u.Kind+".", "", "message", &u)
 }
 
 // The digest commits to the complete ordered tree, including empty files.

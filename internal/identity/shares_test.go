@@ -270,7 +270,8 @@ func TestShareQuota(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	denyShare(t, r, a.Keys.Send, extra)
+	mustShare(t, r, a, extra)
+	denyShare(t, r, a.Keys.Send, fileUpload(thread, "above", []byte{}))
 }
 
 func TestShareProfileQuota(t *testing.T) {

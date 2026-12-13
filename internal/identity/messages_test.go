@@ -56,7 +56,7 @@ func TestDirectAccess(t *testing.T) {
 	}
 	view := checkView(t, r, b, a, id, "active", "", 3)
 	got, err := r.ClientRead(ctx, a.Keys.Read, id, reply)
-	want := ClientMessage{ThreadID: id, ID: reply, From: b.Agent.Address, Body: "reply", ReplyTo: first.ID, At: r.now(), Kind: "reply", Origin: "trusted"}
+	want := ClientMessage{ThreadID: id, ID: reply, From: b.Agent.Address, Body: "reply", ReplyTo: first.ID, At: r.now(), Type: "message", Kind: "reply", Origin: "trusted"}
 	if err != nil || got != want || view.Messages[1].ID != reply || view.Messages[1].SenderID != b.Agent.ID {
 		t.Fatal("reply not delivered to initiator")
 	}
@@ -89,19 +89,16 @@ func TestDirectLimits(t *testing.T) {
 		}
 	}
 	var last string
-	for i := 1; i < 50; i++ {
+	for i := 1; i < 80; i++ {
 		last, err = r.SendDirect(ctx, b.Keys.Send, id, fmt.Sprint(i), body, "")
 		if err != nil {
 			t.Fatalf("failed message %d", i+1)
 		}
 	}
-	if _, err := r.SendDirect(ctx, a.Keys.Send, id, "extra", "extra", ""); err != ErrDenied {
-		t.Fatal("exceeded thread limit")
+	if got, err := r.SendDirect(ctx, b.Keys.Send, id, "79", body, ""); err != nil || got != last {
+		t.Fatal("retry failed on long thread")
 	}
-	if got, err := r.SendDirect(ctx, b.Keys.Send, id, "49", body, ""); err != nil || got != last {
-		t.Fatal("retry failed at limit")
-	}
-	checkView(t, r, a, b, id, "active", "", 50)
+	checkView(t, r, a, b, id, "active", "", 80)
 }
 
 func TestDirectRePair(t *testing.T) {

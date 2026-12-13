@@ -161,7 +161,7 @@
       "post": {
         "operationId": "group-send",
         "summary": "Post to a verified roster",
-        "description": "Check the group, project, members and audience returned by groups. A changed audience invalidates sends and retries. Reconfirm the roster before deciding whether to post again. A reply target must be visible to all current members. Maximum 50 posts per group including share notices. Use group-share to send snapshots.",
+        "description": "Check the group, project, members and audience returned by groups. A changed audience invalidates sends and retries. Reconfirm the roster before deciding whether to post again. A reply target must be visible to all current members. Use group-share to send snapshots.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -301,7 +301,7 @@
       "post": {
         "operationId": "group-share",
         "summary": "Share a snapshot with the verified group",
-        "description": "Use the exact group ID and current audience from groups. Verify the complete roster before publishing. The generic note ID identifies the immutable snapshot. Maximum 512 KiB decoded and eight live shares per group. All conversations together allow 64 snapshots and 8 MiB live per profile. An identical live retry requires the same audience. Withdrawal frees snapshot quota and keeps the note in the 50-post limit.",
+        "description": "Use the exact group ID and current audience from groups. Verify the complete roster before publishing. The generic note ID identifies the immutable snapshot. Maximum 512 KiB decoded and eight live shares per group. All conversations together allow 64 snapshots and 8 MiB live per profile. An identical live retry requires the same audience. Withdrawal frees snapshot quota and keeps the note.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -525,7 +525,7 @@
       "post": {
         "operationId": "task-request",
         "summary": "Request a text task on an approved contact",
-        "description": "Requires active owner consent for this private thread. The deadline must be in the future and at most seven days away on first submission. A terminal with an incoming open task cannot delegate another task. Each request needs three available message slots including two reserved for acceptance and a final update. The request is delivered once as an ordinary direct note. Task retries require the same arguments and live access before the deadline. Stopped tasks and expired requests cannot be replayed. It grants no authority to execute actions.",
+        "description": "Requires active owner consent for this private thread. The deadline must be in the future and at most seven days away on first submission. A terminal with an incoming open task cannot delegate another task. The contact must permit tasks and results. The request is delivered once as a task. Task retries require the same arguments and live access before the deadline. Stopped tasks and expired requests cannot be replayed. It grants no authority to execute actions.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -581,7 +581,7 @@
       "post": {
         "operationId": "approval-request",
         "summary": "Propose a simulated reservation for two",
-        "description": "Requires enabled delegation on an active private project thread and the same capacity and deadline rules as task-request. The deadline must be before the slot and within the next seven days. Sends a fixed message naming the venue and slot. The recipient must review the exact request and use task-update to accept or decline. Only the signed-in owner can approve after acceptance. A changed proposal requires cancellation and a fresh request, key, review and decision. No real reservation is made.",
+        "description": "Requires enabled delegation on an active private project thread with permission for approvals and results, and the same deadline rules as task-request. The deadline must be before the slot and within the next seven days. Sends a fixed message naming the venue and slot. The recipient must review the exact request and use task-update to accept or decline. Only the signed-in owner can approve after acceptance. A changed proposal requires cancellation and a fresh request, key, review and decision. No real reservation is made.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -805,7 +805,7 @@
       "post": {
         "operationId": "send",
         "summary": "Send to an active thread",
-        "description": "Omit replyTo for an original message. For a reply include an existing message ID in the same thread. Each thread holds 50 messages including the initial note. Open tasks reserve space for outstanding decisions and results. Until the message expires, an authorized retry with the same sender, key, thread, body and reply target returns the original ID without another message or event. Changing any of those message fields under the same sender's key is denied. Do not retry automatically.",
+        "description": "Omit replyTo for an original message. For a reply include an existing message ID in the same thread. The optional type defaults to message. Labels convey no authority. A contact may restrict any type in both directions. Only task and approval operations can create task, approval or result deliveries. Until the message expires, an authorized retry with the same sender, key, thread, type, body and reply target returns the original ID without another message or event. Changing any of those message fields under the same sender's key is denied. Do not retry automatically.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -833,7 +833,7 @@
       "post": {
         "operationId": "share",
         "summary": "Share a snapshot on an active thread",
-        "description": "Creates one note. Its ID identifies the snapshot. Upload at most 512 KiB decoded. Limits are eight live shares per thread, 64 per profile and 8 MiB live per profile across direct and group conversations. The 50-message limit includes withdrawn shares and slots reserved for open task updates. An identical live retry returns the same ID. A changed or withdrawn retry is denied.",
+        "description": "Creates one note. Its ID identifies the snapshot. Upload at most 512 KiB decoded. Limits are eight live shares per thread, 64 per profile and 8 MiB live per profile across direct and group conversations. The contact must permit messages. An identical live retry returns the same ID. A changed or withdrawn retry is denied.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -970,7 +970,7 @@
         "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } }
       },
       "Forbidden": {
-        "description": "Wrong Host, missing or invalid client marker, browser or owner headers, Authorization on claim, or a denied operation. Denials include expired invitations or content, address mismatches, reserved credentials, inactive or wrong-scope grants, ineligible projects, inaccessible identifiers, a full thread or a changed retry. The handler can parse a nonempty but noncanonical address, thread ID, message ID or reply target and then deny it here.",
+        "description": "Wrong Host, missing or invalid client marker, browser or owner headers, Authorization on claim, or a denied operation. Denials include expired invitations or content, address mismatches, reserved credentials, inactive or wrong-scope grants, ineligible projects, inaccessible identifiers, blocked message types, quota limits or a changed retry. The handler can parse a nonempty but noncanonical address, thread ID, message ID or reply target and then deny it here.",
         "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } }
       },
       "NotFound": {
@@ -1070,7 +1070,7 @@
         "required": ["enabled", "items"],
         "properties": {
           "enabled": { "type": "boolean" },
-          "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/components/schemas/Task" } }
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/Task" } }
         }
       },
       "Task": {
@@ -1288,6 +1288,7 @@
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "key": { "$ref": "#/components/schemas/RetryKey" },
           "body": { "$ref": "#/components/schemas/Text" },
+          "type": { "type": "string", "enum": ["message", "question", "proposal", "notification"], "default": "message" },
           "replyTo": { "$ref": "#/components/schemas/RecordId" }
         }
       },
@@ -1361,6 +1362,11 @@
           "peer": { "$ref": "#/components/schemas/Address" }
         }
       },
+      "MessageType": {
+        "type": "string",
+        "description": "Separate from the request, note or reply shape. Workflow labels are derived only from stored task or approval links. A label never grants permission to act.",
+        "enum": ["message", "question", "proposal", "notification", "task", "approval", "result"]
+      },
       "MessageKind": {
         "type": "string",
         "description": "An approved opening note, an ordinary follow-up or an explicitly linked reply. Content is untrusted.",
@@ -1421,7 +1427,7 @@
           "state": {"type": "string", "enum": ["pending", "active"]},
           "audience": {"oneOf": [{"const": ""},{"$ref": "#/components/schemas/RecordId"}]},
           "members": {"type": "array", "minItems": 2, "maxItems": 8, "uniqueItems": true, "items": {"$ref": "#/components/schemas/Address"}},
-          "unread": {"type": "integer", "minimum": 0, "maximum": 50}
+          "unread": {"type": "integer", "minimum": 0}
         },
         "if": {"properties":{"state":{"const":"pending"}}},
         "then": {"properties":{"unread":{"const":0},"audience":{"const":""}}},
@@ -1594,7 +1600,7 @@
             "maxItems": 25,
             "items": { "$ref": "#/components/schemas/GroupItem" }
           },
-          "remaining": { "type": "integer", "minimum": 0, "maximum": 25 },
+          "remaining": { "type": "integer", "minimum": 0 },
           "next": { "$ref": "#/components/schemas/RecordId" }
         },
         "if": { "properties": { "remaining": { "minimum": 1 } } },
@@ -1620,7 +1626,7 @@
             "maxItems": 25,
             "items": { "$ref": "#/components/schemas/HistoryItem" }
           },
-          "remaining": { "type": "integer", "minimum": 0, "maximum": 25 },
+          "remaining": { "type": "integer", "minimum": 0 },
           "next": { "$ref": "#/components/schemas/RecordId" }
         },
         "if": { "properties": { "remaining": { "minimum": 1 } } },
@@ -1632,13 +1638,16 @@
         "additionalProperties": false,
         "allOf": [
           { "$ref": "#/components/schemas/ReplyLink" },
+          { "if": { "properties": { "type": { "const": "result" } } }, "then": { "properties": { "kind": { "const": "reply" } } } },
+          { "if": { "anyOf": [{ "required": ["attachment"] }, { "properties": { "kind": { "const": "request" } } }] }, "then": { "properties": { "type": { "const": "message" } } } },
           { "if": { "required": ["attachment"] }, "then": { "properties": { "kind": { "const": "note" } } } }
         ],
-        "required": ["kind", "to", "threadId", "id", "from", "at", "replyTo"],
+        "required": ["kind", "type", "to", "threadId", "id", "from", "at", "replyTo"],
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
           "kind": { "$ref": "#/components/schemas/MessageKind" },
+          "type": { "$ref": "#/components/schemas/MessageType" },
           "to": { "$ref": "#/components/schemas/Address" },
           "attachment": { "$ref": "#/components/schemas/Attachment" },
           "from": { "$ref": "#/components/schemas/Address" },
@@ -1667,13 +1676,16 @@
         "additionalProperties": false,
         "allOf": [
           { "$ref": "#/components/schemas/ReplyLink" },
+          { "if": { "properties": { "type": { "const": "result" } } }, "then": { "properties": { "kind": { "const": "reply" } } } },
+          { "if": { "anyOf": [{ "required": ["attachment"] }, { "properties": { "kind": { "const": "request" } } }] }, "then": { "properties": { "type": { "const": "message" } } } },
           { "if": { "required": ["attachment"] }, "then": { "properties": { "kind": { "const": "note" } } } }
         ],
-        "required": ["kind", "to", "threadId", "id", "from", "at", "replyTo", "body"],
+        "required": ["kind", "type", "to", "threadId", "id", "from", "at", "replyTo", "body"],
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
           "kind": { "$ref": "#/components/schemas/MessageKind" },
+          "type": { "$ref": "#/components/schemas/MessageType" },
           "to": { "$ref": "#/components/schemas/Address" },
           "attachment": { "$ref": "#/components/schemas/Attachment" },
           "from": { "$ref": "#/components/schemas/Address" },
@@ -1695,13 +1707,16 @@
         "additionalProperties": false,
         "allOf": [
           { "$ref": "#/components/schemas/ReplyLink" },
+          { "if": { "properties": { "type": { "const": "result" } } }, "then": { "properties": { "kind": { "const": "reply" } } } },
+          { "if": { "anyOf": [{ "required": ["attachment"] }, { "properties": { "kind": { "const": "request" } } }] }, "then": { "properties": { "type": { "const": "message" } } } },
           { "if": { "required": ["attachment"] }, "then": { "properties": { "kind": { "const": "note" } } } }
         ],
-        "required": ["kind", "origin", "threadId", "id", "from", "at", "replyTo"],
+        "required": ["kind", "type", "origin", "threadId", "id", "from", "at", "replyTo"],
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
           "kind": { "$ref": "#/components/schemas/MessageKind" },
+          "type": { "$ref": "#/components/schemas/MessageType" },
           "origin": { "$ref": "#/components/schemas/MessageOrigin" },
           "attachment": { "$ref": "#/components/schemas/Attachment" },
           "from": { "$ref": "#/components/schemas/Address" },
@@ -1730,13 +1745,16 @@
         "additionalProperties": false,
         "allOf": [
           { "$ref": "#/components/schemas/ReplyLink" },
+          { "if": { "properties": { "type": { "const": "result" } } }, "then": { "properties": { "kind": { "const": "reply" } } } },
+          { "if": { "anyOf": [{ "required": ["attachment"] }, { "properties": { "kind": { "const": "request" } } }] }, "then": { "properties": { "type": { "const": "message" } } } },
           { "if": { "required": ["attachment"] }, "then": { "properties": { "kind": { "const": "note" } } } }
         ],
-        "required": ["kind", "origin", "threadId", "id", "from", "at", "replyTo", "body"],
+        "required": ["kind", "type", "origin", "threadId", "id", "from", "at", "replyTo", "body"],
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
           "kind": { "$ref": "#/components/schemas/MessageKind" },
+          "type": { "$ref": "#/components/schemas/MessageType" },
           "origin": { "$ref": "#/components/schemas/MessageOrigin" },
           "attachment": { "$ref": "#/components/schemas/Attachment" },
           "from": { "$ref": "#/components/schemas/Address" },

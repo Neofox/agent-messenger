@@ -16,9 +16,9 @@ const (
 	historyTarget     = `{"threadId":"` + threadID + `"}`
 	historyAnchor     = `{"threadId":"` + threadID + `","before":"` + messageID + `"}`
 	historyOutgoingID = "AAAAAAAAAAAAAAAAAAAAAA"
-	historyIncoming   = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","to":"@alex/nova","at":"2026-12-13T00:00:00Z","replyTo":"` + historyOutgoingID + `","kind":"reply"}`
-	historyOutgoing   = `{"threadId":"` + threadID + `","id":"` + historyOutgoingID + `","from":"@alex/nova","to":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","kind":"request"}`
-	historySent       = `{"threadId":"` + threadID + `","id":"` + historyOutgoingID + `","from":"@alex/nova","to":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","kind":"request","body":"  original text  "}`
+	historyIncoming   = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","to":"@alex/nova","at":"2026-12-13T00:00:00Z","replyTo":"` + historyOutgoingID + `","kind":"reply","type":"message"}`
+	historyOutgoing   = `{"threadId":"` + threadID + `","id":"` + historyOutgoingID + `","from":"@alex/nova","to":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","kind":"request","type":"message"}`
+	historySent       = `{"threadId":"` + threadID + `","id":"` + historyOutgoingID + `","from":"@alex/nova","to":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","kind":"request","type":"message","body":"  original text  "}`
 )
 
 func TestHistoryContinuesFromLastItem(t *testing.T) {
@@ -27,7 +27,7 @@ func TestHistoryContinuesFromLastItem(t *testing.T) {
 		items[i] = strings.Replace(historyIncoming, messageID, fmt.Sprintf("%021dA", i), 1)
 	}
 	const last = "000000000000000000024A"
-	response := `{"items":[` + strings.Join(items, ",") + `],"remaining":25,"next":"` + last + `"}`
+	response := `{"items":[` + strings.Join(items, ",") + `],"remaining":250,"next":"` + last + `"}`
 	s := historyTestSession(t, "history", response)
 	out, err := s.Call(t.Context(), "history", []byte(historyTarget))
 	data, encodeErr := json.Marshal(out)
@@ -35,8 +35,7 @@ func TestHistoryContinuesFromLastItem(t *testing.T) {
 		t.Fatal("expected one full page with a continuation")
 	}
 	for _, tc := range []struct{ name, args, result string }{
-		{"count over thread limit", historyTarget, strings.Replace(response, `"remaining":25`, `"remaining":26`, 1)},
-		{"count omits excluded anchor", historyAnchor, response},
+		{"count overflow", historyAnchor, strings.Replace(response, `"remaining":250`, `"remaining":9223372036854775807`, 1)},
 		{"continuation differs from last item", historyTarget, strings.Replace(response, `"next":"`+last+`"`, `"next":"`+messageID+`"`, 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,6 +61,7 @@ func TestHistoryRejectsInvalidPage(t *testing.T) {
 		{"same terminal", historyTarget, page(strings.Replace(historyIncoming, "@sam/nova", "@alex/nova", 1))},
 		{"different terminal pair", historyTarget, page(strings.Replace(historyIncoming, "@alex/nova", "@sam/muse", 1))},
 		{"inconsistent peer", historyTarget, page(historyIncoming, strings.Replace(historyOutgoing, "@sam/nova", "@sam/muse", 1))},
+		{"cross-owner workflow", historyTarget, page(strings.Replace(historyIncoming, `"type":"message"`, `"type":"result"`, 1))},
 		{"missing recipient", historyTarget, page(strings.Replace(historyOutgoing, `,"to":"@sam/nova"`, "", 1))},
 		{"missing reply target", historyTarget, page(strings.Replace(historyOutgoing, `,"replyTo":""`, "", 1))},
 		{"invalid reply target", historyTarget, page(strings.Replace(historyIncoming, historyOutgoingID, messageID, 1))},
@@ -94,7 +94,7 @@ func TestHistoryRejectsInvalidPage(t *testing.T) {
 
 func TestSentRejectsInvalidMessage(t *testing.T) {
 	const args = `{"threadId":"` + threadID + `","id":"` + historyOutgoingID + `"}`
-	const sharedSent = `{"threadId":"` + threadID + `","id":"` + historyOutgoingID + `","from":"@alex/nova","to":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","kind":"note","attachment":"removed","body":"Shared a folder."}`
+	const sharedSent = `{"threadId":"` + threadID + `","id":"` + historyOutgoingID + `","from":"@alex/nova","to":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","kind":"note","type":"message","attachment":"removed","body":"Shared a folder."}`
 	for _, tc := range []struct{ name, result string }{
 		{"incoming direction", strings.Replace(historySent, `"from":"@alex/nova","to":"@sam/nova"`, `"from":"@sam/nova","to":"@alex/nova"`, 1)},
 		{"wrong message", strings.Replace(historySent, historyOutgoingID, messageID, 1)},
@@ -104,6 +104,8 @@ func TestSentRejectsInvalidMessage(t *testing.T) {
 		{"null body", strings.Replace(historySent, `"  original text  "`, "null", 1)},
 		{"oversized body", strings.Replace(historySent, "  original text  ", strings.Repeat("가", 171), 1)},
 		{"leaked receipt", strings.TrimSuffix(historySent, "}") + `,"receipt":"synthetic private value"}`},
+		{"cross-owner approval", strings.NewReplacer(`"type":"message"`, `"type":"approval"`, `"kind":"request"`, `"kind":"note"`).Replace(historySent)},
+		{"attachment type mismatch", strings.Replace(sharedSent, `"type":"message"`, `"type":"proposal"`, 1)},
 		{"attachment body mismatch", strings.Replace(sharedSent, `"removed"`, `"file"`, 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

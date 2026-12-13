@@ -9,8 +9,8 @@ import (
 
 // HistoryItem is the metadata of a direct message visible to both terminals.
 type HistoryItem struct {
-	ThreadID, ID, From, To, Kind, ReplyTo, Attachment string
-	At                                                time.Time
+	ThreadID, ID, From, To, Kind, Type, ReplyTo, Attachment string
+	At                                                      time.Time
 }
 
 // SentMessage is an outgoing message retrieved by its author.
@@ -116,7 +116,7 @@ func historyTarget(ctx context.Context, q *dbgen.Queries, params dbgen.ClientThr
 func historyMetadata(row dbgen.ClientThreadHistoryRow) HistoryItem {
 	return HistoryItem{
 		ThreadID: row.ThreadID, ID: row.ID, From: address(row.SenderHandle, row.SenderName),
-		To: address(row.RecipientHandle, row.RecipientName), Kind: row.Kind, ReplyTo: row.ReplyTo,
+		To: address(row.RecipientHandle, row.RecipientName), Kind: row.Kind, Type: row.MessageType, ReplyTo: row.ReplyTo,
 		Attachment: row.Attachment, At: time.Unix(0, row.AtNs).UTC(),
 	}
 }

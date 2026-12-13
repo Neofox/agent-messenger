@@ -2,6 +2,8 @@ package sharing
 
 import (
 	"encoding/json/v2"
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -68,5 +70,32 @@ func TestWire(t *testing.T) {
 		if err != nil || json.Unmarshal(encoded, &result) != nil || result.Data == nil || string(result.Data) != string(data) {
 			t.Fatal("file did not round trip")
 		}
+	}
+}
+
+// Exercise base64 padding across many files as well as the decoded byte
+// total. MaxWire must accommodate the folder envelope, paths and audience.
+func TestMaximumFolderFitsWire(t *testing.T) {
+	files := make([]File, MaxFiles)
+	name := strings.Repeat("x", 80)
+	for i := range files {
+		files[i] = File{
+			Path: fmt.Sprintf("%s/%s/%078d", name, name, i),
+			Data: []byte{0},
+		}
+	}
+	files[0].Data = make([]byte, MaxBytes-(len(files)-1))
+	u := GroupUpload{GroupID: thread, Audience: message, Kind: "folder", Name: name, Files: files, Key: strings.Repeat("x", 64)}
+	if !ValidGroupUpload(u) {
+		t.Fatal("maximum folder rejected")
+	}
+	raw, err := json.Marshal(u)
+	if err != nil || len(raw) > MaxWire {
+		t.Fatal("valid group-share exceeds wire budget", len(raw), err)
+	}
+	t.Logf("%d bytes encoded, %d bytes allowed", len(raw), MaxWire)
+	files[0].Data = append(files[0].Data, 0)
+	if ValidGroupUpload(u) {
+		t.Fatal("accepted a folder one byte over the decoded limit")
 	}
 }

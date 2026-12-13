@@ -39,7 +39,7 @@ func TestClientInboxPages(t *testing.T) {
 			t.Fatal(err)
 		}
 		first := checkView(t, r, a, sender, thread, "active", "", 1).Messages[0]
-		want = append(want, ClientMessage{ThreadID: thread, ID: first.ID, From: sender.Agent.Address, At: r.now(), Kind: "request", Origin: "trusted"})
+		want = append(want, ClientMessage{ThreadID: thread, ID: first.ID, From: sender.Agent.Address, At: r.now(), Type: "message", Kind: "request", Origin: "trusted"})
 	}
 	sendUntil := func(n int) {
 		t.Helper()
@@ -50,7 +50,7 @@ func TestClientInboxPages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want = append(want, ClientMessage{ThreadID: thread, ID: id, From: sender.Agent.Address, At: r.now(), Kind: "note", Origin: "trusted"})
+			want = append(want, ClientMessage{ThreadID: thread, ID: id, From: sender.Agent.Address, At: r.now(), Type: "message", Kind: "note", Origin: "trusted"})
 		}
 	}
 	// Both links share one commit order, even when every timestamp is identical.
@@ -104,7 +104,7 @@ func TestClientInboxLateApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := checkView(t, r, a, b, thread, "active", "", 1).Messages[0]
-	anchor := ClientMessage{ThreadID: thread, ID: first.ID, From: b.Agent.Address, At: r.now(), Kind: "request", Origin: "trusted"}
+	anchor := ClientMessage{ThreadID: thread, ID: first.ID, From: b.Agent.Address, At: r.now(), Type: "message", Kind: "request", Origin: "trusted"}
 	checkInboxPage(t, r, a, "all", "", []ClientMessage{anchor}, "", 0)
 	if err := r.DecidePair(ctx, a.Owner.Token, held, "accept"); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestClientInboxLateApproval(t *testing.T) {
 	late := checkView(t, r, a, other, held, "active", "", 1).Messages[0]
 	checkInboxPage(t, r, a, "all", anchor.ID, nil, "", 0)
 	checkInboxPage(t, r, a, "all", "", []ClientMessage{
-		{ThreadID: held, ID: late.ID, From: other.Agent.Address, At: r.now(), Kind: "request", Origin: "trusted"},
+		{ThreadID: held, ID: late.ID, From: other.Agent.Address, At: r.now(), Type: "message", Kind: "request", Origin: "trusted"},
 		anchor,
 	}, "", 0)
 }
@@ -129,8 +129,8 @@ func TestClientInboxViews(t *testing.T) {
 	local := checkView(t, r, a, peer, own, "active", "", 1).Messages[0].ID
 	remote := checkView(t, r, a, b, shared, "active", "", 1).Messages[0].ID
 	requests := []ClientMessage{
-		{ThreadID: own, ID: local, From: peer.Agent.Address, At: r.now(), Kind: "request", Origin: "internal"},
-		{ThreadID: shared, ID: remote, From: b.Agent.Address, At: r.now(), Kind: "request", Origin: "trusted"},
+		{ThreadID: own, ID: local, From: peer.Agent.Address, At: r.now(), Type: "message", Kind: "request", Origin: "internal"},
+		{ThreadID: shared, ID: remote, From: b.Agent.Address, At: r.now(), Type: "message", Kind: "request", Origin: "trusted"},
 	}
 	// The same body and sender can produce different kinds. Replies can
 	// reference the sender's own opening, even when newer messages exist.
@@ -145,8 +145,8 @@ func TestClientInboxViews(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		notes = append(notes, ClientMessage{ThreadID: shared, ID: note, From: b.Agent.Address, At: r.now(), Kind: "note", Origin: "trusted"})
-		replies = append(replies, ClientMessage{ThreadID: own, ID: reply, From: peer.Agent.Address, At: r.now(), Kind: "reply", Origin: "internal", ReplyTo: local})
+		notes = append(notes, ClientMessage{ThreadID: shared, ID: note, From: b.Agent.Address, At: r.now(), Type: "message", Kind: "note", Origin: "trusted"})
+		replies = append(replies, ClientMessage{ThreadID: own, ID: reply, From: peer.Agent.Address, At: r.now(), Type: "message", Kind: "reply", Origin: "internal", ReplyTo: local})
 	}
 	checkInboxPage(t, r, a, "requests", "", requests, "", 0)
 	checkInboxPage(t, r, a, "replies", "", replies[:25], replies[24].ID, 1)

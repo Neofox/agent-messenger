@@ -2,7 +2,6 @@ package identity
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"agent-messenger/internal/clientapi"
@@ -77,9 +76,6 @@ func (r *Registry) deliverGroup(ctx context.Context, sendKey, groupID, audience,
 			}
 			return nil
 		}
-		if g.Posts >= 50 {
-			return ErrDenied
-		}
 		if replyTo != "" {
 			if _, err := q.SharedReplyTarget(ctx, dbgen.SharedReplyTargetParams{GroupID: groupID, ID: replyTo}); err != nil {
 				return requiredRow(err)
@@ -152,6 +148,8 @@ func (r *Registry) groupPage(ctx context.Context, readKey, groupID, anchor strin
 		params := dbgen.GroupEntriesParams{GroupID: groupID, JoinedAfter: access.joinedAfter}
 		if inbox {
 			params.RecipientID = access.agent
+		} else {
+			params.NewestFirst = 1
 		}
 		if anchor != "" {
 			row, err := access.target(ctx, q, anchor, inbox, false)
@@ -164,24 +162,18 @@ func (r *Registry) groupPage(ctx context.Context, readKey, groupID, anchor strin
 				params.BeforePosition = row.Position
 			}
 		}
-		// A group contains at most 50 metadata rows.
 		rows, err := q.GroupEntries(ctx, params)
 		if err != nil {
 			return err
 		}
-		if !inbox {
-			slices.Reverse(rows)
-		}
-		count := min(25, len(rows))
-		page.Items = make([]GroupItem, count)
-		for i, row := range rows[:count] {
+		page.Items = make([]GroupItem, len(rows))
+		for i, row := range rows {
 			page.Items[i] = groupMessage(access.group, row).GroupItem
 		}
-		if len(rows) > count {
-			page.Next = rows[count-1].ID
-			page.Remaining = len(rows) - count
+		if len(rows) > 0 {
+			page.Remaining, page.Next, err = pageContinuation(rows[0].Total, len(rows), rows[len(rows)-1].ID)
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return GroupPage{}, err

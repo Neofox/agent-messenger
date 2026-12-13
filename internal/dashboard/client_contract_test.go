@@ -382,7 +382,9 @@ func contractExchange(t *testing.T, h handler) func(*http.Request) contractObjec
 			optionalRequest, optionalResponse = []string{"before"}, []string{"next"}
 		case "/api/client/read", "/api/client/sent", "/api/client/group-read":
 			optionalResponse = []string{"attachment"}
-		case "/api/client/send", "/api/client/group-send":
+		case "/api/client/send":
+			optionalRequest = []string{"replyTo", "type"}
+		case "/api/client/group-send":
 			optionalRequest = []string{"replyTo"}
 		case "/api/client/inbox":
 			optionalRequest, optionalResponse = []string{"view", "after"}, []string{"next"}

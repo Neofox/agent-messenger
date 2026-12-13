@@ -64,6 +64,7 @@ type Event struct {
 }
 
 type Action struct {
+	Type      string             `json:"type,omitempty"`
 	Retention identity.Retention `json:"retention,omitzero"`
 	Version   int64              `json:"version"`
 	Kind      string             `json:"kind"`
@@ -109,6 +110,9 @@ func (a Action) valid(persistent bool) bool {
 	case "pauseProject", "resumeProject":
 		want.Project = a.Project
 		valid = persistent && a.Project != ""
+	case "allowMessageType", "blockMessageType":
+		want.ThreadID, want.Type = a.ThreadID, a.Type
+		valid = persistent && clientapi.ValidID(a.ThreadID) && clientapi.ValidMessageType(a.Type)
 	case "enableDelegation", "disableDelegation":
 		want.ThreadID = a.ThreadID
 		valid = persistent && clientapi.ValidID(a.ThreadID)
@@ -317,6 +321,8 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 	var replacement string
 	var handoff *Handoff
 	switch action.Kind {
+	case "allowMessageType", "blockMessageType":
+		err = s.registry.SetMessageType(ctx, token, action.ThreadID, action.Type, action.Kind == "allowMessageType")
 	case "enableDelegation", "disableDelegation":
 		err = s.registry.SetDelegation(ctx, token, action.ThreadID, action.Kind == "enableDelegation")
 	case "setRetention":

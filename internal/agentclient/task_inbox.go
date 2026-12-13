@@ -2,7 +2,6 @@ package agentclient
 
 import (
 	"context"
-	"math"
 	"strings"
 
 	"agent-messenger/internal/clientapi"
@@ -44,7 +43,7 @@ func (c client) taskInbox(ctx context.Context, key string, in map[string]string)
 	peers, threads := map[string]string{}, map[string]string{}
 	owner, _, _ := strings.Cut(c.local, "/")
 	var deadline, id string
-	return page.validate(after, math.MaxInt, func(t taskInboxItem) (string, bool) {
+	return page.validate(after, func(t taskInboxItem) (string, bool) {
 		if !clientapi.ValidID(t.ThreadID) || !seen.add(t.taskItem, true) || !t.validNextAction() {
 			return "", false
 		}

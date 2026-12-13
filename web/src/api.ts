@@ -16,17 +16,26 @@ export interface AuditEvent {
     | "project_paused" | "project_resumed" | "retention_changed" | "content_expired"
     | "pair_proposed" | "pair_allowed" | "pair_requested" | "pair_received" | "pair_withdrawn" | "pair_declined" | "pair_accepted"
     | "pair_disconnected" | "message_sent" | "message_received"
-    | "delegation_enabled" | "delegation_disabled" | "task_expired"
+    | "delegation_enabled" | "delegation_disabled" | "task_expired" | "message_type_blocked" | "message_type_allowed"
     | "share_sent" | "share_received" | "share_removed"
     | "group_proposed" | "group_approved" | "group_declined" | "group_closed"
     | "group_joined" | "group_removed" | "group_message" | "group_read"
     | "group_share_sent" | "group_share_removed";
   agentId: string;
   name: string;
-  scope: string; // A key permission, project, group, peer name or empty.
+  scope: string; // A key permission, project, group, peer name, message type or empty.
+}
+
+const textTypes = ["message", "question", "proposal", "notification"] as const;
+const allTypes = [...textTypes, "task", "approval", "result"] as const;
+export type MessageType = typeof allTypes[number];
+
+export function messageTypes(link: ClientConversation): readonly MessageType[] {
+  return link.delegation ? allTypes : textTypes;
 }
 
 export interface DirectMessage {
+  type?: MessageType;
   id: string;
   from: string;
   body: string;
@@ -50,6 +59,7 @@ export interface ClientConversation {
   peer: string;
   thread: Thread;
   delegation?: Delegation;
+  blockedTypes?: MessageType[];
 }
 
 const taskStates = ["requested", "accepted", "declined", "completed", "failed", "cancelled", "expired", "stopped"] as const;
@@ -118,7 +128,7 @@ export type Snapshot = {
   | { thread: Thread; clients?: never; groups?: never; retention?: never }
 );
 
-export type LinkDecision = {
+export type LinkDecision = { kind: "allowMessageType" | "blockMessageType"; threadId: string; type: MessageType } | {
   kind: "allow" | "accept" | "decline" | "withdraw" | "disconnect" | "enableDelegation" | "disableDelegation";
   threadId: string;
 };
@@ -205,11 +215,13 @@ function validThread(thread: Thread, local: string, peer: string, persistent: bo
     Number.isInteger(count) && count >= 0 && count <= (active ? live : 0))) return false;
   if (active) {
     const ids = new Set<string>();
-    return !!id && !note && messages.length > 0 && messages.length <= 50 && messages.every((message, index) => {
+    return !!id && !note && messages.length > 0 && messages.every((message, index) => {
       if (typeof message.id !== "string" || !message.id || ids.has(message.id)) return false;
       ids.add(message.id);
       if (message.from !== local && message.from !== peer) return false;
       if (message.expired !== undefined) return persistent && validExpired(message, 6);
+      if (message.type !== undefined && (!persistent || index === 0 || !allTypes.includes(message.type) ||
+          (message.type === "result" && !message.replyTo))) return false;
       if (message.attachment === undefined) return typeof message.body === "string" && message.body.length > 0;
       return persistent && index > 0 && validShareNote(message) &&
         Object.keys(message).every(key => ["id", "from", "body", "attachment", "replyTo", "at"].includes(key));
@@ -241,11 +253,12 @@ function validDelegation({ delegation, thread }: ClientConversation) {
   if (!delegation || Object.keys(delegation).length !== 2 || typeof delegation.enabled !== "boolean" ||
       !Array.isArray(delegation.items) || delegation.items.length >= thread.messages.length) return false;
   const { messages } = thread;
+  const positions = new Map(messages.map((message, index) => [message.id, index]));
   // Requests are standalone posts in commit order, never the first contact note.
   let previous = 0;
   for (const task of delegation.items) {
     const { id, from, deadline, state, latest } = task;
-    const index = messages.findIndex(message => message.id === id);
+    const index = positions.get(id) ?? -1;
     const request = messages[index];
     if (Object.keys(task).length !== 5 || !recordId.test(id) || index <= previous ||
         request.from !== from || request.replyTo !== "" || request.expired || request.attachment ||
@@ -258,7 +271,7 @@ function validDelegation({ delegation, thread }: ClientConversation) {
     if (latest === id) {
       if (state !== "requested" && state !== "expired" && state !== "stopped") return false;
     } else {
-      const last = messages.findIndex(message => message.id === latest);
+      const last = positions.get(latest) ?? -1;
       const update = messages[last];
       // A backward clock correction can expire an update before its request.
       // validThread already checked the empty placeholder, which loses replyTo.
@@ -284,7 +297,7 @@ function validGroups(groups: OwnerGroup[], agents: Agent[], projects: Map<string
         typeof project !== "string" || !validName.test(project) || project === "household" || history.get(proposer)?.project !== project ||
         !Array.isArray(members) || members.length < 2 || members.length > 8 ||
         members.some((address, i) => projects.get(address) !== project || (i > 0 && address <= members[i - 1])) ||
-        !Array.isArray(messages) || messages.length > 50 ||
+        !Array.isArray(messages) ||
         !Number.isInteger(ownerUnread) || ownerUnread < 0 || ownerUnread > messages.length ||
         !Number.isInteger(agentUnread) || agentUnread < 0) return false;
     ids.add(groupId);
@@ -346,6 +359,11 @@ function validConversations(snapshot: Snapshot, persistent: boolean) {
     if (project !== "household" && thread.state === "active") {
       if (!validDelegation(link)) return false;
     } else if (link.delegation !== undefined) return false;
+    const { blockedTypes } = link;
+    const types = messageTypes(link);
+    if (blockedTypes !== undefined && (thread.state !== "active" || !Array.isArray(blockedTypes) ||
+        new Set(blockedTypes).size !== blockedTypes.length || blockedTypes.some(type => !types.includes(type)))) return false;
+    if (thread.messages.some(message => message.type !== undefined && !types.includes(message.type))) return false;
     return sharedOwner(link)
       ? projects.get(peer) === project && (thread.state === "proposed" || thread.state === "active")
       : project === "household";

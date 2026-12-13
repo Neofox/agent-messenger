@@ -499,10 +499,10 @@ func TestPersistentClientConsent(t *testing.T) {
 	}
 	note := accepted.Clients[0].Thread.Messages[0]
 	item := inbox(1)[0]
-	if len(item) != 7 || item["origin"] != "trusted" || item["kind"] != "request" || item["threadId"] != thread || item["id"] != note.ID || item["from"] != "@sam/muse" || item["at"] != note.At.UTC().Format(time.RFC3339Nano) || item["replyTo"] != "" {
+	if len(item) != 8 || item["type"] != "message" || item["origin"] != "trusted" || item["kind"] != "request" || item["threadId"] != thread || item["id"] != note.ID || item["from"] != "@sam/muse" || item["at"] != note.At.UTC().Format(time.RFC3339Nano) || item["replyTo"] != "" {
 		t.Fatal("incorrect metadata")
 	}
-	fields := responseFields(t, checkResponse(t, h, read(note.ID), 200), 8)
+	fields := responseFields(t, checkResponse(t, h, read(note.ID), 200), 9)
 	if fields["body"] != "note" || fields["id"] != note.ID || fields["threadId"] != thread {
 		t.Fatal("wrong note")
 	}

@@ -213,7 +213,8 @@ function Dashboard(props: {
     if (handoff()) return;
     const currentFocus = document.activeElement;
     const restored = ((action.kind === "markRead" || action.kind === "unshare" ||
-      action.kind === "enableDelegation" || action.kind === "disableDelegation") && currentFocus?.id === "conversation-title") ||
+      action.kind === "enableDelegation" || action.kind === "disableDelegation" ||
+      action.kind === "allowMessageType" || action.kind === "blockMessageType") && currentFocus?.id === "conversation-title") ||
       ("groupId" in action && currentFocus?.id === "group-title");
     const focusMoved = !restored && currentFocus !== document.body && currentFocus !== previousFocus;
     if (focusMoved) return saved;
@@ -248,6 +249,8 @@ function Dashboard(props: {
         if (action.kind === "decline") setMessage("Request declined.");
         if (action.kind === "withdraw") setMessage("Request withdrawn.");
         if (action.kind === "unshare") setMessage("Sharing stopped.");
+        if (action.kind === "allowMessageType") setMessage(display(action.type) + " allowed for this contact.");
+        if (action.kind === "blockMessageType") setMessage(display(action.type) + " blocked for this contact.");
         if (action.kind === "enableDelegation") setMessage("Task delegation enabled.");
         if (action.kind === "disableDelegation") setMessage("Task delegation disabled.");
         focus("#conversation-title");

@@ -9,8 +9,6 @@ import (
 	"agent-messenger/internal/clientapi"
 )
 
-const groupMessageLimit = 50
-
 // Check the proposed audience against the unlocked profile before verification.
 func (c client) validGroupPeers(peers []string) bool {
 	for _, peer := range peers {
@@ -35,7 +33,7 @@ type groupInfo struct {
 func (c client) validGroup(g groupInfo) bool {
 	if !clientapi.ValidID(g.GroupID) || !clientapi.ValidName(g.Name) || !clientapi.ValidName(g.Project) || g.Project == "household" ||
 		len(g.Members) < 2 || len(g.Members) > 8 || !slices.Contains(g.Members, c.local) ||
-		g.Unread == nil || *g.Unread < 0 || *g.Unread > groupMessageLimit || g.Audience == nil {
+		g.Unread == nil || *g.Unread < 0 || g.Audience == nil {
 		return false
 	}
 	for i, member := range g.Members {
@@ -99,20 +97,18 @@ func (c client) validGroupItem(m groupItem, group string) bool {
 
 func (c client) groupPage(ctx context.Context, route, key, group, anchor string) (any, error) {
 	in := map[string]string{"groupId": group}
-	maximum := groupMessageLimit
 	if anchor != "" {
 		field := "before"
 		if route == "group-inbox" {
 			field = "after"
 		}
 		in[field] = anchor
-		maximum--
 	}
 	var page pageResponse[groupItem]
 	if err := c.post(ctx, route, key, in, &page); err != nil {
 		return nil, err
 	}
-	return page.validate(anchor, maximum, func(m groupItem) (string, bool) {
+	return page.validate(anchor, func(m groupItem) (string, bool) {
 		return m.ID, c.validGroupItem(m, group) && (route != "group-inbox" || m.From != c.local)
 	})
 }

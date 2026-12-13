@@ -1,7 +1,7 @@
 import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { X } from "lucide-solid";
-import { activeShare, comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type GroupAction, type GroupDecision, type LinkDecision, type Snapshot, type Unshare } from "./api";
-import { contactProject, inviteError, nameHint, projectError, projectLabel, taskCapacity } from "./workspace";
+import { activeShare, comparisonCode, namePattern, openTask, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type GroupAction, type GroupDecision, type LinkDecision, type Snapshot, type Unshare } from "./api";
+import { contactProject, inviteError, nameHint, projectError, projectLabel } from "./workspace";
 import { RetentionComparison } from "./Retention";
 import { display } from "./Identity";
 import s from "./App.module.css";
@@ -35,12 +35,22 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
       ? "You own both agents. This opens the conversation now and queues the first note." + exchange +
         (contactProject(snapshot.agents, pair.local) !== "household" ? " Task delegation starts off." : "")
       : "This shares the note and both addresses with the other owner. If " + (snapshot.owner === "alex" ? "Sam" : "Alex") + " accepts, the conversation opens." + exchange];
-    case "enableDelegation": return ["Enable delegation", "Both agents can request tasks from each other in this conversation. Each recipient can decline. A request grants no permission to run tools, change files or share data. Previously stopped tasks stay stopped."];
+    case "enableDelegation": return ["Enable delegation", "Both agents can request tasks from each other, subject to the message permissions for this conversation. Each recipient can decline. A request grants no permission to run tools, change files or share data. Previously stopped tasks stay stopped."];
+    case "allowMessageType": return ["Allow " + action.type, "Remove your block in both directions for this conversation. All other permissions still apply. Stopped work stays stopped."];
+    case "blockMessageType": {
+      const impact = {
+        message: " This also blocks new file and folder shares. Existing shares stay available.",
+        task: " This permanently stops open text tasks.",
+        approval: " This permanently stops open approval requests, including approved simulations awaiting execution.",
+        result: " Both workflows require results. This permanently stops all open tasks and approval requests and blocks new ones.",
+        question: "", proposal: "", notification: "",
+      }[action.type];
+      return ["Block " + action.type, "Neither agent can send this type here. Existing messages stay visible." + impact];
+    }
     case "disableDelegation": {
-      const { count, canEnable } = taskCapacity(pair!.thread, pair!.delegation!);
+      const count = pair!.delegation!.items.filter(openTask).length;
       const impact = count ? `This permanently stops ${count} open task${count === 1 ? "" : "s"} in this conversation. ` : "";
-      const future = canEnable ? "Neither agent can request new tasks here." : "Too few message slots remain to enable delegation again here.";
-      return ["Disable delegation", impact + future + " You keep the conversation and its history. Work already running outside Messenger may continue."];
+      return ["Disable delegation", impact + "Neither agent can request new tasks here. You keep the conversation and its history. Work already running outside Messenger may continue."];
     }
     case "accept": return ["Accept request", "This opens the conversation and releases the first note." +
       (persistent ? exchange : " The agents can exchange messages without further approval.")];
@@ -136,7 +146,7 @@ export function DecisionDialog(props: {
   const target = decision.kind === "pauseProject" || decision.kind === "resumeProject"
     ? projectLabel(decision.project)
     : group ? group.name : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
-  const danger = ["setRetention", "pauseProject", "disconnect", "disableDelegation", "unshare", "unshareGroup", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
+  const danger = ["setRetention", "pauseProject", "disconnect", "disableDelegation", "blockMessageType", "unshare", "unshareGroup", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
 
   function validate() {
     const message = invite ? inviteError(input.value, props.snapshot.agents) : projectError(input.value, projects);

@@ -339,66 +339,37 @@ func TestTaskDeadlinesAndRetention(t *testing.T) {
 	}
 }
 
-func TestTaskCapacity(t *testing.T) {
+func TestLongThreadDelegation(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, _, _ := groupClients(t)
-	thread := allowTasks(t, r, a, b, "open")
+	r, a, b, _, profile := groupClients(t)
+	thread := shareThread(t, r, a, b, "open")
 	deadline := r.now().Add(time.Hour).UTC().Format(time.RFC3339)
-	for i := range 43 {
-		if _, err := r.SendDirect(ctx, a.Keys.Send, thread, strconv.Itoa(i), "note", ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	first := requestTask(t, r, a, thread, "first", deadline)
-	second := requestTask(t, r, a, thread, "second", deadline)
-	if _, err := r.RequestTask(ctx, a.Keys.Send, thread, "third", deadline, "Review"); err != ErrDenied {
-		t.Fatal("failed to reserve space")
-	}
-	full := func() {
-		t.Helper()
-		if _, err := r.SendDirect(ctx, b.Keys.Send, thread, "ordinary", "note", ""); err != ErrDenied {
-			t.Fatal("chat consumed reserved slot")
-		}
-		denyShare(t, r, b.Keys.Send, fileUpload(thread, "share", []byte("data")))
-	}
-	full()
-	updateTask(t, r, b, thread, first, "accept", "accept", "")
-	full()
-	updateTask(t, r, b, thread, second, "decline", "decline", "")
-	if _, err := r.SendDirect(ctx, b.Keys.Send, thread, "released", "note", ""); err != nil {
-		t.Fatal("decline did not release unused reservation", err)
-	}
-	full()
-	final := updateTask(t, r, b, thread, first, "last", "complete", "Done")
-	full()
-	if updateTask(t, r, b, thread, first, "last", "complete", "Done") != final {
-		t.Fatal("full thread blocked exact retry")
-	}
-	if v := expectReview(t, r, a, b, thread, "active"); len(v.Messages) != 50 {
-		t.Fatal("post cap")
-	}
-}
-
-func TestTaskOptInCapacity(t *testing.T) {
-	ctx := t.Context()
-	r, a, b, _, _ := groupClients(t)
-	thread := shareThread(t, r, a, b, "start")
-	for i := range 46 {
+	for i := range 64 {
 		if _, err := r.SendDirect(ctx, a.Keys.Send, thread, strconv.Itoa(i), "note", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := r.SetDelegation(ctx, a.Owner.Token, thread, true); err != nil {
-		t.Fatal("missing last opportunity to enable delegation", err)
-	}
-	if _, err := r.SendDirect(ctx, a.Keys.Send, thread, "extra", "note", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.SetDelegation(ctx, a.Owner.Token, thread, false); err != nil {
-		t.Fatal("cannot stop delegation with 48 posts", err)
+	first := requestTask(t, r, a, thread, "first", deadline)
+	second := requestTask(t, r, a, thread, "second", deadline)
+	mustShare(t, r, b, fileUpload(thread, "share", []byte("data")))
+	updateTask(t, r, b, thread, first, "accept", "accept", "")
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if err := r.SetDelegation(ctx, a.Owner.Token, thread, true); err != ErrDenied {
-		t.Fatal("enabled delegation without room for a result", err)
+	r = profile.reopen(t)
+	updateTask(t, r, b, thread, second, "decline", "decline", "")
+	final := updateTask(t, r, b, thread, first, "last", "complete", "Done")
+	if updateTask(t, r, b, thread, first, "last", "complete", "Done") != final {
+		t.Fatal("long thread blocked exact retry")
+	}
+	if page, err := r.ClientHistory(ctx, a.Keys.Read, thread, ""); err != nil || len(page.Items) != 25 || page.Remaining != 46 || page.Items[0].ID != final {
+		t.Fatal("wrong history page", err)
+	}
+	if err := r.SetDelegation(ctx, a.Owner.Token, thread, false); err != nil {
+		t.Fatal(err)
 	}
 }
 

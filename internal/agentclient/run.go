@@ -194,11 +194,7 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	case "fetch":
 		return c.download(ctx, key)
 	case "send":
-		var replyTo string
-		if len(c.args) == 3 {
-			replyTo = c.args[2]
-		}
-		return c.send(ctx, key, c.args[0], c.args[1], value, replyTo)
+		return c.send(ctx, key, c.args[0], c.args[1], value, c.fields["replyTo"], c.fields["type"])
 	default:
 		return nil, errInput
 	}

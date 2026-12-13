@@ -125,6 +125,7 @@ type messageMetadata struct {
 	At         time.Time  `json:"at"`
 	ReplyTo    *string    `json:"replyTo"`
 	Kind       string     `json:"kind"`
+	Type       string     `json:"type"`
 	Attachment attachment `json:"attachment,omitempty"`
 }
 
@@ -132,11 +133,14 @@ func (m messageMetadata) valid() bool {
 	if !clientapi.ValidID(m.ThreadID) || !clientapi.ValidID(m.ID) || m.At.IsZero() || m.At.Location() != time.UTC || m.ReplyTo == nil {
 		return false
 	}
+	if !clientapi.ValidMessageType(m.Type) {
+		return false
+	}
 	if m.Attachment != "" {
-		return m.Kind == "note" && *m.ReplyTo == ""
+		return m.Type == "message" && m.Kind == "note" && *m.ReplyTo == ""
 	}
 	if *m.ReplyTo == "" {
-		return m.Kind == "request" || m.Kind == "note"
+		return m.Kind == "request" && m.Type == "message" || m.Kind == "note" && m.Type != "result"
 	}
 	return m.Kind == "reply" && *m.ReplyTo != m.ID && clientapi.ValidID(*m.ReplyTo)
 }
@@ -156,8 +160,12 @@ func (c client) validPeer(peer string) bool {
 	return peer != c.local && clientapi.ValidAddress(peer)
 }
 
+func (c client) validMessagePeer(peer, kind string) bool {
+	return c.validPeer(peer) && (clientapi.ValidTextType(kind) || c.sameOwner(peer))
+}
+
 func (c client) validMetadata(m metadata) bool {
-	if !m.messageMetadata.valid() || !c.validPeer(m.From) {
+	if !m.messageMetadata.valid() || !c.validMessagePeer(m.From, m.Type) {
 		return false
 	}
 	origin := "trusted"
@@ -260,7 +268,7 @@ func fetchInbox[T any](ctx context.Context, c client, key string, in map[string]
 	if err := c.post(ctx, "inbox", key, in, &page); err != nil {
 		return nil, err
 	}
-	return page.validate(in["after"], math.MaxInt, cursor)
+	return page.validate(in["after"], cursor)
 }
 
 // Decode each operation into its own closed item shape and share the pagination rules.
@@ -270,10 +278,10 @@ type pageResponse[T any] struct {
 	Remaining *int           `json:"remaining"`
 }
 
-func (page pageResponse[T]) validate(anchor string, maximum int, cursor func(T) (string, bool)) (any, error) {
+func (page pageResponse[T]) validate(anchor string, cursor func(T) (string, bool)) (any, error) {
 	const pageSize = 25
 	n := len(page.Items)
-	if page.Items == nil || n > pageSize || page.Remaining == nil || *page.Remaining < 0 || *page.Remaining > maximum-n {
+	if page.Items == nil || n > pageSize || page.Remaining == nil || *page.Remaining < 0 || *page.Remaining > math.MaxInt-n {
 		return nil, errUnavailable
 	}
 	seen := map[string]bool{anchor: true}
@@ -329,10 +337,13 @@ func (c client) read(ctx context.Context, key, thread, id string) (any, error) {
 	return out, nil
 }
 
-func (c client) send(ctx context.Context, key, thread, retry, text, replyTo string) (any, error) {
+func (c client) send(ctx context.Context, key, thread, retry, text, replyTo, kind string) (any, error) {
 	in := map[string]string{"threadId": thread, "key": retry, "body": text}
 	if replyTo != "" {
 		in["replyTo"] = replyTo
+	}
+	if kind != "" {
+		in["type"] = kind
 	}
 	return c.appendMessage(ctx, "send", key, in)
 }

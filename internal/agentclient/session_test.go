@@ -248,6 +248,10 @@ func TestSessionRejectsArgumentsBeforeContact(t *testing.T) {
 		{"send", strings.Replace(sendJSON, "test", " ", 1)},
 		{"send", strings.Replace(sendJSON, `"test"`, "null", 1)},
 		{"send", strings.Replace(sendJSON, "test", "\xff", 1)},
+		{"send", sendJSON[:len(sendJSON)-1] + `,"type":"task"}`},
+		{"send", sendJSON[:len(sendJSON)-1] + `,"type":"approval"}`},
+		{"send", sendJSON[:len(sendJSON)-1] + `,"type":"result"}`},
+		{"send", sendJSON[:len(sendJSON)-1] + `,"type":null}`},
 		{"send", sendJSON[:len(sendJSON)-1] + `,"replyTo":""}`},
 		{"send", sendJSON[:len(sendJSON)-1] + `,"replyTo":null}`},
 		{"send", sendJSON[:len(sendJSON)-1] + `,"replyTo":3}`},
@@ -261,7 +265,7 @@ func TestSessionRejectsArgumentsBeforeContact(t *testing.T) {
 
 func TestSessionOperations(t *testing.T) {
 	const linkJSON = `{"threadId":"` + threadID + `","peer":"@sam/muse","state":"pending"}`
-	const fields = `"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"`
+	const fields = `"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note","type":"message"`
 	const sendResult = `{"id":"` + messageID + `"}`
 	for _, tc := range []struct{ name, scope, args, result string }{
 		{"tasks", "read", historyTarget, `{"enabled":false,"items":[]}`},
@@ -305,6 +309,8 @@ func TestSessionOperations(t *testing.T) {
 		{"read", "read", targetJSON, `{` + fields + `,"body":"private fixture"}`},
 		{"ack", "read", targetJSON, targetJSON},
 		{"send", "send", sendJSON, sendResult},
+		{"send", "send", sendJSON[:len(sendJSON)-1] + `,"type":"notification"}`, sendResult},
+		{"send", "send", sendJSON[:len(sendJSON)-1] + `,"type":"proposal","replyTo":"` + messageID + `"}`, sendResult},
 		{"send", "send", sendJSON[:len(sendJSON)-1] + `,"replyTo":"` + messageID + `"}`, sendResult},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -346,24 +352,29 @@ func TestSessionOperations(t *testing.T) {
 
 const (
 	messageFields = `"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/system","at":"2026-12-13T00:00:00Z"`
-	trustedNote   = `{` + messageFields + `,"replyTo":"","origin":"trusted","kind":"note"}`
+	trustedNote   = `{` + messageFields + `,"replyTo":"","origin":"trusted","kind":"note","type":"message"}`
 )
 
 func TestCategoriesRequiredOnInboxAndRead(t *testing.T) {
 	for name, fields := range map[string]string{
-		"missing both":     `"replyTo":""`,
-		"missing origin":   `"replyTo":"","kind":"note"`,
-		"missing kind":     `"replyTo":"","origin":"trusted"`,
-		"null kind":        `"replyTo":"","origin":"trusted","kind":null`,
-		"wrong origin":     `"replyTo":"","origin":"internal","kind":"note"`,
-		"unknown origin":   `"replyTo":"","origin":"external","kind":"note"`,
-		"unknown kind":     `"replyTo":"","origin":"trusted","kind":"message"`,
-		"system kind":      `"replyTo":"","origin":"trusted","kind":"contact_approved"`,
-		"missing link":     `"origin":"trusted","kind":"note"`,
-		"empty reply link": `"replyTo":"","origin":"trusted","kind":"reply"`,
-		"linked request":   `"replyTo":"AAAAAAAAAAAAAAAAAAAAAA","origin":"trusted","kind":"request"`,
-		"linked note":      `"replyTo":"AAAAAAAAAAAAAAAAAAAAAA","origin":"trusted","kind":"note"`,
-		"self reply":       `"replyTo":"` + messageID + `","origin":"trusted","kind":"reply"`,
+		"cross-owner workflow": `"replyTo":"","origin":"trusted","kind":"note","type":"task"`,
+		"missing type":         `"replyTo":"","origin":"trusted","kind":"note"`,
+		"unknown type":         `"replyTo":"","origin":"trusted","kind":"note","type":"admin"`,
+		"result without task":  `"replyTo":"","origin":"trusted","kind":"note","type":"result"`,
+		"typed opening":        `"replyTo":"","origin":"trusted","kind":"request","type":"notification"`,
+		"missing both":         `"replyTo":""`,
+		"missing origin":       `"replyTo":"","kind":"note","type":"message"`,
+		"missing kind":         `"replyTo":"","origin":"trusted"`,
+		"null kind":            `"replyTo":"","origin":"trusted","kind":null`,
+		"wrong origin":         `"replyTo":"","origin":"internal","kind":"note","type":"message"`,
+		"unknown origin":       `"replyTo":"","origin":"external","kind":"note","type":"message"`,
+		"unknown kind":         `"replyTo":"","origin":"trusted","kind":"message"`,
+		"system kind":          `"replyTo":"","origin":"trusted","kind":"contact_approved"`,
+		"missing link":         `"origin":"trusted","kind":"note","type":"message"`,
+		"empty reply link":     `"replyTo":"","origin":"trusted","kind":"reply","type":"message"`,
+		"linked request":       `"replyTo":"AAAAAAAAAAAAAAAAAAAAAA","origin":"trusted","kind":"request","type":"message"`,
+		"linked note":          `"replyTo":"AAAAAAAAAAAAAAAAAAAAAA","origin":"trusted","kind":"note","type":"message"`,
+		"self reply":           `"replyTo":"` + messageID + `","origin":"trusted","kind":"reply","type":"message"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := openTestSession(t, func(w http.ResponseWriter, r *http.Request, p profile) {
@@ -468,8 +479,8 @@ func TestInboxNotices(t *testing.T) {
 }
 
 func TestInboxPageResponse(t *testing.T) {
-	const first = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"}`
-	const reply = `{"threadId":"` + threadID + `","id":"AAAAAAAAAAAAAAAAAAAAAA","from":"@sam/nova","at":"2026-12-13T00:01:00Z","origin":"trusted","kind":"reply","replyTo":"` + messageID + `"}`
+	const first = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note","type":"message"}`
+	const reply = `{"threadId":"` + threadID + `","id":"AAAAAAAAAAAAAAAAAAAAAA","from":"@sam/nova","at":"2026-12-13T00:01:00Z","origin":"trusted","kind":"reply","type":"message","replyTo":"` + messageID + `"}`
 	items := make([]string, 25)
 	for i := range items {
 		items[i] = strings.Replace(first, messageID, fmt.Sprintf("%021dA", i), 1)
@@ -548,7 +559,7 @@ func TestInboxPageResponse(t *testing.T) {
 }
 
 func TestInboxRejectsEchoedAnchor(t *testing.T) {
-	const item = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"}`
+	const item = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note","type":"message"}`
 	s := openTestSession(t, func(w http.ResponseWriter, r *http.Request, p profile) {
 		if r.URL.Path == "/api/client/identity" {
 			json.MarshalWrite(w, p.identity)

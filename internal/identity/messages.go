@@ -13,14 +13,14 @@ import (
 
 // DirectMessage contains only the content and metadata visible to a participant.
 type DirectMessage struct {
-	Attachment                  string `json:"attachment,omitempty"`
-	ID, SenderID, Body, ReplyTo string
-	At                          time.Time
+	Attachment                        string `json:"attachment,omitempty"`
+	ID, SenderID, Body, ReplyTo, Type string
+	At                                time.Time
 }
 
-func directMessage(row dbgen.DirectMessage) DirectMessage {
+func directMessage(row dbgen.TypedDirectMessage) DirectMessage {
 	return DirectMessage{
-		ID: row.ID, SenderID: row.SenderID, Body: row.Body, ReplyTo: row.ReplyTo, Attachment: row.Attachment,
+		Type: row.MessageType, ID: row.ID, SenderID: row.SenderID, Body: row.Body, ReplyTo: row.ReplyTo, Attachment: row.Attachment,
 		At: time.Unix(0, row.AtNs).UTC(),
 	}
 }
@@ -61,14 +61,19 @@ func activeParticipants(ctx context.Context, q *dbgen.Queries, agentID, threadID
 
 // SendDirect appends one message or returns an identical authorized retry.
 func (r *Registry) SendDirect(ctx context.Context, sendKey, threadID, key, body, replyTo string) (string, error) {
-	if !clientapi.ValidMessage(key, body) {
-		return "", ErrDenied
-	}
-	return r.deliver(ctx, sendKey, threadID, key, body, replyTo, nil)
+	return r.SendTypedDirect(ctx, sendKey, threadID, key, body, replyTo, "message")
 }
 
-// All deliveries share the sender's key namespace, message cap and transaction.
-func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, replyTo string, upload *sharing.Upload) (string, error) {
+// SendTypedDirect labels untrusted text. Workflow types cannot be supplied here.
+func (r *Registry) SendTypedDirect(ctx context.Context, sendKey, threadID, key, body, replyTo, kind string) (string, error) {
+	if !clientapi.ValidTextType(kind) || !clientapi.ValidMessage(key, body) {
+		return "", ErrDenied
+	}
+	return r.deliver(ctx, sendKey, threadID, key, body, replyTo, kind, nil)
+}
+
+// All deliveries share the sender's key namespace and transaction.
+func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, replyTo, kind string, upload *sharing.Upload) (string, error) {
 	var id, attachment string
 	if upload != nil {
 		attachment = upload.Kind
@@ -78,12 +83,15 @@ func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, re
 		if err != nil {
 			return err
 		}
-		if upload != nil && !p.terminals() {
+		if (upload != nil || kind != "message") && !p.terminals() {
 			return ErrDenied
+		}
+		if err := checkMessageType(ctx, q, threadID, kind); err != nil {
+			return err
 		}
 		previous, err := directRetry(ctx, q, p.from.ID, key)
 		if err == nil {
-			if previous.FirstNote || previous.Attachment != attachment || previous.ThreadID != threadID || previous.Body != body || previous.ReplyTo != replyTo {
+			if previous.FirstNote || previous.Kind != kind || previous.Attachment != attachment || previous.ThreadID != threadID || previous.Body != body || previous.ReplyTo != replyTo {
 				return ErrDenied
 			}
 			id = previous.ID
@@ -96,16 +104,14 @@ func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, re
 			return err
 		}
 
-		capacity, err := q.ThreadCapacity(ctx, dbgen.ThreadCapacityParams{ThreadID: threadID, ReplyTo: replyTo})
-		if err != nil {
-			return err
-		}
-		if capacity.Posts+capacity.Reserved >= 50 || (replyTo != "" && capacity.ReplyTargets != 1) {
-			return ErrDenied
+		if replyTo != "" {
+			if _, err := q.DirectReplyTarget(ctx, dbgen.DirectReplyTargetParams{ThreadID: threadID, ID: replyTo}); err != nil {
+				return requiredRow(err)
+			}
 		}
 		id = newID()
 		if err := q.CreateDirectMessage(ctx, dbgen.CreateDirectMessageParams{
-			ID: id, ThreadID: threadID, SenderID: p.from.ID, RequestKey: key, Body: body, ReplyTo: replyTo, Attachment: attachment, AtNs: r.now().UnixNano(),
+			ID: id, ThreadID: threadID, SenderID: p.from.ID, RequestKey: key, Kind: kind, Body: body, ReplyTo: replyTo, Attachment: attachment, AtNs: r.now().UnixNano(),
 		}); err != nil {
 			return err
 		}

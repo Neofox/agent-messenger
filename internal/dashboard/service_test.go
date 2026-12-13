@@ -463,12 +463,12 @@ func checkThreadCounts(t *testing.T, thread Thread, owner, agent int) {
 	}
 }
 
-func TestOwnerMarksFullReadOnlyThread(t *testing.T) {
+func TestOwnerMarksLongReadOnlyThread(t *testing.T) {
 	s, _ := demoService(t)
 	thread := applyOwner(t, s, "sam", Action{Kind: "request", AgentID: s.muses["sam"].id, Key: noteKey, Body: "note"}, nil).Thread.ID
 	active := applyOwner(t, s, "alex", Action{Kind: "accept", ThreadID: thread}, nil)
 	mark := Action{Kind: "markRead", ThreadID: thread, MessageID: active.Thread.Messages[0].ID, Version: active.Version}
-	for i := 1; i < 50; i++ {
+	for i := 1; i < 80; i++ {
 		if _, err := s.registry.SendDirect(t.Context(), s.muses["sam"].sendKey, thread, fmt.Sprint(i), "fixture", ""); err != nil {
 			t.Fatal("could not fill conversation")
 		}
@@ -478,10 +478,10 @@ func TestOwnerMarksFullReadOnlyThread(t *testing.T) {
 	if _, err := s.Apply(t.Context(), "alex", mark); err != ErrStale {
 		t.Fatal("stale mark did not conflict")
 	}
-	checkThreadCounts(t, before.Thread, 50, 0)
+	checkThreadCounts(t, before.Thread, 80, 0)
 	for range 2 {
 		got := applyOwner(t, s, "alex", mark, nil)
-		checkThreadCounts(t, got.Thread, 49, 0)
+		checkThreadCounts(t, got.Thread, 79, 0)
 		if got.Version != before.Version || !reflect.DeepEqual(peer, readOwner(t, s, "sam")) {
 			t.Fatal("mark changed version or peer snapshot")
 		}

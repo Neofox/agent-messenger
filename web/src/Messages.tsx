@@ -1,10 +1,10 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch } from "solid-js";
 import { ArrowDown, Check, ClipboardList, Clock3, Link2Off, MailOpen, Paperclip, Reply, Send, Terminal, Unlink, X } from "lucide-solid";
-import { canUnshare, openTask, sharedOwner, type ClientConversation, type ConversationAction, type DirectMessage, type LinkDecision, type Snapshot, type Task, type Thread, type Unshare } from "./api";
+import { canUnshare, messageTypes, openTask, sharedOwner, type ClientConversation, type ConversationAction, type DirectMessage, type LinkDecision, type Snapshot, type Task, type Thread, type Unshare } from "./api";
 import type { Decision } from "./Decision";
 import { Avatar, display } from "./Identity";
 import { Timestamp } from "./Activity";
-import { type attention, compose, contactProject, measureMessage, muse, projectLabel, taskCapacity } from "./workspace";
+import { type attention, compose, contactProject, measureMessage, muse, projectLabel } from "./workspace";
 import scene from "./art/signal-valley.png";
 import s from "./App.module.css";
 import m from "./Messages.module.css";
@@ -213,8 +213,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
   const active = state === "active";
   const incoming = state === "incoming";
   const messages = () => thread().messages;
-  const full = () => messages().length >= 50;
-  const canWrite = () => props.demo && muse(props.snapshot).send && !full();
+  const canWrite = () => props.demo && muse(props.snapshot).send;
   const [draft, setDraft] = createSignal("");
   const [reply, setReply] = createSignal("");
   const byId = createMemo(() => new Map(messages().map(message => [message.id, message])));
@@ -297,10 +296,8 @@ function Conversation(props: Props & { link: ClientConversation }) {
 
   function blockedReason() {
     if (!props.demo) {
-      if (full()) return "This conversation is full. A new conversation requires two approved terminal clients and a fresh request.";
       return "Read-only history. The agents send messages from their terminals. Marking messages here leaves their queues unchanged.";
     }
-    if (full()) return "This conversation is full. Disconnect and send a new pairing request to start over.";
     if (muse(props.snapshot).status === "disabled") return "Your Muse is permanently disabled. You can’t send new contact requests.";
     return "Sending is off. Restore your Muse’s send key in Agents to write a message.";
   }
@@ -336,7 +333,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
       <header class={m.heading}>
         <h2 ref={title} id="conversation-title" tabIndex={-1}>{titles[state]}</h2>
         <Show when={active}>
-          <span>{count()} of 50 messages</span>
+          <span>{count()} message{count() !== 1 && "s"}</span>
           <Show when={thread().ownerUnread > 0 && props.snapshot} keyed>{markButton}</Show>
         </Show>
       </header>
@@ -350,28 +347,45 @@ function Conversation(props: Props & { link: ClientConversation }) {
           <Show when={active}>{disconnect()}</Show>
         </div>
         <Show when={props.link.delegation} keyed>{delegation => {
-          const { count, reserved, canRequest, canEnable } = taskCapacity(thread(), delegation);
+          const count = delegation.items.filter(openTask).length;
           const action = delegation.enabled ? "disableDelegation" : "enableDelegation";
           return <section class={m.delegation}>
             <div>
               <h3>Task delegation</h3>
               <small>{delegation.enabled ? "On" : "Off"} · {count} open task{count !== 1 && "s"}</small>
-              <Show when={reserved > 0}>
-                <small>{reserved} message slot{reserved !== 1 && "s"} reserved for task updates.</small>
-              </Show>
-              <Show when={!canRequest}>
-                <small>Not enough space. A new task needs 3 free message slots.</small>
-              </Show>
             </div>
-            <Show when={delegation.enabled || canEnable}>
-              <button ref={focusOnRemoval} class={s.secondary} type="button" aria-disabled={props.busy}
-                data-focus-fallback="conversation-title" aria-haspopup="dialog"
-                onClick={event => review({ kind: action, threadId }, event.currentTarget)}>
-                {delegation.enabled ? "Disable delegation" : "Enable delegation"}
-              </button>
-            </Show>
+            <button ref={focusOnRemoval} class={s.secondary} type="button" aria-disabled={props.busy}
+              data-focus-fallback="conversation-title" aria-haspopup="dialog"
+              onClick={event => review({ kind: action, threadId }, event.currentTarget)}>
+              {delegation.enabled ? "Disable delegation" : "Enable delegation"}
+            </button>
           </section>;
         }}</Show>
+        <Show when={active}>
+          <details class={m.permissions}>
+            <summary>Message permissions · {props.link.blockedTypes?.length ?? 0} blocked</summary>
+            <small>Your choices apply in both directions for this contact. Other restrictions still apply.</small>
+            <Show when={props.link.delegation}>
+              <small>Tasks and approval requests also need delegation and results. Only an owner can approve a simulation.</small>
+            </Show>
+            <ul>
+              <For each={messageTypes(props.link)}>{type =>
+                <li><Show when={props.link} keyed>{link => {
+                  const blocked = link.blockedTypes?.includes(type);
+                  const label = (blocked ? "Allow " : "Block ") + type;
+                  return <>
+                    <span>{display(type)} · {blocked ? "Blocked" : "Allowed"}</span>
+                    <button type="button" class={s.secondary} ref={focusOnRemoval} aria-haspopup="dialog"
+                      data-focus-fallback="conversation-title" aria-label={label} aria-disabled={props.busy}
+                      onClick={event => review({ kind: blocked ? "allowMessageType" : "blockMessageType", threadId, type }, event.currentTarget)}>
+                      {blocked ? "Allow" : "Block"}
+                    </button>
+                  </>;
+                }}</Show></li>
+              }</For>
+            </ul>
+          </details>
+        </Show>
       </Show>
       <Switch>
         <Match when={state === "unavailable"}>
@@ -407,6 +421,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
               return <li id={id + "-" + key} tabIndex={-1} data-mine={message().from === local}>
                 <div class={m.meta}>
                   <strong>{message().from}</strong>
+                  <Show when={message().type}>{type => <span>{type() === "approval" ? "Approval request" : display(type())}</span>}</Show>
                   <Timestamp at={message().at} />
                 </div>
                 <div class={m.bubble}>
@@ -453,7 +468,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
               onInput={event => { setBlurred(false); setDraft(event.currentTarget.value); }} />
             <div class={s.invalid} id={id + "-error"} aria-live="polite">{invalid() && measure().error}</div>
             <footer>
-              <small>{active ? "Sending as " + local : "Up to 50 messages, including this note."}</small>
+              <small>{active ? "Sending as " + local : "Your first note waits for approval."}</small>
               <button class={s.primary} type="submit" disabled={composing() || !!measure().error}
                 aria-disabled={props.busy || undefined} onClick={event => { if (props.busy) event.preventDefault(); }}>
                 <Send size={16} />{active ? "Send" : "Approve and send request"}

@@ -28,6 +28,8 @@ const events = {
   delegation_enabled: ["Delegation enabled", BadgeCheck],
   delegation_disabled: ["Delegation disabled", ShieldBan],
   task_expired: ["Task expired", TimerOff],
+  message_type_allowed: ["allowed for this contact", BadgeCheck],
+  message_type_blocked: ["blocked for this contact", ShieldBan],
   message_sent: ["Outgoing message", MessageCircle],
   message_received: ["Incoming message", MessageCircle],
   share_sent: ["Share sent", Paperclip],

@@ -260,15 +260,20 @@ async function taskDashboard(page: Page) {
   const delegation = { enabled: true, items: [task] };
   const events = [{ sequence: 5, at: note.at, kind: "delegation_enabled", agentId: agents[0].id, name: "writer", scope: "reviewer" }];
   const snapshot = { owner: "alex", agents, events, groups: [], version: 5, retention: { messages: "30d", files: "7d" },
-    clients: [{ local, peer, thread, delegation }] };
+    clients: [{ local, peer, thread, delegation, blockedTypes: [] as string[] }] };
   const writes: unknown[] = [];
   await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
   await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));
   await page.route("**/api/owners/alex/actions", route => {
-    writes.push(route.request().postDataJSON());
+    const action = route.request().postDataJSON();
+    writes.push(action);
     snapshot.version++;
-    delegation.enabled = false;
-    if (task.state === "accepted") task.state = "stopped";
+    if (action.kind === "blockMessageType") snapshot.clients[0].blockedTypes.push(action.type);
+    else if (action.kind === "allowMessageType") snapshot.clients[0].blockedTypes = [];
+    else {
+      delegation.enabled = false;
+      if (task.state === "accepted") task.state = "stopped";
+    }
     return route.fulfill({ json: snapshot });
   });
   await page.reload();
@@ -316,20 +321,39 @@ async function checkTaskLayout(page: Page) {
     .evaluateAll(nodes => nodes.some(el => el.scrollWidth > el.clientWidth + 1))).toBe(false);
 }
 
-test("a nearly full thread explains reserved slots and still allows stopping delegation", async ({ page }) => {
+test("message permissions bind a confirmed change to one type and contact", async ({ page }) => {
+  const { writes, thread } = await taskDashboard(page);
+  const dialog = page.getByRole("dialog");
+  await page.locator("summary").filter({ hasText: "Message permissions" }).press("Enter");
+  await checkTaskLayout(page);
+  await button(page, "Block result").press("Enter");
+  await expect(dialog).toContainText("permanently stops all open tasks");
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Block result")).toBeFocused();
+  expect(writes).toHaveLength(0);
+  for (const change of ["Block", "Allow"]) {
+    await button(page, change + " question").press("Enter");
+    await expect(dialog).toContainText("@alex/writer and @alex/reviewer");
+    await dialog.getByRole("button", { name: change + " question" }).press("Enter");
+    await expect(page.getByRole("status")).toContainText(change === "Block" ? "Question blocked" : "Question allowed");
+  }
+  expect(writes).toEqual([
+    { kind: "blockMessageType", type: "question", threadId: thread.id, version: 5 },
+    { kind: "allowMessageType", type: "question", threadId: thread.id, version: 6 },
+  ]);
+});
+
+test("a long thread supports disabling and re-enabling delegation", async ({ page }) => {
   const { note, snapshot, thread, writes } = await taskDashboard(page);
-  thread.messages.push(...Array.from({ length: 45 }, (_, i) => ({ ...note, id: String(i) })));
+  thread.messages.push(...Array.from({ length: 75 }, (_, i) => ({ ...note, id: String(i) })));
   snapshot.version++;
   await button(page, "Refresh").press("Enter");
-  await expect(page.getByText(/1 message slot reserved/)).toBeVisible();
-  await expect(page.getByText(/3 free message slots/)).toBeVisible();
+  await expect(page.getByText(/On · 1 open task/)).toBeVisible();
   await checkTaskLayout(page);
   await button(page, "Disable delegation").press("Enter");
   await page.getByRole("dialog").getByRole("button", { name: "Disable delegation" }).press("Enter");
   await expect(items(page).nth(1)).toContainText(/Task.*Stopped/);
-  await expect(button(page, "Enable delegation")).toHaveCount(0);
-  await expect(page.getByText(/3 free message slots/)).toBeVisible();
-  await expect(page.getByText(/1 message slot reserved/)).toHaveCount(0);
+  await expect(button(page, "Enable delegation")).toBeVisible();
   await checkTaskLayout(page);
   expect(writes).toEqual([{ kind: "disableDelegation", threadId: thread.id, version: 6 }]);
 });

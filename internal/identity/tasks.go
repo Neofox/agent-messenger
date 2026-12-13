@@ -48,9 +48,6 @@ func (r *Registry) SetDelegation(ctx context.Context, ownerToken, threadID strin
 		}
 		kind := "delegation_enabled"
 		if enabled {
-			if err := taskCapacity(ctx, q, threadID); err != nil {
-				return err
-			}
 			err = q.EnableDelegation(ctx, threadID)
 		} else {
 			kind = "delegation_disabled"
@@ -194,15 +191,27 @@ func (r *Registry) postTask(ctx context.Context, sendKey, threadID, key string, 
 		}
 		now := r.retentionTime(ctx)
 		var task dbgen.ThreadTaskRow
-		if post.taskID == "" && id == "" {
-			if err := post.checkRequest(ctx, q, threadID, agent.ID, now); err != nil {
-				return err
-			}
-		} else {
+		if post.taskID != "" || id != "" {
 			task, err = q.ThreadTask(ctx, dbgen.ThreadTaskParams{ThreadID: threadID, ID: cmp.Or(post.taskID, id)})
 			if err != nil {
 				return requiredRow(err)
 			}
+		}
+		kind := "task"
+		if post.proposal != "" || task.Decision != "" {
+			kind = "approval"
+		}
+		if err := checkMessageType(ctx, q, threadID, kind); err != nil {
+			return err
+		}
+		if err := checkMessageType(ctx, q, threadID, "result"); err != nil {
+			return err
+		}
+		if post.taskID == "" && id == "" {
+			if err := post.checkRequest(ctx, q, agent.ID, now); err != nil {
+				return err
+			}
+		} else {
 			if now.UnixNano() >= task.DeadlineNs || task.State == "stopped" || task.State == "expired" {
 				return ErrDenied
 			}
@@ -254,7 +263,7 @@ func (r *Registry) postTask(ctx context.Context, sendKey, threadID, key string, 
 	return id, nil
 }
 
-func (p taskPost) checkRequest(ctx context.Context, q *dbgen.Queries, threadID, sender string, now time.Time) error {
+func (p taskPost) checkRequest(ctx context.Context, q *dbgen.Queries, sender string, now time.Time) error {
 	if !p.deadline.After(now) || p.deadline.After(now.Add(7*24*time.Hour)) {
 		return ErrDenied
 	}
@@ -263,18 +272,6 @@ func (p taskPost) checkRequest(ctx context.Context, q *dbgen.Queries, threadID, 
 		return err
 	}
 	if blocked != 0 {
-		return ErrDenied
-	}
-	return taskCapacity(ctx, q, threadID)
-}
-
-// Leave room for the request, acceptance and final response.
-func taskCapacity(ctx context.Context, q *dbgen.Queries, threadID string) error {
-	capacity, err := q.ThreadCapacity(ctx, dbgen.ThreadCapacityParams{ThreadID: threadID})
-	if err != nil {
-		return err
-	}
-	if capacity.Posts+capacity.Reserved+3 > 50 {
 		return ErrDenied
 	}
 	return nil

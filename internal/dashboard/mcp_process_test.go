@@ -133,7 +133,7 @@ type mcpResult struct {
 	GroupID, Audience, Project                                  string
 	Members                                                     []string
 	Unread                                                      int
-	Kind, Origin                                                string
+	Kind, Origin, Type                                          string
 	Next                                                        string
 	Remaining                                                   int
 	ID, Address, ThreadID, Peer, State, Body, ReplyTo, From, To string
@@ -314,7 +314,7 @@ func TestMCPProcess(t *testing.T) {
 	iris.checkInbox(t, ctx, "resume", one)
 	lunaHost.denied("read", first)
 	lunaHost.denied("ack", first)
-	reply := mcpArgs{"threadId": link.ThreadID, "key": "answer", "body": "synthetic answer", "replyTo": first["id"]}
+	reply := mcpArgs{"threadId": link.ThreadID, "key": "answer", "type": "notification", "body": "synthetic answer", "replyTo": first["id"]}
 	lunaHost.denied("send", reply)
 	sent := irisHost.call("send", reply)
 	if sent.ID == "" || irisHost.call("send", reply).ID != sent.ID || irisHost.list("inbox", 1)[0].ID != first["id"] {
@@ -326,7 +326,7 @@ func TestMCPProcess(t *testing.T) {
 	irisHost.list("inbox", 0)
 	iris.checkInbox(t, ctx, "resume", empty)
 	answer := mcpArgs{"threadId": link.ThreadID, "id": sent.ID}
-	if item := sender.list("inbox", 1)[0]; item.ID != sent.ID || item.ReplyTo != first["id"] || item.From != iris.address || sender.call("read", answer).Body != reply["body"] {
+	if item := sender.list("inbox", 1)[0]; item.ID != sent.ID || item.Type != "notification" || item.ReplyTo != first["id"] || item.From != iris.address || sender.call("read", answer).Body != reply["body"] {
 		t.Fatal("linked reply missing")
 	}
 
