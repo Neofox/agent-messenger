@@ -152,6 +152,15 @@ type LiveShare struct {
 	ManifestSha256 string
 }
 
+type OpenTask struct {
+	ID          string
+	DeadlineNs  int64
+	ThreadID    string
+	SenderID    string
+	RecipientID string
+	Reserved    int64
+}
+
 type Owner struct {
 	ID          string
 	Handle      string
@@ -236,6 +245,28 @@ type ShareFile struct {
 	Path    string
 	Data    []byte
 	Sha256  string
+}
+
+type Task struct {
+	ID         string
+	DeadlineNs int64
+	State      string
+	AcceptedID sql.NullString
+	FinalID    sql.NullString
+}
+
+type TaskContact struct {
+	ID          string
+	OwnerID     string
+	InitiatorID string
+	RecipientID string
+	Initiator   string
+	Recipient   string
+	Enabled     int64
+}
+
+type TaskPermission struct {
+	ThreadID string
 }
 
 type TerminalProject struct {

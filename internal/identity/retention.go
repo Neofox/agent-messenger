@@ -107,6 +107,22 @@ func (r *Registry) Expire(ctx context.Context) error {
 // owners. All posts in the batch share one deadline check and one event per
 // affected owner, including the other side of a visible Household link.
 func expireContent(ctx context.Context, q *dbgen.Queries, now time.Time) (bool, error) {
+	// A deadline ends the work without deleting or acknowledging any mail.
+	tasks, err := q.DueTasks(ctx, now.UnixNano())
+	if err != nil {
+		return false, err
+	}
+	for _, task := range tasks {
+		if err := q.ExpireTask(ctx, task.ID); err != nil {
+			return false, err
+		}
+		if err := q.AppendEvent(ctx, dbgen.AppendEventParams{
+			OwnerID: task.OwnerID, AtNs: now.UnixNano(), Kind: "task_expired",
+			AgentID: task.SenderID, Name: task.Name, Scope: task.Recipient,
+		}); err != nil {
+			return false, err
+		}
+	}
 	policies, err := q.RetentionPolicies(ctx)
 	if err != nil {
 		return false, err
@@ -139,7 +155,7 @@ func expireContent(ctx context.Context, q *dbgen.Queries, now time.Time) (bool, 
 			return false, err
 		}
 	}
-	return len(affected) != 0, nil
+	return len(tasks) != 0 || len(affected) != 0, nil
 }
 
 func expirePost(ctx context.Context, q *dbgen.Queries, post dbgen.DueContentRow, messages sql.NullInt64) error {
@@ -168,6 +184,9 @@ func expirePost(ctx context.Context, q *dbgen.Queries, post dbgen.DueContentRow,
 	}
 	if post.Grouped != 0 {
 		return q.ExpireGroup(ctx, post.ID)
+	}
+	if err := q.ExpireTask(ctx, post.ID); err != nil {
+		return err
 	}
 	return q.ExpireDirect(ctx, post.ID)
 }

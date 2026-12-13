@@ -111,7 +111,7 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 		}
 	}
 	var version int
-	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
 		return errStore
 	}
 	if err := validateRegistry(tx); err != nil {
@@ -135,6 +135,11 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 		return errStore
 	}
 	if invalid, err := q.InvalidPairs(ctx); err != nil || invalid != 0 {
+		return errStore
+	}
+	if invalid, err := q.InvalidTasks(ctx, dbgen.InvalidTasksParams{
+		Accepted: taskAccepted, Declined: taskDeclined, Cancelled: taskCancelled,
+	}); err != nil || invalid != 0 {
 		return errStore
 	}
 	if invalid, err := q.InvalidReadState(ctx); err != nil || invalid != 0 {

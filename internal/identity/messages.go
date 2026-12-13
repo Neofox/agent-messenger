@@ -108,7 +108,7 @@ func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, re
 		if err != nil {
 			return err
 		}
-		if capacity.Posts >= 50 || (replyTo != "" && capacity.ReplyTargets != 1) {
+		if capacity.Posts+capacity.Reserved >= 50 || (replyTo != "" && capacity.ReplyTargets != 1) {
 			return ErrDenied
 		}
 		id = newID()

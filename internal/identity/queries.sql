@@ -152,8 +152,90 @@ SELECT * FROM direct_messages WHERE id = ?;
 SELECT * FROM direct_messages WHERE thread_id = ? ORDER BY sequence;
 
 -- name: ThreadCapacity :one
-SELECT count(*) AS posts, count(CASE WHEN id = sqlc.arg(reply_to) AND body <> '' THEN 1 END) AS reply_targets
-FROM direct_messages WHERE thread_id = sqlc.arg(thread_id);
+SELECT count(*) AS posts, count(CASE WHEN d.id = sqlc.arg(reply_to) AND d.body <> '' THEN 1 END) AS reply_targets,
+       CAST((SELECT coalesce(sum(t.reserved), 0) FROM open_tasks t WHERE t.thread_id = sqlc.arg(thread_id)) AS INTEGER) AS reserved
+FROM direct_messages d WHERE d.thread_id = sqlc.arg(thread_id);
+
+-- name: TaskContactByID :one
+SELECT * FROM task_contacts WHERE id = ?;
+
+-- name: EnableDelegation :exec
+INSERT INTO task_permissions (thread_id) VALUES (?);
+
+-- name: DisableDelegation :exec
+DELETE FROM task_permissions WHERE thread_id = ?;
+
+-- name: StopTasks :exec
+UPDATE tasks SET state = 'stopped' WHERE id IN (SELECT id FROM open_tasks WHERE thread_id = ?);
+
+-- name: DueTasks :many
+SELECT t.id, a.owner_id, t.sender_id, a.name, b.name AS recipient
+FROM open_tasks t
+JOIN agents a ON a.id = t.sender_id
+JOIN agents b ON b.id = t.recipient_id
+WHERE t.deadline_ns <= sqlc.arg(now_ns) ORDER BY t.deadline_ns, t.id;
+
+-- name: ExpireTask :exec
+UPDATE tasks SET state = 'expired' WHERE id = ? AND state IN ('requested','accepted');
+
+-- name: TaskList :many
+SELECT t.id, o.handle, a.name, t.deadline_ns, t.state,
+       CAST(coalesce(t.final_id, t.accepted_id, t.id) AS TEXT) AS latest
+FROM direct_messages d JOIN tasks t ON t.id = d.id
+JOIN agents a ON a.id = d.sender_id JOIN owners o ON o.id = a.owner_id
+WHERE d.thread_id = ? AND d.body <> '' ORDER BY d.sequence;
+
+-- name: HasIncomingTask :one
+SELECT CAST(EXISTS(SELECT 1 FROM open_tasks WHERE recipient_id = ?) AS INTEGER) AS blocked;
+
+-- name: CreateTask :exec
+INSERT INTO tasks (id, deadline_ns) VALUES (?, ?);
+
+-- name: ThreadTask :one
+SELECT t.*, d.sender_id FROM tasks t JOIN direct_messages d ON d.id = t.id
+WHERE d.thread_id = ? AND t.id = ? AND d.body <> '';
+
+-- name: UpdateTask :exec
+UPDATE tasks SET state = ?, accepted_id = ?, final_id = ? WHERE id = ?;
+
+-- name: InvalidTasks :one
+-- Closed contacts retain their history but never their permission. A reply
+-- tombstone has lost its reply_to, so verify its position and author too.
+SELECT CAST(EXISTS (
+    SELECT 1 FROM task_permissions p LEFT JOIN task_contacts c ON c.id = p.thread_id
+    WHERE c.id IS NULL
+) OR EXISTS (
+    SELECT 1 FROM tasks t
+    JOIN direct_messages d ON d.id = t.id
+    LEFT JOIN client_links l ON l.thread_id = d.thread_id
+    LEFT JOIN terminal_projects x ON x.agent_id = l.initiator_id
+    LEFT JOIN terminal_projects y ON y.agent_id = l.recipient_id
+    LEFT JOIN direct_messages a ON a.id = t.accepted_id
+    LEFT JOIN direct_messages f ON f.id = t.final_id
+    WHERE l.stage IS NOT 'approved' OR l.sender_owner <> l.receiver_owner
+        OR x.project IS NULL OR x.project <> y.project OR y.project IS NULL OR x.project = 'household'
+        OR d.first_note OR d.attachment <> '' OR d.reply_to <> ''
+        OR t.deadline_ns % 1000000000 <> 0 OR t.deadline_ns - d.at_ns NOT BETWEEN 1 AND 604800000000000
+        OR (t.state IN ('requested','accepted') AND (d.body = '' OR NOT EXISTS (
+            SELECT 1 FROM task_permissions p WHERE p.thread_id = d.thread_id
+        )))
+        OR (a.id IS NOT NULL AND (
+            a.thread_id <> d.thread_id OR a.sender_id = d.sender_id OR a.sequence <= d.sequence
+            OR a.first_note OR a.attachment <> '' OR a.at_ns >= t.deadline_ns
+            OR (a.body <> '' AND (a.reply_to <> d.id OR a.body <> sqlc.arg(accepted)))
+        ))
+        OR (f.id IS NOT NULL AND (
+            f.thread_id <> d.thread_id OR (f.sender_id = d.sender_id) <> (t.state = 'cancelled')
+            OR f.sequence <= coalesce(a.sequence, d.sequence)
+            OR f.first_note OR f.attachment <> '' OR f.at_ns >= t.deadline_ns
+            OR (f.body <> '' AND (f.reply_to <> d.id
+                OR (t.state = 'declined' AND f.body <> sqlc.arg(declined))
+                OR (t.state = 'cancelled' AND f.body <> sqlc.arg(cancelled))))
+        ))
+) OR EXISTS (
+    SELECT 1 FROM open_tasks t GROUP BY t.thread_id
+    HAVING sum(t.reserved) + (SELECT count(*) FROM direct_messages d WHERE d.thread_id = t.thread_id) > 50
+) AS INTEGER) AS invalid;
 
 -- name: CreateShare :one
 INSERT INTO shares (message_id, group_message_id, name, file_count, manifest_sha256)

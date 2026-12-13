@@ -60,6 +60,7 @@ type ClientConversation struct {
 	Local, Peer     string
 	LocalID, PeerID string
 	Thread          Thread
+	Delegation      *TaskList
 }
 
 // ClientConversations includes pending owner reviews and accepted conversations.
@@ -86,7 +87,21 @@ func (r *Registry) ClientConversations(ctx context.Context, ownerToken string) (
 			if err != nil {
 				return err
 			}
-			views = append(views, ClientConversation{Local: local, Peer: peer, LocalID: localID, PeerID: peerID, Thread: thread})
+			view := ClientConversation{Local: local, Peer: peer, LocalID: localID, PeerID: peerID, Thread: thread}
+			if pair.State == "active" && pair.SenderOwner == pair.ReceiverOwner {
+				contact, err := q.TaskContactByID(ctx, pair.ID)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if err == nil {
+					list, err := taskList(ctx, q, contact)
+					if err != nil {
+						return err
+					}
+					view.Delegation = &list
+				}
+			}
+			views = append(views, view)
 		}
 		return nil
 	})

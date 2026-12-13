@@ -145,6 +145,9 @@ func (r *Registry) startPair(ctx context.Context, q *dbgen.Queries, p participan
 
 func (r *Registry) transition(ctx context.Context, q *dbgen.Queries, p participants, pair dbgen.VerifiedPair, state, kind string) error {
 	if state == "closed" && pair.State == "active" && p.terminals() {
+		if err := stopDelegation(ctx, q, pair.ID); err != nil {
+			return err
+		}
 		// Each removal belongs to its sender even when one owner controls both terminals.
 		for _, direction := range []participants{p, {from: p.to, to: p.from}} {
 			if err := r.removeShares(ctx, q, direction, pair.ID, ""); err != nil {

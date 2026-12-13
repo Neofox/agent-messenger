@@ -876,6 +876,20 @@ func (q *Queries) CreateShareFile(ctx context.Context, arg CreateShareFileParams
 	return err
 }
 
+const createTask = `-- name: CreateTask :exec
+INSERT INTO tasks (id, deadline_ns) VALUES (?, ?)
+`
+
+type CreateTaskParams struct {
+	ID         string
+	DeadlineNs int64
+}
+
+func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) error {
+	_, err := q.db.ExecContext(ctx, createTask, arg.ID, arg.DeadlineNs)
+	return err
+}
+
 const deleteOwnerSessions = `-- name: DeleteOwnerSessions :exec
 DELETE FROM owner_sessions WHERE owner_id = ?
 `
@@ -932,6 +946,15 @@ func (q *Queries) DisableAgent(ctx context.Context, arg DisableAgentParams) (str
 	var name string
 	err := row.Scan(&name)
 	return name, err
+}
+
+const disableDelegation = `-- name: DisableDelegation :exec
+DELETE FROM task_permissions WHERE thread_id = ?
+`
+
+func (q *Queries) DisableDelegation(ctx context.Context, threadID string) error {
+	_, err := q.db.ExecContext(ctx, disableDelegation, threadID)
+	return err
 }
 
 const dueContent = `-- name: DueContent :many
@@ -1000,6 +1023,60 @@ func (q *Queries) DueContent(ctx context.Context, arg DueContentParams) ([]DueCo
 	return items, nil
 }
 
+const dueTasks = `-- name: DueTasks :many
+SELECT t.id, a.owner_id, t.sender_id, a.name, b.name AS recipient
+FROM open_tasks t
+JOIN agents a ON a.id = t.sender_id
+JOIN agents b ON b.id = t.recipient_id
+WHERE t.deadline_ns <= ?1 ORDER BY t.deadline_ns, t.id
+`
+
+type DueTasksRow struct {
+	ID        string
+	OwnerID   string
+	SenderID  string
+	Name      string
+	Recipient string
+}
+
+func (q *Queries) DueTasks(ctx context.Context, nowNs int64) ([]DueTasksRow, error) {
+	rows, err := q.db.QueryContext(ctx, dueTasks, nowNs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueTasksRow
+	for rows.Next() {
+		var i DueTasksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.SenderID,
+			&i.Name,
+			&i.Recipient,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const enableDelegation = `-- name: EnableDelegation :exec
+INSERT INTO task_permissions (thread_id) VALUES (?)
+`
+
+func (q *Queries) EnableDelegation(ctx context.Context, threadID string) error {
+	_, err := q.db.ExecContext(ctx, enableDelegation, threadID)
+	return err
+}
+
 const ensureProject = `-- name: EnsureProject :exec
 INSERT INTO projects (owner_id, name) VALUES (?, ?)
 ON CONFLICT (owner_id, name) DO NOTHING
@@ -1030,6 +1107,15 @@ UPDATE group_messages SET body = '', reply_to = '', attachment = '' WHERE id = ?
 
 func (q *Queries) ExpireGroup(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, expireGroup, id)
+	return err
+}
+
+const expireTask = `-- name: ExpireTask :exec
+UPDATE tasks SET state = 'expired' WHERE id = ? AND state IN ('requested','accepted')
+`
+
+func (q *Queries) ExpireTask(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, expireTask, id)
 	return err
 }
 
@@ -1316,6 +1402,17 @@ func (q *Queries) GroupTerminal(ctx context.Context, id string) (GroupTerminal, 
 	return i, err
 }
 
+const hasIncomingTask = `-- name: HasIncomingTask :one
+SELECT CAST(EXISTS(SELECT 1 FROM open_tasks WHERE recipient_id = ?) AS INTEGER) AS blocked
+`
+
+func (q *Queries) HasIncomingTask(ctx context.Context, recipientID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasIncomingTask, recipientID)
+	var blocked int64
+	err := row.Scan(&blocked)
+	return blocked, err
+}
+
 const hasProfile = `-- name: HasProfile :one
 SELECT CAST(EXISTS (SELECT 1 FROM owner_accounts) AS INTEGER) AS marked
 `
@@ -1450,6 +1547,59 @@ SELECT CAST(EXISTS (
 // Reconstruct the original direction without requiring live credentials.
 func (q *Queries) InvalidReadState(ctx context.Context) (int64, error) {
 	row := q.db.QueryRowContext(ctx, invalidReadState)
+	var invalid int64
+	err := row.Scan(&invalid)
+	return invalid, err
+}
+
+const invalidTasks = `-- name: InvalidTasks :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM task_permissions p LEFT JOIN task_contacts c ON c.id = p.thread_id
+    WHERE c.id IS NULL
+) OR EXISTS (
+    SELECT 1 FROM tasks t
+    JOIN direct_messages d ON d.id = t.id
+    LEFT JOIN client_links l ON l.thread_id = d.thread_id
+    LEFT JOIN terminal_projects x ON x.agent_id = l.initiator_id
+    LEFT JOIN terminal_projects y ON y.agent_id = l.recipient_id
+    LEFT JOIN direct_messages a ON a.id = t.accepted_id
+    LEFT JOIN direct_messages f ON f.id = t.final_id
+    WHERE l.stage IS NOT 'approved' OR l.sender_owner <> l.receiver_owner
+        OR x.project IS NULL OR x.project <> y.project OR y.project IS NULL OR x.project = 'household'
+        OR d.first_note OR d.attachment <> '' OR d.reply_to <> ''
+        OR t.deadline_ns % 1000000000 <> 0 OR t.deadline_ns - d.at_ns NOT BETWEEN 1 AND 604800000000000
+        OR (t.state IN ('requested','accepted') AND (d.body = '' OR NOT EXISTS (
+            SELECT 1 FROM task_permissions p WHERE p.thread_id = d.thread_id
+        )))
+        OR (a.id IS NOT NULL AND (
+            a.thread_id <> d.thread_id OR a.sender_id = d.sender_id OR a.sequence <= d.sequence
+            OR a.first_note OR a.attachment <> '' OR a.at_ns >= t.deadline_ns
+            OR (a.body <> '' AND (a.reply_to <> d.id OR a.body <> ?1))
+        ))
+        OR (f.id IS NOT NULL AND (
+            f.thread_id <> d.thread_id OR (f.sender_id = d.sender_id) <> (t.state = 'cancelled')
+            OR f.sequence <= coalesce(a.sequence, d.sequence)
+            OR f.first_note OR f.attachment <> '' OR f.at_ns >= t.deadline_ns
+            OR (f.body <> '' AND (f.reply_to <> d.id
+                OR (t.state = 'declined' AND f.body <> ?2)
+                OR (t.state = 'cancelled' AND f.body <> ?3)))
+        ))
+) OR EXISTS (
+    SELECT 1 FROM open_tasks t GROUP BY t.thread_id
+    HAVING sum(t.reserved) + (SELECT count(*) FROM direct_messages d WHERE d.thread_id = t.thread_id) > 50
+) AS INTEGER) AS invalid
+`
+
+type InvalidTasksParams struct {
+	Accepted  string
+	Declined  string
+	Cancelled string
+}
+
+// Closed contacts retain their history but never their permission. A reply
+// tombstone has lost its reply_to, so verify its position and author too.
+func (q *Queries) InvalidTasks(ctx context.Context, arg InvalidTasksParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, invalidTasks, arg.Accepted, arg.Declined, arg.Cancelled)
 	var invalid int64
 	err := row.Scan(&invalid)
 	return invalid, err
@@ -2689,9 +2839,85 @@ func (q *Queries) SharedReplyTarget(ctx context.Context, arg SharedReplyTargetPa
 	return id, err
 }
 
+const stopTasks = `-- name: StopTasks :exec
+UPDATE tasks SET state = 'stopped' WHERE id IN (SELECT id FROM open_tasks WHERE thread_id = ?)
+`
+
+func (q *Queries) StopTasks(ctx context.Context, threadID string) error {
+	_, err := q.db.ExecContext(ctx, stopTasks, threadID)
+	return err
+}
+
+const taskContactByID = `-- name: TaskContactByID :one
+SELECT id, owner_id, initiator_id, recipient_id, initiator, recipient, enabled FROM task_contacts WHERE id = ?
+`
+
+func (q *Queries) TaskContactByID(ctx context.Context, id string) (TaskContact, error) {
+	row := q.db.QueryRowContext(ctx, taskContactByID, id)
+	var i TaskContact
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.InitiatorID,
+		&i.RecipientID,
+		&i.Initiator,
+		&i.Recipient,
+		&i.Enabled,
+	)
+	return i, err
+}
+
+const taskList = `-- name: TaskList :many
+SELECT t.id, o.handle, a.name, t.deadline_ns, t.state,
+       CAST(coalesce(t.final_id, t.accepted_id, t.id) AS TEXT) AS latest
+FROM direct_messages d JOIN tasks t ON t.id = d.id
+JOIN agents a ON a.id = d.sender_id JOIN owners o ON o.id = a.owner_id
+WHERE d.thread_id = ? AND d.body <> '' ORDER BY d.sequence
+`
+
+type TaskListRow struct {
+	ID         string
+	Handle     string
+	Name       string
+	DeadlineNs int64
+	State      string
+	Latest     string
+}
+
+func (q *Queries) TaskList(ctx context.Context, threadID string) ([]TaskListRow, error) {
+	rows, err := q.db.QueryContext(ctx, taskList, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TaskListRow
+	for rows.Next() {
+		var i TaskListRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Handle,
+			&i.Name,
+			&i.DeadlineNs,
+			&i.State,
+			&i.Latest,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const threadCapacity = `-- name: ThreadCapacity :one
-SELECT count(*) AS posts, count(CASE WHEN id = ?1 AND body <> '' THEN 1 END) AS reply_targets
-FROM direct_messages WHERE thread_id = ?2
+SELECT count(*) AS posts, count(CASE WHEN d.id = ?1 AND d.body <> '' THEN 1 END) AS reply_targets,
+       CAST((SELECT coalesce(sum(t.reserved), 0) FROM open_tasks t WHERE t.thread_id = ?2) AS INTEGER) AS reserved
+FROM direct_messages d WHERE d.thread_id = ?2
 `
 
 type ThreadCapacityParams struct {
@@ -2702,12 +2928,13 @@ type ThreadCapacityParams struct {
 type ThreadCapacityRow struct {
 	Posts        int64
 	ReplyTargets int64
+	Reserved     int64
 }
 
 func (q *Queries) ThreadCapacity(ctx context.Context, arg ThreadCapacityParams) (ThreadCapacityRow, error) {
 	row := q.db.QueryRowContext(ctx, threadCapacity, arg.ReplyTo, arg.ThreadID)
 	var i ThreadCapacityRow
-	err := row.Scan(&i.Posts, &i.ReplyTargets)
+	err := row.Scan(&i.Posts, &i.ReplyTargets, &i.Reserved)
 	return i, err
 }
 
@@ -2747,6 +2974,39 @@ func (q *Queries) ThreadMessages(ctx context.Context, threadID string) ([]Direct
 		return nil, err
 	}
 	return items, nil
+}
+
+const threadTask = `-- name: ThreadTask :one
+SELECT t.id, t.deadline_ns, t.state, t.accepted_id, t.final_id, d.sender_id FROM tasks t JOIN direct_messages d ON d.id = t.id
+WHERE d.thread_id = ? AND t.id = ? AND d.body <> ''
+`
+
+type ThreadTaskParams struct {
+	ThreadID string
+	ID       string
+}
+
+type ThreadTaskRow struct {
+	ID         string
+	DeadlineNs int64
+	State      string
+	AcceptedID sql.NullString
+	FinalID    sql.NullString
+	SenderID   string
+}
+
+func (q *Queries) ThreadTask(ctx context.Context, arg ThreadTaskParams) (ThreadTaskRow, error) {
+	row := q.db.QueryRowContext(ctx, threadTask, arg.ThreadID, arg.ID)
+	var i ThreadTaskRow
+	err := row.Scan(
+		&i.ID,
+		&i.DeadlineNs,
+		&i.State,
+		&i.AcceptedID,
+		&i.FinalID,
+		&i.SenderID,
+	)
+	return i, err
 }
 
 const threadUnread = `-- name: ThreadUnread :one
@@ -2813,4 +3073,25 @@ func (q *Queries) UpdatePasskey(ctx context.Context, arg UpdatePasskeyParams) (i
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const updateTask = `-- name: UpdateTask :exec
+UPDATE tasks SET state = ?, accepted_id = ?, final_id = ? WHERE id = ?
+`
+
+type UpdateTaskParams struct {
+	State      string
+	AcceptedID sql.NullString
+	FinalID    sql.NullString
+	ID         string
+}
+
+func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) error {
+	_, err := q.db.ExecContext(ctx, updateTask,
+		arg.State,
+		arg.AcceptedID,
+		arg.FinalID,
+		arg.ID,
+	)
+	return err
 }

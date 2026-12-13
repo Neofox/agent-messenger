@@ -270,9 +270,40 @@ CREATE TABLE group_acks (
     FOREIGN KEY (group_id, position) REFERENCES group_messages(group_id, position)
 ) STRICT;
 
--- Look up retry keys under the same write lock as all three insert paths.
+-- Permission belongs to this approved contact, never to a reusable address.
+CREATE TABLE task_permissions (
+    thread_id TEXT PRIMARY KEY NOT NULL REFERENCES client_links(thread_id)
+) STRICT;
+
+-- Bodies, retry keys, timestamps and receipt state belong only to the posts.
+-- A request can have at most one acceptance and one final response.
+CREATE TABLE tasks (
+    id TEXT PRIMARY KEY NOT NULL REFERENCES direct_messages(id),
+    deadline_ns INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'requested'
+        CHECK (state IN ('requested','accepted','cancelled','declined','completed','failed','stopped','expired')),
+    accepted_id TEXT UNIQUE REFERENCES direct_messages(id),
+    final_id TEXT UNIQUE REFERENCES direct_messages(id),
+    CHECK ((state IN ('cancelled','declined','completed','failed')) = (final_id IS NOT NULL)),
+    CHECK ((state NOT IN ('requested','declined') OR accepted_id IS NULL)
+       AND (state NOT IN ('accepted','completed','failed') OR accepted_id IS NOT NULL))
+) STRICT;
+
+CREATE INDEX task_deadlines ON tasks(deadline_ns) WHERE state IN ('requested','accepted');
+
+CREATE VIEW open_tasks AS
+SELECT t.id, t.deadline_ns, d.thread_id, d.sender_id,
+       CAST(CASE WHEN p.initiator_id = d.sender_id THEN p.recipient_id ELSE p.initiator_id END AS TEXT) AS recipient_id,
+       CAST(CASE t.state WHEN 'requested' THEN 2 ELSE 1 END AS INTEGER) AS reserved
+FROM tasks t JOIN direct_messages d ON d.id = t.id
+JOIN pairs p ON p.id = d.thread_id
+WHERE t.state IN ('requested','accepted');
+
+-- A byte-identical chat post cannot stand in for an authorized task action.
 CREATE VIEW sender_requests AS
-SELECT sender_id, request_key, id, CAST('direct' AS TEXT) AS kind FROM direct_messages
+SELECT d.sender_id, d.request_key, d.id, CAST(CASE WHEN EXISTS (
+    SELECT 1 FROM tasks t WHERE d.id = t.id OR d.id = t.accepted_id OR d.id = t.final_id
+) THEN 'task' ELSE 'direct' END AS TEXT) AS kind FROM direct_messages d
 UNION ALL SELECT proposer_id, request_key, id, 'start' FROM project_groups
 UNION ALL SELECT sender_id, request_key, id, 'post' FROM group_messages;
 
@@ -287,6 +318,15 @@ WHERE a.terminal AND a.status = 'active' AND NOT p.paused AND p.name <> 'househo
         SELECT 1 FROM audit_events e WHERE e.agent_id = a.id AND e.owner_id = a.owner_id
             AND e.kind = 'approved' AND e.scope = t.project
     );
+
+-- Reuse the private project and approval checks for both endpoints.
+CREATE VIEW task_contacts AS
+SELECT p.id, a.owner_id, p.initiator_id, p.recipient_id, a.name AS initiator, b.name AS recipient,
+       CAST(EXISTS(SELECT 1 FROM task_permissions t WHERE t.thread_id = p.id) AS INTEGER) AS enabled
+FROM live_pairs p
+JOIN group_terminals a ON a.id = p.initiator_id
+JOIN group_terminals b ON b.id = p.recipient_id AND b.owner_id = a.owner_id AND b.project = a.project
+WHERE p.state = 'active';
 
 -- Check the entire roster, even for an exact read or an authorized retry.
 CREATE VIEW live_groups AS
@@ -365,4 +405,4 @@ JOIN group_members m ON m.group_id = d.group_id AND m.agent_id = d.sender_id
 JOIN credentials c ON c.agent_id = d.sender_id AND c.scope = 'send'
 WHERE m.present AND d.position > m.joined_after AND d.attachment IN ('file', 'folder');
 
-PRAGMA user_version = 8;
+PRAGMA user_version = 9;
