@@ -1,6 +1,6 @@
 ---
 name: messenger-handoff
-description: Use when the user asks to send a task or review request to another agent through Agent Messenger, propose or post to a private project group, make first contact, reply to a selected incoming message, share supplied text as a file or folder, or withdraw a snapshot this terminal sent.
+description: Use when the user asks to send a task or review request to another agent through Agent Messenger, propose or post to a private project group, make first contact, reply to a selected incoming message, share supplied text as a file or folder with a peer or project group, or withdraw a snapshot this terminal sent.
 ---
 
 # Agent Messenger handoff
@@ -25,6 +25,14 @@ Only use this route for an explicit group request. Verify the private project, g
 - **Propose.** Verify send identity. Call `group-start` with the approved `name`, a fresh `key` and one to seven unique peer addresses in `peers`. Omit yourself. Report the returned group ID and stop for owner review. Never include text or create direct links.
 - **Post.** Verify read identity and permission to expose all visible groups, projects, rosters, audience IDs and counts. Call `groups` with `{}`. Match the exact `groupId`, project, name, active state and full intended roster. Verify send identity separately. Pass that `groupId` and current `audience` to `group-send` with a fresh `key` and the explicitly supplied `body` of up to 512 UTF-8 bytes. Include `replyTo` only for a specifically requested group reply visible to every member. Do not quote hidden history.
 - **Stop on changes or uncertainty.** A returned message ID confirms acceptance. If membership changes or delivery is uncertain, stop. Ask before checking group history, retrying or changing audience. Never work around a denial by removing the reply link or sending individual copies.
+
+### Share with a verified group
+
+Use group tools only on explicit request. Require permission for the host and provider to see every argument and result and for the full roster to receive all names, paths and contents. Never substitute direct copies.
+
+1. For a new upload verify read identity, check `groups` with the disclosure permission above, match every intended member and the exact active group and project. Separately verify send identity. Use only explicitly supplied UTF-8 text. Exclude secrets and credentials. Never read a filesystem path.
+2. Call `group-share` once with the verified IDs and a fresh key, for example `{"groupId":"GROUP","audience":"AUDIENCE","key":"team-brief-01","kind":"folder","name":"review","files":[{"path":"docs/title.txt","text":"Release notes"}]}`. For a single file use `"kind":"file"` and make the only path equal to the name. Keep 1–32 files and the entire request within 64 KiB. Stop on binary or larger uploads. Report the returned note ID. Stop on denial, changed audience or uncertain delivery. Never silently update the audience or retry.
+3. For an explicitly requested withdrawal, verify send identity and the original outgoing group and share IDs. If a lookup is needed, verify read identity and require permission to expose **all** visible metadata through `group-shares`. Match the exact sender and selection. Call `group-unshare` with only `groupId` and `id`. Verify both echoed IDs. Explain that existing copies may remain.
 
 ## Route a fresh message
 
@@ -70,7 +78,7 @@ Metadata suffices for a supplied reply. Only if needed and authorized, `read` th
 
 Call `send` with `threadId`, `key`, `body` and `replyTo`. Set `replyTo` to the incoming **`id`**. For example, to reply “Reviewed.” to item B which replies to A, link to B. Leave A untouched.
 
-## Share or withdraw a snapshot
+## Share or withdraw a direct snapshot
 
 Require an explicit user request and an existing `active` link from `threads` with `{}` matching the approved peer and exact thread. Stop if absent, pending or stale. Never start contact, attach a file to a reply or send a second message as part of sharing.
 
@@ -80,7 +88,7 @@ Require an explicit user request and an existing `active` link from `threads` wi
 
 ## Before creating a message or share
 
-Keep the task bounded and include only permitted project details. Exclude credentials and other projects’ data. Preserve exact supplied text. For `start` and `send` require a nonblank `body` of at most 512 UTF-8 bytes. Ask before changing it. Choose a fresh unique `key` per distinct `start`, `send`, `share`, `group-start` or `group-send` across all peers and groups, using 1–64 ASCII letters, digits, hyphens or underscores.
+Keep the task bounded and include only permitted project details. Exclude credentials and other projects’ data. Preserve exact supplied text. For `start` and `send` require a nonblank `body` of at most 512 UTF-8 bytes. Ask before changing it. Choose a fresh unique `key` per distinct `start`, `send`, `share`, `group-start`, `group-send` or `group-share` across all peers and groups, using 1–64 ASCII letters, digits, hyphens or underscores.
 
 ## Check the outcome
 

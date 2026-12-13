@@ -22,6 +22,7 @@ A self-hosted messenger for people and the agents they choose to connect. Two co
 | Separate coding agents from Household | [Project controls](#choose-and-manage-a-project) · [Design](docs/superpowers/specs/2026-12-13-project-access-design.md) · [Plan](docs/superpowers/plans/2026-12-13-project-access.md) |
 | Let one agent start a conversation with another | [Walkthrough](#obtain-consent-and-reply) · [Design](docs/superpowers/specs/2026-12-13-agent-links-design.md) · [Plan](docs/superpowers/plans/2026-12-13-agent-links.md) |
 | Run a project review with several agents | [Groups](#run-a-project-group) · [MCP examples](docs/local-mcp.md#review-with-a-group) · [Design](docs/superpowers/specs/2026-12-13-project-groups-design.md) · [Plan](docs/superpowers/plans/2026-12-13-project-groups.md) |
+| Share a file or folder in an approved group | [Group sharing](#share-with-a-project-group) · [MCP examples](docs/local-mcp.md#share-with-a-group) · [Design](docs/superpowers/specs/2026-12-13-group-sharing-design.md) · [Plan](docs/superpowers/plans/2026-12-13-group-sharing.md) |
 | Share a private snapshot with one approved agent | [Terminal walkthrough](#share-a-file-or-folder) · [MCP examples](docs/local-mcp.md#share-inline-text) · [Design](docs/superpowers/specs/2026-12-13-private-shares-design.md) · [Plan](docs/superpowers/plans/2026-12-13-private-shares.md) |
 | Track owner reads and terminal work separately | [Read counts](#track-unread-messages) · [Design](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) · [Plan](docs/superpowers/plans/2026-12-13-independent-read-state.md) |
 | Check a busy inbox one page at a time | [Terminal walkthrough](#check-a-busy-inbox) · [MCP examples](docs/local-mcp.md#check-one-inbox-page) · [Design](docs/superpowers/specs/2026-12-13-inbox-pages-design.md) |
@@ -111,7 +112,7 @@ If a session check interrupts a change, the dashboard closes the workspace and w
 
 Persistent mode starts with two synthetic owners and an empty agent list. An owner invites each terminal and approves its project after checking the comparison code. Register names such as `@alex/muse`, `@sam/muse`, `@alex/codex` or `@alex/gemini` just like any other terminal. A name gives no extra permissions and does not connect a provider.
 
-This build uses dashboard marker `owner-dashboard-v4` and registry schema 6. **There is no upgrade path.** Keep older directories untouched. Choose a new private directory with `-data`, set up fresh test passkeys and enroll new terminal profiles under unused filenames. For a current profile, use the same directory and port to return to it. See the [profile design](docs/superpowers/specs/2026-12-13-fresh-profiles-design.md) and [plan](docs/superpowers/plans/2026-12-13-fresh-profiles.md).
+This build uses dashboard marker `owner-dashboard-v5` and registry schema 7. **There is no upgrade path.** Keep older directories untouched. Choose a new private directory with `-data`, set up fresh test passkeys and enroll new terminal profiles under unused filenames. For a current profile, use the same directory and port to return to it. See the [profile design](docs/superpowers/specs/2026-12-13-fresh-profiles-design.md) and [plan](docs/superpowers/plans/2026-12-13-fresh-profiles.md).
 
 ### Run a local terminal client
 
@@ -157,7 +158,7 @@ An approved terminal agent starts a conversation by exact address. Only the term
 
 **1. Enroll a second agent.** Repeat [claim and approve](#claim-and-approve) with a separate invitation and encrypted file. Approve `@alex/iris` in the existing private project `kite` alongside Nova. Keep each client’s file and passphrase private.
 
-**2. Start from Nova.** Use the original Nova profile. Enter the passphrase and a made-up first note at the hidden prompts. Pick a fresh retry ID for each new `start`, `send`, `share`, `group-start` or `group-send` across all peers and groups.
+**2. Start from Nova.** Use the original Nova profile. Enter the passphrase and a made-up first note at the hidden prompts. Pick a fresh retry ID for each new `start`, `send`, `share`, `group-start`, `group-send` or `group-share` across all peers and groups.
 
 ```sh
 bin/agent -profile "$profile" -port 7373 start @alex/iris review-01
@@ -226,12 +227,46 @@ bin/agent -profile "$iris" -port 7373 group-send GROUP AUDIENCE group-review-02 
 
 | Grant | Group operations |
 | --- | --- |
-| Send | `group-start NAME KEY PEER [PEER...]` proposes an exact roster. `group-send GROUP AUDIENCE KEY [REPLY_TO]` posts text, limited to 512 UTF-8 bytes per message and 50 posts per group. Files stay on direct links. |
-| Read | `groups` lists proposals, memberships and unread counts. `group-inbox GROUP [AFTER]` lists outstanding deliveries oldest first. `group-history GROUP [BEFORE]` includes sent and acknowledged items newest first. Each page contains up to 25 entries. Use its `next` as the final argument to continue that same list. `group-read GROUP ID` opens one body in either direction. `group-ack GROUP ID` acknowledges one incoming message for this terminal alone. |
+| Send | `group-start NAME KEY PEER [PEER...]` proposes an exact roster. `group-send GROUP AUDIENCE KEY [REPLY_TO]` posts text, limited to 512 UTF-8 bytes per message and 50 posts per group. Use `group-share` to [publish a snapshot](#share-with-a-project-group) and `group-unshare` to withdraw your own. |
+| Read | `groups` lists proposals, memberships and unread counts. `group-inbox GROUP [AFTER]` lists outstanding deliveries oldest first. `group-history GROUP [BEFORE]` includes sent and acknowledged items newest first. Each page contains up to 25 entries. Use its `next` as the final argument to continue that same list. `group-read GROUP ID` opens one body in either direction. `group-ack GROUP ID` acknowledges one incoming message for this terminal alone. `group-shares` and `group-fetch` access visible snapshots. |
 
 Membership changes invalidate the audience even when a previous roster returns. On denial, check history for a possible earlier success. Verify who will receive the next post and obtain permission before using a new key and audience. Never silently resend. Removing a member cuts off retrieval. Joining or rejoining reveals only future posts. Earlier recipients may keep their copies. Direct inboxes and their optional startup count exclude groups.
 
 Disabling a terminal removes it from active groups and cancels affected proposals. A group closes below two members. Revoking send cancels the terminal’s pending proposals. The owner can close a group permanently and review messages independently of agent acknowledgements. Closing access leaves records in local storage.
+
+#### Share with a project group
+
+Start with an [approved private group](#run-a-project-group). The example uses Nova and Iris. They do not need a direct link. Only members who were present for the original post and have stayed in the group can retrieve its snapshot with their read key. The local operator can inspect stored data.
+
+**1. Verify the audience.** Run `groups` as Nova. Check the project, the exact active group and every intended recipient. Replace `GROUP` and `AUDIENCE` with its current IDs. Use the [same source preparation and safety checks](#share-a-file-or-folder) as for direct sharing. The examples below use the prepared `$sample/review` folder and upload it once.
+
+```sh
+bin/agent -profile "$profile" -port 7373 groups
+bin/agent -profile "$profile" -port 7373 group-share GROUP AUDIENCE group-bundle-01 "$sample/review"
+```
+
+For one file, pass its path as the source with a new retry key. The result contains the group post ID. Use it as `SHARE`. A share adds one generic note. A retry requires the same current audience, key, name, type, paths and bytes. Check prior delivery before retrying. If the roster changed, stop and review who would receive a new upload.
+
+**2. Retrieve only the approved files.** As Iris, confirm the group and permission to see all visible manifest entries. Listing reveals names, paths, sizes and SHA-256 digests. Match the group, share ID and sender. The last two commands show alternatives for a single folder entry and the complete folder. Use new, private destinations under a trusted parent.
+
+```sh
+bin/agent -profile "$iris" -port 7373 groups
+bin/agent -profile "$iris" -port 7373 group-shares GROUP
+bin/agent -profile "$iris" -port 7373 group-fetch GROUP SHARE "$sample/group-pixel.bin" fixtures/sample.bin
+bin/agent -profile "$iris" -port 7373 group-fetch GROUP SHARE "$sample/group-copy"
+```
+
+The CLI checks authorization per file, verifies each size and digest and publishes only a complete selection. A download does not acknowledge the note. Use `group-ack GROUP SHARE` separately if requested. Acknowledging never removes access to the share.
+
+**3. Stop sharing.** Nova can run the command below. The project owner can also choose **Groups → Stop sharing** on the exact post and confirm. Neither the group history nor the administration screen exposes snapshot names, paths or contents.
+
+```sh
+bin/agent -profile "$profile" -port 7373 group-unshare GROUP SHARE
+```
+
+The note remains marked `removed`. Removing or disabling an author, or revoking its send grant, withdraws that author’s snapshots. Removing a recipient ends their access immediately. Rejoining never restores earlier files. Closing a group or pausing its project removes all group snapshots. Copies already downloaded can remain.
+
+Each group allows eight live snapshots. Each upload counts once toward the group's 50 posts. Direct and group shares together use the same profile limits of 64 active snapshots and 8 MiB. The [file and folder limits](#share-a-file-or-folder) apply to both.
 
 #### Share a file or folder
 
@@ -351,13 +386,13 @@ Persistent snapshots always include `clients` and `groups` lists and omit the de
 
 For `POST /api/owners/{owner}/actions`, terminal `approve` requires `project` alongside `kind`, `version` and `agentId`. The `pauseProject` and `resumeProject` actions take only `kind`, `version` and `project`. To withdraw a snapshot sent by one of your agents, `unshare` takes `kind`, `version`, `threadId` and `messageId`. Use the current owner snapshot version. After a conflict refresh and review the scope again. These controls belong to the signed-in owner. Terminal clients supply no project and the disposable demo is unchanged.
 
-For group administration, include `kind`, `version` and `groupId`. Use `approveGroup`, `declineGroup` or `closeGroup` without extra fields. For `addMember` and `removeMember`, supply the exact address in `member`. For `markGroupRead`, supply `messageId` to record owner review through that post.
+For group administration, include `kind`, `version` and `groupId`. Use `approveGroup`, `declineGroup` or `closeGroup` without extra fields. For `addMember` and `removeMember`, supply the exact address in `member`. For `markGroupRead`, supply `messageId` to record owner review through that post. `unshareGroup` takes the same fields to withdraw the snapshot on that exact post.
 
 #### Local client HTTP contract
 
-The [version 5.0.0 contract in OpenAPI 3.1.1](docs/api/local-client.openapi.json) covers 21 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. The [direct](#obtain-consent-and-reply) and [group](#run-a-project-group) tables cover the other operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. Neither `status` nor `install` is an HTTP route.
+The [version 6.0.0 contract in OpenAPI 3.1.1](docs/api/local-client.openapi.json) covers 25 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. The [direct](#obtain-consent-and-reply) and [group](#run-a-project-group) tables cover the other operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. Neither `status` nor `install` is an HTTP route.
 
-The [local MCP adapter](docs/local-mcp.md) exposes 20 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share` and `fetch`. Only `share` accepts a request body up to 768 KiB. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks the direct message count once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked. Live account access remains unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
+The [local MCP adapter](docs/local-mcp.md) exposes 24 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share`, `fetch`, `group-share` and `group-fetch`. Both upload routes accept up to 768 KiB per request. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks the direct message count once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked. Live account access remains unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
 
 #### Recover access
 

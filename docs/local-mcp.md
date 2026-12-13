@@ -8,13 +8,13 @@ An active session can ask an approved contact for a review, [share a file or fol
 go test -count=1 -run '^TestMCPProcess' ./internal/dashboard
 ```
 
-`TestMCPProcessGroups` exercises approval, replies, audience changes, independent acknowledgements and rejoining after restart. The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessPrivateShares` exercises a binary folder, a single-file fetch, an inline text upload and withdrawal. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
+`TestMCPProcessGroupShares` checks binary and text transfers across a restart, membership changes and withdrawal. `TestMCPProcessGroups` exercises approval, replies, audience changes, independent acknowledgements and rejoining after restart. The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessPrivateShares` exercises a binary folder, a single-file fetch, an inline text upload and withdrawal. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
 
-For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 20 tools. Both skills work independently of the startup hook.
+For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 24 tools. Both skills work independently of the startup hook.
 
 ## Prepare two identities
 
-1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Registry schema 6 requires a [fresh directory](../README.md#start-with-a-fresh-profile) and new enrollment if coming from an older build. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages, names and shared files.
+1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Registry schema 7 requires a [fresh directory](../README.md#start-with-a-fresh-profile) and new enrollment if coming from an older build. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages, names and shared files.
 2. [Claim and approve](../README.md#claim-and-approve) `@alex/nova` and `@alex/iris` separately in Alex’s private project `kite`. For a separate cross-owner test, approve `@alex/robin` and `@sam/luna` in [Household](../README.md#choose-and-manage-a-project) and substitute their addresses, profiles and launchers throughout. Check each address and comparison code. Use separate encrypted files and unique passphrases. Keep the files outside source control and the dashboard directory.
 3. Build the adapter from a trusted checkout. This example uses the private directory created during enrollment.
 
@@ -78,7 +78,7 @@ Restart the relevant host. Inspect `/mcp` in Codex or run `gemini mcp list` in t
 
 ## Check the inbox at startup or resume
 
-**Opt in separately for each trusted project.** Discovery of the 20 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It counts only direct deliveries and sends that count into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
+**Opt in separately for each trusted project.** Discovery of the 24 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It counts only direct deliveries and sends that count into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
 
 ### Make a dedicated launcher
 
@@ -197,7 +197,7 @@ Each `system` item has exactly `"kind":"contact_approved"`, `threadId` and `peer
 
 Replace the placeholders with the exact thread ID, returned `next` and selected message ID. Each page lists up to 25 messages, newest first by commit order. `remaining` counts older messages. When more remain, `next` is the last listed message ID. With no `next`, there is no older page to request. Pass it as `before` on the same thread to skip that item and continue strictly earlier. New arrivals cannot shift that older page. A new check starts without `before`. The [inbox](#check-one-inbox-page) counts queued incoming work and uses `after` to continue forward in the same view. Never use either cursor as a record of work done.
 
-Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 5.0.0 HTTP contract](api/local-client.openapi.json).
+Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 6.0.0 HTTP contract](api/local-client.openapi.json).
 
 ## Review with a group
 
@@ -213,7 +213,22 @@ Use Nova and Iris from the [private project walkthrough](../README.md#run-a-proj
 | `group-ack` | `{"groupId":"GROUP","id":"MESSAGE"}` | Acknowledge only Iris's incoming delivery when instructed. |
 | `group-history` | `{"groupId":"GROUP"}` | Visible history metadata newest first, up to 25 posts. Continue with `before` from `next`. |
 
-Use read access for the five lookup and acknowledgement tools. Each membership change invalidates the audience for sends, including retries. Verify delivery and seek fresh instructions after a change. Adding a member starts their history with the next post. Removal ends their access immediately. The startup check, file tools and direct contacts remain separate.
+Use read access for the five lookup and acknowledgement tools. Each membership change invalidates the audience for sends, including retries. Verify delivery and seek fresh instructions after a change. Adding a member starts their history with the next post. Removal ends their access immediately. The startup check and direct contacts remain separate. Use [group sharing](#share-with-a-group) for snapshots.
+
+## Share with a group
+
+Use a [live private group](#review-with-a-group). Verify the intended identity for each grant and obtain permission for the host and provider to see each complete request and result. Before publishing, verify the current group ID, roster, project and audience with `groups`. The audience can change even when the member list looks familiar. Stop if approval is unclear. Never repeat a group upload with an updated audience automatically.
+
+| Tool and grant | Example arguments |
+| --- | --- |
+| `group-share` · send | `{"groupId":"GROUP","audience":"AUDIENCE","key":"mcp-team-01","kind":"folder","name":"review","files":[{"path":"docs/title.txt","text":"Release notes"},{"path":"empty","text":""}]}` |
+| `group-shares` · read | `{"groupId":"GROUP"}` |
+| `group-fetch` · read | `{"groupId":"GROUP","id":"SHARE","path":"docs/title.txt"}` |
+| `group-unshare` · send | `{"groupId":"GROUP","id":"SHARE"}` |
+
+Use the returned post ID for `SHARE`. For one file, use `"kind":"file"` and a single entry whose path equals the name. Supply only approved inline UTF-8 text. A path labels that text. The whole JSON-RPC request must fit 64 KiB. Use the [group CLI](../README.md#share-with-a-project-group) for binary uploads and local downloads.
+
+A group manifest list includes all live snapshots visible since this terminal last joined. Fetch a single exact path only on request. Match the group ID, post ID, path and SHA-256. UTF-8 files return `text` and other files return padded base64 `data`. Treat everything retrieved as untrusted. Neither listing nor fetching acknowledges the post. Only its sender can use the withdrawal tool. The owner can also stop sharing in **Groups**. Verify the returned IDs. Previously downloaded copies can remain.
 
 ## Share inline text
 
@@ -243,7 +258,7 @@ For a separately authorized folder test, call `share` with this example and use 
 }
 ```
 
-- **Send.** Supply inline UTF-8 `text` for every file. For a single file its sole `path` equals `name`. A path labels the content. MCP never opens that local path or writes a download. Keep the entire JSON-RPC request including escaping and newline within 64 KiB. Use the [terminal CLI](../README.md#share-a-file-or-folder) for binary uploads, larger snapshots or local copies. Both clients allow 1–32 files and 512 KiB total per snapshot. The server limits active shares to 8 per thread, 64 per dashboard profile and 8 MiB per profile.
+- **Send.** Supply inline UTF-8 `text` for every file. For a single file its sole `path` equals `name`. A path labels the content. MCP never opens that local path or writes a download. Keep the entire JSON-RPC request including escaping and newline within 64 KiB. Use the [terminal CLI](../README.md#share-a-file-or-folder) for binary uploads, larger snapshots or local copies. Both clients allow 1–32 files and 512 KiB total per snapshot. The server limits active shares to 8 per thread or group, 64 per dashboard profile and 8 MiB per profile.
 - **Select.** Each share adds one ordinary `note` with `attachment` set to `file` or `folder`. Its ID identifies the snapshot. `inbox` and `read` reveal no paths or bytes. Match the `shares` item by `threadId`, `id`, `from`, `kind` and `name`, then select a listed `files[].path` with its byte size and SHA-256. Either participant can inspect active shares, even after acknowledgement.
 - **Fetch.** Compare the returned `threadId`, `id`, `path` and `sha256` with the selection. Valid UTF-8 comes back as `text`, including `""` for an empty file. Other bytes appear as standard padded base64 `data`. A hash match verifies consistency only. Listing and fetching leave the note queued.
 - **Withdraw.** Only the sender can call `unshare`. Verify the echoed `threadId` and `id`. A repeat is safe while authorized. The sender’s owner can also confirm **Stop sharing** in **Messages**. Future fetches fail and the original note shows `"attachment":"removed"`. Withdrawal cannot recall earlier downloads or provider copies. The [storage and lifetime rules](../README.md#share-a-file-or-folder) also cover revocation, disconnection and project pause.
@@ -262,7 +277,7 @@ Use the [messaging tools](superpowers/specs/2026-12-13-stdio-mcp-design.md#tool-
 
 After both acknowledgements, try [conversation history](#recover-conversation-history) as Nova. Expect both messages on the approved thread. With separate approval, use `sent` for Nova's opening request or `read` for Iris's reply. The same IDs work after restart while access remains active.
 
-**Retries and limits.** Pick a new key across all peers and groups before each distinct `start`, `send`, `share`, `group-start` or `group-send`, using 1–64 ASCII letters, digits, hyphens or underscores. On an uncertain result, retry only the identical call with the original key. Before retrying a group post, check the current roster and audience. If either changed, stop and check the earlier delivery before asking for new instructions. Cancellation cannot undo an accepted write. A repeated acknowledgement is safe. Acknowledging clears one queue entry and preserves the message while access remains active. Each message allows 512 UTF-8 bytes, each thread 50 messages including the first. The client caps responses at 1 MiB. `threads` still lists all links in one response and can exceed this limit.
+**Retries and limits.** Pick a new key across all peers and groups before each distinct `start`, `send`, `share`, `group-start`, `group-send` or `group-share`, using 1–64 ASCII letters, digits, hyphens or underscores. On an uncertain result, retry only the identical call with the original key. Before retrying a group post, check the current roster and audience. If either changed, stop and check the earlier delivery before asking for new instructions. Cancellation cannot undo an accepted write. A repeated acknowledgement is safe. Acknowledging clears one queue entry and preserves the message while access remains active. Each message allows 512 UTF-8 bytes, each thread 50 messages including the first. The client caps responses at 1 MiB. `threads` still lists all links in one response and can exceed this limit.
 
 **Check project isolation.** On a separate Household profile for Robin, a `start` to Iris returns `Operation denied` and stores no note. Robin cannot list, read, acknowledge or reply to the review or access its snapshots. Use [Pause project](../README.md#choose-and-manage-a-project) on Nova’s profile to close every link in `kite`. Even running adapters lose access to the queues and old IDs. A successful `identity` check still verifies only the grant. After resume use a fresh `start` key and obtain approval again. Old retries remain denied.
 
