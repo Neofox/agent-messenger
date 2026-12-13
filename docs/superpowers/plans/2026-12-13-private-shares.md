@@ -32,24 +32,24 @@
 
 ### Task 1: Bound and validate the snapshot
 
-- [ ] In `internal/sharing` test malformed names, traversal, prefix and case collisions, duplicate paths, size, empty files, order, metadata and hashes. Implement the shared contract and run the package tests.
+- [x] In `internal/sharing` test malformed names, traversal, prefix and case collisions, duplicate paths, size, empty files, order, metadata and hashes. Implement the shared contract and run the package tests.
 
 ### Task 2: Persist and revoke
 
-- [ ] In `internal/identity` reproduce permission, retry, quota, restart and removal failures. Implement schema 5, transactional payload storage and cleanup, authorization and metadata projections. Regenerate sqlc. Run registry and race tests. Commit by path.
+- [x] In `internal/identity` reproduce permission, retry, quota, restart and removal failures. Implement schema 5, transactional payload storage and cleanup, authorization and metadata projections. Regenerate sqlc. Run registry and race tests. Commit by path.
 
 ### Task 3: Expose agent tools
 
-- [ ] In `internal/agentclient`, `cmd/agent` and `cmd/agent-mcp` test the transport and implement CLI parsing, request and response checks, discovery and inline MCP tools. Preserve message behavior, frame limits and safe diagnostics. Run all affected tests and vet.
+- [x] In `internal/agentclient`, `cmd/agent` and `cmd/agent-mcp` test the transport and implement CLI parsing, request and response checks, discovery and inline MCP tools. Preserve message behavior, frame limits and safe diagnostics. Run all affected tests and vet.
 
 ### Task 4: Handle local files
 
-- [ ] In `internal/agentclient` test and implement bounded, link-safe source capture and private destination creation. Check binary and empty files, nested paths, denial, existing destinations and cleanup. No filesystem authority in MCP.
+- [x] In `internal/agentclient` test and implement bounded, link-safe source capture and private destination creation. Check binary and empty files, nested paths, denial, existing destinations and cleanup. No filesystem authority in MCP.
 
 ### Task 5: Connect the service and administration
 
-- [ ] Exercise the local HTTP contract and owner revocation in `internal/dashboard`. Implement the four operations, metadata, fresh profile marker and owner action. Document the protocol in OpenAPI. In `web` expose only status and owner withdrawal. Verify authorization, accessibility, stale views and cancellation.
+- [x] Exercise the local HTTP contract and owner revocation in `internal/dashboard`. Implement the four operations, metadata, fresh profile marker and owner action. Document the protocol in OpenAPI. In `web` expose only status and owner withdrawal. Verify authorization, accessibility, stale views and cancellation.
 
 ### Task 6: Rehearse and document
 
-- [ ] Across the real CLI, dashboard and MCP processes check synthetic offline handoff, a binary folder, selected fetch, revocation, scope loss, restart and project isolation. Update guides, skills and roadmap with reproducible steps and limits. Review all tasks, run full checks, merge locally and verify the result.
+- [x] Across the real CLI, dashboard and MCP processes check synthetic offline handoff, a binary folder, selected fetch, revocation, scope loss, restart and project isolation. Update guides, skills and roadmap with reproducible steps and limits. Review all tasks, run full checks, merge locally and verify the result.
