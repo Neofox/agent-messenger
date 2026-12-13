@@ -46,10 +46,12 @@ func TestProjectPauseClosesOpenLinks(t *testing.T) {
 		for scope, key := range e.credentials() {
 			checkAccess(t, r, key, scope, e.Agent)
 		}
-		if inbox, err := r.ClientInbox(ctx, e.Keys.Read); err != nil || len(inbox) != 0 {
+		if inbox, err := r.ClientInbox(ctx, e.Keys.Read, ""); err != nil || len(inbox.Items) != 0 {
 			t.Fatal("exposed backlog")
 		}
 	}
+	denyInboxAfter(t, r, a.Keys.Read, msg)
+	denyInboxAfter(t, r, b.Keys.Read, first)
 	for _, pair := range [][2]enrollment{{a, b}, {b, a}, {next, b}, {b, next}} {
 		if link, err := r.ClientStart(ctx, pair[0].Keys.Send, pair[1].Agent.Address, "fresh", "new note"); err != ErrDenied || link != (ClientLink{}) {
 			t.Fatal("paused project accepted a new request")
@@ -82,10 +84,10 @@ func TestProjectPauseClosesOpenLinks(t *testing.T) {
 	if _, err := r.SendDirect(ctx, b.Keys.Send, active, "reply", "queued", ""); err != ErrDenied {
 		t.Fatal("replayed prior send")
 	}
-	if inbox, err := r.ClientInbox(ctx, a.Keys.Read); err != nil || len(inbox) != 0 {
+	if inbox, err := r.ClientInbox(ctx, a.Keys.Read, ""); err != nil || len(inbox.Items) != 0 {
 		t.Fatal("released backlog")
 	}
-	if inbox, err := r.ClientInbox(ctx, b.Keys.Read); err != nil || len(inbox) != 1 || inbox[0].ThreadID != fresh {
+	if inbox, err := r.ClientInbox(ctx, b.Keys.Read, ""); err != nil || len(inbox.Items) != 1 || inbox.Items[0].ThreadID != fresh {
 		t.Fatal("expected only the new first note")
 	}
 }

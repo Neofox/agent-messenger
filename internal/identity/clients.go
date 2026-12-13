@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"math"
 	"time"
 
 	"agent-messenger/internal/clientid"
@@ -100,57 +101,109 @@ type ClientMessage struct {
 	At                                time.Time
 }
 
-// ClientInbox lists received messages in commit order without acknowledging them.
-func (r *Registry) ClientInbox(ctx context.Context, readKey string) ([]ClientMessage, error) {
-	return r.clientIncoming(ctx, readKey, "", "")
+// InboxPage contains queued incoming metadata in commit order. Next identifies
+// the last returned message only when more queued messages follow it.
+type InboxPage struct {
+	Items     []ClientMessage
+	Next      string
+	Remaining int
 }
 
-// ClientRead retrieves one incoming message on a still-active link.
-func (r *Registry) ClientRead(ctx context.Context, readKey, threadID, id string) (ClientMessage, error) {
-	if threadID == "" || id == "" {
-		return ClientMessage{}, ErrDenied
-	}
-	messages, err := r.clientIncoming(ctx, readKey, threadID, id)
-	if err != nil {
-		return ClientMessage{}, err
-	}
-	if len(messages) != 1 {
-		return ClientMessage{}, ErrDenied
-	}
-	return messages[0], nil
-}
-
-func (r *Registry) clientIncoming(ctx context.Context, readKey, threadID, id string) ([]ClientMessage, error) {
-	var messages []ClientMessage
+// ClientInbox lists one page of received messages without acknowledging them.
+// Anchor lookup, queue count and page selection share one transaction.
+func (r *Registry) ClientInbox(ctx context.Context, readKey, after string) (InboxPage, error) {
+	var page InboxPage
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		_, rows, err := clientIncomingRows(ctx, q, readKey, threadID, id)
+		clientID, err := activeClient(ctx, q, readKey, "read")
 		if err != nil {
 			return err
 		}
-		messages = make([]ClientMessage, 0, len(rows))
+		params := dbgen.ClientIncomingParams{ClientID: clientID}
+		if after != "" {
+			anchor, err := incomingTarget(ctx, q, clientID, after)
+			if err != nil {
+				return err
+			}
+			params.AfterSequence = anchor.Sequence
+		}
+		rows, err := q.ClientIncoming(ctx, params)
+		if err != nil {
+			return err
+		}
+		page.Items = make([]ClientMessage, 0, len(rows))
 		for _, row := range rows {
-			messages = append(messages, ClientMessage{
-				ThreadID: row.ThreadID, ID: row.ID, From: address(row.Handle, row.Name),
-				At: time.Unix(0, row.AtNs).UTC(), ReplyTo: row.ReplyTo, Body: row.Body,
-			})
+			page.Items = append(page.Items, incomingMetadata(row))
+		}
+		if len(rows) > 0 {
+			total := rows[0].Total
+			if total < int64(len(rows)) || total > math.MaxInt {
+				return errStore
+			}
+			page.Remaining = int(total) - len(rows)
+			if page.Remaining > 0 {
+				page.Next = rows[len(rows)-1].ID
+			}
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return InboxPage{}, err
 	}
-	return messages, nil
+	return page, nil
 }
 
-// Use the same live credential and link checks for the inbox, exact reads
-// and acknowledgements. The caller holds the write transaction throughout.
-func clientIncomingRows(ctx context.Context, q *dbgen.Queries, readKey, threadID, id string) (string, []dbgen.ClientIncomingRow, error) {
+// ClientRead retrieves one incoming message on a still-active link.
+func (r *Registry) ClientRead(ctx context.Context, readKey, threadID, id string) (ClientMessage, error) {
+	var message ClientMessage
+	err := r.write(ctx, func(q *dbgen.Queries) error {
+		_, row, err := clientThreadMessage(ctx, q, readKey, threadID, id)
+		if err != nil {
+			return err
+		}
+		message = incomingMetadata(row)
+		message.Body, err = q.ClientMessageBody(ctx, row.Sequence)
+		return err
+	})
+	if err != nil {
+		return ClientMessage{}, err
+	}
+	return message, nil
+}
+
+func incomingMetadata(row dbgen.ClientIncomingRow) ClientMessage {
+	return ClientMessage{
+		ThreadID: row.ThreadID, ID: row.ID, From: address(row.Handle, row.Name),
+		At: time.Unix(0, row.AtNs).UTC(), ReplyTo: row.ReplyTo,
+	}
+}
+
+// Anchors, reads and acknowledgements require live incoming history, even
+// when a previous acknowledgement has removed the target from the queue.
+func incomingTarget(ctx context.Context, q *dbgen.Queries, clientID, id string) (dbgen.ClientIncomingRow, error) {
+	rows, err := q.ClientIncoming(ctx, dbgen.ClientIncomingParams{ClientID: clientID, MessageID: id})
+	if err != nil {
+		return dbgen.ClientIncomingRow{}, err
+	}
+	if len(rows) != 1 {
+		return dbgen.ClientIncomingRow{}, ErrDenied
+	}
+	return rows[0], nil
+}
+
+func clientThreadMessage(ctx context.Context, q *dbgen.Queries, readKey, threadID, id string) (string, dbgen.ClientIncomingRow, error) {
+	if threadID == "" || id == "" {
+		return "", dbgen.ClientIncomingRow{}, ErrDenied
+	}
 	clientID, err := activeClient(ctx, q, readKey, "read")
 	if err != nil {
-		return "", nil, err
+		return "", dbgen.ClientIncomingRow{}, err
 	}
-	rows, err := q.ClientIncoming(ctx, dbgen.ClientIncomingParams{
-		ClientID: clientID, ThreadID: threadID, MessageID: id,
-	})
-	return clientID, rows, err
+	row, err := incomingTarget(ctx, q, clientID, id)
+	if err != nil {
+		return "", dbgen.ClientIncomingRow{}, err
+	}
+	if row.ThreadID != threadID {
+		return "", dbgen.ClientIncomingRow{}, ErrDenied
+	}
+	return clientID, row, nil
 }

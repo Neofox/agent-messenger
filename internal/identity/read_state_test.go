@@ -177,7 +177,7 @@ func TestReadStateIndependentAndDurable(t *testing.T) {
 		if err := r.ClientAck(ctx, a.Keys.Read, id, last); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := r.ClientInbox(ctx, a.Keys.Read); err != nil || len(got) != 1 || got[0].ID != first.ID || got[0].Body != "" {
+		if got, err := r.ClientInbox(ctx, a.Keys.Read, ""); err != nil || len(got.Items) != 1 || got.Items[0].ID != first.ID || got.Items[0].Body != "" {
 			t.Fatal("ack skipped earlier message or exposed content")
 		}
 		if got, err := r.ClientRead(ctx, a.Keys.Read, id, last); err != nil || got.Body != "next" {
@@ -217,7 +217,7 @@ func TestReadStateIndependentAndDurable(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkUnread(t, local(), 0, 0)
-	if got, err := r.ClientInbox(ctx, a.Keys.Read); err != nil || got == nil || len(got) != 0 {
+	if got, err := r.ClientInbox(ctx, a.Keys.Read, ""); err != nil || got.Items == nil || len(got.Items) != 0 {
 		t.Fatal("expected empty queue after restart and final ack")
 	}
 }

@@ -275,19 +275,38 @@ WHERE peer.status = 'active'
 ORDER BY o.handle, peer.name;
 
 -- name: ClientIncoming :many
--- Only an exact lookup selects a body.
-SELECT d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to,
-       CAST(CASE WHEN CAST(sqlc.arg(message_id) AS TEXT) <> '' THEN d.body ELSE '' END AS TEXT) AS body
-FROM direct_messages d
-JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
-JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
+-- Exact targets (anchors, reads and acknowledgements) may already be
+-- acknowledged. Only the queue filters acknowledgements and applies a cursor.
+WITH candidates AS (
+    SELECT d.sequence, d.thread_id, d.sender_id
+    FROM direct_messages d
+    WHERE d.id = sqlc.arg(message_id) AND sqlc.arg(message_id) <> ''
+    UNION ALL
+    SELECT d.sequence, d.thread_id, d.sender_id
+    FROM direct_messages d
+    WHERE sqlc.arg(message_id) = '' AND d.sequence > sqlc.arg(after_sequence)
+        AND NOT EXISTS (
+            SELECT 1 FROM client_acks a WHERE a.client_id = sqlc.arg(client_id) AND a.message_id = d.id
+        )
+), page AS (
+    SELECT c.sequence, COUNT(*) OVER () AS total
+    FROM candidates c
+    JOIN live_pairs p ON p.id = c.thread_id AND p.state = 'active'
+    WHERE (p.initiator_id = c.sender_id AND p.recipient_id = sqlc.arg(client_id))
+       OR (p.recipient_id = c.sender_id AND p.initiator_id = sqlc.arg(client_id))
+    ORDER BY c.sequence
+    LIMIT 25
+)
+SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, page.total
+FROM page
+JOIN direct_messages d ON d.sequence = page.sequence
+JOIN agents sender ON sender.id = d.sender_id
 JOIN owners o ON o.id = sender.owner_id
-WHERE ((p.initiator_id = sender.id AND p.recipient_id = sqlc.arg(client_id))
-      OR (p.recipient_id = sender.id AND p.initiator_id = sqlc.arg(client_id)))
-    AND ((sqlc.arg(message_id) = '' AND NOT EXISTS (
-        SELECT 1 FROM client_acks a WHERE a.client_id = sqlc.arg(client_id) AND a.message_id = d.id
-    )) OR (d.thread_id = sqlc.arg(thread_id) AND d.id = sqlc.arg(message_id)))
 ORDER BY d.sequence;
+
+-- name: ClientMessageBody :one
+-- Only an exact read uses a sequence authorized above in the same transaction.
+SELECT body FROM direct_messages WHERE sequence = ?;
 
 -- name: OwnerIncomingSequence :one
 SELECT d.sequence

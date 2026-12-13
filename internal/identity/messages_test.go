@@ -60,8 +60,8 @@ func TestDirectAccess(t *testing.T) {
 	if err != nil || got != want || view.Messages[1].ID != reply || view.Messages[1].SenderID != b.Agent.ID {
 		t.Fatal("reply not delivered to initiator")
 	}
-	inbox, err := r.ClientInbox(ctx, b.Keys.Read)
-	if err != nil || len(inbox) != 2 || inbox[0].ID != first.ID || inbox[1].ID != last || view.Messages[2].ID != last {
+	inbox, err := r.ClientInbox(ctx, b.Keys.Read, "")
+	if err != nil || len(inbox.Items) != 2 || inbox.Items[0].ID != first.ID || inbox.Items[1].ID != last || view.Messages[2].ID != last {
 		t.Fatal("recipient order or isolation failed")
 	}
 	checkPairEvents(t, r, a, "pair_proposed", "pair_allowed", "pair_accepted", "message_received", "message_sent")

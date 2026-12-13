@@ -229,39 +229,55 @@ func (q *Queries) AssignProject(ctx context.Context, arg AssignProjectParams) er
 }
 
 const clientIncoming = `-- name: ClientIncoming :many
-SELECT d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to,
-       CAST(CASE WHEN CAST(?1 AS TEXT) <> '' THEN d.body ELSE '' END AS TEXT) AS body
-FROM direct_messages d
-JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
-JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
+WITH candidates AS (
+    SELECT d.sequence, d.thread_id, d.sender_id
+    FROM direct_messages d
+    WHERE d.id = ?1 AND ?1 <> ''
+    UNION ALL
+    SELECT d.sequence, d.thread_id, d.sender_id
+    FROM direct_messages d
+    WHERE ?1 = '' AND d.sequence > ?2
+        AND NOT EXISTS (
+            SELECT 1 FROM client_acks a WHERE a.client_id = ?3 AND a.message_id = d.id
+        )
+), page AS (
+    SELECT c.sequence, COUNT(*) OVER () AS total
+    FROM candidates c
+    JOIN live_pairs p ON p.id = c.thread_id AND p.state = 'active'
+    WHERE (p.initiator_id = c.sender_id AND p.recipient_id = ?3)
+       OR (p.recipient_id = c.sender_id AND p.initiator_id = ?3)
+    ORDER BY c.sequence
+    LIMIT 25
+)
+SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, page.total
+FROM page
+JOIN direct_messages d ON d.sequence = page.sequence
+JOIN agents sender ON sender.id = d.sender_id
 JOIN owners o ON o.id = sender.owner_id
-WHERE ((p.initiator_id = sender.id AND p.recipient_id = ?2)
-      OR (p.recipient_id = sender.id AND p.initiator_id = ?2))
-    AND ((?1 = '' AND NOT EXISTS (
-        SELECT 1 FROM client_acks a WHERE a.client_id = ?2 AND a.message_id = d.id
-    )) OR (d.thread_id = ?3 AND d.id = ?1))
 ORDER BY d.sequence
 `
 
 type ClientIncomingParams struct {
-	MessageID string
-	ClientID  string
-	ThreadID  string
+	MessageID     string
+	AfterSequence int64
+	ClientID      string
 }
 
 type ClientIncomingRow struct {
+	Sequence int64
 	ThreadID string
 	ID       string
 	Handle   string
 	Name     string
 	AtNs     int64
 	ReplyTo  string
-	Body     string
+	Total    int64
 }
 
-// Only an exact lookup selects a body.
+// Exact targets (anchors, reads and acknowledgements) may already be
+// acknowledged. Only the queue filters acknowledgements and applies a cursor.
 func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) ([]ClientIncomingRow, error) {
-	rows, err := q.db.QueryContext(ctx, clientIncoming, arg.MessageID, arg.ClientID, arg.ThreadID)
+	rows, err := q.db.QueryContext(ctx, clientIncoming, arg.MessageID, arg.AfterSequence, arg.ClientID)
 	if err != nil {
 		return nil, err
 	}
@@ -270,13 +286,14 @@ func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) 
 	for rows.Next() {
 		var i ClientIncomingRow
 		if err := rows.Scan(
+			&i.Sequence,
 			&i.ThreadID,
 			&i.ID,
 			&i.Handle,
 			&i.Name,
 			&i.AtNs,
 			&i.ReplyTo,
-			&i.Body,
+			&i.Total,
 		); err != nil {
 			return nil, err
 		}
@@ -289,6 +306,18 @@ func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const clientMessageBody = `-- name: ClientMessageBody :one
+SELECT body FROM direct_messages WHERE sequence = ?
+`
+
+// Only an exact read uses a sequence authorized above in the same transaction.
+func (q *Queries) ClientMessageBody(ctx context.Context, sequence int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, clientMessageBody, sequence)
+	var body string
+	err := row.Scan(&body)
+	return body, err
 }
 
 const clientThreads = `-- name: ClientThreads :many

@@ -89,7 +89,7 @@ func TestPairConsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkAccess(t, r, read, "read", b.Agent)
-	if got, err := r.ClientInbox(ctx, read); err != ErrDenied || got != nil {
+	if got, err := r.ClientInbox(ctx, read, ""); err != ErrDenied || got.Items != nil {
 		t.Fatal("simulated agent obtained terminal access")
 	}
 }

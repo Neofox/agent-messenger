@@ -138,7 +138,7 @@ func TestClientProposalAndRelease(t *testing.T) {
 		expectLinks(t, r, a, ClientLink{id, b.Agent.Address, "pending"})
 		expectLinks(t, r, b)
 		for _, e := range []enrollment{a, b} {
-			if got, err := r.ClientInbox(ctx, e.Keys.Read); err != nil || len(got) != 0 {
+			if got, err := r.ClientInbox(ctx, e.Keys.Read, ""); err != nil || len(got.Items) != 0 {
 				t.Fatal("released early")
 			}
 			if _, err := r.SendDirect(ctx, e.Keys.Send, id, "early", firstNote, ""); err != ErrDenied {
@@ -216,11 +216,11 @@ func TestSharedOwnerTerminalTraffic(t *testing.T) {
 	}
 	reopen()
 	expectLinks(t, r, b, ClientLink{id, a.Agent.Address, "active"})
-	first, err := r.ClientInbox(ctx, b.Keys.Read)
-	if err != nil || len(first) != 1 || first[0].From != a.Agent.Address || first[0].Body != "" {
+	first, err := r.ClientInbox(ctx, b.Keys.Read, "")
+	if err != nil || len(first.Items) != 1 || first.Items[0].From != a.Agent.Address || first.Items[0].Body != "" {
 		t.Fatal("incorrect inbox")
 	}
-	mid := first[0].ID
+	mid := first.Items[0].ID
 	reply, err := r.SendDirect(ctx, b.Keys.Send, id, "reply", "reply", mid)
 	if err != nil {
 		t.Fatal(err)
@@ -235,7 +235,7 @@ func TestSharedOwnerTerminalTraffic(t *testing.T) {
 	}
 	reopen()
 	checkUnread(t, expectReview(t, r, a, b, id, "active"), 1, 1)
-	if got, err := r.ClientInbox(ctx, b.Keys.Read); err != nil || !slices.Equal(got, first) {
+	if got, err := r.ClientInbox(ctx, b.Keys.Read, ""); err != nil || !slices.Equal(got.Items, first.Items) {
 		t.Fatal("cleared unrelated queue")
 	}
 	if r.MarkOwnerRead(ctx, a.Owner.Token, id, reply) != nil || r.ClientAck(ctx, b.Keys.Read, id, mid) != nil {
@@ -436,7 +436,7 @@ func TestRejectMismatchedLinkEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			expectLinks(t, r, b)
-			if msgs, err := r.ClientInbox(ctx, b.Keys.Read); err != nil || len(msgs) != 0 {
+			if msgs, err := r.ClientInbox(ctx, b.Keys.Read, ""); err != nil || len(msgs.Items) != 0 {
 				t.Fatal("invalid grant released inbox")
 			}
 			if _, err := r.ClientRead(ctx, b.Keys.Read, id, first); err != ErrDenied || r.ClientAck(ctx, b.Keys.Read, id, first) != ErrDenied || r.MarkOwnerRead(ctx, b.Owner.Token, id, first) != ErrDenied {
