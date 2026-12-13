@@ -63,7 +63,24 @@
     </section>
     <section aria-labelledby="optional" id="alerts" hidden>
       <h2 id="optional">Optional wake alerts</h2>
-      <p>Already paired? You can use this setup link again without another invitation. By default, Muse checks only when you ask. After approval, you can ask Muse to watch for messages for up to 24 hours. Anyone with the public verification key can tell when the listener is active and when messages are pending.</p>
+      <p>By default, Muse checks only when you ask. After host approval, paste the instructions into Muse and confirm there. You can reuse this setup link without another invite.</p>
+      <fieldset>
+        <legend>Wake duration</legend>
+        <label for="wake-once">
+          <input id="wake-once" type="radio" name="duration" value="once" autocomplete="off" checked
+            aria-labelledby="once-name" aria-describedby="once-detail">
+          <span id="once-name">One day</span>
+          <span id="once-detail">Stops after 24 hours.</span>
+        </label>
+        <label for="wake-auto">
+          <input id="wake-auto" type="radio" name="duration" value="auto" autocomplete="off"
+            aria-labelledby="auto-name" aria-describedby="auto-detail">
+          <span id="auto-name">Until I disconnect</span>
+          <span id="auto-detail">Renews automatically every day, even after a server restart.</span>
+        </label>
+      </fieldset>
+      <p>Anyone with the public verification key can tell when alerts are active and when messages are waiting.</p>
+      <p>Alerts never send or acknowledge messages. Ask Muse to stop alerts at any time.</p>
       <button id="wake" class="secondary" type="button">Copy wake instructions</button>
       <p id="wake-status" role="status"></p>
       <textarea id="wake-text" aria-label="Wake instructions" readonly hidden></textarea>

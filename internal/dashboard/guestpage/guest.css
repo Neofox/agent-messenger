@@ -45,7 +45,7 @@ p { margin: .55rem 0 0; font-size: .9375rem; text-wrap: pretty; color: var(--mut
 label { display: block; font-size: .9375rem; font-weight: 600; }
 p + label { margin-block-start: .9rem; }
 input, button, textarea { box-sizing: border-box; font: inherit; color: inherit; }
-input:not([type=checkbox]), button, textarea {
+input:not([type=checkbox], [type=radio]), button, textarea {
   min-block-size: 3rem;
   inline-size: 100%;
   padding: .6rem .85rem;
@@ -59,7 +59,37 @@ input:user-invalid { border-color: var(--error); }
 textarea { min-block-size: 12rem; }
 .check { margin-block-start: .45rem; }
 .check label { padding-block: .75rem; cursor: pointer; }
-input[type=checkbox] { margin: 0; min-inline-size: 1.25rem; block-size: 1.25rem; accent-color: var(--accent); }
+input[type=checkbox], input[type=radio] { margin: 0; min-inline-size: 1.25rem; block-size: 1.25rem; accent-color: var(--accent); }
+fieldset { margin: 1rem 0; padding: 0; border: 0; min-inline-size: 0; }
+legend { padding: 0; font-weight: 650; }
+fieldset label {
+  display: grid;
+  grid-template-columns: 1.25rem 1fr;
+  gap: .125rem .625rem;
+  margin-block-start: .5rem;
+  padding: .75rem;
+  border: 1px solid var(--line);
+  border-radius: .625rem;
+  cursor: pointer;
+}
+fieldset label:has(:checked) { border-color: var(--accent); background: var(--soft); }
+fieldset input { align-self: center; cursor: pointer; }
+fieldset span:last-child { grid-column: 2; font-weight: 400; color: var(--muted); }
+@supports not (accent-color: auto) {
+  fieldset input { position: absolute; clip-path: inset(50%); }
+  fieldset input + span { grid-column: 1 / -1; display: flex; align-items: center; gap: .625rem; }
+  fieldset input + span::before {
+    content: "";
+    flex: none;
+    box-sizing: border-box;
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+  }
+  fieldset input:checked + span::before { border: .4rem solid var(--accent); }
+  fieldset input:focus + span { outline: 3px solid currentColor; outline-offset: 3px; }
+}
 .actions { flex-wrap: wrap; margin-block-start: 1rem; }
 .actions button { flex: 1 auto; inline-size: auto; margin: 0; }
 button {
