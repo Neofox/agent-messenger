@@ -254,6 +254,7 @@ CREATE TABLE project_groups (
     project TEXT NOT NULL CHECK (project <> 'household'),
     name TEXT NOT NULL,
     proposer_id TEXT NOT NULL REFERENCES agents(id),
+    proposed_ns INTEGER NOT NULL,
     request_key TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','active','closed')),
     audience TEXT NOT NULL DEFAULT '',
@@ -394,11 +395,11 @@ WHERE t.state IN ('requested','accepted');
 
 -- A byte-identical chat post cannot stand in for an authorized task action.
 CREATE VIEW sender_requests AS
-SELECT d.sender_id, d.request_key, d.id, CAST(CASE WHEN EXISTS (
+SELECT d.sender_id, d.request_key, d.id, d.thread_id AS room, CAST(CASE WHEN EXISTS (
     SELECT 1 FROM tasks t WHERE d.id = t.id OR d.id = t.accepted_id OR d.id = t.final_id
 ) THEN 'task' ELSE 'direct' END AS TEXT) AS kind FROM direct_messages d
-UNION ALL SELECT proposer_id, request_key, id, 'start' FROM project_groups
-UNION ALL SELECT sender_id, request_key, id, 'post' FROM group_messages;
+UNION ALL SELECT proposer_id, request_key, id, id, 'start' FROM project_groups
+UNION ALL SELECT sender_id, request_key, id, group_id, 'post' FROM group_messages;
 
 CREATE VIEW group_terminals AS
 SELECT a.id, a.owner_id, t.project, a.name, CAST('@' || o.handle || '/' || a.name AS TEXT) AS address
@@ -499,5 +500,79 @@ JOIN live_groups g ON g.id = d.group_id AND g.state = 'active'
 JOIN group_members m ON m.group_id = d.group_id AND m.agent_id = d.sender_id
 JOIN credentials c ON c.agent_id = d.sender_id AND c.scope = 'send'
 WHERE m.present AND d.position > m.joined_after AND d.attachment IN ('file', 'folder');
+
+-- Untrusted text never establishes execution. Only a completed action task
+-- joined to its actual receipt counts against the project's execution budget.
+CREATE TABLE automation_limits (
+    owner_id TEXT PRIMARY KEY NOT NULL REFERENCES owners(id),
+    messages INTEGER NOT NULL DEFAULT 500 CHECK (messages BETWEEN 1 AND 10000),
+    turns INTEGER NOT NULL DEFAULT 200 CHECK (turns BETWEEN 1 AND 10000),
+    burst INTEGER NOT NULL DEFAULT 12 CHECK (burst BETWEEN 1 AND 100),
+    executions INTEGER NOT NULL DEFAULT 10 CHECK (executions BETWEEN 1 AND 1000)
+) STRICT;
+
+CREATE TRIGGER initial_limits AFTER INSERT ON owners BEGIN
+    INSERT INTO automation_limits(owner_id) VALUES (NEW.id);
+END;
+
+CREATE TABLE automation_stops (
+    owner_id TEXT NOT NULL REFERENCES owners(id),
+    scope TEXT NOT NULL CHECK (scope IN ('agent','thread','group','project')),
+    target TEXT NOT NULL,
+    PRIMARY KEY(owner_id, scope, target)
+) STRICT;
+
+-- Store only successful repeat requests. Failed payload comparisons roll
+-- back this increment in the same transaction as the rest of the operation.
+CREATE TABLE automation_retries (
+    sender_id TEXT NOT NULL REFERENCES agents(id),
+    request_key TEXT NOT NULL,
+    retries INTEGER NOT NULL CHECK (retries BETWEEN 1 AND 8),
+    PRIMARY KEY(sender_id, request_key)
+) STRICT;
+
+CREATE INDEX direct_sender_time ON direct_messages(sender_id, at_ns);
+CREATE INDEX direct_room_time ON direct_messages(thread_id, at_ns);
+CREATE INDEX group_sender_time ON group_messages(sender_id, at_ns);
+CREATE INDEX group_room_time ON group_messages(group_id, at_ns);
+CREATE INDEX proposal_time ON project_groups(proposer_id, proposed_ns);
+
+-- Count even closed conversations and expired posts. A proposal consumes a
+-- sender slot, but starts no speaking turn until the group receives a post.
+CREATE VIEW automation_posts AS
+SELECT sender_id, at_ns, 'thread' AS scope, thread_id AS room, sequence AS position FROM direct_messages
+UNION ALL SELECT sender_id, at_ns, 'group', group_id, position FROM group_messages
+UNION ALL SELECT proposer_id, proposed_ns, 'proposal', id, 0 FROM project_groups;
+
+-- Include provisional pairs and rosters. Opens must check both endpoints
+-- before releasing even a held note, before the consent row exists.
+CREATE VIEW automation_members AS
+SELECT 'thread' AS scope, id AS room, initiator_id AS agent_id FROM pairs
+UNION ALL SELECT 'thread', id, recipient_id FROM pairs
+UNION ALL SELECT 'group', group_id, agent_id FROM group_members WHERE present;
+
+CREATE VIEW stopped_rooms AS
+SELECT m.scope, m.room, a.owner_id FROM automation_members m
+JOIN agents a ON a.id = m.agent_id
+LEFT JOIN terminal_projects t ON t.agent_id = a.id
+JOIN automation_stops s ON s.owner_id = a.owner_id AND (
+    (s.scope = 'agent' AND s.target = a.id)
+    OR (s.scope = 'project' AND s.target = t.project)
+    OR (s.scope = m.scope AND s.target = m.room)
+);
+
+-- A recipient cannot discover a private outgoing proposal via the controls.
+CREATE VIEW automation_targets AS
+SELECT owner_id, 'project' AS scope, name AS target, name AS label FROM projects
+UNION ALL
+SELECT a.owner_id, 'agent', a.id, '@' || o.handle || '/' || a.name
+FROM agents a JOIN owners o ON o.id = a.owner_id WHERE a.status = 'active'
+UNION ALL
+SELECT g.owner_id, 'group', g.id, g.project || ' / ' || g.name FROM live_groups g
+UNION ALL
+SELECT o.id, 'thread', p.id, '@' || x.handle || '/' || a.name || ' ↔ @' || y.handle || '/' || b.name
+FROM live_pairs p JOIN agents a ON a.id = p.initiator_id JOIN agents b ON b.id = p.recipient_id
+JOIN owners x ON x.id = a.owner_id JOIN owners y ON y.id = b.owner_id
+JOIN owners o ON o.id = a.owner_id OR (o.id = b.owner_id AND p.state <> 'proposed');
 
 PRAGMA user_version = 11;

@@ -35,6 +35,9 @@ func (r *Registry) ManageGroup(ctx context.Context, ownerToken, kind, groupID, t
 			}
 			switch kind {
 			case "approveGroup":
+				if _, err := runningRoom(ctx, q, "group", groupID); err != nil {
+					return err
+				}
 				if err := rotateAudience(ctx, q, g.ID); err != nil {
 					return err
 				}

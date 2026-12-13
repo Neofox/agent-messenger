@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-messenger/internal/clientapi"
+	"agent-messenger/internal/clientid"
 	"agent-messenger/internal/identity"
 )
 
@@ -20,16 +21,17 @@ var (
 )
 
 type Snapshot struct {
-	Guests    []identity.GuestPass `json:"guests,omitzero"`
-	Retention *identity.Retention  `json:"retention,omitempty"`
-	Owner     string               `json:"owner"`
-	Version   int64                `json:"version"`
-	Agents    []Agent              `json:"agents"`
-	Events    []Event              `json:"events"`
-	Thread    Thread               `json:"thread,omitzero"`
-	Clients   []ClientConversation `json:"clients,omitzero"`
-	Groups    []ownerGroup         `json:"groups,omitzero"`
-	Handoff   *Handoff             `json:"handoff,omitempty"`
+	Guests     []identity.GuestPass `json:"guests,omitzero"`
+	Automation *identity.Automation `json:"automation,omitempty"`
+	Retention  *identity.Retention  `json:"retention,omitempty"`
+	Owner      string               `json:"owner"`
+	Version    int64                `json:"version"`
+	Agents     []Agent              `json:"agents"`
+	Events     []Event              `json:"events"`
+	Thread     Thread               `json:"thread,omitzero"`
+	Clients    []ClientConversation `json:"clients,omitzero"`
+	Groups     []ownerGroup         `json:"groups,omitzero"`
+	Handoff    *Handoff             `json:"handoff,omitempty"`
 }
 
 type Handoff struct {
@@ -67,21 +69,23 @@ type Event struct {
 }
 
 type Action struct {
-	PassID    string             `json:"passId,omitempty"`
-	Retention identity.Retention `json:"retention,omitzero"`
-	Version   int64              `json:"version"`
-	Kind      string             `json:"kind"`
-	Name      string             `json:"name,omitempty"`
-	Project   string             `json:"project,omitempty"`
-	AgentID   string             `json:"agentId,omitempty"`
-	Scope     string             `json:"scope,omitempty"`
-	GroupID   string             `json:"groupId,omitempty"`
-	Member    string             `json:"member,omitempty"`
-	ThreadID  string             `json:"threadId,omitempty"`
-	MessageID string             `json:"messageId,omitempty"`
-	Key       string             `json:"key,omitempty"`
-	Body      string             `json:"body,omitempty"`
-	ReplyTo   string             `json:"replyTo,omitempty"`
+	PassID    string                    `json:"passId,omitempty"`
+	Limits    identity.AutomationLimits `json:"limits,omitzero"`
+	Target    string                    `json:"target,omitempty"`
+	Retention identity.Retention        `json:"retention,omitzero"`
+	Version   int64                     `json:"version"`
+	Kind      string                    `json:"kind"`
+	Name      string                    `json:"name,omitempty"`
+	Project   string                    `json:"project,omitempty"`
+	AgentID   string                    `json:"agentId,omitempty"`
+	Scope     string                    `json:"scope,omitempty"`
+	GroupID   string                    `json:"groupId,omitempty"`
+	Member    string                    `json:"member,omitempty"`
+	ThreadID  string                    `json:"threadId,omitempty"`
+	MessageID string                    `json:"messageId,omitempty"`
+	Key       string                    `json:"key,omitempty"`
+	Body      string                    `json:"body,omitempty"`
+	ReplyTo   string                    `json:"replyTo,omitempty"`
 }
 
 var uuidKey = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -113,6 +117,14 @@ func (a Action) valid(persistent bool) bool {
 	case "rotate", "revoke":
 		want.AgentID, want.Scope = a.AgentID, a.Scope
 		valid = a.AgentID != "" && (a.Scope == "read" || a.Scope == "send" || a.Scope == "listen")
+	case "setAutomationLimits":
+		want.Limits = a.Limits
+		valid = persistent && a.Limits.Valid()
+	case "stopAutomation", "resumeAutomation":
+		want.Scope, want.Target = a.Scope, a.Target
+		valid = persistent && ((a.Scope == "agent" && clientid.Valid(a.Target)) ||
+			(a.Scope == "project" && clientapi.ValidName(a.Target)) ||
+			((a.Scope == "thread" || a.Scope == "group") && clientapi.ValidID(a.Target)))
 	case "setRetention":
 		want.Retention = a.Retention
 		valid = persistent && a.Retention.Valid()
@@ -293,6 +305,12 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 		if err != nil {
 			return Snapshot{}, err
 		}
+		var automation identity.Automation
+		automation, err = s.registry.Automation(ctx, token)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		snap.Automation = &automation
 		snap.Clients, err = s.clientConversations(ctx, owner)
 		if err == nil {
 			snap.Groups, err = s.ownerGroups(ctx, token)
@@ -339,6 +357,10 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 		err = s.registry.ReviewGuest(ctx, token, action.PassID, action.Kind == "approveGuest")
 	case "enableDelegation", "disableDelegation":
 		err = s.registry.SetDelegation(ctx, token, action.ThreadID, action.Kind == "enableDelegation")
+	case "setAutomationLimits":
+		err = s.registry.SetAutomationLimits(ctx, token, action.Limits)
+	case "stopAutomation", "resumeAutomation":
+		err = s.registry.SetAutomationStop(ctx, token, action.Scope, action.Target, action.Kind == "stopAutomation")
 	case "setRetention":
 		err = s.registry.SetRetention(ctx, token, action.Retention)
 	case "invite":

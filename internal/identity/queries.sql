@@ -772,7 +772,7 @@ WHERE d.thread_id = sqlc.arg(thread_id)
     AND (d.sender_id = peer.id OR (peer.owner_id = local.owner_id AND d.sender_id = local.id));
 
 -- name: SenderRequest :one
-SELECT id, kind FROM sender_requests WHERE sender_id = ? AND request_key = ?;
+SELECT id, room, kind FROM sender_requests WHERE sender_id = ? AND request_key = ?;
 
 -- name: GroupTerminal :one
 SELECT * FROM group_terminals WHERE id = ?;
@@ -785,8 +785,8 @@ SELECT count(*) AS occupied, count(CASE WHEN name = ? THEN 1 END) AS taken
 FROM project_groups WHERE owner_id = ? AND project = ? AND state <> 'closed';
 
 -- name: CreateGroup :exec
-INSERT INTO project_groups (id, owner_id, project, name, proposer_id, request_key)
-VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO project_groups (id, owner_id, project, name, proposer_id, request_key, proposed_ns)
+VALUES (?, ?, ?, ?, ?, ?, ?);
 
 -- name: JoinGroup :execrows
 INSERT INTO group_members (group_id, agent_id, original, joined_after)
@@ -913,3 +913,62 @@ SELECT CAST(EXISTS (
 ) OR EXISTS (
     SELECT 1 FROM sender_requests GROUP BY sender_id, request_key HAVING count(*) > 1
 ) AS INTEGER) AS invalid;
+
+-- name: OwnerLimits :one
+SELECT * FROM automation_limits WHERE owner_id = ?;
+
+-- name: SetOwnerLimits :execrows
+UPDATE automation_limits SET messages = sqlc.arg(messages), turns = sqlc.arg(turns),
+    burst = sqlc.arg(burst), executions = sqlc.arg(executions)
+WHERE owner_id = sqlc.arg(owner_id) AND
+    (messages, turns, burst, executions) <> (sqlc.arg(messages), sqlc.arg(turns), sqlc.arg(burst), sqlc.arg(executions));
+
+-- name: AutomationTargets :many
+SELECT t.scope, t.target, t.label, CAST(s.target IS NOT NULL AS INTEGER) AS stopped,
+    CAST(EXISTS(SELECT 1 FROM stopped_rooms r WHERE r.scope=t.scope AND r.room=t.target) AS INTEGER) AS blocked
+FROM automation_targets t
+LEFT JOIN automation_stops s ON s.owner_id = t.owner_id AND s.scope = t.scope AND s.target = t.target
+WHERE t.owner_id = ? ORDER BY t.scope, t.label;
+
+-- name: AutomationTargetLabel :one
+SELECT label FROM automation_targets WHERE owner_id = ? AND scope = ? AND target = ?;
+
+-- name: StopAutomation :execrows
+INSERT INTO automation_stops (owner_id, scope, target) VALUES (?,?,?)
+ON CONFLICT DO NOTHING;
+
+-- name: ResumeAutomation :execrows
+DELETE FROM automation_stops WHERE owner_id = ? AND scope = ? AND target = ?;
+
+-- name: StoppedTaskThreads :many
+SELECT DISTINCT thread_id FROM open_tasks
+WHERE thread_id IN (SELECT room FROM stopped_rooms WHERE scope = 'thread' AND owner_id = ?);
+
+-- name: AutomationRoom :one
+SELECT CAST(min(l.turns) AS INTEGER) AS turns, CAST(min(l.burst) AS INTEGER) AS burst
+FROM automation_members m JOIN agents a ON a.id = m.agent_id
+JOIN automation_limits l ON l.owner_id = a.owner_id
+WHERE m.scope = sqlc.arg(scope) AND m.room = sqlc.arg(room)
+GROUP BY m.scope, m.room HAVING count(*) >= 2
+    AND NOT EXISTS (SELECT 1 FROM stopped_rooms r WHERE r.scope = sqlc.arg(scope) AND r.room = sqlc.arg(room));
+
+-- name: RecentSpeakers :many
+SELECT sender_id, at_ns FROM automation_posts
+WHERE scope = ? AND room = ? AND at_ns > ? ORDER BY position;
+
+-- name: SenderAllowance :one
+SELECT l.messages, l.executions, a.owner_id, CAST(coalesce(t.project,'') AS TEXT) AS project,
+    (SELECT count(*) FROM automation_posts p WHERE p.sender_id = a.id AND p.at_ns > sqlc.arg(cutoff)) AS sent
+FROM agents a JOIN automation_limits l ON l.owner_id = a.owner_id
+LEFT JOIN terminal_projects t ON t.agent_id = a.id
+WHERE a.id = sqlc.arg(sender_id);
+
+-- name: ExecutionCount :one
+SELECT count(*) FROM terminal_projects p
+JOIN direct_messages d ON d.sender_id = p.agent_id
+JOIN tasks t ON t.final_id = d.id
+WHERE p.owner_id = ? AND p.project = ? AND d.at_ns > ? AND t.decision = 'approved' AND t.state = 'completed';
+
+-- name: RecordRetry :execrows
+INSERT INTO automation_retries (sender_id, request_key, retries) VALUES (?,?,1)
+ON CONFLICT (sender_id, request_key) DO UPDATE SET retries = retries + 1 WHERE retries < 8;

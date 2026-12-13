@@ -128,9 +128,9 @@ func (r *Registry) startPair(ctx context.Context, q *dbgen.Queries, p participan
 	if err := q.CreatePair(ctx, dbgen.CreatePairParams{ID: id, InitiatorID: p.from.ID, RecipientID: p.to.ID}); err != nil {
 		return ClientLink{}, err
 	}
-	if err := q.CreateDirectMessage(ctx, dbgen.CreateDirectMessageParams{
+	if err := createDirect(ctx, q, dbgen.CreateDirectMessageParams{
 		ID: newID(), ThreadID: id, SenderID: p.from.ID, RequestKey: key, FirstNote: true, Body: body, AtNs: r.now().UnixNano(),
-	}); err != nil {
+	}, false); err != nil {
 		return ClientLink{}, err
 	}
 	fromKind, toKind := "pair_requested", "pair_received"
@@ -196,6 +196,11 @@ func (r *Registry) DecidePair(ctx context.Context, ownerToken, threadID, decisio
 			return ErrDenied
 		}
 
+		if decision == "allow" || decision == "accept" {
+			if _, err := runningRoom(ctx, q, "thread", threadID); err != nil {
+				return err
+			}
+		}
 		from, to := owner.ID == p.from.OwnerID, owner.ID == p.to.OwnerID
 		switch {
 		case pair.State == "proposed" && from && decision == "allow":

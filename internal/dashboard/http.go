@@ -240,7 +240,12 @@ var nonEmptyStrings = json.WithUnmarshalers(stringField)
 
 // A supplied policy must be complete, even on an unrelated action. Reject
 // null and {} rather than silently treating them as an omitted field.
-var actionFields = json.WithUnmarshalers(json.JoinUnmarshalers(stringField, json.UnmarshalFunc(func(data []byte, dst *identity.Retention) error {
+var actionFields = json.WithUnmarshalers(json.JoinUnmarshalers(stringField, json.UnmarshalFunc(func(data []byte, dst *identity.AutomationLimits) error {
+	if json.Unmarshal(data, dst, json.RejectUnknownMembers(true)) != nil || !dst.Valid() {
+		return ErrInvalidAction
+	}
+	return nil
+}), json.UnmarshalFunc(func(data []byte, dst *identity.Retention) error {
 	if json.Unmarshal(data, dst, json.RejectUnknownMembers(true)) != nil || !dst.Valid() {
 		return ErrInvalidAction
 	}

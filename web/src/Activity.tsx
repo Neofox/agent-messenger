@@ -6,6 +6,10 @@ import { Avatar, display } from "./Identity";
 import s from "./App.module.css";
 
 const events = {
+  automation_stopped: ["Delivery stopped", CirclePause],
+  automation_resumed: ["Stop lifted", CirclePlay],
+  automation_limits_changed: ["Automation limits changed", TimerReset],
+  simulation_executed: ["Simulated action completed", BadgeCheck],
   retention_changed: ["Retention changed", TimerReset],
   content_expired: ["Content expired", TimerOff],
   owner_created: ["Owner created", UserPlus],
@@ -55,6 +59,7 @@ const events = {
 function describe(event: AuditEvent, profile?: Agent) {
   const title = events[event.kind][0];
   if (taskEvent(event)) return title + " with " + display(profile?.name === event.scope ? event.name : event.scope);
+  if (event.kind.startsWith("automation_") && event.scope) return title + " · " + event.scope;
   if (event.kind.startsWith("group_")) return title + " · " + event.scope;
   if (event.scope && ["approved", "project_paused", "project_resumed"].includes(event.kind)) {
     return title + " · " + projectLabel(event.scope);

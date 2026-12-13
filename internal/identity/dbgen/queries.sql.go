@@ -254,6 +254,94 @@ func (q *Queries) AssignProject(ctx context.Context, arg AssignProjectParams) er
 	return err
 }
 
+const automationRoom = `-- name: AutomationRoom :one
+SELECT CAST(min(l.turns) AS INTEGER) AS turns, CAST(min(l.burst) AS INTEGER) AS burst
+FROM automation_members m JOIN agents a ON a.id = m.agent_id
+JOIN automation_limits l ON l.owner_id = a.owner_id
+WHERE m.scope = ?1 AND m.room = ?2
+GROUP BY m.scope, m.room HAVING count(*) >= 2
+    AND NOT EXISTS (SELECT 1 FROM stopped_rooms r WHERE r.scope = ?1 AND r.room = ?2)
+`
+
+type AutomationRoomParams struct {
+	Scope string
+	Room  string
+}
+
+type AutomationRoomRow struct {
+	Turns int64
+	Burst int64
+}
+
+func (q *Queries) AutomationRoom(ctx context.Context, arg AutomationRoomParams) (AutomationRoomRow, error) {
+	row := q.db.QueryRowContext(ctx, automationRoom, arg.Scope, arg.Room)
+	var i AutomationRoomRow
+	err := row.Scan(&i.Turns, &i.Burst)
+	return i, err
+}
+
+const automationTargetLabel = `-- name: AutomationTargetLabel :one
+SELECT label FROM automation_targets WHERE owner_id = ? AND scope = ? AND target = ?
+`
+
+type AutomationTargetLabelParams struct {
+	OwnerID string
+	Scope   string
+	Target  string
+}
+
+func (q *Queries) AutomationTargetLabel(ctx context.Context, arg AutomationTargetLabelParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, automationTargetLabel, arg.OwnerID, arg.Scope, arg.Target)
+	var label string
+	err := row.Scan(&label)
+	return label, err
+}
+
+const automationTargets = `-- name: AutomationTargets :many
+SELECT t.scope, t.target, t.label, CAST(s.target IS NOT NULL AS INTEGER) AS stopped,
+    CAST(EXISTS(SELECT 1 FROM stopped_rooms r WHERE r.scope=t.scope AND r.room=t.target) AS INTEGER) AS blocked
+FROM automation_targets t
+LEFT JOIN automation_stops s ON s.owner_id = t.owner_id AND s.scope = t.scope AND s.target = t.target
+WHERE t.owner_id = ? ORDER BY t.scope, t.label
+`
+
+type AutomationTargetsRow struct {
+	Scope   string
+	Target  string
+	Label   string
+	Stopped int64
+	Blocked int64
+}
+
+func (q *Queries) AutomationTargets(ctx context.Context, ownerID string) ([]AutomationTargetsRow, error) {
+	rows, err := q.db.QueryContext(ctx, automationTargets, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AutomationTargetsRow
+	for rows.Next() {
+		var i AutomationTargetsRow
+		if err := rows.Scan(
+			&i.Scope,
+			&i.Target,
+			&i.Label,
+			&i.Stopped,
+			&i.Blocked,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const cancelGuestInvites = `-- name: CancelGuestInvites :exec
 UPDATE guest_passes SET state = 'closed', invite_digest = NULL, key_digest = NULL, code = ''
 WHERE owner_id = ? AND (?2 = '' OR host_id = ?2)
@@ -295,7 +383,7 @@ func (q *Queries) ClearActionDigest(ctx context.Context, id string) error {
 }
 
 const clientGroupList = `-- name: ClientGroupList :many
-SELECT g.id, g.owner_id, g.project, g.name, g.proposer_id, g.request_key, g.state, g.audience, g.owner_read, g.proposer_name, g.handle, g.members, g.posts FROM live_groups g
+SELECT g.id, g.owner_id, g.project, g.name, g.proposer_id, g.proposed_ns, g.request_key, g.state, g.audience, g.owner_read, g.proposer_name, g.handle, g.members, g.posts FROM live_groups g
 JOIN group_members m ON m.group_id = g.id AND m.agent_id = ? AND m.present
 WHERE g.state = 'active' OR g.proposer_id = m.agent_id
 ORDER BY g.name
@@ -316,6 +404,7 @@ func (q *Queries) ClientGroupList(ctx context.Context, agentID string) ([]LiveGr
 			&i.Project,
 			&i.Name,
 			&i.ProposerID,
+			&i.ProposedNs,
 			&i.RequestKey,
 			&i.State,
 			&i.Audience,
@@ -864,8 +953,8 @@ func (q *Queries) CreateDirectMessage(ctx context.Context, arg CreateDirectMessa
 }
 
 const createGroup = `-- name: CreateGroup :exec
-INSERT INTO project_groups (id, owner_id, project, name, proposer_id, request_key)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO project_groups (id, owner_id, project, name, proposer_id, request_key, proposed_ns)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateGroupParams struct {
@@ -875,6 +964,7 @@ type CreateGroupParams struct {
 	Name       string
 	ProposerID string
 	RequestKey string
+	ProposedNs int64
 }
 
 func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) error {
@@ -885,6 +975,7 @@ func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) error 
 		arg.Name,
 		arg.ProposerID,
 		arg.RequestKey,
+		arg.ProposedNs,
 	)
 	return err
 }
@@ -1355,6 +1446,26 @@ type EnsureProjectParams struct {
 func (q *Queries) EnsureProject(ctx context.Context, arg EnsureProjectParams) error {
 	_, err := q.db.ExecContext(ctx, ensureProject, arg.OwnerID, arg.Name)
 	return err
+}
+
+const executionCount = `-- name: ExecutionCount :one
+SELECT count(*) FROM terminal_projects p
+JOIN direct_messages d ON d.sender_id = p.agent_id
+JOIN tasks t ON t.final_id = d.id
+WHERE p.owner_id = ? AND p.project = ? AND d.at_ns > ? AND t.decision = 'approved' AND t.state = 'completed'
+`
+
+type ExecutionCountParams struct {
+	OwnerID string
+	Project string
+	AtNs    int64
+}
+
+func (q *Queries) ExecutionCount(ctx context.Context, arg ExecutionCountParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, executionCount, arg.OwnerID, arg.Project, arg.AtNs)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const expireDirect = `-- name: ExpireDirect :exec
@@ -2161,7 +2272,7 @@ func (q *Queries) LeaveGroup(ctx context.Context, arg LeaveGroupParams) (int64, 
 }
 
 const liveGroupByID = `-- name: LiveGroupByID :one
-SELECT id, owner_id, project, name, proposer_id, request_key, state, audience, owner_read, proposer_name, handle, members, posts FROM live_groups WHERE id = ?
+SELECT id, owner_id, project, name, proposer_id, proposed_ns, request_key, state, audience, owner_read, proposer_name, handle, members, posts FROM live_groups WHERE id = ?
 `
 
 func (q *Queries) LiveGroupByID(ctx context.Context, id string) (LiveGroup, error) {
@@ -2173,6 +2284,7 @@ func (q *Queries) LiveGroupByID(ctx context.Context, id string) (LiveGroup, erro
 		&i.Project,
 		&i.Name,
 		&i.ProposerID,
+		&i.ProposedNs,
 		&i.RequestKey,
 		&i.State,
 		&i.Audience,
@@ -2293,7 +2405,7 @@ func (q *Queries) OpenClientPairs(ctx context.Context, ownerID string) ([]OpenCl
 }
 
 const openGroupsForAgent = `-- name: OpenGroupsForAgent :many
-SELECT g.id, g.owner_id, g.project, g.name, g.proposer_id, g.request_key, g.state, g.audience, g.owner_read FROM project_groups g
+SELECT g.id, g.owner_id, g.project, g.name, g.proposer_id, g.proposed_ns, g.request_key, g.state, g.audience, g.owner_read FROM project_groups g
 JOIN group_members m ON m.group_id = g.id AND m.agent_id = ? AND m.present
 WHERE g.state <> 'closed' ORDER BY g.name
 `
@@ -2313,6 +2425,7 @@ func (q *Queries) OpenGroupsForAgent(ctx context.Context, agentID string) ([]Pro
 			&i.Project,
 			&i.Name,
 			&i.ProposerID,
+			&i.ProposedNs,
 			&i.RequestKey,
 			&i.State,
 			&i.Audience,
@@ -2332,7 +2445,7 @@ func (q *Queries) OpenGroupsForAgent(ctx context.Context, agentID string) ([]Pro
 }
 
 const openGroupsForProject = `-- name: OpenGroupsForProject :many
-SELECT id, owner_id, project, name, proposer_id, request_key, state, audience, owner_read FROM project_groups WHERE owner_id = ? AND project = ? AND state <> 'closed' ORDER BY name
+SELECT id, owner_id, project, name, proposer_id, proposed_ns, request_key, state, audience, owner_read FROM project_groups WHERE owner_id = ? AND project = ? AND state <> 'closed' ORDER BY name
 `
 
 type OpenGroupsForProjectParams struct {
@@ -2355,6 +2468,7 @@ func (q *Queries) OpenGroupsForProject(ctx context.Context, arg OpenGroupsForPro
 			&i.Project,
 			&i.Name,
 			&i.ProposerID,
+			&i.ProposedNs,
 			&i.RequestKey,
 			&i.State,
 			&i.Audience,
@@ -2648,7 +2762,7 @@ func (q *Queries) OwnerEvents(ctx context.Context, ownerID string) ([]OwnerEvent
 }
 
 const ownerGroupList = `-- name: OwnerGroupList :many
-SELECT id, owner_id, project, name, proposer_id, request_key, state, audience, owner_read, proposer_name, handle, members, posts FROM live_groups WHERE owner_id = ? ORDER BY project, name
+SELECT id, owner_id, project, name, proposer_id, proposed_ns, request_key, state, audience, owner_read, proposer_name, handle, members, posts FROM live_groups WHERE owner_id = ? ORDER BY project, name
 `
 
 func (q *Queries) OwnerGroupList(ctx context.Context, ownerID string) ([]LiveGroup, error) {
@@ -2666,6 +2780,7 @@ func (q *Queries) OwnerGroupList(ctx context.Context, ownerID string) ([]LiveGro
 			&i.Project,
 			&i.Name,
 			&i.ProposerID,
+			&i.ProposedNs,
 			&i.RequestKey,
 			&i.State,
 			&i.Audience,
@@ -2796,6 +2911,23 @@ func (q *Queries) OwnerIncomingSequence(ctx context.Context, arg OwnerIncomingSe
 	var sequence int64
 	err := row.Scan(&sequence)
 	return sequence, err
+}
+
+const ownerLimits = `-- name: OwnerLimits :one
+SELECT owner_id, messages, turns, burst, executions FROM automation_limits WHERE owner_id = ?
+`
+
+func (q *Queries) OwnerLimits(ctx context.Context, ownerID string) (AutomationLimit, error) {
+	row := q.db.QueryRowContext(ctx, ownerLimits, ownerID)
+	var i AutomationLimit
+	err := row.Scan(
+		&i.OwnerID,
+		&i.Messages,
+		&i.Turns,
+		&i.Burst,
+		&i.Executions,
+	)
+	return i, err
 }
 
 const ownerPasskeys = `-- name: OwnerPasskeys :many
@@ -3030,6 +3162,63 @@ func (q *Queries) RebindOwner(ctx context.Context, arg RebindOwnerParams) (int64
 	return result.RowsAffected()
 }
 
+const recentSpeakers = `-- name: RecentSpeakers :many
+SELECT sender_id, at_ns FROM automation_posts
+WHERE scope = ? AND room = ? AND at_ns > ? ORDER BY position
+`
+
+type RecentSpeakersParams struct {
+	Scope string
+	Room  string
+	AtNs  int64
+}
+
+type RecentSpeakersRow struct {
+	SenderID string
+	AtNs     int64
+}
+
+func (q *Queries) RecentSpeakers(ctx context.Context, arg RecentSpeakersParams) ([]RecentSpeakersRow, error) {
+	rows, err := q.db.QueryContext(ctx, recentSpeakers, arg.Scope, arg.Room, arg.AtNs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RecentSpeakersRow
+	for rows.Next() {
+		var i RecentSpeakersRow
+		if err := rows.Scan(&i.SenderID, &i.AtNs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const recordRetry = `-- name: RecordRetry :execrows
+INSERT INTO automation_retries (sender_id, request_key, retries) VALUES (?,?,1)
+ON CONFLICT (sender_id, request_key) DO UPDATE SET retries = retries + 1 WHERE retries < 8
+`
+
+type RecordRetryParams struct {
+	SenderID   string
+	RequestKey string
+}
+
+func (q *Queries) RecordRetry(ctx context.Context, arg RecordRetryParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordRetry, arg.SenderID, arg.RequestKey)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const redeemGuestTicket = `-- name: RedeemGuestTicket :exec
 UPDATE guest_passes SET ticket_digest = NULL, ticket_until = 0, key_digest = ? WHERE id = ?
 `
@@ -3153,6 +3342,24 @@ func (q *Queries) ReservedDigest(ctx context.Context, digest []byte) (int64, err
 	return reserved, err
 }
 
+const resumeAutomation = `-- name: ResumeAutomation :execrows
+DELETE FROM automation_stops WHERE owner_id = ? AND scope = ? AND target = ?
+`
+
+type ResumeAutomationParams struct {
+	OwnerID string
+	Scope   string
+	Target  string
+}
+
+func (q *Queries) ResumeAutomation(ctx context.Context, arg ResumeAutomationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, resumeAutomation, arg.OwnerID, arg.Scope, arg.Target)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const retentionPolicies = `-- name: RetentionPolicies :many
 SELECT owner_id, message_retention, file_retention FROM owner_accounts
 `
@@ -3219,8 +3426,42 @@ func (q *Queries) RotateCredential(ctx context.Context, arg RotateCredentialPara
 	return err
 }
 
+const senderAllowance = `-- name: SenderAllowance :one
+SELECT l.messages, l.executions, a.owner_id, CAST(coalesce(t.project,'') AS TEXT) AS project,
+    (SELECT count(*) FROM automation_posts p WHERE p.sender_id = a.id AND p.at_ns > ?1) AS sent
+FROM agents a JOIN automation_limits l ON l.owner_id = a.owner_id
+LEFT JOIN terminal_projects t ON t.agent_id = a.id
+WHERE a.id = ?2
+`
+
+type SenderAllowanceParams struct {
+	Cutoff   int64
+	SenderID string
+}
+
+type SenderAllowanceRow struct {
+	Messages   int64
+	Executions int64
+	OwnerID    string
+	Project    string
+	Sent       int64
+}
+
+func (q *Queries) SenderAllowance(ctx context.Context, arg SenderAllowanceParams) (SenderAllowanceRow, error) {
+	row := q.db.QueryRowContext(ctx, senderAllowance, arg.Cutoff, arg.SenderID)
+	var i SenderAllowanceRow
+	err := row.Scan(
+		&i.Messages,
+		&i.Executions,
+		&i.OwnerID,
+		&i.Project,
+		&i.Sent,
+	)
+	return i, err
+}
+
 const senderRequest = `-- name: SenderRequest :one
-SELECT id, kind FROM sender_requests WHERE sender_id = ? AND request_key = ?
+SELECT id, room, kind FROM sender_requests WHERE sender_id = ? AND request_key = ?
 `
 
 type SenderRequestParams struct {
@@ -3230,13 +3471,14 @@ type SenderRequestParams struct {
 
 type SenderRequestRow struct {
 	ID   string
+	Room string
 	Kind string
 }
 
 func (q *Queries) SenderRequest(ctx context.Context, arg SenderRequestParams) (SenderRequestRow, error) {
 	row := q.db.QueryRowContext(ctx, senderRequest, arg.SenderID, arg.RequestKey)
 	var i SenderRequestRow
-	err := row.Scan(&i.ID, &i.Kind)
+	err := row.Scan(&i.ID, &i.Room, &i.Kind)
 	return i, err
 }
 
@@ -3291,6 +3533,35 @@ type SetGroupStateParams struct {
 func (q *Queries) SetGroupState(ctx context.Context, arg SetGroupStateParams) error {
 	_, err := q.db.ExecContext(ctx, setGroupState, arg.State, arg.Audience, arg.ID)
 	return err
+}
+
+const setOwnerLimits = `-- name: SetOwnerLimits :execrows
+UPDATE automation_limits SET messages = ?1, turns = ?2,
+    burst = ?3, executions = ?4
+WHERE owner_id = ?5 AND
+    (messages, turns, burst, executions) <> (?1, ?2, ?3, ?4)
+`
+
+type SetOwnerLimitsParams struct {
+	Messages   int64
+	Turns      int64
+	Burst      int64
+	Executions int64
+	OwnerID    string
+}
+
+func (q *Queries) SetOwnerLimits(ctx context.Context, arg SetOwnerLimitsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setOwnerLimits,
+		arg.Messages,
+		arg.Turns,
+		arg.Burst,
+		arg.Executions,
+		arg.OwnerID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setOwnerRetention = `-- name: SetOwnerRetention :execrows
@@ -3561,6 +3832,25 @@ func (q *Queries) SharedReplyTarget(ctx context.Context, arg SharedReplyTargetPa
 	return id, err
 }
 
+const stopAutomation = `-- name: StopAutomation :execrows
+INSERT INTO automation_stops (owner_id, scope, target) VALUES (?,?,?)
+ON CONFLICT DO NOTHING
+`
+
+type StopAutomationParams struct {
+	OwnerID string
+	Scope   string
+	Target  string
+}
+
+func (q *Queries) StopAutomation(ctx context.Context, arg StopAutomationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, stopAutomation, arg.OwnerID, arg.Scope, arg.Target)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const stopTasks = `-- name: StopTasks :many
 UPDATE tasks SET state = 'stopped'
 WHERE id IN (SELECT id FROM open_tasks WHERE thread_id = ?1)
@@ -3591,6 +3881,34 @@ func (q *Queries) StopTasks(ctx context.Context, arg StopTasksParams) ([]StopTas
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const stoppedTaskThreads = `-- name: StoppedTaskThreads :many
+SELECT DISTINCT thread_id FROM open_tasks
+WHERE thread_id IN (SELECT room FROM stopped_rooms WHERE scope = 'thread' AND owner_id = ?)
+`
+
+func (q *Queries) StoppedTaskThreads(ctx context.Context, ownerID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, stoppedTaskThreads, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var thread_id string
+		if err := rows.Scan(&thread_id); err != nil {
+			return nil, err
+		}
+		items = append(items, thread_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

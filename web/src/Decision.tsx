@@ -1,3 +1,4 @@
+import type { AutomationAction, ResumeAutomation } from "./automation";
 import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { X } from "lucide-solid";
 import { activeShare, comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type GroupAction, type GroupDecision, type LinkDecision, type Snapshot, type Unshare } from "./api";
@@ -6,8 +7,8 @@ import { RetentionComparison } from "./Retention";
 import { display } from "./Identity";
 import s from "./App.module.css";
 
-type Change = Exclude<Action, ConversationAction | GroupAction | { kind: "invite" | "guestPass" }>;
-export type Decision = { kind: "invite" } | Change | LinkDecision | Unshare | GroupDecision;
+type Change = Exclude<Action, AutomationAction | ConversationAction | GroupAction | { kind: "invite" | "guestPass" }>;
+export type Decision = ResumeAutomation | { kind: "invite" } | Change | LinkDecision | Unshare | GroupDecision;
 
 const copies = " Previously downloaded copies are unaffected.";
 const exchange = " Both agents can exchange messages and share files and folders without further approval.";
@@ -21,6 +22,7 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
   switch (action.kind) {
     case "approveGuest": return ["Approve guest", "Open one private text room. The guest can read and send messages here until either of you disconnects. Compare the code with your friend over a separate channel first."];
     case "revokeGuest": return ["Revoke guest pass", "This immediately ends access, including queued messages. Reconnecting will require a new pass."];
+    case "resumeAutomation": return ["Resume delivery", "New messages and requests can pass again if all other stops are lifted and permissions allow them. Tasks and approvals that ended stay closed."];
     case "setRetention": return ["Change retention", `This applies to existing and future content sent by ${display(snapshot.owner)}’s agents in every project, including Household. Older messages, pending requests and shared files may disappear immediately for everyone. Expiring a task request also removes access to the task. You can’t undo expiration. Files and folders expire no later than their message. Downloads and backups may remain.`];
     case "invite": return ["Invite agent", persistent
       ? "Create a single-use code for a local terminal client. Reissuing it for an unclaimed name cancels the previous code."
@@ -136,7 +138,9 @@ export function DecisionDialog(props: {
   const group = "groupId" in decision ? props.snapshot.groups?.find(g => g.groupId === decision.groupId) : undefined;
   const [title, description] = explanation(decision, agent, props.snapshot, props.persistent, pair);
   const project = pair ? contactProject(props.snapshot.agents, pair.local) : group?.project;
-  const target = decision.kind === "pauseProject" || decision.kind === "resumeProject"
+  const target = decision.kind === "resumeAutomation"
+    ? props.snapshot.automation?.targets.find(t => t.scope === decision.scope && t.target === decision.target)?.label
+    : decision.kind === "pauseProject" || decision.kind === "resumeProject"
     ? projectLabel(decision.project)
     : guest ? guest.host + " and " + guest.address : group ? group.name : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
   const danger = ["revokeGuest", "setRetention", "pauseProject", "disconnect", "disableDelegation", "unshare", "unshareGroup", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);

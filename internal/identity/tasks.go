@@ -217,10 +217,11 @@ func (r *Registry) postTask(ctx context.Context, sendKey, threadID, key string, 
 			}
 		}
 		id = newID()
-		if err := q.CreateDirectMessage(ctx, dbgen.CreateDirectMessageParams{
+		execution := post.proposal != "" && post.state == "completed"
+		if err := createDirect(ctx, q, dbgen.CreateDirectMessageParams{
 			ID: id, ThreadID: threadID, SenderID: agent.ID, RequestKey: key,
 			Body: post.body, ReplyTo: post.taskID, AtNs: now.UnixNano(),
-		}); err != nil {
+		}, execution); err != nil {
 			return err
 		}
 		if post.taskID == "" {
@@ -246,7 +247,11 @@ func (r *Registry) postTask(ctx context.Context, sendKey, threadID, key string, 
 				return err
 			}
 		}
-		return r.appendEvent(ctx, q, agent.OwnerID, Event{Kind: "message_sent", AgentID: agent.ID, Name: agent.Name})
+		kind := "message_sent"
+		if execution {
+			kind = "simulation_executed"
+		}
+		return r.appendEvent(ctx, q, agent.OwnerID, Event{Kind: kind, AgentID: agent.ID, Name: agent.Name})
 	})
 	if err != nil {
 		return "", err

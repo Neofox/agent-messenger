@@ -9,6 +9,7 @@ const anonymous = { mode: "accounts", owner: "", sessionId: "" };
 
 const empty = {
   owner: "alex", version: 1, agents: [], clients: [], groups: [], retention: { messages: "30d", files: "7d" },
+  automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
   events: [{ sequence: 1, at: "2026-12-13T00:00:00Z", agentId: "", name: "", kind: "owner_created", scope: "" }],
 };
 const terminal = {

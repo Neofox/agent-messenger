@@ -16,6 +16,7 @@ async function open(page: Page, demo: string) {
   }));
   const snapshot: Snapshot = {
     owner: "alex", agents, clients: [], groups: [], version: 4, retention: { messages: "30d", files: "7d" },
+    automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
     events: [{ sequence: 4, at, name: "", scope: "", agentId: "", kind: "owner_created" }],
   };
   await page.route("**/api/session", route => route.fulfill({ json: session }));

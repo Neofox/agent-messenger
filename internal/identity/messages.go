@@ -123,9 +123,9 @@ func (r *Registry) deliver(ctx context.Context, target deliveryTarget, key, body
 			return ErrDenied
 		}
 		id = newID()
-		if err := q.CreateDirectMessage(ctx, dbgen.CreateDirectMessageParams{
+		if err := createDirect(ctx, q, dbgen.CreateDirectMessageParams{
 			ID: id, ThreadID: threadID, SenderID: p.from.ID, RequestKey: key, Body: body, ReplyTo: replyTo, Attachment: attachment, AtNs: r.now().UnixNano(),
-		}); err != nil {
+		}, false); err != nil {
 			return err
 		}
 		if upload != nil {
@@ -153,6 +153,20 @@ func senderRetry(ctx context.Context, q *dbgen.Queries, sender, key, kind string
 		return "", err
 	}
 	if previous.Kind != kind {
+		return "", ErrDenied
+	}
+	scope := "thread"
+	if kind == "post" || kind == "start" {
+		scope = "group"
+	}
+	if _, err := runningRoom(ctx, q, scope, previous.Room); err != nil {
+		return "", err
+	}
+	n, err := q.RecordRetry(ctx, dbgen.RecordRetryParams{SenderID: sender, RequestKey: key})
+	if err != nil {
+		return "", err
+	}
+	if n != 1 {
 		return "", ErrDenied
 	}
 	return previous.ID, nil
