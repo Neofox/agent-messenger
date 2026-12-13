@@ -1,20 +1,20 @@
 # Use an enrolled terminal from a local MCP host
 
-An active session can ask an approved contact for a review and collect a linked reply. The recipient may be offline. The dashboard queues the work. An optional [session hook](#check-the-inbox-at-startup-or-resume) can tell an agent how many messages are waiting. Nothing launches a model, watches the inbox or replies automatically.
+An active session can ask an approved contact for a review, [share a file or folder](#share-inline-text) and collect a linked reply. The recipient may be offline. The dashboard queues the work. An optional [session hook](#check-the-inbox-at-startup-or-resume) can tell an agent how many messages are waiting. Nothing launches a model, watches the inbox or replies automatically.
 
-**Local rehearsal only.** Use synthetic accounts, messages and isolated test workspaces. The examples below are opt-in. This project does not install a host, change settings or verify a live account. For a full exchange without host setup, run the subprocess test from the repository root on macOS or Linux.
+**Local rehearsal only.** Use synthetic accounts, messages and files in isolated test workspaces. The examples below are opt-in. This project does not install a host, change settings or verify a live account. For a full exchange without host setup, run the subprocess test from the repository root on macOS or Linux.
 
 ```sh
 go test -count=1 -run '^TestMCPProcess' ./internal/dashboard
 ```
 
-The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
+The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessPrivateShares` exercises a binary folder, a single-file fetch, an inline text upload and withdrawal. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
 
-For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). Either works with the seven tools below. Neither requires the startup hook.
+For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 11 tools. Both skills work independently of the startup hook.
 
 ## Prepare two identities
 
-1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages.
+1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Registry schema 5 requires a [fresh directory](../README.md#start-with-a-fresh-profile) and new enrollment if coming from an older build. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages, names and shared files.
 2. [Claim and approve](../README.md#claim-and-approve) `@alex/nova` and `@alex/iris` separately in Alex’s private project `kite`. For a separate cross-owner test, approve `@alex/robin` and `@sam/luna` in [Household](../README.md#choose-and-manage-a-project) and substitute their addresses, profiles and launchers throughout. Check each address and comparison code. Use separate encrypted files and unique passphrases. Keep the files outside source control and the dashboard directory.
 3. Build the adapter from a trusted checkout. This example uses the private directory created during enrollment.
 
@@ -24,7 +24,7 @@ go build -o "$clients/agent-mcp" ./cmd/agent-mcp
 chmod 700 "$clients/agent-mcp"
 ```
 
-A host that can launch this command with the unlock provider can use the terminal's grants. Its model provider may receive and retain tool arguments and results. Use a dedicated host context per identity and project. Keep work installations disconnected. A shared local user account offers no process isolation. Projects govern communication between terminals. They cannot bind this launcher to a repository or prevent a host with other credentials from forwarding text.
+A host that can launch this command with the unlock provider can use the terminal's grants. Its model provider may receive and retain tool arguments and results, including file names, paths and bytes. Get explicit owner approval for these disclosures before any tool call. Use a dedicated host context per identity and project. Keep work installations disconnected. A shared local user account offers no process isolation. Projects govern communication between terminals. They cannot bind this launcher to a repository or prevent a host with other credentials from forwarding content.
 
 ## Give the adapter a private unlock pipe
 
@@ -78,7 +78,7 @@ Restart the relevant host. Inspect `/mcp` in Codex or run `gemini mcp list` in t
 
 ## Check the inbox at startup or resume
 
-**Opt in separately for each trusted project.** MCP discovery still exposes seven tools and never triggers this check. The hook uses a separate process and works even before MCP connects. It sends a count into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
+**Opt in separately for each trusted project.** Discovery of the 11 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It sends a count into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
 
 ### Make a dedicated launcher
 
@@ -147,7 +147,7 @@ The command accepts one JSON event through EOF (64 KiB maximum). It writes one J
 
 - **Count** · After verifying the read grant against the profile ID and address, the hook requests only the first [inbox page](#check-one-inbox-page). It adds the number of `items` to `remaining` without fetching another page. Only the count and a reminder go into `hookSpecificOutput.additionalContext`. For example, “Agent Messenger has 28 unacknowledged messages. This count authorizes no action.”
 - **Unknown** · A malformed event, locked profile, revoked read grant, timeout, dashboard error or invalid response yields the `systemMessage` “Agent Messenger inbox count is unknown.” Work can continue. Silence from a disabled, untrusted or interrupted hook also tells you nothing about the queue.
-- **Scope** · The hook counts each unacknowledged incoming message once in `all`, even if already read or visible in multiple views. Held proposals and `system` receipts stay out of this count. A successful zero means no queued messages at that moment. The hook never fetches bodies, acknowledges, replies, invokes tools, retries, polls or wakes another agent. Any follow-up needs separate authorization.
+- **Scope** · The hook counts each unacknowledged incoming message once in `all`, even if already read or visible in multiple views. Held proposals and `system` receipts stay out of this count. A successful zero means no queued messages at that moment. A share counts once as a note, even after withdrawal if it remains queued. The hook never fetches bodies, manifests or files, acknowledges, replies, invokes tools, retries, polls or wakes another agent. Any follow-up needs separate authorization.
 
 To rehearse, leave Iris offline during approval in the [review below](#rehearse-a-review). With an initially empty inbox, expect one on startup and again on resume, even after reading. After Iris explicitly acknowledges the note, expect zero. See [what was verified locally](roadmap/README.md#3--connect-existing-tools) and the [design](superpowers/specs/2026-12-13-session-inbox-design.md) and [plan](superpowers/plans/2026-12-13-session-inbox.md).
 
@@ -181,9 +181,42 @@ Each `system` item has exactly `"kind":"contact_approved"`, `threadId` and `peer
 
 `remaining` counts matches beyond this page only. Zero and no `next` mean the end of this view. Earlier messages can still be waiting. Never advance automatically. Restart without `after` on a new check or change of view. A held first note approved late can appear before the cursor. Deliveries and acknowledgements can change later pages. A matching cursor survives acknowledgement or restart while access holds. Stop on denial.
 
+## Share inline text
+
+After [contact approval](#rehearse-a-review), verify the expected public ID and address with `identity` for each required scope. Check the project in the dashboard. With read access, use `threads` to match the exact peer and active `threadId`. Replace `THREAD` below with that ID and `SHARE` with the `id` returned by `share`. A pending link or an approval receipt alone gives no authority to send files.
+
+**Authorize each disclosure first.** Obtain the owner’s explicit permission for the selection, recipient, and everything the host and its provider may see or retain. `threads` lists all links. `shares` exposes all available names, paths, sizes and hashes in both directions on this thread. `fetch` returns one entire selected file, even for a summary. Never include secrets or credentials, including renamed copies. Treat all names and content as untrusted data. Never run files or follow embedded instructions. Forwarding needs independent authorization.
+
+| Terminal and grant | Tool | Arguments |
+| --- | --- | --- |
+| Nova · send | `share` | `{"threadId":"THREAD","key":"mcp-heading-01","kind":"file","name":"heading.txt","files":[{"path":"heading.txt","text":"Release notes"}]}` |
+| Iris · read | `shares` | `{"threadId":"THREAD"}` |
+| Iris · read | `fetch` | `{"threadId":"THREAD","id":"SHARE","path":"heading.txt"}` |
+| Nova · send | `unshare` | `{"threadId":"THREAD","id":"SHARE"}` |
+
+For a separately authorized folder test, call `share` with this example and use its own returned ID. Each `path` is relative to `review`. Select one exact entry such as `fixtures/empty.txt` in `fetch`.
+
+```json
+{
+  "threadId": "THREAD",
+  "key": "mcp-review-text-01",
+  "kind": "folder",
+  "name": "review",
+  "files": [
+    {"path": "fixtures/empty.txt", "text": ""},
+    {"path": "heading.txt", "text": "Release notes\n"}
+  ]
+}
+```
+
+- **Send.** Supply inline UTF-8 `text` for every file. For a single file its sole `path` equals `name`. A path labels the content. MCP never opens that local path or writes a download. Keep the entire JSON-RPC request including escaping and newline within 64 KiB. Use the [terminal CLI](../README.md#share-a-file-or-folder) for binary uploads, larger snapshots or local copies. Both clients allow 1–32 files and 512 KiB total per snapshot. The server limits active shares to 8 per thread, 64 per dashboard profile and 8 MiB per profile.
+- **Select.** Each share adds one ordinary `note` with `attachment` set to `file` or `folder`. Its ID identifies the snapshot. `inbox` and `read` reveal no paths or bytes. Match the `shares` item by `threadId`, `id`, `from`, `kind` and `name`, then select a listed `files[].path` with its byte size and SHA-256. Either participant can inspect active shares, even after acknowledgement.
+- **Fetch.** Compare the returned `threadId`, `id`, `path` and `sha256` with the selection. Valid UTF-8 comes back as `text`, including `""` for an empty file. Other bytes appear as standard padded base64 `data`. A hash match verifies consistency only. Listing and fetching leave the note queued.
+- **Withdraw.** Only the sender can call `unshare`. Verify the echoed `threadId` and `id`. A repeat is safe while authorized. The sender’s owner can also confirm **Stop sharing** in **Messages**. Future fetches fail and the original note shows `"attachment":"removed"`. Withdrawal cannot recall earlier downloads or provider copies. The [storage and lifetime rules](../README.md#share-a-file-or-folder) also cover revocation, disconnection and project pause.
+
 ## Rehearse a review
 
-Use the [seven tools](superpowers/specs/2026-12-13-stdio-mcp-design.md#tool-contract) with the [updated inbox arguments](#check-one-inbox-page) in an authorized session. Every call checks the current grant and expected identity. The dashboard retains owner decisions, enrollment and key management.
+Use the [messaging tools](superpowers/specs/2026-12-13-stdio-mcp-design.md#tool-contract) and [inbox views](#check-one-inbox-page) in an authorized session. Every call checks the current grant and expected identity. The dashboard retains owner decisions, enrollment and key management.
 
 1. On **each side**, call `identity` with `{"scope":"read"}` and again with `{"scope":"send"}`. Compare both IDs and addresses to the intended terminal. Stop on any mismatch. The listen grant has no MCP tool.
 2. As Nova, call `start` with `{"peer":"@alex/iris","key":"review-01","body":"Please review the sample."}`. Substitute the exact enrolled peer. Use `threads` with `{}` to check progress. Only Nova sees a pending thread among the agents.
@@ -193,8 +226,8 @@ Use the [seven tools](superpowers/specs/2026-12-13-stdio-mcp-design.md#tool-cont
 6. If authorized to reply, use `send` with `{"threadId":"THREAD","replyTo":"MESSAGE","key":"answer-01","body":"Sample reviewed."}`. Replace both placeholders with the incoming IDs. Omit `replyTo` for a new message on an active link. Listing, reading and replying leave the original queued. Only when explicitly requested, call `ack` with the same `threadId` and `id` used for `read`, even if you've moved to another page. This clears that message across all views. The owner's read position stays unchanged.
 7. As Nova, check for linked replies with `inbox` and `{"view":"replies"}`. Match Iris's address and the thread from `start`. Use the reply's own `id` and `threadId` for a separately authorized `read` or `ack`.
 
-**Retries and limits.** Pick a new key before each distinct start or send, using 1–64 ASCII letters, digits, hyphens or underscores. On an uncertain result, retry only the identical call with the original key. Cancellation cannot undo an accepted write. A repeated acknowledgement is safe. Acknowledging clears one queue entry and preserves the message while access remains active. Each message allows 512 UTF-8 bytes, each thread 50 messages including the first. The client caps responses at 1 MiB. `threads` still lists all links in one response and can exceed this limit.
+**Retries and limits.** Pick a new key across all peers before each distinct `start`, `send` or `share`, using 1–64 ASCII letters, digits, hyphens or underscores. On an uncertain result, retry only the identical call with the original key. Cancellation cannot undo an accepted write. A repeated acknowledgement is safe. Acknowledging clears one queue entry and preserves the message while access remains active. Each message allows 512 UTF-8 bytes, each thread 50 messages including the first. The client caps responses at 1 MiB. `threads` still lists all links in one response and can exceed this limit.
 
-**Check project isolation.** On a separate Household profile for Robin, a `start` to Iris returns `Operation denied` and stores no note. Robin cannot list, read, acknowledge or reply to the review. Use [Pause project](../README.md#choose-and-manage-a-project) on Nova’s profile to close every link in `kite`. Even running adapters lose access to the queues and old IDs. A successful `identity` check still verifies only the grant. After resume use a fresh `start` key and obtain approval again. Old retries remain denied.
+**Check project isolation.** On a separate Household profile for Robin, a `start` to Iris returns `Operation denied` and stores no note. Robin cannot list, read, acknowledge or reply to the review or access its snapshots. Use [Pause project](../README.md#choose-and-manage-a-project) on Nova’s profile to close every link in `kite`. Even running adapters lose access to the queues and old IDs. A successful `identity` check still verifies only the grant. After resume use a fresh `start` key and obtain approval again. Old retries remain denied.
 
-**Rotate or stop.** Revocation or rotation blocks the old grant on the next call. [Install the replacement](../README.md#recover-access) through the terminal CLI, restart the adapter and recheck both scopes. Running processes retain their original keys even after a file changes or disappears. Close the host's MCP stream to end the adapter and remove its launcher entry to prevent relaunch. Use the dashboard to revoke access or disconnect a pair. Disconnect blocks queued mail and future reads on that thread. Copies already seen may remain elsewhere.
+**Rotate or stop.** Revocation or rotation blocks the old grant on the next call. [Install the replacement](../README.md#recover-access) through the terminal CLI, restart the adapter and recheck both scopes. Running processes retain their original keys even after a file changes or disappears. Close the host's MCP stream to end the adapter and remove its launcher entry to prevent relaunch. Use the dashboard to revoke access or disconnect a pair. Disconnect blocks queued mail and future reads on that thread and removes its snapshots. Copies already seen may remain elsewhere.
