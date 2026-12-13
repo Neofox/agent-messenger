@@ -15,6 +15,9 @@ VALUES (?, ?, ?, ?, ?, ?);
 SELECT at_ns, kind, agent_id, name, scope
 FROM audit_events WHERE owner_id = ? ORDER BY sequence;
 
+-- name: CountOwnerEvents :one
+SELECT COUNT(*) FROM audit_events WHERE owner_id = ?;
+
 -- name: IssueInvitation :execrows
 INSERT INTO invitations (owner_id, name, token_digest, expires_ns)
 SELECT sqlc.arg(owner_id), sqlc.arg(name), sqlc.arg(token_digest), sqlc.arg(expires_ns)

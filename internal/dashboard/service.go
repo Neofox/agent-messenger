@@ -297,17 +297,14 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 		return Snapshot{}, ErrInvalidAction
 	}
 	if s.persistent {
-		// Expiration may invalidate an earlier owner decision.
+		// Use the same expiration cutoff for the version check and action.
 		ctx = s.registry.WithRetentionTime(ctx)
-		if err := s.registry.Expire(ctx); err != nil {
-			return Snapshot{}, err
-		}
 	}
-	events, err := s.registry.Audit(ctx, token)
+	version, err := s.registry.AuditVersion(ctx, token)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if action.Version != int64(len(events)) {
+	if action.Version != version {
 		return Snapshot{}, ErrStale
 	}
 	var replacement string

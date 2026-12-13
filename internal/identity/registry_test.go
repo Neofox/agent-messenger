@@ -138,6 +138,9 @@ func TestOwnerAudit(t *testing.T) {
 		if err != nil || !slices.Equal(got, want) {
 			t.Fatalf("unexpected audit for %s: want %d owner-local events in commit order", owner.Handle, len(want))
 		}
+		if version, err := r.AuditVersion(ctx, owner.Token); err != nil || version != int64(len(want)) {
+			t.Fatalf("audit version for %s = %d, %v, want %d", owner.Handle, version, err, len(want))
+		}
 	}
 	created := Event{Sequence: 1, At: at.UTC(), Kind: "owner_created"}
 	alexEvents, samEvents := []Event{created}, []Event{created}
@@ -166,6 +169,34 @@ func TestOwnerAudit(t *testing.T) {
 		if trail, err := r.Audit(ctx, invalid); !errors.Is(err, ErrDenied) || len(trail) != 0 {
 			t.Fatal("invalid owner session received audit access")
 		}
+		if version, err := r.AuditVersion(ctx, invalid); !errors.Is(err, ErrDenied) || version != 0 {
+			t.Fatal("invalid owner session received an audit version")
+		}
+	}
+}
+
+func TestAuditVersionIncludesExpiry(t *testing.T) {
+	ctx := t.Context()
+	r, a, b, _ := linkClients(t, false)
+	now := r.now()
+	r.now = func() time.Time { return now }
+	startLink(t, r, a, b, "proposal")
+	before, err := r.Audit(ctx, a.Owner.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := r.WithRetentionTime(ctx)
+	now = now.Add(30 * 24 * time.Hour)
+	if version, err := r.AuditVersion(pinned, a.Owner.Token); err != nil || version != int64(len(before)) {
+		t.Fatal("version check ignored the pinned cutoff", version, err)
+	}
+	version, err := r.AuditVersion(ctx, a.Owner.Token)
+	if err != nil || version != int64(len(before))+1 {
+		t.Fatal("version check missed the expired proposal", version, err)
+	}
+	after, err := r.Audit(ctx, a.Owner.Token)
+	if err != nil || int64(len(after)) != version || after[len(after)-1].Kind != "content_expired" {
+		t.Fatal("version differs from committed expiry history", err)
 	}
 }
 

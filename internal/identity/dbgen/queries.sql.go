@@ -621,6 +621,17 @@ func (q *Queries) ConsumeInvitation(ctx context.Context, arg ConsumeInvitationPa
 	return i, err
 }
 
+const countOwnerEvents = `-- name: CountOwnerEvents :one
+SELECT COUNT(*) FROM audit_events WHERE owner_id = ?
+`
+
+func (q *Queries) CountOwnerEvents(ctx context.Context, ownerID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countOwnerEvents, ownerID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOwners = `-- name: CountOwners :one
 SELECT COUNT(*) FROM owners
 `

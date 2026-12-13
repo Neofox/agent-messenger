@@ -310,6 +310,24 @@ func (r *Registry) Bootstrap(ctx context.Context, first, second string) ([2]Owne
 	return owners, nil
 }
 
+// AuditVersion counts the authenticated owner's events after applying any
+// due expirations in the same transaction.
+func (r *Registry) AuditVersion(ctx context.Context, ownerToken string) (int64, error) {
+	var version int64
+	err := r.write(ctx, func(q *dbgen.Queries) error {
+		owner, err := lookupOwner(ctx, q, ownerToken)
+		if err != nil {
+			return err
+		}
+		version, err = q.CountOwnerEvents(ctx, owner.ID)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return version, nil
+}
+
 // Audit returns the authenticated owner's events in commit order.
 func (r *Registry) Audit(ctx context.Context, ownerToken string) ([]Event, error) {
 	var rows []dbgen.OwnerEventsRow
