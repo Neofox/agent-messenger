@@ -27,16 +27,14 @@ func TestRegistryRefusesDamagedReadState(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, open := range []func(string) (*Registry, error){Open, OpenExisting} {
-				if got, err := open(path); err == nil || got != nil {
-					if got != nil {
-						got.Close()
-					}
-					t.Fatal("opened damaged registry")
+			if got, err := Open(path); err == nil || got != nil {
+				if got != nil {
+					got.Close()
 				}
-				if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
-					t.Fatal("modified damaged registry")
-				}
+				t.Fatal("opened damaged registry")
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+				t.Fatal("modified damaged registry")
 			}
 		})
 	}
@@ -63,7 +61,7 @@ func TestRegistryValidatesStoredReadTargets(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
-			r, a, b, path := linkClients(t, false)
+			r, a, b, profile := linkClients(t, false)
 			other := approvedClient(t, r, a.Owner, "other")
 			id := releaseLink(t, r, b, a, "start")
 			if err := r.DecidePair(ctx, a.Owner.Token, id, "accept"); err != nil {
@@ -94,7 +92,7 @@ func TestRegistryValidatesStoredReadTargets(t *testing.T) {
 			if err := r.Close(); err != nil {
 				t.Fatal(err)
 			}
-			reopened, err := OpenExisting(path)
+			reopened, err := OpenProfile(profile.path, profile.marker)
 			if reopened != nil {
 				defer reopened.Close()
 			}
@@ -148,7 +146,7 @@ func TestUnreadRequiresAcceptance(t *testing.T) {
 
 func TestReadStateIndependentAndDurable(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, path := linkClients(t, false)
+	r, a, b, profile := linkClients(t, false)
 	id := releaseLink(t, r, b, a, "start")
 	if err := r.DecidePair(ctx, a.Owner.Token, id, "accept"); err != nil {
 		t.Fatal(err)
@@ -209,7 +207,7 @@ func TestReadStateIndependentAndDurable(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = openTestRegistry(t, path)
+	r = profile.reopen(t)
 	checkUnread(t, local(), 0, 1)
 	checkUnread(t, peer(), 0, 1)
 	if got, err := r.ClientRead(ctx, a.Keys.Read, id, last); err != nil || got.ID != last || got.Body != "next" {
@@ -304,7 +302,7 @@ func TestReadStateAuthorization(t *testing.T) {
 
 func TestOwnerReadRacesArrival(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, path := linkClients(t, false)
+	r, a, b, profile := linkClients(t, false)
 	id := releaseLink(t, r, a, b, "start")
 	if err := r.DecidePair(ctx, b.Owner.Token, id, "accept"); err != nil {
 		t.Fatal(err)
@@ -314,7 +312,7 @@ func TestOwnerReadRacesArrival(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := openTestRegistry(t, path)
+	other := profile.reopen(t)
 	other.now = r.now
 	start := make(chan struct{})
 	done := make(chan error, 3)

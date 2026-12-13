@@ -21,7 +21,7 @@ func digests(keys Keys) clientid.Digests {
 }
 
 func TestClaimClient(t *testing.T) {
-	r, a, b, path := museClients(t)
+	r, a, b, profile := museClients(t)
 	ctx := t.Context()
 	keys := clientKeys()
 	d := digests(keys)
@@ -114,7 +114,7 @@ func TestClaimClient(t *testing.T) {
 	if _, err := r.ClaimClient(ctx, other, "@sam/nova", fresh); err != nil {
 		t.Fatal("duplicate digest consumed invitation")
 	}
-	files, err := filepath.Glob(path + "*")
+	files, err := filepath.Glob(profile.path + "*")
 	if err != nil || len(files) == 0 {
 		t.Fatal("missing store")
 	}
@@ -132,10 +132,10 @@ func TestClaimClient(t *testing.T) {
 }
 
 // These names belong to ordinary enrolled terminals, just like any other name.
-func museClients(t *testing.T) (*Registry, enrollment, enrollment, string) {
+func museClients(t *testing.T) (*Registry, enrollment, enrollment, testProfile) {
 	t.Helper()
-	r, owners, path := profileRegistry(t)
-	return r, approvedClient(t, r, owners[0], "muse"), approvedClient(t, r, owners[1], "muse"), path
+	r, owners, profile := profileRegistry(t)
+	return r, approvedClient(t, r, owners[0], "muse"), approvedClient(t, r, owners[1], "muse"), profile
 }
 
 func approvedClient(t *testing.T, r *Registry, owner Owner, name string) enrollment {
@@ -206,7 +206,7 @@ func TestClientConversations(t *testing.T) {
 
 func TestClientInbox(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, path := museClients(t)
+	r, a, b, profile := museClients(t)
 	nova := approvedClient(t, r, a.Owner, "nova")
 	other := approvedClient(t, r, a.Owner, "other")
 	id := releaseLink(t, r, b, nova, "one")
@@ -278,7 +278,7 @@ func TestClientInbox(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r, err = OpenExisting(path)
+	r, err = OpenProfile(profile.path, profile.marker)
 	if err != nil {
 		t.Fatal(err)
 	}

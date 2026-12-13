@@ -14,7 +14,7 @@ type RuntimeOwner struct {
 
 // OpenProfile requires the caller to hold the profile locks.
 func OpenProfile(path string, marker [sha256.Size]byte) (*Registry, error) {
-	return openRegistry(path, false, &marker)
+	return openRegistry(path, &marker)
 }
 
 // ProfileDigest binds the directory marker to the original owner IDs and handles.

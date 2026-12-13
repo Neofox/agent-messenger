@@ -6,14 +6,14 @@ import (
 	"testing"
 )
 
-func linkClients(t *testing.T, shared bool) (*Registry, enrollment, enrollment, string) {
+func linkClients(t *testing.T, shared bool) (*Registry, enrollment, enrollment, testProfile) {
 	t.Helper()
-	r, owners, path := profileRegistry(t)
+	r, owners, profile := profileRegistry(t)
 	a, b := owners[0], owners[1]
 	if shared {
 		b = a
 	}
-	return r, approvedClient(t, r, a, "writer"), approvedClient(t, r, b, "reviewer"), path
+	return r, approvedClient(t, r, a, "writer"), approvedClient(t, r, b, "reviewer"), profile
 }
 
 func TestDemoRequestCannotBypassClientApproval(t *testing.T) {
@@ -25,7 +25,7 @@ func TestDemoRequestCannotBypassClientApproval(t *testing.T) {
 
 func TestRequirePositiveConsent(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, path := linkClients(t, false)
+	r, a, b, profile := linkClients(t, false)
 	if _, err := r.db.Exec("INSERT INTO pairs VALUES ('forged',?,?,'active')", a.Agent.ID, b.Agent.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestRequirePositiveConsent(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := OpenExisting(path); err == nil {
+	if got, err := OpenProfile(profile.path, profile.marker); err == nil {
 		got.Close()
 		t.Fatal("reopened active terminal pair without consent")
 	}
@@ -91,14 +91,14 @@ func expectReview(t *testing.T, r *Registry, a, b enrollment, id, state string) 
 
 func TestClientProposalAndRelease(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, path := linkClients(t, false)
+	r, a, b, profile := linkClients(t, false)
 	other := approvedClient(t, r, b.Owner, "other")
 	reopen := func() {
 		t.Helper()
 		if err := r.Close(); err != nil {
 			t.Fatal(err)
 		}
-		r = openTestRegistry(t, path)
+		r = profile.reopen(t)
 	}
 	before, err := r.Audit(ctx, b.Owner.Token)
 	if err != nil {
@@ -199,7 +199,7 @@ func TestClientProposalAndRelease(t *testing.T) {
 
 func TestSharedOwnerTerminalTraffic(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, path := linkClients(t, true)
+	r, a, b, profile := linkClients(t, true)
 	third := approvedClient(t, r, a.Owner, "other")
 	id := startLink(t, r, a, b, "first")
 	expectReview(t, r, a, b, id, "proposed")
@@ -212,7 +212,7 @@ func TestSharedOwnerTerminalTraffic(t *testing.T) {
 		if err := r.Close(); err != nil {
 			t.Fatal(err)
 		}
-		r = openTestRegistry(t, path)
+		r = profile.reopen(t)
 	}
 	reopen()
 	expectLinks(t, r, b, ClientLink{id, a.Agent.Address, "active"})
@@ -327,14 +327,14 @@ func TestClientThreadsHidesIncomingRequest(t *testing.T) {
 func TestConcurrentClientStarts(t *testing.T) {
 	for _, reverse := range []bool{false, true} {
 		ctx := t.Context()
-		r, a, b, path := linkClients(t, false)
+		r, a, b, profile := linkClients(t, false)
 		start := make(chan struct{})
 		type result struct {
 			link ClientLink
 			err  error
 		}
 		done := make(chan result, 2)
-		for i, store := range []*Registry{r, openTestRegistry(t, path)} {
+		for i, store := range []*Registry{r, profile.reopen(t)} {
 			from, to := a, b
 			if i == 1 && reverse {
 				from, to = to, from
@@ -364,7 +364,7 @@ func TestClientCancellation(t *testing.T) {
 	for _, action := range []string{"withdraw", "revoke", "disable", "shared-withdraw", "decline", "shared-revoke"} {
 		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
-			r, a, b, path := linkClients(t, false)
+			r, a, b, profile := linkClients(t, false)
 			before, err := r.Audit(ctx, b.Owner.Token)
 			if err != nil {
 				t.Fatal(err)
@@ -398,7 +398,7 @@ func TestClientCancellation(t *testing.T) {
 			if err != nil || r.Close() != nil {
 				t.Fatal("close", err)
 			}
-			r = openTestRegistry(t, path)
+			r = profile.reopen(t)
 			if !shared {
 				got, err := r.Audit(ctx, b.Owner.Token)
 				if action == "disable" && len(got) > 0 && got[len(got)-1].Kind == "disabled" {
@@ -425,7 +425,7 @@ func TestRejectMismatchedLinkEvidence(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
-			r, a, b, path := linkClients(t, false)
+			r, a, b, profile := linkClients(t, false)
 			approvedClient(t, r, b.Owner, "other")
 			id := startLink(t, r, a, b, "first")
 			if r.DecidePair(ctx, a.Owner.Token, id, "allow") != nil || r.DecidePair(ctx, b.Owner.Token, id, "accept") != nil {
@@ -448,7 +448,7 @@ func TestRejectMismatchedLinkEvidence(t *testing.T) {
 			if err := r.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := OpenExisting(path); err == nil {
+			if got, err := OpenProfile(profile.path, profile.marker); err == nil {
 				got.Close()
 				t.Fatal("invalid grant survived restart")
 			}
@@ -460,7 +460,7 @@ func TestClosedReplyRequiresApproval(t *testing.T) {
 	for _, stage := range []string{"approved", "proposed", "released"} {
 		t.Run(stage, func(t *testing.T) {
 			ctx := t.Context()
-			r, a, b, path := linkClients(t, false)
+			r, a, b, profile := linkClients(t, false)
 			id := startLink(t, r, a, b, "first")
 			if r.DecidePair(ctx, a.Owner.Token, id, "allow") != nil || r.DecidePair(ctx, b.Owner.Token, id, "accept") != nil {
 				t.Fatal("approve")
@@ -481,7 +481,7 @@ func TestClosedReplyRequiresApproval(t *testing.T) {
 			if err := r.Close(); err != nil {
 				t.Fatal(err)
 			}
-			got, err := OpenExisting(path)
+			got, err := OpenProfile(profile.path, profile.marker)
 			if got != nil {
 				defer got.Close()
 			}
@@ -520,7 +520,7 @@ func TestRejectMixedEndpoints(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := OpenExisting(path); err != errStore || got != nil {
+	if got, err := Open(path); err != errStore || got != nil {
 		t.Fatal("reopened a mixed pair")
 	}
 }

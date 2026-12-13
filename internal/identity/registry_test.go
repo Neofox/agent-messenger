@@ -219,9 +219,10 @@ func TestRegistryConnectionSettings(t *testing.T) {
 	}
 }
 
-func TestOpenExistingDoesNotCreateOrRepair(t *testing.T) {
+func TestOpenProfileDoesNotCreateOrRepair(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "profile ?#%.db")
-	if r, err := OpenExisting(path); err == nil || r != nil {
+	var marker [sha256.Size]byte
+	if r, err := OpenProfile(path, marker); err == nil || r != nil {
 		t.Fatal("opened absent database")
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -231,7 +232,7 @@ func TestOpenExistingDoesNotCreateOrRepair(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r, err := OpenExisting(path)
+	r, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +246,7 @@ func TestOpenExistingDoesNotCreateOrRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, err := OpenExisting(path); err == nil || r != nil {
+	if r, err := Open(path); err == nil || r != nil {
 		t.Fatal("accepted incomplete schema")
 	}
 	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {

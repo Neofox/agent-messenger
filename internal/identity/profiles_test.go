@@ -2,6 +2,7 @@ package identity
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"os"
 	"reflect"
 	"slices"
@@ -12,11 +13,7 @@ func TestResumeProfile(t *testing.T) {
 	for _, state := range []string{"pending", "active"} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
-			r, a, b, path := museClients(t)
-			marker, err := r.ProfileDigest(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			r, a, b, profile := museClients(t)
 			id := releaseLink(t, r, a, b, "start")
 			if state == "active" {
 				if err := r.DecidePair(ctx, b.Owner.Token, id, "accept"); err != nil {
@@ -41,7 +38,7 @@ func TestResumeProfile(t *testing.T) {
 			if err := r.Close(); err != nil {
 				t.Fatal(err)
 			}
-			reopened, err := OpenProfile(path, marker)
+			reopened, err := OpenProfile(profile.path, profile.marker)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +75,7 @@ func TestResumeProfile(t *testing.T) {
 
 func TestResumePreservesGrantDecisions(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, path := museClients(t)
+	r, a, b, profile := museClients(t)
 	if err := r.Revoke(ctx, a.Owner.Token, a.Agent.ID, "send"); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +85,7 @@ func TestResumePreservesGrantDecisions(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = openTestRegistry(t, path)
+	r = profile.reopen(t)
 	owners, err := r.ResumeProfile(ctx)
 	if err != nil || len(owners) != 2 {
 		t.Fatal("resume failed", err)
@@ -134,13 +131,36 @@ func TestProfileFailsClosed(t *testing.T) {
 	}
 }
 
-func profileRegistry(t *testing.T) (*Registry, [2]Owner, string) {
+type testProfile struct {
+	path   string
+	marker [sha256.Size]byte
+}
+
+func (p testProfile) reopen(t *testing.T) *Registry {
+	t.Helper()
+	r, err := OpenProfile(p.path, p.marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return r
+}
+
+func profileRegistry(t *testing.T) (*Registry, [2]Owner, testProfile) {
 	t.Helper()
 	r, owners, path := enrollmentRegistry(t)
 	if err := r.InitializeProfile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	return r, owners, path
+	marker, err := r.ProfileDigest(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, owners, testProfile{path, marker}
 }
 
 func TestFreshProfile(t *testing.T) {
@@ -184,11 +204,7 @@ func TestCannotInitializeSeededProfile(t *testing.T) {
 
 func TestProfileRejectsNonterminal(t *testing.T) {
 	ctx := t.Context()
-	r, owners, path := profileRegistry(t)
-	marker, err := r.ProfileDigest(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	r, owners, profile := profileRegistry(t)
 	if _, err := r.db.Exec("INSERT INTO agents VALUES ('cli_short', ?, 'writer', 'pending')", owners[0].ID); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +217,7 @@ func TestProfileRejectsNonterminal(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := OpenProfile(path, marker); err == nil || got != nil {
+	if got, err := OpenProfile(profile.path, profile.marker); err == nil || got != nil {
 		t.Fatal("opened a profile containing a nonterminal")
 	}
 }
@@ -225,29 +241,38 @@ func TestProfileRequiresCurrentSchemaAndMarker(t *testing.T) {
 			COMMIT;`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, _, path := profileRegistry(t)
-			marker, err := r.ProfileDigest(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
+			r, _, profile := profileRegistry(t)
 			if name == "wrong marker" {
-				marker[0] ^= 1
+				profile.marker[0] ^= 1
 			} else if _, err := r.db.Exec(damage); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.Close(); err != nil {
 				t.Fatal(err)
 			}
-			before, err := os.ReadFile(path)
+			before, err := os.ReadFile(profile.path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := OpenProfile(path, marker); err != errStore || got != nil {
+			if got, err := OpenProfile(profile.path, profile.marker); err != errStore || got != nil {
 				t.Fatal("opened an incompatible profile")
 			}
-			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+			if after, err := os.ReadFile(profile.path); err != nil || !bytes.Equal(before, after) {
 				t.Fatal("modified an incompatible profile")
 			}
 		})
+	}
+}
+
+func TestMarkedRegistryRequiresDirectoryMarker(t *testing.T) {
+	r, _, profile := profileRegistry(t)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Open(profile.path); err != errStore || got != nil {
+		if got != nil {
+			got.Close()
+		}
+		t.Fatal("opened marked registry without a directory marker")
 	}
 }

@@ -47,22 +47,17 @@ type Registry struct {
 	now     func() time.Time
 }
 
-// Open opens or creates the registry file in the caller's private directory.
+// Open opens or creates an unmarked registry in the caller's private directory.
 func Open(path string) (*Registry, error) {
-	return openRegistry(path, true, nil)
+	return openRegistry(path, nil)
 }
 
-// OpenExisting requires an intact WAL registry. It neither creates the file
-// nor installs a missing part of the schema.
-func OpenExisting(path string) (*Registry, error) {
-	return openRegistry(path, false, nil)
-}
-
-func openRegistry(path string, create bool, marker *[sha256.Size]byte) (*Registry, error) {
+func openRegistry(path string, marker *[sha256.Size]byte) (*Registry, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, errStore
 	}
+	create := marker == nil
 	mode := "rw"
 	if create {
 		mode = "rwc"
@@ -127,9 +122,12 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 	if err != nil {
 		return err
 	}
-	if marked != 0 || marker != nil {
+	if (marked != 0) != (marker != nil) {
+		return errStore
+	}
+	if marker != nil {
 		actual, err := profileDigest(ctx, q)
-		if err != nil || (marker != nil && actual != *marker) {
+		if err != nil || actual != *marker {
 			return errStore
 		}
 	}

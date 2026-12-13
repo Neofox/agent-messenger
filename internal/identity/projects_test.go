@@ -36,7 +36,7 @@ func TestProjectApprovalRollback(t *testing.T) {
 
 func TestPrivateProjectConsent(t *testing.T) {
 	ctx := t.Context()
-	r, owners, path := profileRegistry(t)
+	r, owners, profile := profileRegistry(t)
 	a, b := owners[0], owners[1]
 	writer := projectClient(t, r, a, "writer", "kite")
 	reviewer := projectClient(t, r, a, "reviewer", "kite")
@@ -68,7 +68,7 @@ func TestPrivateProjectConsent(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = openTestRegistry(t, path)
+	r = profile.reopen(t)
 	inbox, err := r.ClientInbox(ctx, reviewer.Keys.Read)
 	if err != nil || len(inbox) != 1 {
 		t.Fatal("private pair did not survive restart")
@@ -91,7 +91,7 @@ func TestLiveProjectEligibility(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
-			r, a, b, path := linkClients(t, false)
+			r, a, b, profile := linkClients(t, false)
 			id := startLink(t, r, a, b, "first")
 			if r.DecidePair(ctx, a.Owner.Token, id, "allow") != nil || r.DecidePair(ctx, b.Owner.Token, id, "accept") != nil {
 				t.Fatal("consent")
@@ -130,7 +130,7 @@ func TestLiveProjectEligibility(t *testing.T) {
 			if err := r.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := OpenExisting(path); err == nil {
+			if got, err := OpenProfile(profile.path, profile.marker); err == nil {
 				got.Close()
 				t.Fatal("reopened inconsistent live contact")
 			}
@@ -188,7 +188,7 @@ func TestProjectIntegrityWithoutOpenContacts(t *testing.T) {
 			if err := r.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := OpenExisting(path); err == nil {
+			if got, err := Open(path); err == nil {
 				got.Close()
 				t.Fatal("reopened inconsistent membership")
 			}

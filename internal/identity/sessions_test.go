@@ -139,7 +139,7 @@ func TestPasskeySessions(t *testing.T) {
 
 func TestProfileSecrets(t *testing.T) {
 	ctx := t.Context()
-	r, _, path := profileRegistry(t)
+	r, _, profile := profileRegistry(t)
 	owners, err := r.ResumeProfile(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestProfileSecrets(t *testing.T) {
 	if err := r.db.QueryRowContext(ctx, "SELECT token_digest FROM owner_sessions WHERE id = ?", session.ID).Scan(&stored); err != nil || !bytes.Equal(stored, digest[:]) {
 		t.Fatal("session digest mismatch")
 	}
-	for _, file := range []string{path, path + "-wal"} {
+	for _, file := range []string{profile.path, profile.path + "-wal"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -168,8 +168,8 @@ func TestProfileSecrets(t *testing.T) {
 
 func TestPasskeyRace(t *testing.T) {
 	ctx := t.Context()
-	r, _, path := profileRegistry(t)
-	other := openTestRegistry(t, path)
+	r, _, profile := profileRegistry(t)
+	other := profile.reopen(t)
 	other.now = r.now
 	mustCommit(t, r, registration("alex", "current", newToken()))
 	type result struct {

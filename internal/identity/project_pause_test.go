@@ -7,7 +7,7 @@ import (
 
 func TestProjectPauseClosesOpenLinks(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, path := linkClients(t, false)
+	r, a, b, profile := linkClients(t, false)
 	other := approvedClient(t, r, a.Owner, "other")
 	writer := projectClient(t, r, a.Owner, "author", "kite")
 	reviewer := projectClient(t, r, a.Owner, "reader", "kite")
@@ -33,7 +33,7 @@ func TestProjectPauseClosesOpenLinks(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = openTestRegistry(t, path)
+	r = profile.reopen(t)
 	var marks int
 	if err := r.db.QueryRow(`SELECT count(*) FROM owner_reads r
 		JOIN direct_messages m ON m.sequence=r.through_sequence AND m.thread_id=r.thread_id
