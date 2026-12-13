@@ -109,9 +109,10 @@ type groupTarget struct {
 
 type groupItem struct {
 	groupTarget
-	From    string  `json:"from"`
-	At      string  `json:"at"`
-	ReplyTo *string `json:"replyTo"`
+	From       string     `json:"from"`
+	At         string     `json:"at"`
+	ReplyTo    *string    `json:"replyTo"`
+	Attachment attachment `json:"attachment,omitempty"`
 }
 
 // time.Parse alone accepts sub-nanosecond precision by silently truncating it.
@@ -123,7 +124,7 @@ func (c client) validGroupItem(m groupItem, group string) bool {
 	// Historical authors need not belong to the current roster.
 	return m.GroupID == group && encoded(m.ID, 16) && addressPattern.MatchString(m.From) && c.sameOwner(m.From) &&
 		groupTime.MatchString(m.At) && err == nil && !at.IsZero() && m.ReplyTo != nil &&
-		(*m.ReplyTo == "" || *m.ReplyTo != m.ID && encoded(*m.ReplyTo, 16))
+		(*m.ReplyTo == "" || m.Attachment == "" && *m.ReplyTo != m.ID && encoded(*m.ReplyTo, 16))
 }
 
 func (c client) groupPage(ctx context.Context, route, key, group, anchor string) (any, error) {
@@ -154,16 +155,16 @@ func (c client) groupRead(ctx context.Context, key, group, id string) (any, erro
 	if err := c.post(ctx, "group-read", key, groupTarget{group, id}, &out); err != nil {
 		return nil, err
 	}
-	if !c.validGroupItem(out.groupItem, group) || out.ID != id || !validText(out.Body) {
+	if !c.validGroupItem(out.groupItem, group) || out.ID != id || !out.Attachment.validBody(out.Body) {
 		return nil, errUnavailable
 	}
 	return out, nil
 }
 
-func (c client) groupAck(ctx context.Context, key, group, id string) (any, error) {
+func (c client) groupConfirm(ctx context.Context, route, key, group, id string) (any, error) {
 	in := groupTarget{group, id}
 	var out groupTarget
-	if err := c.post(ctx, "group-ack", key, in, &out); err != nil {
+	if err := c.post(ctx, route, key, in, &out); err != nil {
 		return nil, err
 	}
 	if out != in {

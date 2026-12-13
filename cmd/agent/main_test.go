@@ -43,6 +43,7 @@ func TestAgentProcess(t *testing.T) {
 	const sent = "BBBBBBBBBBBBBBBBBBBBBA"
 	const digestABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 	const shared = `"threadId":"` + thread + `","id":"` + sent + `"`
+	const groupShared = `"groupId":"` + thread + `","id":"` + sent + `"`
 	const peer = "@alex/muse"
 	const audience = "CCCCCCCCCCCCCCCCCCCCCA"
 	const groupEntry = `"groupId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":""`
@@ -76,7 +77,7 @@ func TestAgentProcess(t *testing.T) {
 			return
 		}
 		var q map[string]string
-		if r.URL.Path != "/api/client/share" && r.URL.Path != "/api/client/group-start" && json.Unmarshal(data, &q) != nil {
+		if r.URL.Path != "/api/client/share" && r.URL.Path != "/api/client/group-share" && r.URL.Path != "/api/client/group-start" && json.Unmarshal(data, &q) != nil {
 			t.Error("bad request")
 			return
 		}
@@ -249,6 +250,29 @@ func TestAgentProcess(t *testing.T) {
 				return
 			}
 			io.WriteString(w, `{"id":"`+message+`","threadId":"`+thread+`"}`)
+		case "/api/client/group-share":
+			var upload sharing.GroupUpload
+			if scope != "send" || json.Unmarshal(data, &upload, json.RejectUnknownMembers(true)) != nil ||
+				upload.GroupID != thread || upload.Audience != audience || upload.Key != "-group" || upload.Kind != "file" || upload.Name != "patch.txt" ||
+				len(upload.Files) != 1 || upload.Files[0].Path != "patch.txt" || string(upload.Files[0].Data) != "abc" {
+				t.Error("unexpected group upload or local path disclosure")
+			}
+			io.WriteString(w, `{"id":"`+sent+`"}`)
+		case "/api/client/group-shares":
+			if scope != "read" || len(q) != 1 || q["groupId"] != thread {
+				t.Error("invalid group manifest query")
+			}
+			io.WriteString(w, `{"items":[{`+groupShared+`,"from":"`+address+`","kind":"file","name":"patch.txt","files":[{"path":"patch.txt","size":3,"sha256":"`+digestABC+`"}]}]}`)
+		case "/api/client/group-fetch":
+			if scope != "read" || len(q) != 3 || q["groupId"] != thread || q["id"] != sent || q["path"] != "patch.txt" {
+				t.Error("invalid group fetch or destination disclosure")
+			}
+			io.WriteString(w, `{`+groupShared+`,"path":"patch.txt","data":"YWJj","sha256":"`+digestABC+`"}`)
+		case "/api/client/group-unshare":
+			if scope != "send" || len(q) != 2 || q["groupId"] != thread || q["id"] != sent {
+				t.Error("invalid group withdrawal")
+			}
+			io.WriteString(w, `{`+groupShared+`}`)
 		case "/api/client/share":
 			var upload sharing.Upload
 			if scope != "send" || json.Unmarshal(data, &upload, json.RejectUnknownMembers(true)) != nil ||
@@ -508,6 +532,24 @@ func TestAgentProcess(t *testing.T) {
 	}
 	if got := run(true, pass, "unshare", thread, sent); len(got) != 2 || got["id"] != sent || got["threadId"] != thread || requests.Load() != n+9 {
 		t.Fatal("invalid withdrawal result or missing send verification")
+	}
+	n = requests.Load()
+	if got := run(true, pass, "group-share", thread, audience, "-group", source); len(got) != 1 || got["id"] != sent || requests.Load() != n+2 {
+		t.Fatal("invalid group upload result or missing verification")
+	}
+	listed, _ = run(true, pass, "group-shares", thread)["items"].([]any)
+	if len(listed) != 1 || requests.Load() != n+4 {
+		t.Fatal("unexpected group share list")
+	}
+	groupDest := filepath.Join(work, "group.txt")
+	fetched = run(true, pass, "group-fetch", thread, sent, groupDest, "patch.txt")
+	if data, err := os.ReadFile(groupDest); err != nil || string(data) != "abc" || len(fetched) != 4 ||
+		fetched["groupId"] != thread || fetched["id"] != sent || fetched["files"] != float64(1) ||
+		fetched["bytes"] != float64(3) || requests.Load() != n+7 {
+		t.Fatal("wrong group file, unexpected output or missing checks")
+	}
+	if got := run(true, pass, "group-unshare", thread, sent); len(got) != 2 || got["id"] != sent || got["groupId"] != thread || requests.Load() != n+9 {
+		t.Fatal("invalid group withdrawal result or missing verification")
 	}
 	// A claim response cannot replace the identity prepared before submission.
 	// Unlock each file again in a fresh process, including after a mismatch.

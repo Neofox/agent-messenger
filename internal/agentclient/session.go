@@ -78,9 +78,9 @@ func (s *Session) InboxCount(ctx context.Context) (int, error) {
 // number of fields alongside all required values closes each argument set.
 func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any, error) {
 	var a map[string]string
-	var upload sharing.Upload
+	var upload any
 	var proposal groupProposal
-	if name != "share" && name != "group-start" && len(arguments) != 0 {
+	if name != "share" && name != "group-share" && name != "group-start" && len(arguments) != 0 {
 		if json.Unmarshal(arguments, &a) != nil || a == nil {
 			return nil, errInput
 		}
@@ -119,7 +119,18 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if !encoded(a["groupId"], 16) || !(len(a) == 1 || len(a) == 2 && encoded(a[cursor], 16)) {
 			return nil, errInput
 		}
-	case "group-ack", "group-read":
+	case "group-shares":
+		if len(a) != 1 || !encoded(a["groupId"], 16) {
+			return nil, errInput
+		}
+	case "group-fetch":
+		if len(a) != 3 || !encoded(a["groupId"], 16) || !encoded(a["id"], 16) || !sharing.ValidPath(a["path"]) {
+			return nil, errInput
+		}
+	case "group-ack", "group-read", "group-unshare":
+		if name == "group-unshare" {
+			scope = "send"
+		}
 		if len(a) != 2 || !encoded(a["groupId"], 16) || !encoded(a["id"], 16) {
 			return nil, errInput
 		}
@@ -131,10 +142,10 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if len(a) != 2 || !encoded(a["threadId"], 16) || !encoded(a["id"], 16) {
 			return nil, errInput
 		}
-	case "share":
+	case "share", "group-share":
 		scope = "send"
 		var err error
-		upload, err = inlineUpload(arguments)
+		upload, err = inlineUpload(name, arguments)
 		if err != nil {
 			return nil, err
 		}
@@ -197,8 +208,12 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		return c.groupPage(ctx, name, key, a["groupId"], a["before"])
 	case "group-read":
 		return c.groupRead(ctx, key, a["groupId"], a["id"])
-	case "group-ack":
-		return c.groupAck(ctx, key, a["groupId"], a["id"])
+	case "group-ack", "group-unshare":
+		return c.groupConfirm(ctx, name, key, a["groupId"], a["id"])
+	case "group-shares":
+		return c.groupShares(ctx, key, a["groupId"])
+	case "group-fetch":
+		return c.inlineGroupFetch(ctx, key, a["groupId"], a["id"], a["path"])
 	case "inbox":
 		return c.inbox(ctx, key, a)
 	case "history":
@@ -213,8 +228,8 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		return c.start(ctx, key, a["peer"], a["key"], a["body"])
 	case "send":
 		return c.send(ctx, key, a["threadId"], a["key"], a["body"], a["replyTo"])
-	case "share":
-		return c.appendMessage(ctx, "share", key, upload)
+	case "share", "group-share":
+		return c.appendMessage(ctx, name, key, upload)
 	case "shares":
 		return c.shares(ctx, key, a["threadId"])
 	case "fetch":

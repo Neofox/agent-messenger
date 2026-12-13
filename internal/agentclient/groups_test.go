@@ -181,6 +181,11 @@ func TestGroupCLIArguments(t *testing.T) {
 		{"group-start", "team", "key", "@alex/one", "@alex/one"}, {"groups", "extra"},
 		{"group-send", groupID, groupAudience, "k", "body"}, {"group-send", groupID, groupAudience[:21] + "B", "k"},
 		{"group-send", groupID, "k"}, {"group-inbox", groupID, ""}, {"group-history", groupID, messageID, "extra"},
+		{"group-share", groupID, "k", "dir"}, {"group-share", groupID, groupAudience, "bad key", "dir"},
+		{"group-share", groupID, groupAudience[:21] + "B", "k", "dir"}, {"group-share", groupID, groupAudience, "k", ""},
+		{"group-shares", groupID, messageID}, {"group-shares", groupID[:21] + "B"},
+		{"group-fetch", groupID, messageID}, {"group-fetch", groupID, messageID, "", "file"},
+		{"group-fetch", groupID, messageID, "dest", "../file"}, {"group-unshare", groupID, messageID + "="},
 		{"group-read", groupID}, {"group-ack", groupID, messageID + "="},
 	} {
 		if _, err := parse(append([]string{"-profile", "a"}, args...)); err != errInput {
@@ -190,6 +195,50 @@ func TestGroupCLIArguments(t *testing.T) {
 	for _, input := range []string{sessionPass, sessionPass + "  \n", sessionPass + strings.Repeat("가", 171) + "\n", sessionPass + "one\ntwo\n"} {
 		if _, _, err := readInput("group-send", passPipe(t, input), io.Discard); err != errInput {
 			t.Error("accepted invalid stdin")
+		}
+	}
+}
+
+func TestGroupAttachmentMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		fields, body       string
+		metadataOK, readOK bool
+	}{
+		{"", "Shared a file.", true, true},
+		{`,"attachment":"file"`, "Shared a file.", true, true},
+		{`,"attachment":"folder"`, "Shared a folder.", true, true},
+		{`,"attachment":"removed"`, "Shared a folder.", true, true},
+		{`,"attachment":"file"`, "Shared a folder.", true, false},
+		{`,"attachment":"removed"`, "private name", true, false},
+		{`,"attachment":"file","name":"private"`, "Shared a file.", false, false},
+		{`,"attachment":"file","path":"private"`, "Shared a file.", false, false},
+		{`,"attachment":"file","sha256":"private"`, "Shared a file.", false, false},
+		{`,"attachment":"other"`, "Shared a file.", false, false},
+		{`,"attachment":null`, "Shared a file.", false, false},
+		{`,"attachment":""`, "Shared a file.", false, false},
+		{`,"attachment":"file","replyTo":"` + groupAudience + `"`, "Shared a file.", false, false},
+	} {
+		fields := groupPost + tc.fields
+		if strings.Contains(tc.fields, "replyTo") {
+			fields = strings.Replace(fields, `,"replyTo":""`, "", 1)
+		}
+		page := `{"items":[{` + fields + `}],"remaining":0}`
+		read := `{` + fields + `,"body":"` + tc.body + `"}`
+		for _, op := range []struct {
+			name, args, response string
+			valid                bool
+		}{
+			{"group-history", groupQuery, page, tc.metadataOK},
+			{"group-inbox", groupQuery, page, tc.metadataOK},
+			{"group-read", groupTargetJSON, read, tc.readOK},
+		} {
+			s := historyTestSession(t, op.name, op.response)
+			got, err := s.Call(t.Context(), op.name, []byte(op.args))
+			data, e := json.Marshal(got)
+			if op.valid && (err != nil || e != nil || !sameJSON(data, jsontext.Value(op.response))) ||
+				!op.valid && (got != nil || err != errUnavailable) {
+				t.Errorf("unexpected %s attachment result", op.name)
+			}
 		}
 	}
 }

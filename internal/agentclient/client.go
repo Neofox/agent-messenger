@@ -34,7 +34,7 @@ func (c client) post(ctx context.Context, route, key string, input, output any) 
 		return err
 	}
 	requestLimit := 4096
-	if route == "share" {
+	if route == "share" || route == "group-share" {
 		requestLimit = sharing.MaxWire
 	}
 	data, err := json.Marshal(input)

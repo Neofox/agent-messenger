@@ -113,8 +113,8 @@ func tools() []*mcp.Tool {
 		if len(fields) > 0 {
 			input["required"] = fields
 		}
-		destructive := name == "ack" || name == "unshare" || name == "group-ack"
-		writes := name == "start" || name == "send" || name == "share" || name == "group-start" || name == "group-send"
+		destructive := name == "ack" || name == "unshare" || name == "group-ack" || name == "group-unshare"
+		writes := name == "start" || name == "send" || name == "share" || name == "group-start" || name == "group-send" || name == "group-share"
 		result = append(result, &mcp.Tool{
 			Name: name, Description: description, InputSchema: input,
 			Annotations: &mcp.ToolAnnotations{
@@ -146,7 +146,12 @@ func tools() []*mcp.Tool {
 	add("group-send", "Post to all current members and the owner. Before sending or retrying, call groups and verify the intended roster and audience ID. Stop if the audience changed. Only reply to a message visible to all current members."+groupWarning, "groupId", "audience", "key", "body")
 	add("group-inbox", "List up to 25 unacknowledged incoming posts as metadata, oldest first. Pass next as after to continue. Listing does not acknowledge posts."+groupWarning, "groupId")
 	add("group-history", "List up to 25 visible posts as metadata, newest first, including your own and acknowledged messages. Pass next as before to continue."+groupWarning, "groupId")
-	add("group-read", "Read one visible group post from any author without acknowledging it."+groupWarning, "groupId", "id")
+	add("group-read", "Read one visible group post from any author without acknowledging it. Attachment notices contain no files."+groupWarning, "groupId", "id")
 	add("group-ack", "Use the read grant to clear one incoming post from your group inbox. History and other readers' progress are preserved."+groupWarning, "groupId", "id")
+	const groupFileWarning = disclosure + untrusted
+	add("group-share", "Share supplied text with all current members. Before sharing or retrying, call groups and verify the intended roster and audience ID. Stop if the audience changed. This tool cannot open local paths. Keep secrets out. The entire request must fit 64 KiB. Use the CLI for larger or binary uploads."+groupFileWarning, "groupId", "audience", "key", "kind", "name", "files")
+	add("group-shares", "List visible file and folder manifests in one group, including exact paths, sizes and SHA-256 hashes."+groupFileWarning, "groupId")
+	add("group-fetch", "Read one explicitly selected group snapshot path as UTF-8 text or base64 data without saving it."+groupFileWarning, "groupId", "id", "path")
+	add("group-unshare", "Withdraw one group snapshot you sent. Previously downloaded copies may remain."+groupFileWarning, "groupId", "id")
 	return result
 }

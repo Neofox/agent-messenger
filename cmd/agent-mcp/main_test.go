@@ -397,14 +397,16 @@ func TestDiscovery(t *testing.T) {
 		"history": "threadId", "sent": "id threadId",
 		"group-start": "key name peers", "group-send": "audience body groupId key", "groups": "",
 		"group-inbox": "groupId", "group-history": "groupId", "group-read": "groupId id", "group-ack": "groupId id",
+		"group-share": "audience files groupId key kind name", "group-shares": "groupId",
+		"group-fetch": "groupId id path", "group-unshare": "groupId id",
 	}
 	for _, tool := range list.Tools {
 		fields, ok := want[tool.Name]
 		delete(want, tool.Name)
 		s, a := tool.InputSchema, tool.Annotations
 		group := strings.HasPrefix(tool.Name, "group")
-		destructive := tool.Name == "ack" || tool.Name == "unshare" || tool.Name == "group-ack"
-		readOnly := !destructive && tool.Name != "start" && tool.Name != "send" && tool.Name != "share" && tool.Name != "group-start" && tool.Name != "group-send"
+		destructive := tool.Name == "ack" || tool.Name == "unshare" || tool.Name == "group-ack" || tool.Name == "group-unshare"
+		readOnly := !destructive && tool.Name != "start" && tool.Name != "send" && tool.Name != "share" && tool.Name != "group-start" && tool.Name != "group-send" && tool.Name != "group-share"
 		if !ok || tool.Description == "" || s.Type != "object" || s.AdditionalProperties == nil || *s.AdditionalProperties || s.Properties == nil {
 			t.Fatal("missing or open schema")
 		}
@@ -416,6 +418,9 @@ func TestDiscovery(t *testing.T) {
 		}
 		if (group || tool.Name == "share" || tool.Name == "shares" || tool.Name == "fetch" || tool.Name == "history" || tool.Name == "sent") && !strings.Contains(strings.ToLower(tool.Description), "host and its provider") {
 			t.Fatal("missing provider disclosure warning")
+		}
+		if tool.Name == "group-share" && (!strings.Contains(tool.Description, "roster") || !strings.Contains(tool.Description, "audience") || !strings.Contains(tool.Description, "64 KiB")) {
+			t.Fatal("group share omits audience or upload guidance")
 		}
 		slices.Sort(s.Required)
 		if strings.Join(s.Required, " ") != fields {
@@ -475,7 +480,9 @@ func TestDiscovery(t *testing.T) {
 				}
 				continue
 			case "path", "name":
-				if p.Type != "string" || p.MaxLength == 0 || group && (p.MaxLength != 32 || p.Pattern == "") {
+				if p.Type != "string" || name == "path" && p.MaxLength != 240 ||
+					name == "name" && tool.Name != "group-start" && p.MaxLength != 80 ||
+					tool.Name == "group-start" && (p.MaxLength != 32 || p.Pattern == "") {
 					t.Fatal("missing path bound")
 				}
 				continue
@@ -738,6 +745,11 @@ func TestGroupCalls(t *testing.T) {
 		{"group-history", "read", `{` + field + `}`, page},
 		{"group-read", "read", target, msg},
 		{"group-ack", "read", target, target},
+		{"group-inbox", "read", `{` + field + `}`, `{"items":[{` + fields + `,"attachment":"folder"}],"remaining":0}`},
+		{"group-history", "read", `{` + field + `}`, `{"items":[{` + fields + `,"attachment":"removed"}],"remaining":0}`},
+		{"group-read", "read", target, `{` + fields + `,"attachment":"file","body":"Shared a file."}`},
+		{"group-shares", "read", `{` + field + `}`, `{"items":[]}`},
+		{"group-unshare", "send", target, target},
 	}
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -795,11 +807,20 @@ func TestGroupCalls(t *testing.T) {
 func TestShareAndFetchInline(t *testing.T) {
 	const thread = "-AAAAAAAAAAAAAAAAAAAAA"
 	const id = "--AAAAAAAAAAAAAAAAAAAA"
-	const target = `"threadId":"` + thread + `","id":"` + id + `"`
-	const inline = `"threadId":"` + thread + `","key":"fixture","kind":"file","name":"notes.txt"`
+	t.Run("direct", func(t *testing.T) {
+		testShareAndFetchInline(t, thread, id, "", "threadId", "")
+	})
+	t.Run("group", func(t *testing.T) {
+		testShareAndFetchInline(t, thread, id, "group-", "groupId", `,"audience":"BBBBBBBBBBBBBBBBBBBBBA"`)
+	})
+}
+
+func testShareAndFetchInline(t *testing.T, thread, id, prefix, field, audience string) {
+	target := `"` + field + `":"` + thread + `","id":"` + id + `"`
+	inline := `"` + field + `":"` + thread + `"` + audience + `,"key":"fixture","kind":"file","name":"notes.txt"`
 	const hash = "428563c771fc477b4e5bea7345a976b3758dd09c4d807c60185da1be605aaf14"
 	const payload = "PHVudHJ1c3RlZD4="
-	const fetch = target + `,"path":"notes.txt"`
+	fetch := target + `,"path":"notes.txt"`
 	var n atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -814,9 +835,15 @@ func TestShareAndFetchInline(t *testing.T) {
 			}
 			reply = `{"id":"` + publicID + `","address":"` + address + `"}`
 		case 2:
+			if r.URL.Path != "/api/client/"+prefix+"share" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("B", 42)+"A" {
+				t.Error("wrong upload route or grant")
+			}
 			want = `{` + inline + `,"files":[{"path":"notes.txt","data":"` + payload + `"}]}`
 			reply = `{"id":"` + id + `"}`
 		case 4:
+			if r.URL.Path != "/api/client/"+prefix+"fetch" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("A", 43) {
+				t.Error("wrong download route or grant")
+			}
 			want = `{` + fetch + `}`
 			reply = `{` + fetch + `,"sha256":"` + hash + `","data":"` + payload + `"}`
 		default:
@@ -833,10 +860,10 @@ func TestShareAndFetchInline(t *testing.T) {
 	port := server.Listener.Addr().(*net.TCPAddr).Port
 	h := connect(t, append(fixture(t, port), "-port", strconv.Itoa(port)), "2025-06-18")
 	for _, bad := range []string{
-		`{"name":"share","arguments":{` + inline + `,"source":"PRIVATE_CANARY"}}`,
-		`{"name":"share","arguments":{` + inline + `,"files":[{"path":"notes.txt","text":null}]}}`,
-		`{"name":"share","arguments":{` + inline + `,"files":[{"path":"notes.txt","text":"PRIVATE_CANARY","text":""}]}}`,
-		`{"name":"fetch","arguments":{` + fetch + `,"dest":"PRIVATE_CANARY"}}`,
+		`{"name":"` + prefix + `share","arguments":{` + inline + `,"source":"PRIVATE_CANARY"}}`,
+		`{"name":"` + prefix + `share","arguments":{` + inline + `,"files":[{"path":"notes.txt","text":null}]}}`,
+		`{"name":"` + prefix + `share","arguments":{` + inline + `,"files":[{"path":"notes.txt","text":"PRIVATE_CANARY","text":""}]}}`,
+		`{"name":"` + prefix + `fetch","arguments":{` + fetch + `,"dest":"PRIVATE_CANARY"}}`,
 	} {
 		h.request("tools/call", bad, nil)
 	}
@@ -847,8 +874,8 @@ func TestShareAndFetchInline(t *testing.T) {
 		params string
 		want   map[string]string
 	}{
-		{`{"name":"share","arguments":{` + inline + `,"files":[{"path":"notes.txt","text":"<untrusted>"}]}}`, map[string]string{"id": id}},
-		{`{"name":"fetch","arguments":{` + fetch + `}}`, map[string]string{"threadId": thread, "id": id, "path": "notes.txt", "text": "<untrusted>", "sha256": hash}},
+		{`{"name":"` + prefix + `share","arguments":{` + inline + `,"files":[{"path":"notes.txt","text":"<untrusted>"}]}}`, map[string]string{"id": id}},
+		{`{"name":"` + prefix + `fetch","arguments":{` + fetch + `}}`, map[string]string{field: thread, "id": id, "path": "notes.txt", "text": "<untrusted>", "sha256": hash}},
 	} {
 		var got struct {
 			Content           []struct{ Type, Text string }

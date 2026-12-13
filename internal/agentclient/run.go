@@ -106,7 +106,7 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	}
 	scope := "read"
 	switch c.action {
-	case "send", "start", "share", "unshare", "group-start", "group-send":
+	case "send", "start", "share", "unshare", "group-start", "group-send", "group-share", "group-unshare":
 		scope = "send"
 	}
 	key := p.Keys[scope]
@@ -128,8 +128,12 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		return c.appendMessage(ctx, c.action, key, request)
 	case "group-read":
 		return c.groupRead(ctx, key, c.args[0], c.args[1])
-	case "group-ack":
-		return c.groupAck(ctx, key, c.args[0], c.args[1])
+	case "group-ack", "group-unshare":
+		return c.groupConfirm(ctx, c.action, key, c.args[0], c.args[1])
+	case "group-shares":
+		return c.groupShares(ctx, key, c.args[0])
+	case "group-fetch":
+		return c.groupDownload(ctx, key)
 	case "start":
 		return c.start(ctx, key, c.args[0], c.args[1], value)
 	case "inbox":
@@ -149,10 +153,17 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		return c.read(ctx, key, c.args[0], c.args[1])
 	case "sent":
 		return c.sent(ctx, key, c.args[0], c.args[1])
-	case "share":
-		kind, name, files, err := captureSource(c.args[2], c.file)
+	case "share", "group-share":
+		kind, name, files, err := captureSource(c.args[len(c.args)-1], c.file)
 		if err != nil {
 			return nil, err
+		}
+		if c.action == "group-share" {
+			upload := sharing.GroupUpload{GroupID: c.args[0], Audience: c.args[1], Key: c.args[2], Kind: kind, Name: name, Files: files}
+			if !sharing.ValidGroupUpload(upload) {
+				return nil, errInput
+			}
+			return c.appendMessage(ctx, c.action, key, upload)
 		}
 		upload := sharing.Upload{ThreadID: c.args[0], Key: c.args[1], Kind: kind, Name: name, Files: files}
 		if !sharing.ValidUpload(upload) {
@@ -176,19 +187,43 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	}
 }
 
-// Keep the destination private to this process. Only publish once every
-// requested file has matched the same manifest and passed a live fetch.
+func (c command) groupDownload(ctx context.Context, key string) (any, error) {
+	group, id := c.args[0], c.args[1]
+	items, err := c.groupManifests(ctx, key, group)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		if item.ID == id {
+			return c.downloadSelection("groupId", item.Kind, item.Files, func(path string) ([]byte, string, error) {
+				out, err := c.groupFetch(ctx, key, group, id, path)
+				return out.Data, out.SHA256, err
+			})
+		}
+	}
+	return nil, errDenied
+}
+
 func (c command) download(ctx context.Context, key string) (any, error) {
-	thread, id, dest := c.args[0], c.args[1], c.args[2]
+	thread, id := c.args[0], c.args[1]
 	items, err := c.manifests(ctx, key, thread)
 	if err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(items, func(m sharing.Manifest) bool { return m.ID == id })
-	if i < 0 {
-		return nil, errDenied
+	for _, item := range items {
+		if item.ID == id {
+			return c.downloadSelection("threadId", item.Kind, item.Files, func(path string) ([]byte, string, error) {
+				out, err := c.fetch(ctx, key, thread, id, path)
+				return out.Data, out.SHA256, err
+			})
+		}
 	}
-	kind, wanted := items[i].Kind, items[i].Files
+	return nil, errDenied
+}
+
+// Keep the destination private to this process. Only publish once every
+// requested file has matched the same manifest and passed a live fetch.
+func (c command) downloadSelection(field, kind string, wanted []sharing.FileInfo, fetch func(string) ([]byte, string, error)) (any, error) {
 	if len(c.args) == 4 {
 		j := slices.IndexFunc(wanted, func(f sharing.FileInfo) bool { return f.Path == c.args[3] })
 		if j < 0 {
@@ -199,20 +234,20 @@ func (c command) download(ctx context.Context, key string) (any, error) {
 	files := make([]sharing.File, 0, len(wanted))
 	total := 0
 	for _, info := range wanted {
-		content, err := c.fetch(ctx, key, thread, id, info.Path)
+		data, digest, err := fetch(info.Path)
 		if err != nil {
 			return nil, err
 		}
-		if content.SHA256 != info.SHA256 || len(content.Data) != info.Size {
+		if digest != info.SHA256 || len(data) != info.Size {
 			return nil, errUnavailable
 		}
-		files = append(files, sharing.File{Path: info.Path, Data: content.Data})
+		files = append(files, sharing.File{Path: info.Path, Data: data})
 		total += info.Size
 	}
-	if err := saveDownload(dest, c.file, kind, files); err != nil {
+	if err := saveDownload(c.args[2], c.file, kind, files); err != nil {
 		return nil, err
 	}
-	return map[string]any{"threadId": thread, "id": id, "files": len(files), "bytes": total}, nil
+	return map[string]any{field: c.args[0], "id": c.args[1], "files": len(files), "bytes": total}, nil
 }
 
 // Run emits a single JSON result. Only controlled errors and validated typed

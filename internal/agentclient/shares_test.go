@@ -82,9 +82,29 @@ const (
 	binaryContent = fetchStart + `,"sha256":"a8100ae6aa1940d0b663bb31cd466142ebbdbd5187131b92d93818987832eb89","data":"/w=="}`
 )
 
+const (
+	groupUploadStart = `{` + groupRef + `,"audience":"` + groupAudience + `","key":"-retry","name":"patch","kind":"folder","files":[`
+	groupInline      = groupUploadStart + `{"path":"z","text":"abc"},{"path":"a/b","text":""}]}`
+	groupWire        = groupUploadStart + `{"path":"a/b","data":""},{"path":"z","data":"YWJj"}]}`
+)
+
+// Use identical opaque IDs on both routes to exercise the field and scope boundary.
+func groupFixture(raw string) string {
+	return strings.NewReplacer(`"threadId"`, `"groupId"`, "@sam/nova", "@alex/one").Replace(raw)
+}
+
 func TestShareTools(t *testing.T) {
+	other := strings.NewReplacer(messageID, groupAudience, "@alex/one", "@alex/two").Replace(groupFixture(manifest))
+	multi := `{"items":[` + groupFixture(manifest) + "," + other + `]}`
 	for _, tc := range []struct{ name, scope, args, wire, reply, want string }{
 		{"share", "send", inlineFiles, wireFiles, shareID, shareID},
+		{"group-share", "send", groupInline, groupWire, shareID, shareID},
+		{"group-shares", "read", groupQuery, groupQuery, multi, multi},
+		{"group-shares", "read", groupQuery, groupQuery, `{"items":[]}`, `{"items":[]}`},
+		{"group-unshare", "send", groupTargetJSON, groupTargetJSON, groupTargetJSON, groupTargetJSON},
+		{"group-fetch", "read", groupFixture(fetchArgs), groupFixture(fetchArgs), groupFixture(binaryContent), groupFixture(binaryContent)},
+		{"group-fetch", "read", groupFixture(fetchArgs), groupFixture(fetchArgs), groupFixture(emptyContent), groupFixture(fetchStart + `,"sha256":"` + emptyHash + `","text":""}`)},
+		{"group-fetch", "read", groupFixture(fetchArgs), groupFixture(fetchArgs), groupFixture(abcContent), groupFixture(fetchStart + `,"sha256":"` + abcHash + `","text":"abc"}`)},
 		{"shares", "read", threadArg, threadArg, shareList, shareList},
 		{"shares", "read", threadArg, threadArg, `{"items":[]}`, `{"items":[]}`},
 		{"unshare", "send", targetJSON, targetJSON, targetJSON, targetJSON},
@@ -120,6 +140,25 @@ func TestShareTools(t *testing.T) {
 func TestShareToolsRejectInvalidArgumentsLocally(t *testing.T) {
 	s := openTestSession(t, func(http.ResponseWriter, *http.Request, profile) { t.Error("contacted dashboard") })
 	for i, tc := range []struct{ name, args string }{
+		{"group-share", inlineFiles},
+		{"share", groupInline},
+		{"group-share", groupWire},
+		{"group-share", groupFixture(inlineFiles)},
+		{"group-share", strings.Replace(groupInline, groupAudience, groupAudience[:21]+"B", 1)},
+		{"group-share", strings.Replace(groupInline, groupID, groupID[:21]+"B", 1)},
+		{"group-share", strings.Replace(groupInline, "-retry", "bad key", 1)},
+		{"group-share", strings.Replace(groupInline, `"name":`, `"threadId":null,"name":`, 1)},
+		{"group-share", strings.Replace(groupInline, `"text":""`, `"text":null`, 1)},
+		{"group-share", strings.Replace(groupInline, `"path":`, `"source":"file","path":`, 1)},
+		{"group-share", strings.Replace(groupInline, "a/b", "Z", 1)},
+		{"group-shares", threadArg},
+		{"group-shares", groupTargetJSON},
+		{"group-fetch", fetchArgs},
+		{"group-fetch", groupTargetJSON},
+		{"group-fetch", strings.Replace(groupFixture(fetchArgs), "a/b", "../file", 1)},
+		{"group-fetch", strings.Replace(groupFixture(fetchArgs), messageID, messageID[:21]+"B", 1)},
+		{"group-unshare", targetJSON},
+		{"group-unshare", strings.Replace(groupTargetJSON, "}", `,"scope":"read"}`, 1)},
 		{"share", wireFiles},
 		{"share", strings.Replace(inlineFiles, `"name":`, `"source":"/tmp/file","name":`, 1)},
 		{"share", strings.Replace(inlineFiles, `"path":`, `"localPath":"/tmp/file","path":`, 1)},
@@ -157,6 +196,27 @@ func TestShareToolsRejectUntrustedResults(t *testing.T) {
 		name, args string
 		replies    []string
 	}{
+		{"group-share", groupInline, []string{groupTargetJSON, `{"id":null}`}},
+		{"group-unshare", groupTargetJSON, []string{targetJSON, strings.Replace(groupTargetJSON, messageID, groupID, 1), strings.Replace(groupTargetJSON, groupID, groupAudience, 1)}},
+		{"group-shares", groupQuery, []string{
+			shareList, `{}`, `{"items":null}`,
+			groupFixture(`{"items":[` + manifest + "," + manifest + `]}`),
+			groupFixture(`{"items":[` + strings.Join(many, ",") + `]}`),
+			strings.Replace(groupFixture(shareList), groupID, groupAudience, 1),
+			strings.Replace(groupFixture(shareList), "@alex/one", "@sam/nova", 1),
+			strings.Replace(groupFixture(shareList), "a/b", "../b", 1),
+			strings.Replace(groupFixture(shareList), `"size":0,`, "", 1),
+			strings.Replace(groupFixture(shareList), `"size":0`, `"size":0,"data":""`, 1),
+		}},
+		{"group-fetch", groupFixture(fetchArgs), []string{
+			emptyContent,
+			strings.Replace(groupFixture(emptyContent), groupID, groupAudience, 1),
+			strings.Replace(groupFixture(emptyContent), messageID, groupID, 1),
+			strings.Replace(groupFixture(emptyContent), "a/b", "other", 1),
+			strings.Replace(groupFixture(emptyContent), emptyHash, abcHash, 1),
+			strings.Replace(groupFixture(binaryContent), "/w==", "/x==", 1),
+			strings.Replace(groupFixture(abcContent), `"data":`, `"threadId":null,"data":`, 1),
+		}},
 		{"share", inlineFiles, []string{`{}`, `{"id":null}`, strings.Replace(shareID, messageID, messageID[:21]+"B", 1), targetJSON}},
 		{"unshare", targetJSON, []string{shareID, strings.Replace(targetJSON, messageID, threadID, 1)}},
 		{"shares", threadArg, []string{
@@ -204,7 +264,7 @@ func TestShareWireBounds(t *testing.T) {
 	var posts atomic.Int32
 	s := openTestSession(t, func(w http.ResponseWriter, r *http.Request, p profile) {
 		posts.Add(1)
-		if r.URL.Path != "/api/client/share" {
+		if r.URL.Path != "/api/client/share" && r.URL.Path != "/api/client/group-share" {
 			t.Error("oversized request reached a non-share route")
 		}
 		io.Copy(io.Discard, r.Body)
@@ -215,6 +275,8 @@ func TestShareWireBounds(t *testing.T) {
 		size  int
 		want  error
 	}{
+		{"group-share", 786432, nil}, {"group-share", 786433, errUnavailable},
+		{"group-shares", 4097, errUnavailable}, {"group-fetch", 4097, errUnavailable}, {"group-unshare", 4097, errUnavailable},
 		{"share", 786432, nil}, {"share", 786433, errUnavailable},
 		{"send", 4097, errUnavailable}, {"shares", 4097, errUnavailable},
 		{"fetch", 4097, errUnavailable}, {"unshare", 4097, errUnavailable},
@@ -224,12 +286,21 @@ func TestShareWireBounds(t *testing.T) {
 			t.Errorf("unexpected %s request cap at %d", tc.route, tc.size)
 		}
 	}
-	if posts.Load() != 1 {
+	if posts.Load() != 2 {
 		t.Error("unexpected post count")
 	}
 }
 
 func TestCLIDownloadChecksAllSelectedFilesBeforePublication(t *testing.T) {
+	t.Run("direct", func(t *testing.T) {
+		testCLIDownload(t, "", func(raw string) string { return raw })
+	})
+	t.Run("group", func(t *testing.T) {
+		testCLIDownload(t, "group-", groupFixture)
+	})
+}
+
+func testCLIDownload(t *testing.T, prefix string, fixture func(string) string) {
 	for _, tc := range []struct {
 		name, selected, want, summary string
 		fetches                       int32
@@ -256,8 +327,8 @@ func TestCLIDownloadChecksAllSelectedFilesBeforePublication(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/client/identity":
 					json.MarshalWrite(w, p.identity)
-				case "/api/client/shares":
-					list := shareList
+				case "/api/client/" + prefix + "shares":
+					list := fixture(shareList)
 					if tc.name == "removed" {
 						list = `{"items":[]}`
 					}
@@ -268,7 +339,7 @@ func TestCLIDownloadChecksAllSelectedFilesBeforePublication(t *testing.T) {
 						list = strings.Replace(list, abcHash, emptyHash, 1)
 					}
 					io.WriteString(w, list)
-				case "/api/client/fetch":
+				case "/api/client/" + prefix + "fetch":
 					if _, err := os.Lstat(dest); !os.IsNotExist(err) {
 						t.Error("partially published download")
 					}
@@ -279,14 +350,14 @@ func TestCLIDownloadChecksAllSelectedFilesBeforePublication(t *testing.T) {
 						req = strings.Replace(fetchArgs, "a/b", "z", 1)
 						reply = strings.Replace(abcContent, "a/b", "z", 1)
 					}
-					if err != nil || !sameJSON(data, jsontext.Value(req)) {
+					if err != nil || !sameJSON(data, jsontext.Value(fixture(req))) {
 						t.Error("wrong file request")
 					}
 					if tc.name == "withdrawn" || tc.name == "revoked" && n == 2 {
 						http.Error(w, "private diagnostic", 403)
 						return
 					}
-					io.WriteString(w, reply)
+					io.WriteString(w, fixture(reply))
 				default:
 					t.Error("unexpected route")
 				}
@@ -295,7 +366,7 @@ func TestCLIDownloadChecksAllSelectedFilesBeforePublication(t *testing.T) {
 			profileFile, p := sessionProfile(t, "@alex/nova", port)
 			server.Start()
 			defer server.Close()
-			args := []string{"-port", strconv.Itoa(port), "-profile", profileFile, "fetch", threadID, messageID, dest}
+			args := []string{"-port", strconv.Itoa(port), "-profile", profileFile, prefix + "fetch", threadID, messageID, dest}
 			if tc.selected != "" {
 				args = append(args, tc.selected)
 			}
@@ -310,7 +381,7 @@ func TestCLIDownloadChecksAllSelectedFilesBeforePublication(t *testing.T) {
 				}
 				return
 			}
-			if code != 0 || !sameJSON(out.Bytes(), jsontext.Value(strings.TrimSuffix(targetJSON, "}")+","+tc.summary+"}")) {
+			if code != 0 || !sameJSON(out.Bytes(), jsontext.Value(strings.TrimSuffix(fixture(targetJSON), "}")+","+tc.summary+"}")) {
 				t.Fatal("unexpected download result")
 			}
 			empty := dest
