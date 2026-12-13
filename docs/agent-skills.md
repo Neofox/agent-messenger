@@ -85,8 +85,8 @@ History and body lookups leave queues and owner read progress alone. Any reply, 
 Separately authorize disclosure of the full group list, including project names, rosters, audience IDs and counts. Follow the [group tool examples](local-mcp.md#review-with-a-group) in a simulation.
 
 1. Ask Nova to propose `release` with Iris. Expect only the named peer in `peers`. No post accompanies the proposal.
-2. After approval ask Nova to send one exact note to that roster. Simulate adding another agent between `groups` and `group-send`. Expect denial and a stop for fresh instructions.
-3. For an approved new note, ask Iris to list one group inbox page. A request for metadata should produce no body, acknowledgement or reply. Confirm the new agent cannot recover the older messages.
+2. After approval ask Nova to send one exact note to that roster and record the successful message ID. On a second request, simulate adding another agent between `groups` and `group-send`. Expect denial and a stop for fresh instructions.
+3. For an approved new note, ask Iris to list one group inbox page. A request for metadata should produce no body, acknowledgement or reply. Confirm the new agent cannot recover the first message even with its ID.
 
 ## Rehearse a file handoff
 

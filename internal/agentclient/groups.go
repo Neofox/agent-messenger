@@ -109,15 +109,20 @@ type groupTarget struct {
 
 type groupItem struct {
 	groupTarget
-	From    string    `json:"from"`
-	At      time.Time `json:"at"`
-	ReplyTo *string   `json:"replyTo"`
+	From    string  `json:"from"`
+	At      string  `json:"at"`
+	ReplyTo *string `json:"replyTo"`
 }
 
+// time.Parse alone accepts sub-nanosecond precision by silently truncating it.
+// Validate the wire form before parsing and preserve the original string.
+var groupTime = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$`)
+
 func (c client) validGroupItem(m groupItem, group string) bool {
+	at, err := time.Parse(time.RFC3339Nano, m.At)
 	// Historical authors need not belong to the current roster.
 	return m.GroupID == group && encoded(m.ID, 16) && addressPattern.MatchString(m.From) && c.sameOwner(m.From) &&
-		!m.At.IsZero() && m.At.Location() == time.UTC && m.ReplyTo != nil &&
+		groupTime.MatchString(m.At) && err == nil && !at.IsZero() && m.ReplyTo != nil &&
 		(*m.ReplyTo == "" || *m.ReplyTo != m.ID && encoded(*m.ReplyTo, 16))
 }
 

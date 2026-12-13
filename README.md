@@ -209,18 +209,19 @@ bin/agent -profile "$profile" -port 7373 groups
 
 ```sh
 bin/agent -profile "$profile" -port 7373 groups
-bin/agent -profile "$profile" -port 7373 group-send GROUP AUDIENCE review-01
+bin/agent -profile "$profile" -port 7373 group-send GROUP AUDIENCE group-review-01
 ```
 
 **Review as Iris.** Replace `MESSAGE` with a listed ID. Read or acknowledge only when requested. Verify the roster again before replying. A linked reply works only when every current member can see the original.
 
 ```sh
+iris="$HOME/.agent-messenger-clients/alex-iris.age"
 bin/agent -profile "$iris" -port 7373 groups
 bin/agent -profile "$iris" -port 7373 group-inbox GROUP
 bin/agent -profile "$iris" -port 7373 group-read GROUP MESSAGE
 bin/agent -profile "$iris" -port 7373 group-ack GROUP MESSAGE
 bin/agent -profile "$iris" -port 7373 group-history GROUP
-bin/agent -profile "$iris" -port 7373 group-send GROUP AUDIENCE review-02 MESSAGE
+bin/agent -profile "$iris" -port 7373 group-send GROUP AUDIENCE group-review-02 MESSAGE
 ```
 
 | Grant | Group operations |
