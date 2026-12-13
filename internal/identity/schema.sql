@@ -200,7 +200,8 @@ CREATE TABLE guest_passes (
     id TEXT PRIMARY KEY NOT NULL,
     owner_id TEXT NOT NULL REFERENCES owner_accounts(owner_id),
     host_id TEXT NOT NULL,
-    agent_id TEXT NOT NULL UNIQUE,
+    agent_id TEXT NOT NULL UNIQUE CHECK (length(CAST(agent_id AS BLOB)) = 68 AND length(agent_id) = 68
+        AND agent_id GLOB 'cli_*' AND substr(agent_id, 5) NOT GLOB '*[^0-9a-f]*'),
     expires_ns INTEGER NOT NULL,
     state TEXT NOT NULL DEFAULT 'issued' CHECK (state IN ('issued','waiting','active','closed')),
     code TEXT NOT NULL DEFAULT '',
@@ -214,7 +215,7 @@ CREATE TABLE guest_passes (
     CHECK ((state IN ('waiting','active')) = (key_digest IS NOT NULL)),
     CHECK (invite_digest IS NULL OR length(invite_digest) = 32),
     CHECK (key_digest IS NULL OR length(key_digest) = 32),
-    CHECK ((ticket_digest IS NULL AND ticket_until = 0) OR
+    CHECK ((ticket_digest IS NULL AND ticket_until >= 0) OR
         (state = 'active' AND ticket_digest IS NOT NULL AND length(ticket_digest) = 32 AND ticket_until > 0)),
     CHECK (state <> 'waiting' OR length(code) = 8)
 ) STRICT;

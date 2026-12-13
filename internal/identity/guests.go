@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"time"
 
@@ -275,6 +276,9 @@ func (r *Registry) GuestTransfer(ctx context.Context, key string, consent bool) 
 		if err != nil {
 			return err
 		}
+		if g.TicketUntil > now.UnixNano() {
+			return ErrDenied
+		}
 		if err := q.IssueGuestTicket(ctx, dbgen.IssueGuestTicketParams{ID: g.ID, TicketDigest: tokenDigest(ticket), TicketUntil: now.Add(5 * time.Minute).UnixNano()}); err != nil {
 			return err
 		}
@@ -286,13 +290,18 @@ func (r *Registry) GuestTransfer(ctx context.Context, key string, consent bool) 
 	return ticket, nil
 }
 
-func (r *Registry) RedeemGuest(ctx context.Context, ticket, host string, consent bool) (GuestPass, error) {
-	if !consent {
+// RedeemGuest switches to a key the receiving client already saved. If the
+// response is lost, checking status with that key confirms the transfer.
+func (r *Registry) RedeemGuest(ctx context.Context, ticket, host string, consent bool, keyDigest string) (GuestPass, error) {
+	if !consent || !clientapi.ValidToken(keyDigest) {
 		return GuestPass{}, ErrDenied
 	}
 	var out GuestPass
-	secret := newToken()
-	err := r.write(ctx, func(q *dbgen.Queries) error {
+	digest, err := base64.RawURLEncoding.Strict().DecodeString(keyDigest)
+	if err != nil {
+		return GuestPass{}, ErrDenied
+	}
+	err = r.write(ctx, func(q *dbgen.Queries) error {
 		g, err := q.GuestByTicket(ctx, dbgen.GuestByTicketParams{TicketDigest: tokenDigest(ticket), NowNs: r.now().UnixNano()})
 		if err != nil {
 			return requiredRow(err)
@@ -307,7 +316,14 @@ func (r *Registry) RedeemGuest(ctx context.Context, ticket, host string, consent
 		if out.Host != host {
 			return ErrDenied
 		}
-		if err := q.RedeemGuestTicket(ctx, dbgen.RedeemGuestTicketParams{ID: g.ID, KeyDigest: tokenDigest(secret)}); err != nil {
+		reserved, err := q.ReservedDigest(ctx, digest)
+		if err != nil {
+			return err
+		}
+		if reserved != 0 {
+			return ErrDenied
+		}
+		if err := q.RedeemGuestTicket(ctx, dbgen.RedeemGuestTicketParams{ID: g.ID, KeyDigest: digest}); err != nil {
 			return err
 		}
 		return r.guestEvent(ctx, q, g, "guest_transferred")
@@ -315,6 +331,5 @@ func (r *Registry) RedeemGuest(ctx context.Context, ticket, host string, consent
 	if err != nil {
 		return GuestPass{}, err
 	}
-	out.Secret = secret
 	return out, nil
 }

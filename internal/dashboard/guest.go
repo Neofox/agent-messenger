@@ -65,8 +65,9 @@ func (h handler) guest(w http.ResponseWriter, r *http.Request) {
 
 type guestCommand struct {
 	pair struct {
-		Host    string `json:"host"`
-		Consent bool   `json:"consent"`
+		Host      string `json:"host"`
+		Consent   bool   `json:"consent"`
+		KeyDigest string `json:"keyDigest"`
 	}
 	transfer struct {
 		Consent bool `json:"consent"`
@@ -87,7 +88,8 @@ func (c *guestCommand) decode(route string, data []byte) bool {
 	}
 	switch route {
 	case "join", "redeem":
-		return parse(&c.pair) && c.pair.Consent && clientapi.ValidAddress(c.pair.Host)
+		return parse(&c.pair) && c.pair.Consent && clientapi.ValidAddress(c.pair.Host) &&
+			(route == "join" && c.pair.KeyDigest == "" || route == "redeem" && clientapi.ValidToken(c.pair.KeyDigest))
 	case "transfer":
 		return parse(&c.transfer) && c.transfer.Consent
 	case "send":
@@ -110,7 +112,7 @@ func (s *Service) runGuest(ctx context.Context, route, token string, c guestComm
 	case "join":
 		return reg.JoinGuest(ctx, token, c.pair.Host, c.pair.Consent)
 	case "redeem":
-		return reg.RedeemGuest(ctx, token, c.pair.Host, c.pair.Consent)
+		return reg.RedeemGuest(ctx, token, c.pair.Host, c.pair.Consent, c.pair.KeyDigest)
 	case "transfer":
 		ticket, err := reg.GuestTransfer(ctx, token, c.transfer.Consent)
 		return map[string]string{"ticket": ticket}, err

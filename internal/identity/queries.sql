@@ -91,7 +91,7 @@ AND state IN ('issued','waiting');
 UPDATE guest_passes SET ticket_digest = ?, ticket_until = ? WHERE id = ?;
 
 -- name: RedeemGuestTicket :exec
-UPDATE guest_passes SET ticket_digest = NULL, ticket_until = 0, key_digest = ? WHERE id = ?;
+UPDATE guest_passes SET ticket_digest = NULL, key_digest = ? WHERE id = ?;
 
 -- name: GuestIncoming :many
 SELECT d.id, d.body, d.reply_to, d.at_ns FROM direct_messages d

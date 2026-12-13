@@ -2,6 +2,8 @@ package dashboard
 
 import (
 	"agent-messenger/internal/identity"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -81,14 +83,18 @@ func TestGuestHTTP(t *testing.T) {
 	if json.Unmarshal(ticket.Body.Bytes(), &data) != nil || data.Ticket == "" {
 		t.Fatal("ticket")
 	}
-	w = checkResponse(t, h, guestRequest("redeem", data.Ticket, join), 200)
+	checkResponse(t, h, guestRequest("redeem", data.Ticket, join), 400)
+	key := clientFixture().send
+	digest := sha256.Sum256([]byte(key))
+	redeem := join[:len(join)-1] + `,"keyDigest":"` + base64.RawURLEncoding.EncodeToString(digest[:]) + `"}`
+	w = checkResponse(t, h, guestRequest("redeem", data.Ticket, redeem), 200)
 	var next identity.GuestPass
-	if json.Unmarshal(w.Body.Bytes(), &next) != nil || next.ID != g.ID || next.Secret == g.Secret {
+	if json.Unmarshal(w.Body.Bytes(), &next) != nil || next.ID != g.ID || next.Secret != "" {
 		t.Fatal("handoff")
 	}
 	checkResponse(t, h, guestRequest("leave", g.Secret, "{}"), 403)
-	checkResponse(t, h, guestRequest("leave", next.Secret, "{}"), 200)
-	checkResponse(t, h, guestRequest("status", next.Secret, "{}"), 403)
+	checkResponse(t, h, guestRequest("leave", key, "{}"), 200)
+	checkResponse(t, h, guestRequest("status", key, "{}"), 403)
 	after := viewAccount(t, h, a, alexPath, "")
 	if len(after.Guests) != 0 || len(after.Clients) != 0 {
 		t.Fatal("orphan")

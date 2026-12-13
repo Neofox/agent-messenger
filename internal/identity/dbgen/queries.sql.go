@@ -3220,7 +3220,7 @@ func (q *Queries) RecordRetry(ctx context.Context, arg RecordRetryParams) (int64
 }
 
 const redeemGuestTicket = `-- name: RedeemGuestTicket :exec
-UPDATE guest_passes SET ticket_digest = NULL, ticket_until = 0, key_digest = ? WHERE id = ?
+UPDATE guest_passes SET ticket_digest = NULL, key_digest = ? WHERE id = ?
 `
 
 type RedeemGuestTicketParams struct {

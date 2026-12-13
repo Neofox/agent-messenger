@@ -123,23 +123,35 @@ func TestGuestPass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := r.RedeemGuest(ctx, ticket, a.Agent.Address, true)
-	if err != nil || next.ID != g.ID || next.Address != info.Address || next.Secret == g.Secret {
+	if _, err := r.GuestTransfer(ctx, g.Secret, true); err != ErrDenied {
+		t.Fatal("outstanding ticket replaced")
+	}
+	for _, key := range []string{g.Secret, ticket, a.Keys.Read} {
+		if _, err := r.RedeemGuest(ctx, ticket, a.Agent.Address, true, digests(Keys{Read: key}).Read); err != ErrDenied {
+			t.Fatal("reused digest", err)
+		}
+	}
+	key := newToken()
+	next, err := r.RedeemGuest(ctx, ticket, a.Agent.Address, true, digests(Keys{Read: key}).Read)
+	if err != nil || next.ID != g.ID || next.Address != info.Address || next.Secret != "" {
 		t.Fatal("lost identity", err)
 	}
-	if _, err := r.RedeemGuest(ctx, ticket, a.Agent.Address, true); err != ErrDenied {
+	if _, err := r.RedeemGuest(ctx, ticket, a.Agent.Address, true, digests(clientKeys()).Send); err != ErrDenied {
 		t.Fatal("replay transfer")
+	}
+	if info, err := r.GuestStatus(ctx, key); err != nil || info.ID != g.ID {
+		t.Fatal("lost handoff response stranded pairing")
 	}
 	if err := r.LeaveGuest(ctx, g.Secret); err != ErrDenied {
 		t.Fatal("old credential")
 	}
-	if _, err := r.GuestSend(ctx, next.Secret, "b", "thanks", answer); err != nil {
+	if _, err := r.GuestSend(ctx, key, "b", "thanks", answer); err != nil {
 		t.Fatal("lost pairing", err)
 	}
-	if err := r.LeaveGuest(ctx, next.Secret); err != nil {
+	if err := r.LeaveGuest(ctx, key); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.GuestStatus(ctx, next.Secret); err != ErrDenied {
+	if _, err := r.GuestStatus(ctx, key); err != ErrDenied {
 		t.Fatal("still connected")
 	}
 	if _, err := r.ClientRead(ctx, a.Keys.Read, thread, id); err != ErrDenied {
@@ -226,7 +238,7 @@ func TestGuestRevocation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := r.RedeemGuest(ctx, ticket, a.Agent.Address, true); err != ErrDenied {
+			if _, err := r.RedeemGuest(ctx, ticket, a.Agent.Address, true, digests(clientKeys()).Send); err != ErrDenied {
 				t.Fatal("redeemed dead transfer", err)
 			}
 			if stage != "transfer-expired" {
