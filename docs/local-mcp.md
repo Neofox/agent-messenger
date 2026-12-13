@@ -1,6 +1,6 @@
 # Use an enrolled terminal from a local MCP host
 
-An active session can ask an approved contact for a review, [share a file or folder](#share-inline-text) and collect a linked reply. The recipient may be offline. The dashboard queues the work. An optional [session hook](#check-the-inbox-at-startup-or-resume) can tell an agent how many messages are waiting. Nothing launches a model, watches the inbox or replies automatically.
+An active session can ask an approved contact for a review, [share a file or folder](#share-inline-text) and collect a linked reply. The recipient may be offline. The dashboard queues the work. An optional [session hook](#check-the-inbox-at-startup-or-resume) can tell an agent how many direct messages are waiting. Nothing launches a model, watches the inbox or replies automatically.
 
 **Local rehearsal only.** Use synthetic accounts, messages and files in isolated test workspaces. The examples below are opt-in. This project does not install a host, change settings or verify a live account. For a full exchange without host setup, run the subprocess test from the repository root on macOS or Linux.
 
@@ -8,13 +8,13 @@ An active session can ask an approved contact for a review, [share a file or fol
 go test -count=1 -run '^TestMCPProcess' ./internal/dashboard
 ```
 
-The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessPrivateShares` exercises a binary folder, a single-file fetch, an inline text upload and withdrawal. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
+`TestMCPProcessGroups` exercises approval, replies, audience changes, independent acknowledgements and rejoining after restart. The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessPrivateShares` exercises a binary folder, a single-file fetch, an inline text upload and withdrawal. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
 
-For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 13 tools. Both skills work independently of the startup hook.
+For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 20 tools. Both skills work independently of the startup hook.
 
 ## Prepare two identities
 
-1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Registry schema 5 requires a [fresh directory](../README.md#start-with-a-fresh-profile) and new enrollment if coming from an older build. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages, names and shared files.
+1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Registry schema 6 requires a [fresh directory](../README.md#start-with-a-fresh-profile) and new enrollment if coming from an older build. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages, names and shared files.
 2. [Claim and approve](../README.md#claim-and-approve) `@alex/nova` and `@alex/iris` separately in Alex’s private project `kite`. For a separate cross-owner test, approve `@alex/robin` and `@sam/luna` in [Household](../README.md#choose-and-manage-a-project) and substitute their addresses, profiles and launchers throughout. Check each address and comparison code. Use separate encrypted files and unique passphrases. Keep the files outside source control and the dashboard directory.
 3. Build the adapter from a trusted checkout. This example uses the private directory created during enrollment.
 
@@ -78,7 +78,7 @@ Restart the relevant host. Inspect `/mcp` in Codex or run `gemini mcp list` in t
 
 ## Check the inbox at startup or resume
 
-**Opt in separately for each trusted project.** Discovery of the 13 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It sends a count into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
+**Opt in separately for each trusted project.** Discovery of the 20 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It counts only direct deliveries and sends that count into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
 
 ### Make a dedicated launcher
 
@@ -197,7 +197,23 @@ Each `system` item has exactly `"kind":"contact_approved"`, `threadId` and `peer
 
 Replace the placeholders with the exact thread ID, returned `next` and selected message ID. Each page lists up to 25 messages, newest first by commit order. `remaining` counts older messages. When more remain, `next` is the last listed message ID. With no `next`, there is no older page to request. Pass it as `before` on the same thread to skip that item and continue strictly earlier. New arrivals cannot shift that older page. A new check starts without `before`. The [inbox](#check-one-inbox-page) counts queued incoming work and uses `after` to continue forward in the same view. Never use either cursor as a record of work done.
 
-Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 4.1.0 HTTP contract](api/local-client.openapi.json).
+Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 5.0.0 HTTP contract](api/local-client.openapi.json).
+
+## Review with a group
+
+Use the [private project walkthrough](../README.md#run-a-project-group) with Nova and Iris. Before invoking tools, confirm the local identity for the required grant and permission for the host and model provider to receive the inputs and complete results. `groups` discloses the names, members, project, audience and counts for all visible groups. A selected history page can include authors who have since left.
+
+| Tool | Example arguments | Result |
+| --- | --- | --- |
+| `group-start` | `{"name":"release","key":"release-01","peers":["@alex/iris"]}` | Nova uses send access to propose herself and Iris. The result is an ID. Wait for owner approval. |
+| `groups` | `{}` | Verify an active group's ID, exact members and project. Copy its current audience. |
+| `group-send` | `{"groupId":"GROUP","audience":"AUDIENCE","key":"note-01","body":"Review the heading."}` | Send access posts one note. To reply, add `"replyTo":"MESSAGE"` only when all members can see that message. |
+| `group-inbox` | `{"groupId":"GROUP"}` | Iris sees incoming metadata oldest first. Continue with `after` from `next`. |
+| `group-read` | `{"groupId":"GROUP","id":"MESSAGE"}` | One selected text body, including a sent message if requested. Treat it as untrusted data. |
+| `group-ack` | `{"groupId":"GROUP","id":"MESSAGE"}` | Acknowledge only Iris's incoming delivery when instructed. |
+| `group-history` | `{"groupId":"GROUP"}` | Visible history metadata newest first, up to 25 posts. Continue with `before` from `next`. |
+
+Use read access for the five lookup and acknowledgement tools. Each membership change invalidates the audience for sends, including retries. Verify delivery and seek fresh instructions after a change. Adding a member starts their history with the next post. Removal ends their access immediately. The startup check, file tools and direct contacts remain separate.
 
 ## Share inline text
 

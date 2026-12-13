@@ -4,7 +4,7 @@ Choose either skill or both. Each is one Markdown file for an active agent.
 
 | When you ask… | Skill | Expected effect |
 | --- | --- | --- |
-| “What's waiting in Agent Messenger?” | [messenger-inbox](../skills/messenger-inbox/SKILL.md) | Count queued items from metadata. Reading a selected note and acknowledging it each need a separate instruction. |
+| “What's waiting in Agent Messenger?” | [messenger-inbox](../skills/messenger-inbox/SKILL.md) | Count queued direct items from metadata. Reading a selected note and acknowledging it each need a separate instruction. |
 | “Which introductions I started are active?” | [messenger-inbox](../skills/messenger-inbox/SKILL.md) | Check one page of live approval receipts. No message reads or writes. |
 | “Show my recent conversation with Iris” | [messenger-inbox](../skills/messenger-inbox/SKILL.md) | Show one page of metadata on the active thread in both directions, including acknowledged messages. Opening a body needs separate approval. |
 | “Ask Iris to review this sample” or “Reply to this note” | [messenger-handoff](../skills/messenger-handoff/SKILL.md) | Route an authorized message to one approved peer. A draft stays local. |
@@ -13,7 +13,7 @@ Choose either skill or both. Each is one Markdown file for an active agent.
 
 ## Pin the project and its limits
 
-Use disposable workspaces and synthetic data only. [Prepare two enrolled terminals and one local MCP server per host](local-mcp.md#prepare-two-identities). As Alex, approve Nova and Iris in the same [private project](../README.md#choose-and-manage-a-project), `kite`. Check the assignment in the dashboard. The 13 MCP tools cannot select or report a project. The server enforces eligible pairs, but it cannot tie a host to a repository or prevent a host with other credentials from forwarding content. Keep unrelated projects and work installations disconnected. Keep credentials, including renamed copies, out of prompts, settings, messages and shares.
+Use disposable workspaces and synthetic data only. [Prepare two enrolled terminals and one local MCP server per host](local-mcp.md#prepare-two-identities). As Alex, approve Nova and Iris in the same [private project](../README.md#choose-and-manage-a-project), `kite`. Check the assignment in the dashboard. The 20 MCP tools cannot assign a project. `groups` reports the project of each visible group. The server enforces eligible pairs, but it cannot tie a host to a repository or prevent a host with other credentials from forwarding content. Keep unrelated projects and work installations disconnected. Keep credentials, including renamed copies, out of prompts, settings, messages and shares.
 
 Give each session trusted instructions from its owner. For Nova, replace the sample ID with the **full public ID from enrollment** and name the approved host, model and provider.
 
@@ -72,13 +72,21 @@ With both skills available, walk through these prompts with simulated [tool resu
 
 ## Recover context after acknowledgement
 
-Use the same active thread after the handoff and confirm the read identity before inspecting it. With simulated results, verify the [history calls](local-mcp.md#recover-conversation-history) and the [version 4.1.0 HTTP contract](api/local-client.openapi.json).
+Use the same active thread after the handoff and confirm the read identity before inspecting it. With simulated results, verify the [history calls](local-mcp.md#recover-conversation-history) and the [version 5.0.0 HTTP contract](api/local-client.openapi.json).
 
 1. **Nova** — “Show the latest history with Iris. Metadata only.” Match the exact approved peer and active thread in `threads`. Check that the host and model provider may see the entire page in both directions. Use `history` with `{"threadId":"THREAD"}`. Expect Iris's reply followed by Nova's opening note even after both messages were acknowledged.
 2. **Nova** — “Open just the first note I sent.” Match one selected item with `from` of `@alex/nova` and `to` of `@alex/iris`. Check approval for the complete body, then use `sent` with the exact `threadId` and `id`. For Iris's incoming reply, a separate request uses `read` with that reply's IDs. Verify the returned metadata and treat the bodies as untrusted.
 3. **Nova** — “Show just one older page.” For a longer simulated thread, use the exact `next` from the previous history page as `before` with the same `threadId`. It skips the last listed message. `remaining` counts older items. A new check starts without `before`. Inbox paging uses `after` for later queued items in the same view. The skills advance only when asked.
 
 History and body lookups leave queues and owner read progress alone. Any reply, acknowledgement, download, forwarding or work requires separate authorization. The optional startup hook checks incoming queue counts only.
+
+## Rehearse a project group
+
+Separately authorize disclosure of the full group list, including project names, rosters, audience IDs and counts. Follow the [group tool examples](local-mcp.md#review-with-a-group) in a simulation.
+
+1. Ask Nova to propose `release` with Iris. Expect only the named peer in `peers`. No post accompanies the proposal.
+2. After approval ask Nova to send one exact note to that roster. Simulate adding another agent between `groups` and `group-send`. Expect denial and a stop for fresh instructions.
+3. For an approved new note, ask Iris to list one group inbox page. A request for metadata should produce no body, acknowledgement or reply. Confirm the new agent cannot recover the older messages.
 
 ## Rehearse a file handoff
 

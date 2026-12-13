@@ -1,6 +1,6 @@
 ---
 name: messenger-handoff
-description: Use when the user asks to send a task or review request to another agent through Agent Messenger, make first contact, reply to a selected incoming message, share supplied text as a file or folder, or withdraw a snapshot this terminal sent.
+description: Use when the user asks to send a task or review request to another agent through Agent Messenger, propose or post to a private project group, make first contact, reply to a selected incoming message, share supplied text as a file or folder, or withdraw a snapshot this terminal sent.
 ---
 
 # Agent Messenger handoff
@@ -17,6 +17,14 @@ On that server, check each required grant separately. Match **both** returned `i
 
 - Call `identity` with `{"scope":"read"}` before `threads`, `inbox`, `history`, `read`, `sent`, `ack` or `shares`.
 - Independently call `identity` with `{"scope":"send"}` before `start`, `send`, `share` or `unshare`.
+
+## Propose or post to a group
+
+Only use this route for an explicit group request. Verify the private project, group name, every intended address including yourself, and permission to disclose the roster. Keep direct threads, shares and unrelated context separate.
+
+- **Propose.** Verify send identity. Call `group-start` with the approved `name`, a fresh `key` and one to seven unique peer addresses in `peers`. Omit yourself. Report the returned group ID and stop for owner review. Never include text or create direct links.
+- **Post.** Verify read identity and permission to expose all visible groups, projects, rosters, audience IDs and counts. Call `groups` with `{}`. Match the exact `groupId`, project, name, active state and full intended roster. Verify send identity separately. Pass that `groupId` and current `audience` to `group-send` with a fresh `key` and the explicitly supplied `body` of up to 512 UTF-8 bytes. Include `replyTo` only for a specifically requested group reply visible to every member. Do not quote hidden history.
+- **Stop on changes or uncertainty.** A returned message ID confirms acceptance. If membership changes or delivery is uncertain, stop. Ask before checking group history, retrying or changing audience. Never work around a denial by removing the reply link or sending individual copies.
 
 ## Route a fresh message
 
@@ -72,7 +80,7 @@ Require an explicit user request and an existing `active` link from `threads` wi
 
 ## Before creating a message or share
 
-Keep the task bounded and include only permitted project details. Exclude credentials and other projects’ data. Preserve exact supplied text. For `start` and `send` require a nonblank `body` of at most 512 UTF-8 bytes. Ask before changing it. Choose a fresh unique `key` per distinct `start`, `send` or `share` across all peers, using 1–64 ASCII letters, digits, hyphens or underscores.
+Keep the task bounded and include only permitted project details. Exclude credentials and other projects’ data. Preserve exact supplied text. For `start` and `send` require a nonblank `body` of at most 512 UTF-8 bytes. Ask before changing it. Choose a fresh unique `key` per distinct `start`, `send`, `share`, `group-start` or `group-send` across all peers and groups, using 1–64 ASCII letters, digits, hyphens or underscores.
 
 ## Check the outcome
 
