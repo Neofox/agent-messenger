@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"syscall"
 )
 
 // Session is a concurrent-safe snapshot of one terminal's messaging grants.
@@ -31,7 +32,7 @@ func OpenSession(file, address string, port int, pipe *os.File) (*Session, error
 	if err != nil {
 		return nil, errProfile
 	}
-	s, err := openStore(file)
+	s, err := openStoreWithLock(file, syscall.LOCK_SH)
 	if err != nil {
 		return nil, errProfile
 	}
@@ -56,6 +57,19 @@ func IsInvalidInput(err error) bool { return errors.Is(err, errInput) }
 
 // IsDenied reports whether Call failed an identity or access check.
 func IsDenied(err error) bool { return errors.Is(err, errDenied) }
+
+// InboxCount returns the number of queued messages after verifying read access.
+func (s *Session) InboxCount(ctx context.Context) (int, error) {
+	result, err := s.Call(ctx, "inbox", nil)
+	if err != nil {
+		return 0, err
+	}
+	inbox, ok := result.(inboxResult)
+	if !ok {
+		return 0, errUnavailable
+	}
+	return len(inbox.Items), nil
+}
 
 // Call validates the entire operation before contacting the dashboard.
 // JSON v2 rejects duplicate names and invalid UTF-8. Checking the exact

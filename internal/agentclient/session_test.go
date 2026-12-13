@@ -164,6 +164,33 @@ func TestSessionUnlock(t *testing.T) {
 	}
 }
 
+func TestSessionDirectoryLock(t *testing.T) {
+	path, p := sessionProfile(t, "@alex/nova", 7373)
+	reader, err := openStoreWithLock(path, syscall.LOCK_SH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenSession(path, p.Address, p.Port, passPipe(t, sessionPass)); err != nil {
+		reader.Close()
+		t.Fatal("another reader blocked session unlock")
+	}
+	other := filepath.Join(filepath.Dir(path), "another.age")
+	writer, err := openStore(other)
+	reader.Close()
+	if err == nil {
+		writer.Close()
+		t.Fatal("CLI opened a directory held by a reader")
+	}
+	writer, err = openStore(other)
+	if err != nil {
+		t.Fatal("session retained the directory lock")
+	}
+	defer writer.Close()
+	if _, err := OpenSession(path, p.Address, p.Port, passPipe(t, sessionPass)); err == nil {
+		t.Fatal("session opened during exclusive CLI access")
+	}
+}
+
 func openTestSession(t *testing.T, handler func(http.ResponseWriter, *http.Request, profile)) *Session {
 	t.Helper()
 	var p profile
@@ -258,6 +285,94 @@ func TestSessionOperations(t *testing.T) {
 			data, err := json.Marshal(got)
 			if err != nil || !sameJSON(data, jsontext.Value(want)) || count.Load() != n {
 				t.Fatal("wrong result or request count")
+			}
+		})
+	}
+}
+
+func TestInboxCount(t *testing.T) {
+	const first = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":""}`
+	const reply = `{"threadId":"` + threadID + `","id":"AAAAAAAAAAAAAAAAAAAAAA","from":"@sam/nova","at":"2026-12-13T00:01:00Z","replyTo":"` + messageID + `"}`
+	for _, tc := range []struct {
+		name    string
+		status  int
+		body    string
+		want    int
+		wantErr error
+	}{
+		{"empty", 200, `{"items":[]}`, 0, nil},
+		{"messages", 200, `{"items":[` + first + `,` + reply + `]}`, 2, nil},
+		{"revoked after verification", 403, `{"items":[]}`, 0, errDenied},
+		{"unavailable", 503, `{"items":[]}`, 0, errUnavailable},
+		{"missing", 200, `{}`, 0, errUnavailable},
+		{"null", 200, `{"items":null}`, 0, errUnavailable},
+		{"invalid second item", 200, `{"items":[` + first + `,{}]}`, 0, errUnavailable},
+		{"unexpected body", 200, `{"items":[],"body":"private"}`, 0, errUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			s := openTestSession(t, func(w http.ResponseWriter, r *http.Request, p profile) {
+				data, err := io.ReadAll(r.Body)
+				if err != nil || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+p.Keys["read"] {
+					t.Error("expected read grant")
+				}
+				if requests.Add(1) == 1 {
+					if r.URL.RequestURI() != "/api/client/identity" || string(data) != `{"scope":"read"}` {
+						t.Error("expected read verification")
+					}
+					json.MarshalWrite(w, p.identity)
+					return
+				}
+				if r.URL.RequestURI() != "/api/client/inbox" || string(data) != "{}" {
+					t.Error("expected inbox request")
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			})
+			s.sendKey = ""
+			got, err := s.InboxCount(t.Context())
+			if err != tc.wantErr || got != tc.want || requests.Load() != 2 {
+				t.Fatalf("count %d, error %v, requests %d", got, err, requests.Load())
+			}
+		})
+	}
+}
+
+func TestInboxCountRejectsBeforeContact(t *testing.T) {
+	s := openTestSession(t, func(http.ResponseWriter, *http.Request, profile) { t.Error("contacted dashboard") })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.InboxCount(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal("ignored cancellation")
+	}
+	s.readKey = ""
+	if _, err := s.InboxCount(t.Context()); err != errDenied {
+		t.Fatal("accepted missing read grant")
+	}
+}
+
+func TestInboxCountRequiresReadIdentity(t *testing.T) {
+	for _, name := range []string{"revoked", "wrong ID", "wrong address"} {
+		t.Run(name, func(t *testing.T) {
+			var requests atomic.Int32
+			s := openTestSession(t, func(w http.ResponseWriter, r *http.Request, p profile) {
+				requests.Add(1)
+				if r.URL.Path != "/api/client/identity" {
+					t.Error("queried inbox without verified identity")
+				}
+				switch name {
+				case "revoked":
+					w.WriteHeader(403)
+					return
+				case "wrong ID":
+					p.ID = "cli_" + strings.Repeat("a", 64)
+				case "wrong address":
+					p.Address = "@sam/other"
+				}
+				json.MarshalWrite(w, p.identity)
+			})
+			if _, err := s.InboxCount(t.Context()); err != errDenied || requests.Load() != 1 {
+				t.Fatalf("error %v, requests %d", err, requests.Load())
 			}
 		})
 	}

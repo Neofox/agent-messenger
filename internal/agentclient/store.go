@@ -38,6 +38,10 @@ func private(info os.FileInfo, mode os.FileMode) bool {
 }
 
 func openStore(path string) (*store, error) {
+	return openStoreWithLock(path, syscall.LOCK_EX)
+}
+
+func openStoreWithLock(path string, lock int) (*store, error) {
 	name := filepath.Base(path)
 	if path == "" || strings.HasSuffix(path, "/") || strings.Contains("/"+path+"/", "/../") || name == "." || strings.EqualFold(name, "registry.db") {
 		return nil, errProfile
@@ -71,7 +75,7 @@ func openStore(path string) (*store, error) {
 	}
 	s := &store{root: root, dir: dir, name: name}
 	info, err := dir.Stat()
-	if err != nil || !private(info, os.ModeDir|0700) || syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+	if err != nil || !private(info, os.ModeDir|0700) || syscall.Flock(int(dir.Fd()), lock|syscall.LOCK_NB) != nil {
 		s.Close()
 		return nil, errProfile
 	}

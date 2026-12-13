@@ -164,10 +164,12 @@ func (c client) threads(ctx context.Context, key string) (any, error) {
 	return out, nil
 }
 
+type inboxResult struct {
+	Items []metadata `json:"items"`
+}
+
 func (c client) inbox(ctx context.Context, key string) (any, error) {
-	var out struct {
-		Items []metadata `json:"items"`
-	}
+	var out inboxResult
 	if err := c.post(ctx, "inbox", key, struct{}{}, &out); err != nil {
 		return nil, err
 	}
