@@ -24,26 +24,28 @@ type InboxSignal struct {
 }
 
 // Enforce retention, the requested grant and both queues in one transaction.
-// Only delivery IDs and their direct/group distinction leave the query.
-func (r *Registry) pendingDeliveries(ctx context.Context, key, scope string) ([]dbgen.PendingDeliveriesRow, error) {
+// The owner identifier stays inside the registry as a stable cursor salt.
+func (r *Registry) pendingDeliveries(ctx context.Context, key, scope string) ([]dbgen.PendingDeliveriesRow, string, error) {
+	var ownerID string
 	var rows []dbgen.PendingDeliveriesRow
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		clientID, err := activeClient(ctx, q, key, scope)
+		client, err := activeClientRow(ctx, q, key, scope)
 		if err != nil {
 			return err
 		}
-		rows, err = q.PendingDeliveries(ctx, clientID)
+		ownerID = client.OwnerID
+		rows, err = q.PendingDeliveries(ctx, client.ID)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return rows, nil
+	return rows, ownerID, nil
 }
 
 // InboxCounts reads both totals without advancing progress.
 func (r *Registry) InboxCounts(ctx context.Context, readKey string) (InboxCounts, error) {
-	rows, err := r.pendingDeliveries(ctx, readKey, "read")
+	rows, _, err := r.pendingDeliveries(ctx, readKey, "read")
 	if err != nil {
 		return InboxCounts{}, err
 	}
@@ -60,12 +62,17 @@ func (r *Registry) InboxCounts(ctx context.Context, readKey string) (InboxCounts
 
 // InboxSignal changes even when another delivery replaces an acknowledged one.
 func (r *Registry) InboxSignal(ctx context.Context, listenKey string) (InboxSignal, error) {
-	rows, err := r.pendingDeliveries(ctx, listenKey, "listen")
+	rows, ownerID, err := r.pendingDeliveries(ctx, listenKey, "listen")
 	if err != nil {
 		return InboxSignal{}, err
 	}
 	mac := hmac.New(sha256.New, []byte(listenKey))
-	mac.Write([]byte("agent-messenger/inbox/v1"))
+	// The random owner ID is stable across restarts and absent from the
+	// terminal API. A listen key and known delivery IDs alone are insufficient
+	// to reproduce candidate cursors outside the registry.
+	mac.Write([]byte("agent-messenger/inbox/v1\x00"))
+	mac.Write([]byte(ownerID))
+	mac.Write([]byte{0})
 	// The SQL order is stable. Frame every ID with its namespace and length.
 	var header [9]byte
 	for _, row := range rows {

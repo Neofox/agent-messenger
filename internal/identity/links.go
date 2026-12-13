@@ -13,14 +13,19 @@ type ClientLink struct {
 }
 
 func activeClient(ctx context.Context, q *dbgen.Queries, token, scope string) (string, error) {
+	row, err := activeClientRow(ctx, q, token, scope)
+	return row.ID, err
+}
+
+func activeClientRow(ctx context.Context, q *dbgen.Queries, token, scope string) (dbgen.ActiveAgentRow, error) {
 	row, err := q.ActiveAgent(ctx, dbgen.ActiveAgentParams{TokenDigest: tokenDigest(token), Scope: scope})
 	if err != nil {
-		return "", requiredRow(err)
+		return dbgen.ActiveAgentRow{}, requiredRow(err)
 	}
 	if !clientid.Valid(row.ID) {
-		return "", ErrDenied
+		return dbgen.ActiveAgentRow{}, ErrDenied
 	}
-	return row.ID, nil
+	return row, nil
 }
 
 // ClientStart authenticates and resolves both endpoints under the write lock.

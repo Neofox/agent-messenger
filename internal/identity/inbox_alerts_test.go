@@ -41,6 +41,26 @@ func TestInboxStateEmpty(t *testing.T) {
 	}
 }
 
+// Reusing every client input in two isolated registries must not let a
+// listener reproduce a cursor using only terminal-visible information.
+func TestInboxStateBoundToOwner(t *testing.T) {
+	keys := clientKeys()
+	empty := func() string {
+		t.Helper()
+		r, owners, _ := profileRegistry(t)
+		owner := owners[0]
+		invite := mustInvite(t, r, owner, "reader")
+		agent, err := r.ClaimClient(t.Context(), invite, address(owner.Handle, "reader"), digests(keys))
+		if err != nil || r.ApproveClient(t.Context(), owner.Token, agent.ID, "household") != nil {
+			t.Fatal("client setup failed")
+		}
+		return checkInboxState(t, r, enrollment{Owner: owner, Keys: keys, Agent: agent}, 0, 0)
+	}
+	if empty() == empty() {
+		t.Fatal("same cursor across independent owners")
+	}
+}
+
 func TestInboxStateDirectConsent(t *testing.T) {
 	ctx := t.Context()
 	r, a, b, _ := linkClients(t, false)

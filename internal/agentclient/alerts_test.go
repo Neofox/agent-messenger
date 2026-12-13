@@ -191,8 +191,12 @@ func TestWatchBoundsStalledOutput(t *testing.T) {
 		r, w := io.Pipe()
 		defer w.Close()
 		defer r.Close()
+		started := time.Now()
 		if Run([]string{"-profile", path, "watch"}, in, w, io.Discard) != 1 {
 			t.Error("watch succeeded with a stalled output pipe")
+		}
+		if time.Since(started) != 5*time.Second {
+			t.Error("watch did not bound the stalled write at five seconds")
 		}
 	})
 }
