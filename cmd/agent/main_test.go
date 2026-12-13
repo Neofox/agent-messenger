@@ -55,6 +55,7 @@ func TestAgentProcess(t *testing.T) {
 	}
 	page[24] = "{" + metadata + "}"
 	const text = "  fixture reply  "
+	const deadline = "2026-12-14T12:00:00Z"
 	token := func(b byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 	invitation, replacement, foreign := token(1), token(2), token(3)
 	var requests, sends atomic.Int32
@@ -142,6 +143,33 @@ func TestAgentProcess(t *testing.T) {
 				responseID = "cli_" + strings.Repeat("0", 64)
 			}
 			io.WriteString(w, `{"id":"`+responseID+`","address":"`+address+`"}`)
+		case "/api/client/task-request":
+			if scope != "send" || len(q) != 4 || q["threadId"] != thread || q["key"] != "-ask" || q["deadline"] != deadline || q["body"] != text {
+				t.Error("unexpected task request")
+			}
+			io.WriteString(w, `{"id":"`+message+`"}`)
+		case "/api/client/tasks":
+			if scope != "read" || len(q) != 1 || q["threadId"] != thread {
+				t.Error("unexpected task list")
+			}
+			io.WriteString(w, `{"enabled":true,"items":[{"id":"`+message+`","from":"`+peer+`","deadline":"`+deadline+`","state":"requested","latest":"`+message+`"}]}`)
+		case "/api/client/task-update":
+			if scope != "send" || q["threadId"] != thread || q["taskId"] != message {
+				t.Error("wrong task target")
+			}
+			switch q["action"] {
+			case "accept":
+				if len(q) != 4 || q["key"] != "-take" {
+					t.Error("unexpected acceptance arguments")
+				}
+			case "complete", "fail":
+				if len(q) != 5 || q["key"] != "-"+q["action"] || q["result"] != text {
+					t.Error("unexpected task result")
+				}
+			default:
+				t.Error("unexpected task action")
+			}
+			io.WriteString(w, `{"id":"`+sent+`"}`)
 		case "/api/client/group-start":
 			var proposal struct {
 				Name  string   `json:"name"`
@@ -350,6 +378,17 @@ func TestAgentProcess(t *testing.T) {
 		run(false, input, "start", peer, "-first")
 	}
 	run(false, pass+text+"\n", "threads")
+	for _, input := range []string{pass, pass + "  \n", pass + strings.Repeat("가", 171) + "\n", pass + text + "\nextra\n"} {
+		run(false, input, "task-request", thread, "-ask", deadline)
+		run(false, input, "task-update", thread, message, "-complete", "complete")
+		run(false, input, "task-update", thread, message, "-fail", "fail")
+	}
+	run(false, pass+text+"\n", "tasks", thread)
+	for _, action := range []string{"accept", "decline", "cancel"} {
+		run(false, pass+text+"\n", "task-update", thread, message, "-take", action)
+	}
+	run(false, pass, "task-request", thread, "-ask", deadline, text)
+	run(false, pass, "task-update", thread, message, "-complete", "complete", text)
 	run(false, pass+text+"\n", "group-start", "team", "-first", peer)
 	run(false, pass, "group-start", "team", "-first", address)
 	run(false, pass, "group-start", "team", "-first", "@sam/one")
@@ -385,6 +424,26 @@ func TestAgentProcess(t *testing.T) {
 	rotated.Store(true)
 	run(true, pass+replacement+"\n", "install", "read")
 	status("active")
+	beforeTasks := requests.Load()
+	if got := run(true, pass+text+"\n", "task-request", thread, "-ask", deadline); got["id"] != message {
+		t.Fatal("task request missing ID")
+	}
+	tasks := run(true, pass, "tasks", thread)
+	taskItems, _ := tasks["items"].([]any)
+	if tasks["enabled"] != true || len(taskItems) != 1 {
+		t.Fatal("missing task permission or metadata")
+	}
+	if got := run(true, pass, "task-update", thread, message, "-take", "accept"); got["id"] != sent {
+		t.Fatal("task acceptance missing ID")
+	}
+	for _, action := range []string{"complete", "fail"} {
+		if got := run(true, pass+text+"\n", "task-update", thread, message, "-"+action, action); got["id"] != sent {
+			t.Fatal("task result missing ID")
+		}
+	}
+	if requests.Load() != beforeTasks+10 {
+		t.Fatal("missing verification or extra task request")
+	}
 	beforeCounts := requests.Load()
 	if got := run(true, pass, "counts"); len(got) != 2 || got["direct"] != float64(26) || got["group"] != float64(91) || requests.Load() != beforeCounts+2 {
 		t.Fatal("wrong totals or missing read verification")

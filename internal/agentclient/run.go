@@ -68,7 +68,7 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	if (s.original == nil) != (c.action == "claim") {
 		return nil, errProfile
 	}
-	pass, value, err := readInput(c.action, in, prompt)
+	pass, value, err := c.readInput(in, prompt)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	}
 	scope := "read"
 	switch c.action {
-	case "send", "start", "share", "unshare", "group-start", "group-send", "group-share", "group-unshare":
+	case "send", "start", "share", "unshare", "group-start", "group-send", "group-share", "group-unshare", "task-request", "task-update":
 		scope = "send"
 	}
 	key := p.Keys[scope]
@@ -119,6 +119,16 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	switch c.action {
 	case "threads":
 		return c.threads(ctx, key)
+	case "tasks":
+		return c.tasks(ctx, key, c.args[0])
+	case "task-request":
+		return c.appendMessage(ctx, c.action, key, map[string]string{"threadId": c.args[0], "key": c.args[1], "deadline": c.args[2], "body": value})
+	case "task-update":
+		request := map[string]string{"threadId": c.args[0], "taskId": c.args[1], "key": c.args[2], "action": c.args[3]}
+		if taskNeedsResult(c.args[3]) {
+			request["result"] = value
+		}
+		return c.taskUpdate(ctx, key, request)
 	case "groups":
 		return c.groups(ctx, key)
 	case "group-start":
@@ -276,7 +286,7 @@ func writeWatchLine(out io.Writer, result any) bool {
 }
 
 func (c command) watch(in *os.File, out, prompt io.Writer) int {
-	pass, _, err := readInput(c.action, in, prompt)
+	pass, _, err := c.readInput(in, prompt)
 	var session *Session
 	if err == nil {
 		session, err = loadSession(c.file, c.port, pass)

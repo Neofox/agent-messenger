@@ -31,7 +31,7 @@ func OpenSession(file, address string, port int, pipe *os.File) (*Session, error
 	if err != nil || info.Mode()&(os.ModeNamedPipe|os.ModeSocket) == 0 {
 		return nil, errProfile
 	}
-	pass, _, err := readInput("status", pipe, io.Discard)
+	pass, _, err := (command{action: "status"}).readInput(pipe, io.Discard)
 	if err != nil {
 		return nil, errProfile
 	}
@@ -218,8 +218,20 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if err != nil {
 			return nil, err
 		}
-	case "shares":
+	case "shares", "tasks":
 		if len(a) != 1 || !encoded(a["threadId"], 16) {
+			return nil, errInput
+		}
+	case "task-request":
+		scope = "send"
+		if len(a) != 4 || !encoded(a["threadId"], 16) || !retryID.MatchString(a["key"]) || !validTaskDeadline(a["deadline"]) || !validText(a["body"]) {
+			return nil, errInput
+		}
+	case "task-update":
+		scope = "send"
+		needsResult := taskNeedsResult(a["action"])
+		if !validTaskUpdate(a["threadId"], a["taskId"], a["key"], a["action"]) ||
+			needsResult && (len(a) != 5 || !validText(a["result"])) || !needsResult && len(a) != 4 {
 			return nil, errInput
 		}
 	case "fetch":
@@ -301,6 +313,12 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		return c.appendMessage(ctx, name, key, upload)
 	case "shares":
 		return c.shares(ctx, key, a["threadId"])
+	case "tasks":
+		return c.tasks(ctx, key, a["threadId"])
+	case "task-request":
+		return c.appendMessage(ctx, name, key, a)
+	case "task-update":
+		return c.taskUpdate(ctx, key, a)
 	case "fetch":
 		return c.inlineFetch(ctx, key, a["threadId"], a["id"], a["path"])
 	case "unshare":

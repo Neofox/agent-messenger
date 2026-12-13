@@ -1,0 +1,139 @@
+//go:build (linux && !android) || (darwin && !ios)
+
+package agentclient
+
+import (
+	"encoding/json/v2"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+const (
+	taskDeadline     = "2026-12-14T00:00:00Z"
+	taskRequestJSON  = `{"threadId":"` + threadID + `","key":"-ask","deadline":"` + taskDeadline + `","body":"  check  "}`
+	taskUpdateFields = `"threadId":"` + threadID + `","taskId":"` + messageID + `","key":"-answer"`
+	taskAcceptJSON   = `{` + taskUpdateFields + `,"action":"accept"}`
+	taskCompleteJSON = `{` + taskUpdateFields + `,"action":"complete","result":"  done  "}`
+	taskReceiptJSON  = `{"id":"` + historyOutgoingID + `"}`
+	taskItemJSON     = `{"id":"` + messageID + `","from":"@alex/muse","deadline":"` + taskDeadline + `","state":"requested","latest":"` + messageID + `"}`
+)
+
+func TestTaskCLIArguments(t *testing.T) {
+	for _, action := range []string{"accept", "decline", "cancel", "complete", "fail"} {
+		if _, err := parse([]string{"-profile", "a", "task-update", threadID, messageID, "-k", action}); err != nil {
+			t.Errorf("valid %s rejected", action)
+		}
+	}
+	for _, args := range [][]string{
+		{"tasks"}, {"tasks", threadID + "="}, {"tasks", threadID, messageID},
+		{"task-request", threadID, "-k"}, {"task-request", threadID, "-k", taskDeadline, "text"},
+		{"task-request", threadID, "bad key", taskDeadline}, {"task-request", threadID, "-k", "2026-12-14T00:00:00.0Z"},
+		{"task-update", threadID, messageID, "-k"}, {"task-update", threadID, messageID, "-k", "accept", "text"},
+		{"task-update", threadID, messageID + "=", "-k", "accept"}, {"task-update", threadID, messageID, "", "fail"},
+		{"task-update", threadID, messageID, "-k", "stop"},
+	} {
+		if _, err := parse(append([]string{"-profile", "a"}, args...)); err != errInput {
+			t.Errorf("accepted malformed %s", args[0])
+		}
+	}
+}
+
+func TestTaskArgumentsRejectedBeforeContact(t *testing.T) {
+	s := openTestSession(t, func(http.ResponseWriter, *http.Request, profile) { t.Error("contacted dashboard") })
+	for i, tc := range []struct{ name, args string }{
+		{"tasks", "{}"}, {"tasks", targetJSON}, {"tasks", strings.Replace(historyTarget, threadID, threadID+"=", 1)},
+		{"task-request", sendJSON},
+		{"task-request", strings.Replace(taskRequestJSON, "-ask", "bad key", 1)},
+		{"task-request", strings.Replace(taskRequestJSON, taskDeadline, "2026-12-14T00:00:00+00:00", 1)},
+		{"task-request", strings.Replace(taskRequestJSON, taskDeadline, "2026-12-14T00:00:00.0Z", 1)},
+		{"task-request", strings.Replace(taskRequestJSON, taskDeadline, "2026-02-29T00:00:00Z", 1)},
+		{"task-request", strings.Replace(taskRequestJSON, "check", strings.Repeat("가", 171), 1)},
+		{"task-request", strings.Replace(taskRequestJSON, "check", "", 1)},
+		{"task-request", strings.Replace(taskRequestJSON, "}", `,"enabled":"true"}`, 1)},
+		{"task-update", strings.Replace(taskAcceptJSON, "taskId", "id", 1)},
+		{"task-update", strings.Replace(taskAcceptJSON, "-answer", "", 1)},
+		{"task-update", strings.Replace(taskAcceptJSON, messageID, messageID[:21]+"B", 1)},
+		{"task-update", strings.Replace(taskAcceptJSON, "accept", "approve", 1)},
+		{"task-update", strings.Replace(taskAcceptJSON, "accept", "complete", 1)},
+		{"task-update", strings.Replace(taskAcceptJSON, "accept", "fail", 1)},
+		{"task-update", strings.Replace(taskAcceptJSON, "}", `,"result":null}`, 1)},
+		{"task-update", strings.Replace(taskCompleteJSON, "complete", "accept", 1)},
+		{"task-update", strings.Replace(taskCompleteJSON, "complete", "decline", 1)},
+		{"task-update", strings.Replace(taskCompleteJSON, "complete", "cancel", 1)},
+		{"task-update", strings.Replace(taskCompleteJSON, "done", "", 1)},
+		{"task-update", strings.Replace(taskCompleteJSON, "done", strings.Repeat("가", 171), 1)},
+		{"task-update", strings.Replace(taskCompleteJSON, "result", "body", 1)},
+		{"task-update", strings.Replace(taskCompleteJSON, "}", `,"action":"fail"}`, 1)},
+	} {
+		if out, err := s.Call(t.Context(), tc.name, []byte(tc.args)); out != nil || err != errInput {
+			t.Errorf("%s case %d did not fail locally", tc.name, i)
+		}
+	}
+}
+
+func TestTasksValidateMetadata(t *testing.T) {
+	const page = `{"enabled":true,"items":[` + taskItemJSON + `]}`
+	changed := strings.Replace(page, `"latest":"`+messageID, `"latest":"`+historyOutgoingID, 1)
+	accepted := strings.Replace(changed, "requested", "accepted", 1)
+	other := strings.ReplaceAll(taskItemJSON, messageID, historyOutgoingID)
+	for _, tc := range []struct {
+		name, response string
+		ok             bool
+	}{
+		{"requested", page, true},
+		{"outgoing", strings.Replace(page, "@alex/muse", "@alex/nova", 1), true},
+		{"accepted", accepted, true},
+		{"declined", strings.Replace(changed, "requested", "declined", 1), true},
+		{"completed", strings.Replace(changed, "requested", "completed", 1), true},
+		{"failed", strings.Replace(changed, "requested", "failed", 1), true},
+		{"cancelled", strings.Replace(changed, "requested", "cancelled", 1), true},
+		{"expired before acceptance", strings.Replace(page, "requested", "expired", 1), true},
+		{"stopped after acceptance", strings.NewReplacer("requested", "stopped", "true", "false").Replace(changed), true},
+		{"missing enabled", `{"items":[]}`, false},
+		{"null enabled", `{"enabled":null,"items":[]}`, false},
+		{"null items", `{"enabled":true,"items":null}`, false},
+		{"unknown state", strings.Replace(page, "requested", "approved", 1), false},
+		{"disabled open task", strings.Replace(accepted, "true", "false", 1), false},
+		{"wrong owner", strings.Replace(page, "@alex/", "@sam/", 1), false},
+		{"invalid requester", strings.Replace(page, "@alex/muse", "@alex/Bad", 1), false},
+		{"multiple peers", strings.Replace(page, "]", ","+strings.Replace(other, "@alex/muse", "@alex/other", 1)+"]", 1), false},
+		{"wrong deadline", strings.Replace(page, taskDeadline, "2026-12-14T00:00:00.1Z", 1), false},
+		{"invalid id", strings.Replace(page, messageID, messageID+"=", 1), false},
+		{"invalid latest", strings.Replace(accepted, historyOutgoingID, historyOutgoingID[:21]+"B", 1), false},
+		{"unexplained transition", changed, false},
+		{"missing transition", strings.Replace(page, "requested", "completed", 1), false},
+		{"duplicate task", strings.Replace(page, "]", ","+taskItemJSON+"]", 1), false},
+		{"reused transition", strings.Replace(accepted, "]", ","+other+"]", 1), false},
+		{"leaked result", strings.Replace(page, "}]", `,"result":"private"}]`, 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := historyTestSession(t, "tasks", tc.response)
+			out, err := s.Call(t.Context(), "tasks", []byte(historyTarget))
+			if tc.ok {
+				data, e := json.Marshal(out)
+				if err != nil || e != nil || !sameJSON(data, []byte(tc.response)) {
+					t.Fatal("valid task metadata lost")
+				}
+			} else if err != errUnavailable || out != nil {
+				t.Fatal("malformed task metadata did not fail closed")
+			}
+		})
+	}
+}
+
+func TestTaskWriteReceipts(t *testing.T) {
+	for _, response := range []string{`{"id":"bad"}`, `{"id":"` + messageID + `"}`, `{"id":"` + historyOutgoingID + `","body":"private"}`} {
+		s := openTestSession(t, func(w http.ResponseWriter, r *http.Request, p profile) {
+			if r.URL.Path == "/api/client/identity" {
+				json.MarshalWrite(w, p.identity)
+				return
+			}
+			io.WriteString(w, response)
+		})
+		if out, err := s.Call(t.Context(), "task-update", []byte(taskAcceptJSON)); err != errUnavailable || out != nil {
+			t.Fatal("accepted an invalid transition receipt")
+		}
+	}
+}

@@ -264,6 +264,14 @@ func TestSessionOperations(t *testing.T) {
 	const fields = `"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"`
 	const sendResult = `{"id":"` + messageID + `"}`
 	for _, tc := range []struct{ name, scope, args, result string }{
+		{"tasks", "read", historyTarget, `{"enabled":false,"items":[]}`},
+		{"tasks", "read", historyTarget, `{"enabled":true,"items":[` + taskItemJSON + `]}`},
+		{"task-request", "send", taskRequestJSON, sendResult},
+		{"task-update", "send", taskAcceptJSON, taskReceiptJSON},
+		{"task-update", "send", strings.Replace(taskAcceptJSON, "accept", "cancel", 1), taskReceiptJSON},
+		{"task-update", "send", strings.Replace(taskAcceptJSON, "accept", "decline", 1), taskReceiptJSON},
+		{"task-update", "send", taskCompleteJSON, taskReceiptJSON},
+		{"task-update", "send", strings.Replace(taskCompleteJSON, "complete", "fail", 1), taskReceiptJSON},
 		{"group-start", "send", groupProposalJSON, `{"id":"` + groupID + `"}`},
 		{"group-send", "send", groupSendJSON, sendResult},
 		{"group-send", "send", strings.Replace(groupSendJSON, "}", `,"replyTo":"`+historyOutgoingID+`"}`, 1), sendResult},
@@ -606,6 +614,7 @@ func TestSessionRejectsSubstitutedIdentity(t *testing.T) {
 				json.MarshalWrite(w, p.identity)
 			})
 			for _, op := range []struct{ name, args string }{
+				{"tasks", historyTarget}, {"task-request", taskRequestJSON}, {"task-update", taskAcceptJSON},
 				{"send", sendJSON}, {"group-start", groupProposalJSON}, {"group-send", groupSendJSON}, {"group-read", groupTargetJSON}, {"group-ack", groupTargetJSON},
 			} {
 				if got, err := s.Call(t.Context(), op.name, []byte(op.args)); got != nil || err != errDenied {

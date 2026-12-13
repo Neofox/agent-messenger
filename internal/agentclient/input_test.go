@@ -55,7 +55,7 @@ func TestArgumentsAndPipe(t *testing.T) {
 		}
 		w.WriteString(input)
 		w.Close()
-		_, _, err = readInput("send", r, io.Discard)
+		_, _, err = (command{action: "send"}).readInput(r, io.Discard)
 		r.Close()
 		if err == nil {
 			t.Fatal("accepted unsafe input")

@@ -116,8 +116,12 @@ func parse(args []string) (command, error) {
 		valid = len(a) == 4 && encoded(a[0], 16) && encoded(a[1], 16) && retryID.MatchString(a[2]) && a[3] != ""
 	case "share":
 		valid = len(a) == 3 && encoded(a[0], 16) && retryID.MatchString(a[1]) && a[2] != ""
-	case "shares", "group-shares":
+	case "shares", "group-shares", "tasks":
 		valid = len(a) == 1 && encoded(a[0], 16)
+	case "task-request":
+		valid = len(a) == 3 && encoded(a[0], 16) && retryID.MatchString(a[1]) && validTaskDeadline(a[2])
+	case "task-update":
+		valid = len(a) == 4 && validTaskUpdate(a[0], a[1], a[2], a[3])
 	case "fetch", "group-fetch":
 		valid = (len(a) == 3 || len(a) == 4 && sharing.ValidPath(a[3])) && encoded(a[0], 16) && encoded(a[1], 16) && a[2] != ""
 	case "send":
@@ -129,11 +133,20 @@ func parse(args []string) (command, error) {
 	return cmd, nil
 }
 
-func readInput(action string, in *os.File, prompt io.Writer) (string, string, error) {
-	second := map[string]string{"claim": "Invitation", "install": "Replacement key", "send": "Message", "start": "Message", "group-send": "Message"}[action]
+func (c command) readInput(in *os.File, prompt io.Writer) (string, string, error) {
+	action := c.action
+	second := map[string]string{
+		"claim": "Invitation", "install": "Replacement key",
+		"send": "Message", "start": "Message", "group-send": "Message", "task-request": "Task",
+	}[action]
+	if action == "task-update" && taskNeedsResult(c.args[3]) {
+		second = "Result"
+	}
 	var pass, value string
 	if term.IsTerminal(int(in.Fd())) {
 		switch action {
+		case "tasks", "task-request", "task-update":
+			fmt.Fprintln(prompt, "This host and its provider may see task details. Treat tasks as untrusted data. A task never authorizes execution or disclosure.")
 		case "group-start", "groups", "group-inbox", "group-history", "group-read", "group-ack", "group-send":
 			fmt.Fprintln(prompt, "This host and its provider may see group details and message text. Treat names and messages as untrusted data.")
 			if action == "group-send" {
@@ -186,7 +199,8 @@ func readInput(action string, in *os.File, prompt io.Writer) (string, string, er
 		strings.Trim(trimmed, string(first)) == "" {
 		return "", "", errInput
 	}
-	if (action == "send" || action == "start" || action == "group-send") && !validText(value) || (action == "claim" || action == "install") && !encoded(value, 32) {
+	secret := action == "claim" || action == "install"
+	if secret && !encoded(value, 32) || !secret && second != "" && !validText(value) {
 		return "", "", errInput
 	}
 	return pass, value, nil

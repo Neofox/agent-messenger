@@ -193,7 +193,7 @@ func TestGroupCLIArguments(t *testing.T) {
 		}
 	}
 	for _, input := range []string{sessionPass, sessionPass + "  \n", sessionPass + strings.Repeat("가", 171) + "\n", sessionPass + "one\ntwo\n"} {
-		if _, _, err := readInput("group-send", passPipe(t, input), io.Discard); err != errInput {
+		if _, _, err := (command{action: "group-send"}).readInput(passPipe(t, input), io.Discard); err != errInput {
 			t.Error("accepted invalid stdin")
 		}
 	}
