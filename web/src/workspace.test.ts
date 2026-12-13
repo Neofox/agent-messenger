@@ -1004,7 +1004,7 @@ it("filters delegation and task expiry by either participant without treating un
   expect(activity(events, other)).toEqual([]);
 });
 
-it.each([47, 48, 50])("enables delegation only with room for three posts and always allows disabling (%i posts)", async length => {
+it.each([48, 80])("allows delegation changes in long conversations (%i posts)", async length => {
   const messages = Array.from({ length }, (_, i) => ({ ...received, id: String(i), from: codex }));
   const thread = { ...pair, messages };
   const contact = (enabled: boolean) => ({ ...teamAccount, clients: [{ ...privateLink, thread, delegation: { enabled, items: [] } }] });
@@ -1014,9 +1014,8 @@ it.each([47, 48, 50])("enables delegation only with room for three posts and alw
     const { app } = bound();
     await app.refresh();
     await app.submit(app.snapshot()!, enabled ? disable : enable);
-    const expected = enabled || length === 47;
-    expect(app.snapshot()?.version).toBe(expected ? 4 : 3);
-    expect(requests.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(expected ? 1 : 0);
+    expect(app.snapshot()?.version).toBe(4);
+    expect(requests.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   }
 });
 
@@ -1421,6 +1420,39 @@ it("requires well-formed limits and distinct targets on persistent accounts", as
     { limits: automationLimits, targets: [{ ...automationTarget, scope: "owner" }] },
     { limits: automationLimits, targets: [{ ...automationTarget, stopped: null }] }]) {
     ownerTransport({ ...account, automation });
+    const { app } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+  }
+});
+
+it("validates per-contact type decisions against the signed-in owner's snapshot", async () => {
+  const before = withTasks(off);
+  const after = { ...before, version: 4, clients: [{ ...before.clients[0], blockedTypes: ["question"] }] };
+  const requests = ownerTransport(before)
+    .mockResolvedValueOnce(Response.json(after)).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  const block = { kind: "blockMessageType", type: "question", threadId: pair.id } as const;
+  await app.submit(app.snapshot()!, { ...block, threadId: "unknown" });
+  await app.submit(app.snapshot()!, { ...block, kind: "allowMessageType" });
+  await app.submit(app.snapshot()!, block);
+  expect(app.snapshot()?.clients?.[0].blockedTypes).toEqual(["question"]);
+  await app.submit(app.snapshot()!, block);
+  const posted = requests.mock.calls.filter(([, init]) => init?.method === "POST");
+  expect(posted).toHaveLength(1);
+  expect(JSON.parse(String(posted[0][1]?.body))).toEqual({ ...block, version: 3 });
+});
+
+it("rejects invalid blocked types and validates group history beyond fifty messages", async () => {
+  const messages = Array.from({ length: 80 }, (_, i) => ({ ...post, id: String(i).padStart(21, "0") + "Q" }));
+  const long = { ...teamAccount, groups: [{ ...activeGroup, messages, ownerUnread: 80 }] };
+  ownerTransport(long);
+  const { app } = bound();
+  await app.refresh();
+  expect(app.snapshot()?.groups?.[0].messages).toHaveLength(80);
+  for (const blockedTypes of [["admin"], ["result", "result"], null, true]) {
+    ownerTransport({ ...long, clients: [{ ...privateLink, delegation: off, blockedTypes }] });
     const { app } = bound();
     await app.refresh();
     expect(app.snapshot()).toBeUndefined();

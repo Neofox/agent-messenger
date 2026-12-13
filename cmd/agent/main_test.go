@@ -47,8 +47,8 @@ func TestAgentProcess(t *testing.T) {
 	const peer = "@alex/muse"
 	const audience = "CCCCCCCCCCCCCCCCCCCCCA"
 	const groupEntry = `"groupId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":""`
-	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"internal","kind":"note"`
-	const earlier = `"threadId":"` + thread + `","id":"` + sent + `","from":"` + address + `","to":"` + peer + `","at":"2026-12-12T23:59:00Z","replyTo":"","kind":"request"`
+	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"internal","kind":"note","type":"message"`
+	const earlier = `"threadId":"` + thread + `","id":"` + sent + `","from":"` + address + `","to":"` + peer + `","at":"2026-12-12T23:59:00Z","replyTo":"","kind":"request","type":"message"`
 	page := make([]string, 25)
 	for i := range page {
 		page[i] = "{" + strings.Replace(metadata, message, fmt.Sprintf("%021dA", i), 1) + "}"
@@ -359,7 +359,9 @@ func TestAgentProcess(t *testing.T) {
 			}
 			io.WriteString(w, `{`+shared+`}`)
 		case "/api/client/send":
-			if scope != "send" || len(q) != 4 || q["threadId"] != thread || q["key"] != "-retry" || q["replyTo"] != message || q["body"] != text {
+			ordinary := len(q) == 4 && q["key"] == "-retry"
+			typed := len(q) == 5 && q["key"] == "-ask" && q["type"] == "question"
+			if scope != "send" || !(ordinary || typed) || q["threadId"] != thread || q["replyTo"] != message || q["body"] != text {
 				t.Error("bad linked reply")
 				return
 			}
@@ -551,7 +553,7 @@ func TestAgentProcess(t *testing.T) {
 		t.Fatal("wrong final page or unexpected request count")
 	}
 	entry, _ := items[0].(map[string]any)
-	if len(entry) != 7 || entry["from"] != peer || entry["id"] != sent || entry["kind"] != "note" || entry["origin"] != "internal" {
+	if len(entry) != 8 || entry["type"] != "message" || entry["from"] != peer || entry["id"] != sent || entry["kind"] != "note" || entry["origin"] != "internal" {
 		t.Fatal("unexpected metadata")
 	}
 	notes, _ := run(true, pass, "inbox", "notes")["items"].([]any)
@@ -579,7 +581,7 @@ func TestAgentProcess(t *testing.T) {
 		t.Fatal("expected one history page without an implicit lookup")
 	}
 	entry, _ = items[0].(map[string]any)
-	if len(entry) != 7 || entry["from"] != address || entry["to"] != peer || entry["kind"] != "request" || entry["id"] != sent {
+	if len(entry) != 8 || entry["type"] != "message" || entry["from"] != address || entry["to"] != peer || entry["kind"] != "request" || entry["id"] != sent {
 		t.Fatal("unexpected history fields")
 	}
 	last = run(true, pass, "history", thread, sent)
@@ -587,7 +589,7 @@ func TestAgentProcess(t *testing.T) {
 	if !ok || len(items) != 0 || last["remaining"] != float64(0) || requests.Load() != prior+4 {
 		t.Fatal("expected an empty history page for the oldest cursor")
 	}
-	if got := run(true, pass, "sent", thread, sent); len(got) != 8 || got["from"] != address || got["to"] != peer || got["id"] != sent || got["body"] != "\x1b[0m\u009b\x7f\u202e" || requests.Load() != prior+6 {
+	if got := run(true, pass, "sent", thread, sent); len(got) != 9 || got["type"] != "message" || got["from"] != address || got["to"] != peer || got["id"] != sent || got["body"] != "\x1b[0m\u009b\x7f\u202e" || requests.Load() != prior+6 {
 		t.Fatal("sent did not return exactly the selected note")
 	}
 	saved, err := os.ReadFile(file)
@@ -641,7 +643,11 @@ func TestAgentProcess(t *testing.T) {
 			t.Fatal("lost reply id")
 		}
 	}
-	if sends.Load() != 2 {
+	run(false, pass+text+"\n", "send", thread, "-ask", "approval", message)
+	if run(true, pass+text+"\n", "send", thread, "-ask", "question", message)["id"] != sent {
+		t.Fatal("lost typed reply")
+	}
+	if sends.Load() != 3 {
 		t.Fatal("implicit retry or skipped submission")
 	}
 	work := t.TempDir()

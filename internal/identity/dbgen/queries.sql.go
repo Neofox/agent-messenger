@@ -195,6 +195,24 @@ func (q *Queries) AgentPairs(ctx context.Context, agentID string) ([]VerifiedPai
 	return items, nil
 }
 
+const allowMessageType = `-- name: AllowMessageType :execrows
+DELETE FROM blocked_message_types WHERE thread_id = ? AND owner_id = ? AND kind = ?
+`
+
+type AllowMessageTypeParams struct {
+	ThreadID string
+	OwnerID  string
+	Kind     string
+}
+
+func (q *Queries) AllowMessageType(ctx context.Context, arg AllowMessageTypeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, allowMessageType, arg.ThreadID, arg.OwnerID, arg.Kind)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const appendEvent = `-- name: AppendEvent :exec
 INSERT INTO audit_events (owner_id, at_ns, kind, agent_id, name, scope)
 VALUES (?, ?, ?, ?, ?, ?)
@@ -342,6 +360,56 @@ func (q *Queries) AutomationTargets(ctx context.Context, ownerID string) ([]Auto
 	return items, nil
 }
 
+const blockMessageType = `-- name: BlockMessageType :execrows
+INSERT INTO blocked_message_types (thread_id, owner_id, kind) VALUES (?, ?, ?) ON CONFLICT DO NOTHING
+`
+
+type BlockMessageTypeParams struct {
+	ThreadID string
+	OwnerID  string
+	Kind     string
+}
+
+func (q *Queries) BlockMessageType(ctx context.Context, arg BlockMessageTypeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, blockMessageType, arg.ThreadID, arg.OwnerID, arg.Kind)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const blockedMessageTypes = `-- name: BlockedMessageTypes :many
+SELECT kind FROM blocked_message_types WHERE thread_id = ? AND owner_id = ? ORDER BY kind
+`
+
+type BlockedMessageTypesParams struct {
+	ThreadID string
+	OwnerID  string
+}
+
+func (q *Queries) BlockedMessageTypes(ctx context.Context, arg BlockedMessageTypesParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, blockedMessageTypes, arg.ThreadID, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var kind string
+		if err := rows.Scan(&kind); err != nil {
+			return nil, err
+		}
+		items = append(items, kind)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const cancelGuestInvites = `-- name: CancelGuestInvites :exec
 UPDATE guest_passes SET state = 'closed', invite_digest = NULL, key_digest = NULL, code = ''
 WHERE owner_id = ? AND (?2 = '' OR host_id = ?2)
@@ -461,9 +529,9 @@ WITH candidates AS (
     ORDER BY sequence
     LIMIT 25
 )
-SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, d.attachment, page.kind, page.origin, page.total
+SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, d.attachment, d.message_type, page.kind, page.origin, page.total
 FROM page
-JOIN direct_messages d ON d.sequence = page.sequence
+JOIN typed_direct_messages d ON d.sequence = page.sequence
 JOIN agents sender ON sender.id = d.sender_id
 JOIN owners o ON o.id = sender.owner_id
 ORDER BY d.sequence
@@ -477,17 +545,18 @@ type ClientIncomingParams struct {
 }
 
 type ClientIncomingRow struct {
-	Sequence   int64
-	ThreadID   string
-	ID         string
-	Handle     string
-	Name       string
-	AtNs       int64
-	ReplyTo    string
-	Attachment string
-	Kind       string
-	Origin     string
-	Total      int64
+	Sequence    int64
+	ThreadID    string
+	ID          string
+	Handle      string
+	Name        string
+	AtNs        int64
+	ReplyTo     string
+	Attachment  string
+	MessageType string
+	Kind        string
+	Origin      string
+	Total       int64
 }
 
 // Exact targets (anchors, reads and acknowledgements) may already be
@@ -515,6 +584,7 @@ func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) 
 			&i.AtNs,
 			&i.ReplyTo,
 			&i.Attachment,
+			&i.MessageType,
 			&i.Kind,
 			&i.Origin,
 			&i.Total,
@@ -689,11 +759,11 @@ func (q *Queries) ClientTaskInbox(ctx context.Context, arg ClientTaskInboxParams
 const clientThreadHistory = `-- name: ClientThreadHistory :many
 SELECT d.sequence, d.thread_id, d.id, d.sender_id, sender_owner.handle AS sender_handle,
        sender.name AS sender_name, recipient_owner.handle AS recipient_handle,
-       recipient.name AS recipient_name, d.at_ns, d.reply_to, d.attachment,
+       recipient.name AS recipient_name, d.at_ns, d.reply_to, d.attachment, d.message_type,
        CAST(CASE WHEN d.first_note THEN 'request' WHEN d.reply_to <> '' THEN 'reply'
                  ELSE 'note' END AS TEXT) AS kind,
        COUNT(*) OVER () AS total
-FROM direct_messages d
+FROM typed_direct_messages d
 JOIN agents sender ON sender.id = d.sender_id
 JOIN owners sender_owner ON sender_owner.id = sender.owner_id
 JOIN agents recipient ON recipient.id = CASE WHEN d.sender_id = ?1
@@ -727,6 +797,7 @@ type ClientThreadHistoryRow struct {
 	AtNs            int64
 	ReplyTo         string
 	Attachment      string
+	MessageType     string
 	Kind            string
 	Total           int64
 }
@@ -760,6 +831,7 @@ func (q *Queries) ClientThreadHistory(ctx context.Context, arg ClientThreadHisto
 			&i.AtNs,
 			&i.ReplyTo,
 			&i.Attachment,
+			&i.MessageType,
 			&i.Kind,
 			&i.Total,
 		); err != nil {
@@ -921,8 +993,8 @@ func (q *Queries) CreateCredential(ctx context.Context, arg CreateCredentialPara
 }
 
 const createDirectMessage = `-- name: CreateDirectMessage :exec
-INSERT INTO direct_messages (id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO direct_messages (id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment, kind)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(nullif(CAST(?10 AS TEXT), ''), 'message'))
 `
 
 type CreateDirectMessageParams struct {
@@ -935,6 +1007,7 @@ type CreateDirectMessageParams struct {
 	ReplyTo    string
 	AtNs       int64
 	Attachment string
+	Kind       string
 }
 
 func (q *Queries) CreateDirectMessage(ctx context.Context, arg CreateDirectMessageParams) error {
@@ -948,6 +1021,7 @@ func (q *Queries) CreateDirectMessage(ctx context.Context, arg CreateDirectMessa
 		arg.ReplyTo,
 		arg.AtNs,
 		arg.Attachment,
+		arg.Kind,
 	)
 	return err
 }
@@ -1253,7 +1327,7 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenDigest []byte) error {
 }
 
 const directByID = `-- name: DirectByID :one
-SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment FROM direct_messages WHERE id = ?
+SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment, kind FROM direct_messages WHERE id = ?
 `
 
 func (q *Queries) DirectByID(ctx context.Context, id string) (DirectMessage, error) {
@@ -1270,8 +1344,25 @@ func (q *Queries) DirectByID(ctx context.Context, id string) (DirectMessage, err
 		&i.ReplyTo,
 		&i.AtNs,
 		&i.Attachment,
+		&i.Kind,
 	)
 	return i, err
+}
+
+const directReplyTarget = `-- name: DirectReplyTarget :one
+SELECT id FROM direct_messages WHERE thread_id = ? AND id = ? AND body <> ''
+`
+
+type DirectReplyTargetParams struct {
+	ThreadID string
+	ID       string
+}
+
+func (q *Queries) DirectReplyTarget(ctx context.Context, arg DirectReplyTargetParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, directReplyTarget, arg.ThreadID, arg.ID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const disableAgent = `-- name: DisableAgent :one
@@ -1529,21 +1620,24 @@ func (q *Queries) FetchShareFile(ctx context.Context, arg FetchShareFileParams) 
 }
 
 const groupEntries = `-- name: GroupEntries :many
-SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns, d.attachment,
-       CAST(CASE WHEN CAST(?1 AS INTEGER) THEN d.body ELSE '' END AS TEXT) AS body
+SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns, d.attachment, COUNT(*) OVER () AS total,
+       CAST(CASE WHEN CAST(?1 AS INTEGER) THEN -d.position ELSE d.position END AS INTEGER) AS sort_position,
+       CAST(CASE WHEN CAST(?2 AS INTEGER) THEN d.body ELSE '' END AS TEXT) AS body
 FROM group_messages d JOIN agents a ON a.id = d.sender_id
-WHERE d.group_id = ?2 AND d.position > ?3
-    AND (d.body <> '' OR CAST(?4 AS INTEGER))
-    AND (d.id = ?5 OR ?5 = '')
-    AND (d.position < ?6 OR ?6 = 0)
-    AND (CAST(?7 AS TEXT) = '' OR EXISTS (
+WHERE d.group_id = ?3 AND d.position > ?4
+    AND (d.body <> '' OR CAST(?5 AS INTEGER))
+    AND (d.id = ?6 OR ?6 = '')
+    AND (d.position < ?7 OR ?7 = 0)
+    AND (CAST(?8 AS TEXT) = '' OR EXISTS (
         SELECT 1 FROM group_deliveries x
-        WHERE x.group_id = d.group_id AND x.agent_id = ?7 AND x.position = d.position
+        WHERE x.group_id = d.group_id AND x.agent_id = ?8 AND x.position = d.position
     ))
-ORDER BY d.position
+ORDER BY sort_position
+LIMIT CASE WHEN CAST(?5 AS INTEGER) THEN -1 ELSE 25 END
 `
 
 type GroupEntriesParams struct {
+	NewestFirst    int64
 	IncludeBody    int64
 	GroupID        string
 	JoinedAfter    int64
@@ -1554,20 +1648,23 @@ type GroupEntriesParams struct {
 }
 
 type GroupEntriesRow struct {
-	Position   int64
-	ID         string
-	SenderID   string
-	Name       string
-	ReplyTo    string
-	AtNs       int64
-	Attachment string
-	Body       string
+	Position     int64
+	ID           string
+	SenderID     string
+	Name         string
+	ReplyTo      string
+	AtNs         int64
+	Attachment   string
+	Total        int64
+	SortPosition int64
+	Body         string
 }
 
 // The caller has authorized membership or owner access in this transaction.
 // Only exact reads and owner review select bodies.
 func (q *Queries) GroupEntries(ctx context.Context, arg GroupEntriesParams) ([]GroupEntriesRow, error) {
 	rows, err := q.db.QueryContext(ctx, groupEntries,
+		arg.NewestFirst,
 		arg.IncludeBody,
 		arg.GroupID,
 		arg.JoinedAfter,
@@ -1591,6 +1688,8 @@ func (q *Queries) GroupEntries(ctx context.Context, arg GroupEntriesParams) ([]G
 			&i.ReplyTo,
 			&i.AtNs,
 			&i.Attachment,
+			&i.Total,
+			&i.SortPosition,
 			&i.Body,
 		); err != nil {
 			return nil, err
@@ -2066,8 +2165,12 @@ SELECT CAST(EXISTS (
         ))
         OR (SELECT count(*) FROM direct_messages d
             WHERE d.thread_id = p.id AND d.first_note AND d.sender_id = a.id) <> 1
-        OR (SELECT count(*) FROM direct_messages d WHERE d.thread_id = p.id)
-            > CASE WHEN p.state = 'pending' OR l.stage <> 'approved' THEN 1 ELSE 50 END
+        OR ((p.state = 'pending' OR l.stage <> 'approved') AND EXISTS (
+            SELECT 1 FROM direct_messages d WHERE d.thread_id = p.id AND NOT d.first_note
+        ))
+) OR EXISTS (
+    SELECT 1 FROM blocked_message_types b JOIN client_links l ON l.thread_id = b.thread_id
+    WHERE b.owner_id NOT IN (l.sender_owner, l.receiver_owner) OR l.stage <> 'approved'
 ) OR EXISTS (
     SELECT 1 FROM direct_messages d JOIN pairs p ON p.id = d.thread_id
     WHERE d.sender_id NOT IN (p.initiator_id, p.recipient_id)
@@ -2162,8 +2265,8 @@ SELECT CAST(EXISTS (
         AND (t.id IS NULL OR (e.kind <> 'action_' || t.decision
             AND NOT (e.kind = 'action_approved' AND t.decision = 'withdrawn')))
 ) OR EXISTS (
-    SELECT 1 FROM open_tasks t GROUP BY t.thread_id
-    HAVING sum(t.reserved) + (SELECT count(*) FROM direct_messages d WHERE d.thread_id = t.thread_id) > 50
+    SELECT 1 FROM open_tasks t JOIN blocked_message_types b ON b.thread_id = t.thread_id
+    WHERE b.kind = 'result' OR b.kind = CASE WHEN t.decision = '' THEN 'task' ELSE 'approval' END
 ) AS INTEGER) AS invalid
 `
 
@@ -2340,6 +2443,22 @@ func (q *Queries) MarkProfile(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const messageTypeBlocked = `-- name: MessageTypeBlocked :one
+SELECT count(*) FROM blocked_message_types WHERE thread_id = ? AND kind = ?
+`
+
+type MessageTypeBlockedParams struct {
+	ThreadID string
+	Kind     string
+}
+
+func (q *Queries) MessageTypeBlocked(ctx context.Context, arg MessageTypeBlockedParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, messageTypeBlocked, arg.ThreadID, arg.Kind)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const openClientPairs = `-- name: OpenClientPairs :many
@@ -3855,12 +3974,14 @@ const stopTasks = `-- name: StopTasks :many
 UPDATE tasks SET state = 'stopped'
 WHERE id IN (SELECT id FROM open_tasks WHERE thread_id = ?1)
     AND (CAST(?2 AS INTEGER) = 0 OR decision <> '')
+    AND (CAST(?3 AS INTEGER) = 0 OR decision = '')
 RETURNING id, decision
 `
 
 type StopTasksParams struct {
 	ThreadID      string
 	ApprovalsOnly int64
+	OrdinaryOnly  int64
 }
 
 type StopTasksRow struct {
@@ -3869,7 +3990,7 @@ type StopTasksRow struct {
 }
 
 func (q *Queries) StopTasks(ctx context.Context, arg StopTasksParams) ([]StopTasksRow, error) {
-	rows, err := q.db.QueryContext(ctx, stopTasks, arg.ThreadID, arg.ApprovalsOnly)
+	rows, err := q.db.QueryContext(ctx, stopTasks, arg.ThreadID, arg.ApprovalsOnly, arg.OrdinaryOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -4048,43 +4169,19 @@ func (q *Queries) TaskList(ctx context.Context, threadID string) ([]TaskListRow,
 	return items, nil
 }
 
-const threadCapacity = `-- name: ThreadCapacity :one
-SELECT count(*) AS posts, count(CASE WHEN d.id = ?1 AND d.body <> '' THEN 1 END) AS reply_targets,
-       CAST((SELECT coalesce(sum(t.reserved), 0) FROM open_tasks t WHERE t.thread_id = ?2) AS INTEGER) AS reserved
-FROM direct_messages d WHERE d.thread_id = ?2
-`
-
-type ThreadCapacityParams struct {
-	ReplyTo  string
-	ThreadID string
-}
-
-type ThreadCapacityRow struct {
-	Posts        int64
-	ReplyTargets int64
-	Reserved     int64
-}
-
-func (q *Queries) ThreadCapacity(ctx context.Context, arg ThreadCapacityParams) (ThreadCapacityRow, error) {
-	row := q.db.QueryRowContext(ctx, threadCapacity, arg.ReplyTo, arg.ThreadID)
-	var i ThreadCapacityRow
-	err := row.Scan(&i.Posts, &i.ReplyTargets, &i.Reserved)
-	return i, err
-}
-
 const threadMessages = `-- name: ThreadMessages :many
-SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment FROM direct_messages WHERE thread_id = ? ORDER BY sequence
+SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment, kind, message_type FROM typed_direct_messages WHERE thread_id = ? ORDER BY sequence
 `
 
-func (q *Queries) ThreadMessages(ctx context.Context, threadID string) ([]DirectMessage, error) {
+func (q *Queries) ThreadMessages(ctx context.Context, threadID string) ([]TypedDirectMessage, error) {
 	rows, err := q.db.QueryContext(ctx, threadMessages, threadID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []DirectMessage
+	var items []TypedDirectMessage
 	for rows.Next() {
-		var i DirectMessage
+		var i TypedDirectMessage
 		if err := rows.Scan(
 			&i.Sequence,
 			&i.ID,
@@ -4096,6 +4193,8 @@ func (q *Queries) ThreadMessages(ctx context.Context, threadID string) ([]Direct
 			&i.ReplyTo,
 			&i.AtNs,
 			&i.Attachment,
+			&i.Kind,
+			&i.MessageType,
 		); err != nil {
 			return nil, err
 		}

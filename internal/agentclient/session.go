@@ -258,8 +258,20 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 			return nil, errInput
 		}
 	case "send":
-		validShape := len(a) == 3 || len(a) == 4 && clientapi.ValidID(a["replyTo"])
-		if !validShape || !clientapi.ValidID(a["threadId"]) || !clientapi.ValidMessage(a["key"], a["body"]) {
+		expected := 3
+		if kind, ok := a["type"]; ok {
+			if !clientapi.ValidTextType(kind) {
+				return nil, errInput
+			}
+			expected++
+		}
+		if reply, ok := a["replyTo"]; ok {
+			if !clientapi.ValidID(reply) {
+				return nil, errInput
+			}
+			expected++
+		}
+		if len(a) != expected || !clientapi.ValidID(a["threadId"]) || !clientapi.ValidMessage(a["key"], a["body"]) {
 			return nil, errInput
 		}
 	default:
@@ -310,7 +322,7 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 	case "start":
 		return c.start(ctx, key, a["peer"], a["key"], a["body"])
 	case "send":
-		return c.send(ctx, key, a["threadId"], a["key"], a["body"], a["replyTo"])
+		return c.send(ctx, key, a["threadId"], a["key"], a["body"], a["replyTo"], a["type"])
 	case "share", "group-share":
 		return c.appendMessage(ctx, name, key, upload)
 	case "shares":

@@ -51,7 +51,7 @@ func TestTaskInboxPages(t *testing.T) {
 		}
 		threads = append(threads, thread)
 	}
-	// Each thread reserves capacity for two responses to every open request.
+	// Interleave requests from both contacts in deadline order.
 	var want []any
 	due := time.Now().UTC().Add(time.Hour)
 	for i := range 26 {

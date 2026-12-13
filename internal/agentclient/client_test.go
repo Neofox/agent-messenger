@@ -194,7 +194,7 @@ func TestIncomingPeerAddresses(t *testing.T) {
 			if strings.HasPrefix(peer, "@alex/") {
 				origin = "internal"
 			}
-			fields := `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"` + origin + `","kind":"note"`
+			fields := `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"` + origin + `","kind":"note","type":"message"`
 			if r.URL.Path == "/api/client/read" {
 				io.WriteString(w, `{`+fields+`,"body":"fixture"}`)
 				return

@@ -105,7 +105,7 @@ func TestGroupsRejectUntrustedRoster(t *testing.T) {
 		{"single member", replaced(`,"@alex/one"`, "")},
 		{"inactive", replaced("active", "closed")},
 		{"null unread", replaced(`"unread":1`, `"unread":null`)},
-		{"invalid unread", replaced(`"unread":1`, `"unread":51`)},
+		{"invalid unread", replaced(`"unread":1`, `"unread":-1`)},
 		{"missing audience", list(strings.Replace(groupPending, `,"audience":""`, "", 1))},
 		{"bad audience", replaced(groupAudience, groupAudience[:21]+"B")},
 		{"pending audience", list(strings.Replace(groupPending, `"audience":""`, `"audience":"`+groupAudience+`"`, 1))},
@@ -155,12 +155,17 @@ func TestGroupMessagesRejectMalformedReplies(t *testing.T) {
 }
 
 func TestGroupPageLimits(t *testing.T) {
+	long := `{"items":[` + strings.Replace(groupActive, `"unread":1`, `"unread":250`, 1) + `]}`
+	s := historyTestSession(t, "groups", long)
+	if _, err := s.Call(t.Context(), "groups", []byte("{}")); err != nil {
+		t.Fatal("valid group with many unread posts", err)
+	}
 	items := make([]string, 25)
 	for i := range items {
 		items[i] = "{" + strings.Replace(groupPost, messageID, fmt.Sprintf("%021dA", i), 1) + "}"
 	}
 	const last = "000000000000000000024A"
-	full := `{"items":[` + strings.Join(items, ",") + `],"remaining":25,"next":"` + last + `"}`
+	full := `{"items":[` + strings.Join(items, ",") + `],"remaining":250,"next":"` + last + `"}`
 	for _, tc := range []struct{ name, cursor string }{{"group-history", "before"}, {"group-inbox", "after"}} {
 		s := historyTestSession(t, tc.name, full)
 		out, err := s.Call(t.Context(), tc.name, []byte(groupQuery))
@@ -169,8 +174,8 @@ func TestGroupPageLimits(t *testing.T) {
 			t.Fatal("expected one full page and continuation")
 		}
 		withCursor := `{` + groupRef + `,"` + tc.cursor + `":"` + messageID + `"}`
-		if got, err := s.Call(t.Context(), tc.name, []byte(withCursor)); got != nil || err != errUnavailable {
-			t.Fatal("count must exclude anchor")
+		if got, err := s.Call(t.Context(), tc.name, []byte(withCursor)); got == nil || err != nil {
+			t.Fatal("valid continuation with many posts")
 		}
 	}
 }

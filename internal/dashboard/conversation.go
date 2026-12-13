@@ -21,13 +21,15 @@ type Thread struct {
 }
 
 type ClientConversation struct {
-	Delegation *identity.TaskList `json:"delegation,omitempty"`
-	Local      string             `json:"local"`
-	Peer       string             `json:"peer"`
-	Thread     Thread             `json:"thread"`
+	BlockedTypes []string           `json:"blockedTypes,omitempty"`
+	Delegation   *identity.TaskList `json:"delegation,omitempty"`
+	Local        string             `json:"local"`
+	Peer         string             `json:"peer"`
+	Thread       Thread             `json:"thread"`
 }
 
 type Message struct {
+	Type       string    `json:"type,omitempty"`
 	Expired    bool      `json:"expired,omitzero"`
 	Attachment string    `json:"attachment,omitempty"`
 	ID         string    `json:"id"`
@@ -64,7 +66,7 @@ func (s *Service) clientConversations(ctx context.Context, owner string) ([]Clie
 		if err != nil {
 			return nil, err
 		}
-		clients[i] = ClientConversation{Local: view.Local, Peer: view.Peer, Thread: thread, Delegation: view.Delegation}
+		clients[i] = ClientConversation{Local: view.Local, Peer: view.Peer, Thread: thread, Delegation: view.Delegation, BlockedTypes: view.BlockedTypes}
 	}
 	return clients, nil
 }
@@ -87,6 +89,9 @@ func projectThread(view identity.Thread, firstID, firstAddress, secondID, second
 		thread.Messages[i] = Message{
 			ID: m.ID, From: from, Body: m.Body, ReplyTo: m.ReplyTo,
 			At: m.At, Attachment: m.Attachment, Expired: m.Body == "",
+		}
+		if m.Body != "" && m.Type != "message" {
+			thread.Messages[i].Type = m.Type
 		}
 	}
 	return thread, nil

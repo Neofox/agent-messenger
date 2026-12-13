@@ -337,7 +337,7 @@ func TestGroupProgressAndRejoin(t *testing.T) {
 
 func TestGroupLimitsAndPagination(t *testing.T) {
 	ctx := t.Context()
-	r, a, b, c, _ := groupClients(t)
+	r, a, b, c, profile := groupClients(t)
 	peers := []enrollment{b, c}
 	for i := range 6 {
 		peers = append(peers, projectClient(t, r, a.Owner, fmt.Sprintf("peer%d", i), "kite"))
@@ -364,12 +364,12 @@ func TestGroupLimitsAndPagination(t *testing.T) {
 	denyPost(t, r, a.Keys.Send, g, "!", "body", "")
 	var ids []string
 	body := strings.Repeat("é", 256)
-	for i := range 50 {
+	for i := range 75 {
 		ids = append(ids, postGroup(t, r, a, g, fmt.Sprint(i), body, ""))
 	}
-	denyPost(t, r, a.Keys.Send, g, "50", "too many", "")
-	if postGroup(t, r, a, g, "49", body, "") != ids[49] {
-		t.Fatal("retry at cap")
+	manageGroup(t, r, a, "markGroupRead", id, ids[74])
+	if postGroup(t, r, a, g, "74", body, "") != ids[74] {
+		t.Fatal("retry on long history")
 	}
 	for _, inbox := range []bool{true, false} {
 		list := r.GroupInbox
@@ -378,16 +378,30 @@ func TestGroupLimitsAndPagination(t *testing.T) {
 			slices.Reverse(ids)
 		}
 		page, err := list(ctx, b.Keys.Read, id, "")
-		if err != nil || len(page.Items) != 25 || page.Remaining != 25 || page.Next != ids[24] || page.Items[0].ID != ids[0] {
+		if err != nil || len(page.Items) != 25 || page.Remaining != 50 || page.Next != ids[24] || page.Items[0].ID != ids[0] {
 			t.Fatal("first page", err)
 		}
 		if inbox && r.GroupAck(ctx, b.Keys.Read, id, page.Next) != nil {
 			t.Fatal("ack anchor")
 		}
 		page, err = list(ctx, b.Keys.Read, id, page.Next)
-		if err != nil || len(page.Items) != 25 || page.Remaining != 0 || page.Next != "" || page.Items[0].ID != ids[25] || page.Items[24].ID != ids[49] {
+		if err != nil || len(page.Items) != 25 || page.Remaining != 25 || page.Next != ids[49] || page.Items[0].ID != ids[25] || page.Items[24].ID != ids[49] {
 			t.Fatal("second page", err)
 		}
+		page, err = list(ctx, b.Keys.Read, id, page.Next)
+		if err != nil || len(page.Items) != 25 || page.Remaining != 0 || page.Next != "" || page.Items[0].ID != ids[50] || page.Items[24].ID != ids[74] {
+			t.Fatal("third page", err)
+		}
+	}
+	manageGroup(t, r, a, "removeMember", id, c.Agent.Address)
+	manageGroup(t, r, a, "addMember", id, c.Agent.Address)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r = profile.reopen(t)
+	denyGroupTarget(t, r, c.Keys.Read, id, ids[0])
+	if group := oneGroup(t, r, c); group.Unread != 0 {
+		t.Fatal("rejoining exposed old deliveries")
 	}
 }
 

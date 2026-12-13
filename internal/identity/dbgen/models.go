@@ -71,6 +71,12 @@ type AutomationTarget struct {
 	Label   string
 }
 
+type BlockedMessageType struct {
+	ThreadID string
+	OwnerID  string
+	Kind     string
+}
+
 type ClientAck struct {
 	ClientID  string
 	MessageID string
@@ -102,6 +108,7 @@ type DirectMessage struct {
 	ReplyTo    string
 	AtNs       int64
 	Attachment string
+	Kind       string
 }
 
 type GroupAck struct {
@@ -215,7 +222,6 @@ type OpenTask struct {
 	ThreadID    string
 	SenderID    string
 	RecipientID string
-	Reserved    int64
 }
 
 type Owner struct {
@@ -394,6 +400,21 @@ type TerminalProject struct {
 	AgentID string
 	OwnerID string
 	Project string
+}
+
+type TypedDirectMessage struct {
+	Sequence    int64
+	ID          string
+	ThreadID    string
+	SenderID    string
+	RequestKey  string
+	FirstNote   bool
+	Body        string
+	ReplyTo     string
+	AtNs        int64
+	Attachment  string
+	Kind        string
+	MessageType string
 }
 
 type VerifiedPair struct {

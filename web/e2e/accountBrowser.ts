@@ -634,15 +634,15 @@ async function clientsFlow(setup: string) {
   await page.keyboard.press("Escape");
   await expect(button(page, "Disconnect")).toBeFocused();
 
-  stage = "terminal thread limit";
-  const full = Array.from({ length: 50 }, (_, index) => ({ ...msg, id: String(index) }));
-  snapshot.clients[0].thread.messages = full;
-  snapshot.clients[1].thread.messages = full.map(item => ({ ...item, from: remote }));
+  stage = "long terminal thread";
+  const history = Array.from({ length: 80 }, (_, index) => ({ ...msg, id: String(index) }));
+  snapshot.clients[0].thread.messages = history;
+  snapshot.clients[1].thread.messages = history.map(item => ({ ...item, from: remote }));
   snapshot.version++;
   await refreshData(page);
   for (const target of [address, remote]) {
     await pick(target);
-    await expect(page.getByText(/full.*terminal/i)).toBeVisible();
+    await expect(page.getByText("80 messages", { exact: true })).toBeVisible();
     await expect(button(page, "Disconnect")).toBeVisible();
     await readOnly();
   }

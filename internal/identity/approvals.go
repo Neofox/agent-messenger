@@ -194,7 +194,7 @@ func liveApproval(ctx context.Context, q *dbgen.Queries, contact dbgen.TaskConta
 }
 
 // DecideApproval records a single owner decision. It never posts on behalf
-// of the executor or consumes the remaining receipt slot.
+// of the executor.
 func (r *Registry) DecideApproval(ctx context.Context, ownerToken, threadID, taskID, decision string) error {
 	return r.write(ctx, func(q *dbgen.Queries) error {
 		owner, err := lookupOwner(ctx, q, ownerToken)

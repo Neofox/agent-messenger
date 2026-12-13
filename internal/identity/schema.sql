@@ -66,6 +66,8 @@ CREATE TABLE direct_messages (
     reply_to TEXT NOT NULL CHECK (typeof(reply_to) = 'text'),
     at_ns INTEGER NOT NULL CHECK (typeof(at_ns) = 'integer'),
     attachment TEXT NOT NULL DEFAULT '' CHECK (attachment IN ('', 'file', 'folder', 'removed')),
+    kind TEXT NOT NULL DEFAULT 'message' CHECK (kind IN ('message','question','proposal','notification')),
+    CHECK (kind = 'message' OR (NOT first_note AND attachment = '')),
     CHECK (body <> '' OR (reply_to = '' AND attachment = '')),
     CHECK (attachment = '' OR (NOT first_note AND reply_to = '' AND (
         (attachment IN ('file', 'removed') AND body = 'Shared a file.') OR
@@ -259,7 +261,7 @@ CREATE TABLE project_groups (
     request_key TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','active','closed')),
     audience TEXT NOT NULL DEFAULT '',
-    owner_read INTEGER NOT NULL DEFAULT 0 CHECK (owner_read BETWEEN 0 AND 50),
+    owner_read INTEGER NOT NULL DEFAULT 0 CHECK (owner_read >= 0),
     CHECK ((state = 'active' AND length(audience) = 22) OR (state <> 'active' AND audience = '')),
     UNIQUE (proposer_id, request_key),
     FOREIGN KEY (owner_id, project) REFERENCES projects(owner_id, name)
@@ -274,13 +276,13 @@ CREATE TABLE group_members (
     agent_id TEXT NOT NULL REFERENCES agents(id),
     original BOOLEAN NOT NULL CHECK (original IN (0,1)),
     present BOOLEAN NOT NULL DEFAULT 1 CHECK (present IN (0,1)),
-    joined_after INTEGER NOT NULL CHECK (typeof(joined_after) = 'integer' AND joined_after BETWEEN 0 AND 50),
+    joined_after INTEGER NOT NULL CHECK (typeof(joined_after) = 'integer' AND joined_after >= 0),
     PRIMARY KEY (group_id, agent_id)
 );
 
 CREATE TABLE group_messages (
     group_id TEXT NOT NULL,
-    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 50),
+    position INTEGER NOT NULL CHECK (position >= 1),
     id TEXT NOT NULL UNIQUE,
     sender_id TEXT NOT NULL,
     request_key TEXT NOT NULL,
@@ -312,6 +314,13 @@ CREATE TABLE group_acks (
 ) STRICT;
 
 -- Permission belongs to this approved contact, never to a reusable address.
+CREATE TABLE blocked_message_types (
+    thread_id TEXT NOT NULL REFERENCES client_links(thread_id),
+    owner_id TEXT NOT NULL REFERENCES owners(id),
+    kind TEXT NOT NULL CHECK (kind IN ('message','question','proposal','notification','task','approval','result')),
+    PRIMARY KEY (thread_id, owner_id, kind)
+) STRICT;
+
 CREATE TABLE task_permissions (
     thread_id TEXT PRIMARY KEY NOT NULL REFERENCES client_links(thread_id)
 ) STRICT;
@@ -338,6 +347,16 @@ CREATE TABLE tasks (
 ) STRICT;
 
 CREATE INDEX task_deadlines ON tasks(deadline_ns) WHERE state IN ('requested','accepted');
+
+-- Only an actual workflow record can label a delivery as a task,
+-- approval or result. Never infer a workflow from text or a reply target.
+CREATE VIEW typed_direct_messages AS
+SELECT d.*, CAST(CASE
+    WHEN d.id = t.final_id AND t.state IN ('completed','failed') THEN 'result'
+    WHEN t.decision <> '' THEN 'approval'
+    WHEN t.id IS NOT NULL THEN 'task'
+    ELSE d.kind END AS TEXT) AS message_type
+FROM direct_messages d LEFT JOIN tasks t ON d.id = t.id OR d.id = t.accepted_id OR d.id = t.final_id;
 
 CREATE VIEW task_status AS
 SELECT t.*, CAST(CASE
@@ -388,8 +407,7 @@ WHERE t.decision <> '';
 
 CREATE VIEW open_tasks AS
 SELECT t.id, t.deadline_ns, t.decision, d.thread_id, d.sender_id,
-       CAST(CASE WHEN p.initiator_id = d.sender_id THEN p.recipient_id ELSE p.initiator_id END AS TEXT) AS recipient_id,
-       CAST(CASE t.state WHEN 'requested' THEN 2 ELSE 1 END AS INTEGER) AS reserved
+       CAST(CASE WHEN p.initiator_id = d.sender_id THEN p.recipient_id ELSE p.initiator_id END AS TEXT) AS recipient_id
 FROM tasks t JOIN direct_messages d ON d.id = t.id
 JOIN pairs p ON p.id = d.thread_id
 WHERE t.state IN ('requested','accepted');

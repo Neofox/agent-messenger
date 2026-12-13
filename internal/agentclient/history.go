@@ -9,7 +9,6 @@ type historyItem struct {
 }
 
 func (c client) history(ctx context.Context, key, thread, before string) (any, error) {
-	const threadLimit = 50
 	in := struct {
 		ThreadID string `json:"threadId"`
 		Before   string `json:"before,omitzero"`
@@ -18,12 +17,8 @@ func (c client) history(ctx context.Context, key, thread, before string) (any, e
 	if err := c.post(ctx, "history", key, in, &page); err != nil {
 		return nil, err
 	}
-	maximum := threadLimit
-	if before != "" {
-		maximum--
-	}
 	var peer string
-	return page.validate(before, maximum, func(m historyItem) (string, bool) {
+	return page.validate(before, func(m historyItem) (string, bool) {
 		if m.ThreadID != thread || !m.messageMetadata.valid() {
 			return "", false
 		}
@@ -33,7 +28,7 @@ func (c client) history(ctx context.Context, key, thread, before string) (any, e
 		} else if m.To != c.local {
 			return "", false
 		}
-		if !c.validPeer(other) || peer != "" && peer != other {
+		if !c.validMessagePeer(other, m.Type) || peer != "" && peer != other {
 			return "", false
 		}
 		peer = other
@@ -49,7 +44,7 @@ func (c client) sent(ctx context.Context, key, thread, id string) (any, error) {
 	if err := c.post(ctx, "sent", key, messageTarget{ThreadID: thread, ID: id}, &out); err != nil {
 		return nil, err
 	}
-	if out.ThreadID != thread || out.ID != id || out.From != c.local || !c.validPeer(out.To) ||
+	if out.ThreadID != thread || out.ID != id || out.From != c.local || !c.validMessagePeer(out.To, out.Type) ||
 		!out.messageMetadata.valid() || !out.Attachment.validBody(out.Body) {
 		return nil, errUnavailable
 	}

@@ -62,6 +62,7 @@ type ClientConversation struct {
 	LocalID, PeerID string
 	Thread          Thread
 	Delegation      *TaskList
+	BlockedTypes    []string
 }
 
 // ClientConversations includes pending owner reviews and accepted conversations.
@@ -89,6 +90,12 @@ func (r *Registry) ClientConversations(ctx context.Context, ownerToken string) (
 				return err
 			}
 			view := ClientConversation{Local: local, Peer: peer, LocalID: localID, PeerID: peerID, Thread: thread}
+			if pair.State == "active" {
+				view.BlockedTypes, err = q.BlockedMessageTypes(ctx, dbgen.BlockedMessageTypesParams{ThreadID: pair.ID, OwnerID: owner.ID})
+				if err != nil {
+					return err
+				}
+			}
 			if pair.State == "active" && pair.SenderOwner == pair.ReceiverOwner {
 				contact, err := q.TaskContactByID(ctx, pair.ID)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -116,7 +123,7 @@ func (r *Registry) ClientConversations(ctx context.Context, ownerToken string) (
 type ClientMessage struct {
 	Attachment                        string `json:"attachment,omitempty"`
 	ThreadID, ID, From, ReplyTo, Body string
-	Kind, Origin                      string
+	Kind, Origin, Type                string
 	At                                time.Time
 }
 
@@ -199,7 +206,7 @@ func (r *Registry) ClientRead(ctx context.Context, readKey, threadID, id string)
 func incomingMetadata(row dbgen.ClientIncomingRow) ClientMessage {
 	return ClientMessage{
 		ThreadID: row.ThreadID, ID: row.ID, From: address(row.Handle, row.Name),
-		At: time.Unix(0, row.AtNs).UTC(), ReplyTo: row.ReplyTo, Kind: row.Kind, Origin: row.Origin, Attachment: row.Attachment,
+		At: time.Unix(0, row.AtNs).UTC(), ReplyTo: row.ReplyTo, Kind: row.Kind, Type: row.MessageType, Origin: row.Origin, Attachment: row.Attachment,
 	}
 }
 

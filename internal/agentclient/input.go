@@ -131,7 +131,20 @@ func parse(args []string) (command, error) {
 	case "fetch", "group-fetch":
 		valid = (len(a) == 3 || len(a) == 4 && sharing.ValidPath(a[3])) && clientapi.ValidID(a[0]) && clientapi.ValidID(a[1]) && a[2] != ""
 	case "send":
-		valid = (len(a) == 2 || len(a) == 3 && clientapi.ValidID(a[2])) && clientapi.ValidID(a[0]) && clientapi.ValidRetryKey(a[1])
+		// A type name and a canonical reply ID cannot be confused.
+		if len(a) >= 2 && len(a) <= 4 && clientapi.ValidID(a[0]) && clientapi.ValidRetryKey(a[1]) {
+			cmd.fields = map[string]string{}
+			tail := a[2:]
+			if len(tail) > 0 && clientapi.ValidTextType(tail[0]) {
+				cmd.fields["type"] = tail[0]
+				tail = tail[1:]
+			}
+			if len(tail) == 1 && clientapi.ValidID(tail[0]) {
+				cmd.fields["replyTo"] = tail[0]
+				tail = tail[1:]
+			}
+			valid = len(tail) == 0
+		}
 	}
 	if !valid {
 		return command{}, errInput

@@ -160,7 +160,7 @@ function GroupDetails(props: Props & { group: OwnerGroup }) {
     </div>
     <Show when={pending()} fallback={<>
       <div class={g.history}>
-        <h3>Messages · {props.group.messages.length} of 50</h3>
+        <h3>Messages · {props.group.messages.length}</h3>
         <Show when={props.group.ownerUnread > 0 && props.snapshot} keyed>{markButton}</Show>
         <p>{props.group.ownerUnread} unread by you · {props.group.agentUnread} unread by agents</p>
       </div>

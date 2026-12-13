@@ -69,6 +69,7 @@ type Event struct {
 }
 
 type Action struct {
+	Type      string                    `json:"type,omitempty"`
 	PassID    string                    `json:"passId,omitempty"`
 	Limits    identity.AutomationLimits `json:"limits,omitzero"`
 	Target    string                    `json:"target,omitempty"`
@@ -131,6 +132,9 @@ func (a Action) valid(persistent bool) bool {
 	case "pauseProject", "resumeProject":
 		want.Project = a.Project
 		valid = persistent && a.Project != ""
+	case "allowMessageType", "blockMessageType":
+		want.ThreadID, want.Type = a.ThreadID, a.Type
+		valid = persistent && clientapi.ValidID(a.ThreadID) && clientapi.ValidMessageType(a.Type)
 	case "enableDelegation", "disableDelegation":
 		want.ThreadID = a.ThreadID
 		valid = persistent && clientapi.ValidID(a.ThreadID)
@@ -355,6 +359,8 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 		handoff = &Handoff{Kind: action.Kind, Address: g.Host, PassID: g.ID, Secret: g.Secret}
 	case "approveGuest", "revokeGuest":
 		err = s.registry.ReviewGuest(ctx, token, action.PassID, action.Kind == "approveGuest")
+	case "allowMessageType", "blockMessageType":
+		err = s.registry.SetMessageType(ctx, token, action.ThreadID, action.Type, action.Kind == "allowMessageType")
 	case "enableDelegation", "disableDelegation":
 		err = s.registry.SetDelegation(ctx, token, action.ThreadID, action.Kind == "enableDelegation")
 	case "setAutomationLimits":

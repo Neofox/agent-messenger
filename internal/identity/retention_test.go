@@ -177,7 +177,7 @@ func TestRetentionDirect(t *testing.T) {
 		}
 	}
 	checkInboxPage(t, r, b, "all", "", nil, "", 0)
-	checkHistory(t, r, b.Keys.Read, thread, "", []HistoryItem{{ThreadID: thread, ID: reply, From: b.Agent.Address, To: a.Agent.Address, Kind: "reply", ReplyTo: first.ID, At: first.At}}, "", 0)
+	checkHistory(t, r, b.Keys.Read, thread, "", []HistoryItem{{ThreadID: thread, ID: reply, From: b.Agent.Address, To: a.Agent.Address, Type: "message", Kind: "reply", ReplyTo: first.ID, At: first.At}}, "", 0)
 	if got, err := r.ClientRead(ctx, a.Keys.Read, thread, reply); err != nil || got.Body != "still here" || got.ReplyTo != first.ID {
 		t.Fatal("lost live reply", got, err)
 	}
@@ -208,8 +208,8 @@ func TestRetentionDirect(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := r.SendDirect(ctx, a.Keys.Send, thread, "full", "live", ""); err != ErrDenied {
-		t.Fatal("expired posts freed slots")
+	if _, err := r.SendDirect(ctx, a.Keys.Send, thread, "later", "live", ""); err != nil {
+		t.Fatal("expired posts blocked a new send")
 	}
 }
 
@@ -308,7 +308,7 @@ func TestRetentionGroup(t *testing.T) {
 	for i := 3; i < 50; i++ {
 		postGroup(t, r, a, g, strconv.Itoa(i), "another", "")
 	}
-	denyPost(t, r, a.Keys.Send, g, "full", "another", "")
+	postGroup(t, r, a, g, "later", "another", "")
 }
 
 func TestRetentionFiles(t *testing.T) {

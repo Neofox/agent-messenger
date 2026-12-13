@@ -4,6 +4,7 @@ package agentclient
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -88,6 +89,10 @@ func TestTaskArgumentsRejectedBeforeContact(t *testing.T) {
 
 func TestTasksValidateMetadata(t *testing.T) {
 	const page = `{"enabled":true,"items":[` + taskItemJSON + `]}`
+	many := make([]string, 80)
+	for i := range many {
+		many[i] = strings.ReplaceAll(taskItemJSON, messageID, fmt.Sprintf("%021dA", i))
+	}
 	changed := strings.Replace(page, `"latest":"`+messageID, `"latest":"`+historyOutgoingID, 1)
 	accepted := strings.Replace(changed, "requested", "accepted", 1)
 	other := strings.ReplaceAll(taskItemJSON, messageID, historyOutgoingID)
@@ -103,6 +108,7 @@ func TestTasksValidateMetadata(t *testing.T) {
 		ok             bool
 	}{
 		{"requested", page, true},
+		{"long conversation", strings.Replace(page, taskItemJSON, strings.Join(many, ","), 1), true},
 		{"review", approval("requested", "review"), true},
 		{"pending", approval("accepted", "pending"), true},
 		{"approved", approval("accepted", "approved"), true},

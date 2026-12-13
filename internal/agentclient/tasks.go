@@ -123,7 +123,7 @@ func (c client) tasks(ctx context.Context, key, thread string) (any, error) {
 	if err := c.post(ctx, "tasks", key, map[string]string{"threadId": thread}, &out); err != nil {
 		return nil, err
 	}
-	if out.Enabled == nil || out.Items == nil || len(out.Items) > 50 {
+	if out.Enabled == nil || out.Items == nil {
 		return nil, errUnavailable
 	}
 	seen := taskMessages{}

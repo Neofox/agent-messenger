@@ -112,7 +112,7 @@ func TestGroupShareDelivery(t *testing.T) {
 	postGroup(t, r, b, g, "reply", "Thanks", id)
 }
 
-func TestGroupSharePostQuota(t *testing.T) {
+func TestGroupShareOnLongHistory(t *testing.T) {
 	r, a, b, _, _ := groupClients(t)
 	g := activeGroup(t, r, a, b)
 	u := groupFile(g, "first", []byte("private"))
@@ -120,9 +120,9 @@ func TestGroupSharePostQuota(t *testing.T) {
 	for i := range 49 {
 		postGroup(t, r, b, g, fmt.Sprint(i), "body", "")
 	}
-	denyGroupShare(t, r, a.Keys.Send, groupFile(g, "extra", []byte{}))
+	mustGroupShare(t, r, a, groupFile(g, "extra", []byte{}))
 	if mustGroupShare(t, r, a, u) != id {
-		t.Fatal("retry at post cap")
+		t.Fatal("retry after many posts")
 	}
 }
 

@@ -186,3 +186,18 @@
 @media (max-width: 50em) {
   .picker { max-height: max(14rem, 36dvh); overflow-y: auto; }
 }
+
+.permissions { margin-inline: var(--pad); padding-block-start: 12px; }
+.permissions summary { cursor: pointer; padding-block: 12px; font-size: .9375rem; font-weight: 620; }
+.permissions ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.permissions li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 6px;
+  border-block-start: 1px solid var(--line);
+  font-size: .875rem;
+}
+.permissions button { min-block-size: 44px; }

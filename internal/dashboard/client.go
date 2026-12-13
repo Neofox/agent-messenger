@@ -146,6 +146,7 @@ type clientCommand struct {
 		Body string `json:"body"`
 	}
 	send struct {
+		Type     string `json:"type"`
 		ThreadID string `json:"threadId"`
 		Key      string `json:"key"`
 		Body     string `json:"body"`
@@ -211,7 +212,8 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 	case "start":
 		return decode(&c.start) && c.start.Peer != "" && clientapi.ValidMessage(c.start.Key, c.start.Body)
 	case "send":
-		return decode(&c.send) && c.send.ThreadID != "" && clientapi.ValidMessage(c.send.Key, c.send.Body)
+		c.send.Type = "message"
+		return decode(&c.send) && clientapi.ValidTextType(c.send.Type) && c.send.ThreadID != "" && clientapi.ValidMessage(c.send.Key, c.send.Body)
 	}
 	return c.group.decode(route, decode)
 }
@@ -226,6 +228,7 @@ type clientMetadata struct {
 	Attachment string    `json:"attachment,omitempty"`
 	Origin     string    `json:"origin"`
 	Kind       string    `json:"kind"`
+	Type       string    `json:"type"`
 	ThreadID   string    `json:"threadId"`
 	ID         string    `json:"id"`
 	From       string    `json:"from"`
@@ -235,7 +238,7 @@ type clientMetadata struct {
 
 func metadata(m identity.ClientMessage) clientMetadata {
 	return clientMetadata{
-		Origin: m.Origin, Kind: m.Kind, ThreadID: m.ThreadID, ID: m.ID,
+		Origin: m.Origin, Kind: m.Kind, Type: m.Type, ThreadID: m.ThreadID, ID: m.ID,
 		From: m.From, At: m.At, ReplyTo: m.ReplyTo, Attachment: m.Attachment,
 	}
 }
@@ -247,6 +250,7 @@ type historyEntry struct {
 	From       string    `json:"from"`
 	To         string    `json:"to"`
 	Kind       string    `json:"kind"`
+	Type       string    `json:"type"`
 	At         time.Time `json:"at"`
 	ReplyTo    string    `json:"replyTo"`
 	Attachment string    `json:"attachment,omitempty"`
@@ -255,7 +259,7 @@ type historyEntry struct {
 func historyMetadata(m identity.HistoryItem) historyEntry {
 	return historyEntry{
 		ThreadID: m.ThreadID, ID: m.ID, From: m.From, To: m.To,
-		Kind: m.Kind, At: m.At, ReplyTo: m.ReplyTo, Attachment: m.Attachment,
+		Kind: m.Kind, Type: m.Type, At: m.At, ReplyTo: m.ReplyTo, Attachment: m.Attachment,
 	}
 }
 
@@ -443,7 +447,7 @@ func (s *Service) runClientLocked(ctx context.Context, token string, c clientCom
 			Body string `json:"body"`
 		}{metadata(m), m.Body}, nil
 	case "send":
-		id, err := s.registry.SendDirect(ctx, token, c.send.ThreadID, c.send.Key, c.send.Body, c.send.ReplyTo)
+		id, err := s.registry.SendTypedDirect(ctx, token, c.send.ThreadID, c.send.Key, c.send.Body, c.send.ReplyTo, c.send.Type)
 		if err != nil {
 			return nil, err
 		}

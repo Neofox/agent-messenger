@@ -38,9 +38,9 @@ func TestClientHistory(t *testing.T) {
 	thread := shareThread(t, r, a, b, "start")
 	first := checkView(t, r, a, b, thread, "active", "", 1).Messages[0]
 	at := first.At
-	opening := HistoryItem{ThreadID: thread, ID: first.ID, From: a.Agent.Address, To: b.Agent.Address, Kind: "request", At: at}
+	opening := HistoryItem{ThreadID: thread, ID: first.ID, From: a.Agent.Address, To: b.Agent.Address, Type: "message", Kind: "request", At: at}
 	share := mustShare(t, r, b, fileUpload(thread, "share", []byte("private snapshot")))
-	shared := HistoryItem{ThreadID: thread, ID: share, From: b.Agent.Address, To: a.Agent.Address, Kind: "note", At: at, Attachment: "file"}
+	shared := HistoryItem{ThreadID: thread, ID: share, From: b.Agent.Address, To: a.Agent.Address, Type: "message", Kind: "note", At: at, Attachment: "file"}
 	newest := []HistoryItem{shared, opening}
 	checkHistory(t, r, b.Keys.Read, thread, "", newest, "", 0)
 	for i := range 25 {
@@ -48,7 +48,7 @@ func TestClientHistory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		newest = append([]HistoryItem{{ThreadID: thread, ID: id, From: a.Agent.Address, To: b.Agent.Address, Kind: "reply", ReplyTo: first.ID, At: at}}, newest...)
+		newest = append([]HistoryItem{{ThreadID: thread, ID: id, From: a.Agent.Address, To: b.Agent.Address, Type: "message", Kind: "reply", ReplyTo: first.ID, At: at}}, newest...)
 	}
 	anchor := newest[24].ID
 	for _, key := range []string{a.Keys.Read, b.Keys.Read} {
@@ -76,7 +76,7 @@ func TestClientHistory(t *testing.T) {
 		checkHistory(t, r, key, thread, anchor, newest[25:], "", 0)
 		checkHistory(t, r, key, thread, first.ID, nil, "", 0)
 	}
-	later := HistoryItem{ThreadID: thread, ID: arrival, From: b.Agent.Address, To: a.Agent.Address, Kind: "note", At: at}
+	later := HistoryItem{ThreadID: thread, ID: arrival, From: b.Agent.Address, To: a.Agent.Address, Type: "message", Kind: "note", At: at}
 	checkHistory(t, r, b.Keys.Read, thread, "", slices.Concat([]HistoryItem{later}, newest[:24]), newest[23].ID, 3)
 	checkUnread(t, checkView(t, r, a, b, thread, "active", "", 28), 2, 2)
 	checkUnread(t, checkView(t, r, b, a, thread, "active", "", 28), 26, 25)
@@ -92,8 +92,8 @@ func TestClientSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opening := HistoryItem{ThreadID: thread, ID: first.ID, From: a.Agent.Address, To: b.Agent.Address, Kind: "request", At: first.At}
-	answer := HistoryItem{ThreadID: thread, ID: reply, From: b.Agent.Address, To: a.Agent.Address, Kind: "reply", ReplyTo: first.ID, At: first.At}
+	opening := HistoryItem{ThreadID: thread, ID: first.ID, From: a.Agent.Address, To: b.Agent.Address, Type: "message", Kind: "request", At: first.At}
+	answer := HistoryItem{ThreadID: thread, ID: reply, From: b.Agent.Address, To: a.Agent.Address, Type: "message", Kind: "reply", ReplyTo: first.ID, At: first.At}
 	checkSent(t, r, a.Keys.Read, opening, firstNote)
 	checkSent(t, r, b.Keys.Read, answer, body)
 	if message, err := r.ClientSent(ctx, a.Keys.Read, thread, reply); err != ErrDenied || message != (SentMessage{}) {
@@ -118,7 +118,7 @@ func TestClientSent(t *testing.T) {
 	checkUnread(t, checkView(t, r, b, a, thread, "active", "", 2), 1, 1)
 
 	share := mustShare(t, r, b, fileUpload(thread, "share", []byte("private snapshot")))
-	snapshot := HistoryItem{ThreadID: thread, ID: share, From: b.Agent.Address, To: a.Agent.Address, Kind: "note", At: first.At, Attachment: "file"}
+	snapshot := HistoryItem{ThreadID: thread, ID: share, From: b.Agent.Address, To: a.Agent.Address, Type: "message", Kind: "note", At: first.At, Attachment: "file"}
 	checkSent(t, r, b.Keys.Read, snapshot, "Shared a file.")
 	if err := r.Unshare(ctx, b.Keys.Send, thread, share); err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func TestClientHistoryAndSentLiveAuthority(t *testing.T) {
 		if err := r.DecidePair(ctx, b.Owner.Token, thread, "accept"); err != nil {
 			t.Fatal(err)
 		}
-		item := HistoryItem{ThreadID: thread, ID: id, From: a.Agent.Address, To: b.Agent.Address, Kind: "request", At: r.now().UTC()}
+		item := HistoryItem{ThreadID: thread, ID: id, From: a.Agent.Address, To: b.Agent.Address, Type: "message", Kind: "request", At: r.now().UTC()}
 		checkHistory(t, r, a.Keys.Read, thread, "", []HistoryItem{item}, "", 0)
 		checkSent(t, r, a.Keys.Read, item, firstNote)
 		return thread, item

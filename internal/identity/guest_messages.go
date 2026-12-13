@@ -18,7 +18,7 @@ func (r *Registry) GuestSend(ctx context.Context, secret, key, body, replyTo str
 	if !clientapi.ValidMessage(key, body) || (replyTo != "" && !clientapi.ValidID(replyTo)) {
 		return "", ErrDenied
 	}
-	return r.deliver(ctx, deliveryTarget{guestKey: secret}, key, body, replyTo, nil)
+	return r.deliver(ctx, deliveryTarget{guestKey: secret}, key, body, replyTo, "message", nil)
 }
 
 // The guest's entire readable surface is one page of unacknowledged text

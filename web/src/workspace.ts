@@ -1,7 +1,7 @@
 import { limitFields, validLimits } from "./automation";
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
-import { activeShare, canUnshare, validName, json, openTask, parseSession, request, type Delegation, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
+import { activeShare, canUnshare, validName, json, messageTypes, parseSession, request, type Delegation, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -133,15 +133,6 @@ function sameGroup(a: OwnerGroup, b?: OwnerGroup) {
     });
 }
 
-// Each request needs a post plus space for acceptance and a final reply.
-// Expired posts still take one of the 50 positions in this conversation.
-export function taskCapacity(thread: Thread, delegation: Delegation) {
-  const open = delegation.items.filter(openTask);
-  const reserved = open.reduce((sum, task) => sum + (task.state === "requested" ? 2 : 1), 0);
-  const remaining = 50 - thread.messages.length;
-  return { count: open.length, reserved, canRequest: remaining - reserved >= 3, canEnable: remaining >= 3 };
-}
-
 function sameDelegation(a?: Delegation, b?: Delegation) {
   if (!a || !b) return a === b;
   return a.enabled === b.enabled && a.items.length === b.items.length && a.items.every((task, i) => {
@@ -156,7 +147,7 @@ function sameThread(a: Thread, b?: Thread) {
     a.messages.every((message, index) => {
       const old = b.messages[index];
       return message.id === old.id && message.from === old.from && message.attachment === old.attachment &&
-        message.expired === old.expired && message.body === old.body && message.replyTo === old.replyTo;
+        message.type === old.type && message.expired === old.expired && message.body === old.body && message.replyTo === old.replyTo;
     });
 }
 
@@ -166,7 +157,7 @@ function unread({ ownerUnread, agentUnread }: Thread | OwnerGroup) {
 
 function checkMessages(kind: Action["kind"]) {
   return ["send", "request", "allow", "accept", "withdraw", "decline", "disconnect",
-    "enableDelegation", "disableDelegation", "markRead", "unshare"].includes(kind);
+    "enableDelegation", "disableDelegation", "allowMessageType", "blockMessageType", "markRead", "unshare"].includes(kind);
 }
 
 export function compose(snapshot: Snapshot, body: string, replyTo: string) {
@@ -434,7 +425,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
           next.clients?.some((link, i) => {
             const old = current.clients?.[i];
             return link.local !== old?.local || link.peer !== old.peer || !sameThread(link.thread, old.thread) ||
-              !sameDelegation(link.delegation, old.delegation);
+              link.blockedTypes?.join() !== old.blockedTypes?.join() || !sameDelegation(link.delegation, old.delegation);
           }) ||
           next.agents.length !== current.agents.length ||
           next.agents.some((agent, i) => agent.id !== current.agents[i].id)) {
@@ -490,7 +481,11 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     if (action.kind === "enableDelegation" || action.kind === "disableDelegation") {
       const link = before.clients?.find(pair => pair.thread.id === action.threadId);
       if (!binding || !link?.delegation || link.delegation.enabled !== (action.kind === "disableDelegation")) return;
-      if (action.kind === "enableDelegation" && !taskCapacity(link.thread, link.delegation).canEnable) return;
+    }
+    if (action.kind === "allowMessageType" || action.kind === "blockMessageType") {
+      const link = before.clients?.find(pair => pair.thread.id === action.threadId);
+      if (!binding || link?.thread.state !== "active" || !messageTypes(link).includes(action.type) ||
+          !!link.blockedTypes?.includes(action.type) !== (action.kind === "allowMessageType")) return;
     }
     if (action.kind === "unshare") {
       const link = before.clients?.find(pair => pair.thread.id === action.threadId);

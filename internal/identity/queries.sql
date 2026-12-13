@@ -222,19 +222,29 @@ ORDER BY p.id;
 UPDATE pairs SET state = ? WHERE id = ?;
 
 -- name: CreateDirectMessage :exec
-INSERT INTO direct_messages (id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO direct_messages (id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment, kind)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(nullif(CAST(sqlc.arg(kind) AS TEXT), ''), 'message'));
 
 -- name: DirectByID :one
 SELECT * FROM direct_messages WHERE id = ?;
 
 -- name: ThreadMessages :many
-SELECT * FROM direct_messages WHERE thread_id = ? ORDER BY sequence;
+SELECT * FROM typed_direct_messages WHERE thread_id = ? ORDER BY sequence;
 
--- name: ThreadCapacity :one
-SELECT count(*) AS posts, count(CASE WHEN d.id = sqlc.arg(reply_to) AND d.body <> '' THEN 1 END) AS reply_targets,
-       CAST((SELECT coalesce(sum(t.reserved), 0) FROM open_tasks t WHERE t.thread_id = sqlc.arg(thread_id)) AS INTEGER) AS reserved
-FROM direct_messages d WHERE d.thread_id = sqlc.arg(thread_id);
+-- name: DirectReplyTarget :one
+SELECT id FROM direct_messages WHERE thread_id = ? AND id = ? AND body <> '';
+
+-- name: BlockedMessageTypes :many
+SELECT kind FROM blocked_message_types WHERE thread_id = ? AND owner_id = ? ORDER BY kind;
+
+-- name: MessageTypeBlocked :one
+SELECT count(*) FROM blocked_message_types WHERE thread_id = ? AND kind = ?;
+
+-- name: BlockMessageType :execrows
+INSERT INTO blocked_message_types (thread_id, owner_id, kind) VALUES (?, ?, ?) ON CONFLICT DO NOTHING;
+
+-- name: AllowMessageType :execrows
+DELETE FROM blocked_message_types WHERE thread_id = ? AND owner_id = ? AND kind = ?;
 
 -- name: TaskContactByID :one
 SELECT * FROM task_contacts WHERE id = ?;
@@ -249,6 +259,7 @@ DELETE FROM task_permissions WHERE thread_id = ?;
 UPDATE tasks SET state = 'stopped'
 WHERE id IN (SELECT id FROM open_tasks WHERE thread_id = sqlc.arg(thread_id))
     AND (CAST(sqlc.arg(approvals_only) AS INTEGER) = 0 OR decision <> '')
+    AND (CAST(sqlc.arg(ordinary_only) AS INTEGER) = 0 OR decision = '')
 RETURNING id, decision;
 
 -- name: DueTasks :many
@@ -368,8 +379,8 @@ SELECT CAST(EXISTS (
         AND (t.id IS NULL OR (e.kind <> 'action_' || t.decision
             AND NOT (e.kind = 'action_approved' AND t.decision = 'withdrawn')))
 ) OR EXISTS (
-    SELECT 1 FROM open_tasks t GROUP BY t.thread_id
-    HAVING sum(t.reserved) + (SELECT count(*) FROM direct_messages d WHERE d.thread_id = t.thread_id) > 50
+    SELECT 1 FROM open_tasks t JOIN blocked_message_types b ON b.thread_id = t.thread_id
+    WHERE b.kind = 'result' OR b.kind = CASE WHEN t.decision = '' THEN 'task' ELSE 'approval' END
 ) AS INTEGER) AS invalid;
 
 -- name: CreateShare :one
@@ -573,8 +584,12 @@ SELECT CAST(EXISTS (
         ))
         OR (SELECT count(*) FROM direct_messages d
             WHERE d.thread_id = p.id AND d.first_note AND d.sender_id = a.id) <> 1
-        OR (SELECT count(*) FROM direct_messages d WHERE d.thread_id = p.id)
-            > CASE WHEN p.state = 'pending' OR l.stage <> 'approved' THEN 1 ELSE 50 END
+        OR ((p.state = 'pending' OR l.stage <> 'approved') AND EXISTS (
+            SELECT 1 FROM direct_messages d WHERE d.thread_id = p.id AND NOT d.first_note
+        ))
+) OR EXISTS (
+    SELECT 1 FROM blocked_message_types b JOIN client_links l ON l.thread_id = b.thread_id
+    WHERE b.owner_id NOT IN (l.sender_owner, l.receiver_owner) OR l.stage <> 'approved'
 ) OR EXISTS (
     SELECT 1 FROM direct_messages d JOIN pairs p ON p.id = d.thread_id
     WHERE d.sender_id NOT IN (p.initiator_id, p.recipient_id)
@@ -664,9 +679,9 @@ WITH candidates AS (
     ORDER BY sequence
     LIMIT 25
 )
-SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, d.attachment, page.kind, page.origin, page.total
+SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, d.attachment, d.message_type, page.kind, page.origin, page.total
 FROM page
-JOIN direct_messages d ON d.sequence = page.sequence
+JOIN typed_direct_messages d ON d.sequence = page.sequence
 JOIN agents sender ON sender.id = d.sender_id
 JOIN owners o ON o.id = sender.owner_id
 ORDER BY d.sequence;
@@ -676,11 +691,11 @@ ORDER BY d.sequence;
 -- An exact target selects metadata only, regardless of acknowledgement.
 SELECT d.sequence, d.thread_id, d.id, d.sender_id, sender_owner.handle AS sender_handle,
        sender.name AS sender_name, recipient_owner.handle AS recipient_handle,
-       recipient.name AS recipient_name, d.at_ns, d.reply_to, d.attachment,
+       recipient.name AS recipient_name, d.at_ns, d.reply_to, d.attachment, d.message_type,
        CAST(CASE WHEN d.first_note THEN 'request' WHEN d.reply_to <> '' THEN 'reply'
                  ELSE 'note' END AS TEXT) AS kind,
        COUNT(*) OVER () AS total
-FROM direct_messages d
+FROM typed_direct_messages d
 JOIN agents sender ON sender.id = d.sender_id
 JOIN owners sender_owner ON sender_owner.id = sender.owner_id
 JOIN agents recipient ON recipient.id = CASE WHEN d.sender_id = sqlc.arg(client_id)
@@ -871,7 +886,8 @@ WHERE d.group_id = ? AND d.id = ? AND d.body <> '' AND NOT EXISTS (
 -- name: GroupEntries :many
 -- The caller has authorized membership or owner access in this transaction.
 -- Only exact reads and owner review select bodies.
-SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns, d.attachment,
+SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns, d.attachment, COUNT(*) OVER () AS total,
+       CAST(CASE WHEN CAST(sqlc.arg(newest_first) AS INTEGER) THEN -d.position ELSE d.position END AS INTEGER) AS sort_position,
        CAST(CASE WHEN CAST(sqlc.arg(include_body) AS INTEGER) THEN d.body ELSE '' END AS TEXT) AS body
 FROM group_messages d JOIN agents a ON a.id = d.sender_id
 WHERE d.group_id = sqlc.arg(group_id) AND d.position > sqlc.arg(joined_after)
@@ -882,7 +898,8 @@ WHERE d.group_id = sqlc.arg(group_id) AND d.position > sqlc.arg(joined_after)
         SELECT 1 FROM group_deliveries x
         WHERE x.group_id = d.group_id AND x.agent_id = sqlc.arg(recipient_id) AND x.position = d.position
     ))
-ORDER BY d.position;
+ORDER BY sort_position
+LIMIT CASE WHEN CAST(sqlc.arg(include_expired) AS INTEGER) THEN -1 ELSE 25 END;
 
 -- name: AcknowledgeGroupMessage :exec
 INSERT INTO group_acks (group_id, agent_id, position) VALUES (?, ?, ?)

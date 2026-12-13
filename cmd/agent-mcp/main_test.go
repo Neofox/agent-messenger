@@ -436,6 +436,12 @@ func TestDiscovery(t *testing.T) {
 		if tool.Name == "task-update" {
 			names = append(names, "result")
 		}
+		if tool.Name == "send" {
+			names = append(names, "type")
+			if !slices.Equal(s.Properties["type"].Enum, []string{"message", "question", "proposal", "notification"}) {
+				t.Fatal("wrong send type options")
+			}
+		}
 		if tool.Name == "send" || tool.Name == "group-send" {
 			names = append(names, "replyTo")
 		}
@@ -521,7 +527,7 @@ func TestDiscovery(t *testing.T) {
 				}
 				continue
 			}
-			needsPattern := name != "scope" && name != "body" && name != "view"
+			needsPattern := name != "scope" && name != "type" && name != "body" && name != "view"
 			if p.Type != "string" || name == "scope" && !slices.Equal(p.Enum, []string{"read", "send"}) || name == "body" && p.MaxLength != 512 || needsPattern && p.Pattern == "" {
 				t.Fatal("missing property constraint")
 			}
@@ -632,7 +638,7 @@ func TestCalls(t *testing.T) {
 func inboxPage() string {
 	items := make([]string, 25)
 	for i := range items {
-		items[i] = fmt.Sprintf(`{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"%021dA","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"}`, i)
+		items[i] = fmt.Sprintf(`{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"%021dA","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note","type":"message"}`, i)
 	}
 	return `{"items":[` + strings.Join(items, ",") + `],"next":"000000000000000000024A","remaining":38}`
 }
@@ -704,7 +710,7 @@ func TestHistoryAndSentCalls(t *testing.T) {
 	const id = "--AAAAAAAAAAAAAAAAAAAA"
 	const threadField = `"threadId":"` + thread + `"`
 	const target = `{` + threadField + `,"id":"` + id + `"}`
-	const fields = threadField + `,"id":"` + id + `","from":"` + address + `","to":"@sam/nova","kind":"note","at":"2026-12-13T00:00:00Z","replyTo":""`
+	const fields = threadField + `,"id":"` + id + `","from":"` + address + `","to":"@sam/nova","kind":"note","type":"message","at":"2026-12-13T00:00:00Z","replyTo":""`
 	const latest = `{"items":[{` + fields + `}],"remaining":0}`
 	const empty = `{"items":[],"remaining":0}`
 	const sent = `{` + fields + `,"body":" <fixture> \u2028 "}`

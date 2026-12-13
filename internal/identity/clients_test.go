@@ -298,8 +298,8 @@ func TestClientInbox(t *testing.T) {
 			t.Fatal("incorrect inbox after restart", err)
 		}
 		for i, want := range []ClientMessage{
-			{ThreadID: id, ID: first, From: "@sam/muse", At: when, Kind: "request", Origin: "trusted"},
-			{ThreadID: id, ID: next, From: "@sam/muse", At: when, ReplyTo: reply, Kind: "reply", Origin: "trusted"},
+			{ThreadID: id, ID: first, From: "@sam/muse", At: when, Type: "message", Kind: "request", Origin: "trusted"},
+			{ThreadID: id, ID: next, From: "@sam/muse", At: when, ReplyTo: reply, Type: "message", Kind: "reply", Origin: "trusted"},
 		} {
 			if got.Items[i] != want {
 				t.Fatal("metadata included content or wrong message")
