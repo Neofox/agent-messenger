@@ -222,15 +222,19 @@ func (r *Registry) closeAgentPairs(ctx context.Context, q *dbgen.Queries, agentI
 			}
 			kind = "pair_withdrawn"
 		}
-		p, err := lookupParticipants(ctx, q, pair.InitiatorID, pair.RecipientID)
-		if err != nil {
-			return err
-		}
-		if err := r.transition(ctx, q, p, pair, "closed", kind); err != nil {
+		if err := r.closePair(ctx, q, pair, kind); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (r *Registry) closePair(ctx context.Context, q *dbgen.Queries, pair dbgen.VerifiedPair, kind string) error {
+	p, err := lookupParticipants(ctx, q, pair.InitiatorID, pair.RecipientID)
+	if err != nil {
+		return err
+	}
+	return r.transition(ctx, q, p, pair, "closed", kind)
 }
 
 // Conversation checks the local owner and reads both identities and content

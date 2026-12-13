@@ -85,3 +85,41 @@ func (r *Registry) Disable(ctx context.Context, ownerToken, agentID string) erro
 		return r.appendEvent(ctx, q, owner.ID, Event{Kind: "disabled", AgentID: agentID, Name: name})
 	})
 }
+
+// SetProjectPaused changes the state of an existing project owned by the caller.
+func (r *Registry) SetProjectPaused(ctx context.Context, ownerToken, project string, paused bool) error {
+	if !canonicalName.MatchString(project) {
+		return ErrDenied
+	}
+	return r.write(ctx, func(q *dbgen.Queries) error {
+		owner, err := lookupOwner(ctx, q, ownerToken)
+		if err != nil {
+			return err
+		}
+		change := dbgen.SetProjectPausedParams{OwnerID: owner.ID, Name: project}
+		kind := "project_resumed"
+		if paused {
+			change.Paused = 1
+			kind = "project_paused"
+		}
+		n, err := q.SetProjectPaused(ctx, change)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrDenied
+		}
+		if paused {
+			pairs, err := q.ProjectPairs(ctx, dbgen.ProjectPairsParams{OwnerID: owner.ID, Project: project})
+			if err != nil {
+				return err
+			}
+			for _, pair := range pairs {
+				if err := r.closePair(ctx, q, pair, "pair_disconnected"); err != nil {
+					return err
+				}
+			}
+		}
+		return r.appendEvent(ctx, q, owner.ID, Event{Kind: kind, Scope: project})
+	})
+}

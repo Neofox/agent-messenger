@@ -46,6 +46,10 @@ RETURNING name;
 INSERT INTO projects (owner_id, name) VALUES (?, ?)
 ON CONFLICT (owner_id, name) DO NOTHING;
 
+-- name: SetProjectPaused :execrows
+UPDATE projects SET paused = sqlc.arg(paused)
+WHERE owner_id = sqlc.arg(owner_id) AND name = sqlc.arg(name) AND paused <> sqlc.arg(paused);
+
 -- name: AssignProject :exec
 INSERT INTO terminal_projects (agent_id, owner_id, project) VALUES (?, ?, ?);
 
@@ -124,6 +128,15 @@ SELECT * FROM live_pairs WHERE id = ?;
 SELECT * FROM verified_pairs
 WHERE state <> 'closed' AND (initiator_id = sqlc.arg(agent_id) OR recipient_id = sqlc.arg(agent_id))
 ORDER BY id;
+
+-- name: ProjectPairs :many
+-- The pause has already removed these routes from live_pairs.
+SELECT * FROM verified_pairs p
+WHERE p.state <> 'closed' AND EXISTS (
+    SELECT 1 FROM terminal_projects t
+    WHERE t.owner_id = ? AND t.project = ? AND t.agent_id IN (p.initiator_id, p.recipient_id)
+)
+ORDER BY p.id;
 
 -- name: SetPairState :exec
 UPDATE pairs SET state = ? WHERE id = ?;

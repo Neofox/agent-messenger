@@ -1054,6 +1054,49 @@ func (q *Queries) ProfileOwners(ctx context.Context) ([]ProfileOwnersRow, error)
 	return items, nil
 }
 
+const projectPairs = `-- name: ProjectPairs :many
+SELECT id, initiator_id, recipient_id, state FROM verified_pairs p
+WHERE p.state <> 'closed' AND EXISTS (
+    SELECT 1 FROM terminal_projects t
+    WHERE t.owner_id = ? AND t.project = ? AND t.agent_id IN (p.initiator_id, p.recipient_id)
+)
+ORDER BY p.id
+`
+
+type ProjectPairsParams struct {
+	OwnerID string
+	Project string
+}
+
+// The pause has already removed these routes from live_pairs.
+func (q *Queries) ProjectPairs(ctx context.Context, arg ProjectPairsParams) ([]VerifiedPair, error) {
+	rows, err := q.db.QueryContext(ctx, projectPairs, arg.OwnerID, arg.Project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []VerifiedPair
+	for rows.Next() {
+		var i VerifiedPair
+		if err := rows.Scan(
+			&i.ID,
+			&i.InitiatorID,
+			&i.RecipientID,
+			&i.State,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const purgeExpiredSessions = `-- name: PurgeExpiredSessions :exec
 DELETE FROM owner_sessions WHERE expires_ns <= ?
 `
@@ -1184,6 +1227,25 @@ type SetPairStateParams struct {
 func (q *Queries) SetPairState(ctx context.Context, arg SetPairStateParams) error {
 	_, err := q.db.ExecContext(ctx, setPairState, arg.State, arg.ID)
 	return err
+}
+
+const setProjectPaused = `-- name: SetProjectPaused :execrows
+UPDATE projects SET paused = ?1
+WHERE owner_id = ?2 AND name = ?3 AND paused <> ?1
+`
+
+type SetProjectPausedParams struct {
+	Paused  int64
+	OwnerID string
+	Name    string
+}
+
+func (q *Queries) SetProjectPaused(ctx context.Context, arg SetProjectPausedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setProjectPaused, arg.Paused, arg.OwnerID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const threadMessageIDs = `-- name: ThreadMessageIDs :many

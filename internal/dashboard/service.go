@@ -81,14 +81,17 @@ func (a Action) valid(persistent bool) bool {
 	if a.Version <= 0 || !persistent && a.Kind == "allow" {
 		return false
 	}
-	if (a.Project != "") != (persistent && a.Kind == "approve" && clientid.Valid(a.AgentID)) {
-		return false
-	}
 	if (a.Kind == "markRead") != (a.MessageID != "") {
 		return false
 	}
 	noMessage := a.ThreadID == "" && a.Key == "" && a.Body == "" && a.ReplyTo == ""
 	noAgent := a.Name == "" && a.AgentID == "" && a.Scope == ""
+	if a.Kind == "pauseProject" || a.Kind == "resumeProject" {
+		return persistent && a.Project != "" && noMessage && noAgent
+	}
+	if (a.Project != "") != (persistent && a.Kind == "approve" && clientid.Valid(a.AgentID)) {
+		return false
+	}
 	switch a.Kind {
 	case "invite":
 		return noMessage && a.Name != "" && a.AgentID == "" && a.Scope == ""
@@ -281,6 +284,8 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 		} else {
 			err = s.registry.Approve(ctx, token, action.AgentID)
 		}
+	case "pauseProject", "resumeProject":
+		err = s.registry.SetProjectPaused(ctx, token, action.Project, action.Kind == "pauseProject")
 	case "disable":
 		err = s.registry.Disable(ctx, token, action.AgentID)
 	case "rotate":
