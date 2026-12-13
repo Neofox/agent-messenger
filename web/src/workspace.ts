@@ -64,28 +64,31 @@ export function measureMessage(body: string) {
 
 const changedSession = "Your session ended or changed in another tab.";
 
-function reviewHint(pending?: Action["kind"], sessionChanged = false) {
-  if (!pending) return "";
-  // A different owner may now be looking at this tab. Never include private
-  // details or identify which kind of change the previous owner attempted.
-  const message = pending === "request" || pending === "send";
-  const where = sessionChanged ? "Messages or Activity" : message ? "Messages" : "Activity";
-  return ` Your change may have been saved. Check ${where} in the original account before trying again.`;
-}
-
 export function createSession() {
   const [session, setSession] = createSignal<Session>();
   const [error, setError] = createSignal("");
   const [notice, setNotice] = createSignal("");
   let generation = 0;
   let mode: Session["mode"] | undefined;
+  let interrupted = false;
+
+  // An automatic check can replace the sign-in screen before the owner sees
+  // the warning. Carry only a boolean across checks, never an action or owner.
+  function rememberChange(pending?: Action["kind"], sessionChanged = true) {
+    interrupted ||= !!pending;
+    if (!interrupted) return "";
+    let where = "Messages or Activity";
+    if (pending && !sessionChanged) where = pending === "request" || pending === "send" ? "Messages" : "Activity";
+    return ` Your change may have been saved. Check ${where} in the original account before trying again.`;
+  }
 
   function deny(failure: unknown, pending?: Action["kind"]) {
     generation++;
     setSession(undefined);
-    if (pending) {
-      const reason = failure === 401 ? changedSession : "We couldn’t confirm your change.";
-      setError(reason + " Retry only checks your session." + reviewHint(pending, failure === 401));
+    const hint = rememberChange(pending, failure === 401);
+    if (hint) {
+      const reason = failure === 401 ? changedSession + " " : "";
+      setError(reason + "Retry only checks your session." + hint);
       return;
     }
     setError(failure === 401 ? changedSession + " Check the current session before continuing."
@@ -106,8 +109,11 @@ export function createSession() {
       if (previous?.mode === "accounts" && next.mode === "accounts") {
         if (previous.sessionId === next.sessionId && previous.owner === next.owner) return;
         if (next.owner) return deny(401, pendingChange?.());
-        setNotice("Your session ended. Sign in again to continue." + reviewHint(pendingChange?.(), true));
+        setNotice("Your session ended. Sign in again to continue." + rememberChange(pendingChange?.()));
+      } else if (interrupted && next.mode === "accounts" && !next.owner) {
+        setNotice("Sign in again to continue." + rememberChange());
       } else {
+        interrupted = false;
         setNotice("");
       }
       setSession(next);
@@ -118,6 +124,7 @@ export function createSession() {
 
   function login(next: SignedIn) {
     generation++;
+    interrupted = false;
     setNotice("");
     setSession(next);
   }
@@ -131,12 +138,12 @@ export function createSession() {
       const next = parseSession(await json("/api/auth/logout", {}, { sessionId: previous.sessionId }));
       if (visit !== generation) return;
       if (next.mode !== "accounts" || next.owner) return deny(401, pending);
-      setNotice("You’re signed out." + reviewHint(pending, true));
+      setNotice("You’re signed out." + rememberChange(pending));
       setSession(next);
     } catch (error) {
       if (visit !== generation) return;
       const reason = error === 401 ? changedSession : "Sign out couldn’t be confirmed. Retry to check your session and sign out again.";
-      setError(reason + reviewHint(pending, true));
+      setError(reason + rememberChange(pending));
     }
   }
   return { session, check, deny, login, logout, error, notice };
@@ -221,7 +228,9 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
         if (visit !== generation || !action) throw failure;
         // The owner endpoint rejects these writes before committing. Keep
         // edits blocked during reconciliation without reporting an uncertain save.
-        if (failure === 400 || failure === 401 || failure === 403 || failure === 409) setRequestKind("rejected");
+        if (typeof failure === "number" && [400, 401, 403, 404, 405, 409, 413, 415].includes(failure)) {
+          setRequestKind("rejected");
+        }
         const unavailable = failure === 403 && action.kind === "request" && action.peer;
         if (binding && failure !== 409 && !unavailable) throw failure;
         // A failed command can still have committed. Never repeat the POST.

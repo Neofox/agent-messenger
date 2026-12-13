@@ -41,14 +41,43 @@ test("a failed visible check clears a message draft, including on return to the 
   await expect(page.getByLabel("First note")).toHaveValue("");
 });
 
-test("missing secure cookie clears the setup code and focuses browser guidance", async ({ page, demo }) => {
+test("a lost send response stays visible through sign-in checks without resending", async ({ page, demo }) => {
+  let session = signedIn;
+  let writes = 0;
+  await page.route("**/api/session", route => route.fulfill({ json: session }));
+  await page.route("**/api/owners/alex/actions", async route => {
+    writes++;
+    expect((await route.fetch({ maxRetries: 0 })).status()).toBe(200);
+    await route.abort();
+  });
+  await page.goto(demo);
+  const messages = page.getByRole("button", { name: "Messages", exact: true });
+  const retry = page.getByRole("button", { name: "Retry" });
+  await messages.click();
+  await page.getByLabel("First note").fill("fixture");
+  await page.getByRole("button", { name: "Approve and send request" }).click();
+  await expect(page.getByRole("alert")).toContainText("Check Messages in the original account");
+  session = anonymous;
+  await retry.click();
+  await expect(page.getByRole("status")).toContainText("Messages or Activity");
+  await page.route("**/api/session", route => route.abort(), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("alert")).toContainText("Messages or Activity");
+  session = signedIn;
+  await retry.click();
+  await messages.click();
+  await expect(page.getByRole("button", { name: "Withdraw request" })).toBeVisible();
+  expect(writes).toBe(1);
+});
+
+test("missing secure cookie clears the recovery code and focuses browser guidance", async ({ page, demo }) => {
   await page.setViewportSize({ width: 320, height: 680 });
   await page.route("**/api/session", route => route.fulfill({ json: anonymous }));
   await page.route("**/api/auth/begin", route => route.fulfill({ status: 428 }));
   await page.goto(demo);
-  await page.getByRole("button", { name: "Set up a passkey" }).click();
+  await page.getByRole("button", { name: "Recover account" }).click();
   await page.getByLabel("Owner name").fill("alex");
-  const code = page.getByLabel("Setup code", { exact: true });
+  const code = page.getByLabel("Recovery code", { exact: true });
   await code.fill("fixture");
   await code.press("Enter");
   const alert = page.getByRole("alert");

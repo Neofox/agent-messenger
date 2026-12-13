@@ -110,7 +110,8 @@ async function restartFlow(codes: { alex: string; sam: string }) {
   expect(await alex.evaluate(async () => (await fetch("/api/owners/alex")).status)).toBe(401);
   await alex.context().clearCookies();
   expect(await begin(alex, "alex", codes.alex)).toBe(428);
-  await expect(alex.getByRole("alert")).toContainText("secure cookies");
+  await expect(alex.getByRole("alert")).toContainText("secure localhost cookie");
+  await expect(alex.getByLabel("Setup code", { exact: true })).toHaveValue("");
   await alex.reload();
   await denied(alex, codes.sam, false);
 

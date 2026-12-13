@@ -493,13 +493,42 @@ it("does not warn about a completed write if a slower session check fails afterw
   expect(auth.error()).not.toMatch(/Messages|Activity/);
 });
 
-it("does not warn about a refused write when the conflict refresh fails", async () => {
-  ownerTransport().mockResolvedValueOnce(new Response(null, { status: 409 }))
+it.each([400, 401, 403, 404, 405, 409, 413, 415])("does not report a rejected write as uncertain (HTTP %i)", async status => {
+  ownerTransport().mockResolvedValueOnce(new Response(null, { status }))
     .mockRejectedValueOnce(new Error("offline"));
   const { auth, app } = bound();
   await app.refresh();
   await app.submit(app.snapshot()!, revoke);
-  expect(auth.error()).toMatch(/verify/i);
+  expect(auth.error()).toMatch(status === 401 ? /changed/i : /verify/i);
+  expect(auth.error()).not.toMatch(/Messages|Activity/);
+});
+
+it("keeps a generic warning across automatic checks on the sign-in screen until login", async () => {
+  const writing = Promise.withResolvers<Response>();
+  const other = { ...signedIn, owner: "sam", sessionId: "second" } as const;
+  ownerTransport().mockReturnValueOnce(writing.promise)
+    .mockResolvedValueOnce(Response.json(signedOut))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(Response.json(signedOut))
+    .mockResolvedValueOnce(Response.json(other))
+    .mockResolvedValueOnce(Response.json(signedOut));
+  const { auth, app, dispose } = bound();
+  await app.refresh();
+  const save = app.submit(app.snapshot()!, request);
+  await auth.check(app.pendingChange);
+  dispose();
+  writing.reject(new Error("lost response"));
+  await save;
+  await auth.check();
+  expect(auth.error()).toContain("Messages or Activity");
+  await auth.check();
+  expect(auth.notice()).toContain("Messages or Activity");
+  await auth.check();
+  expect(auth.error()).toMatch(/changed.*Messages or Activity/);
+  await auth.check();
+  expect(auth.session()).toEqual(signedOut);
+  auth.login(other);
+  auth.deny(401);
   expect(auth.error()).not.toMatch(/Messages|Activity/);
 });
 
