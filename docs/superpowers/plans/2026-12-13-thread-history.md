@@ -32,25 +32,25 @@
 
 ### Task 1: Registry projections and access
 
-- [ ] Add `internal/identity/history_test.go` with `TestClientHistory` and `TestClientSent` cases covering both participants, held proposals and pending consent with known IDs, grant rotation and revocation, unrelated agents and other threads, pause, disconnect and fresh consent. Verify the newest 25 and older rows, tied timestamps, an arrival between pages, acknowledgement, the oldest anchor, attachment withdrawal, exact text and unchanged progress.
-- [ ] Run `go test ./internal/identity -run 'TestClient(History|Sent)'` and confirm the missing methods.
-- [ ] Implement the registry interfaces in `internal/identity/history.go` with one transaction for authority, anchor lookup and retrieval. Add metadata-only queries to `internal/identity/queries.sql` and regenerate sqlc. Keep bodies out of the listing query and reuse the exact body lookup only after authorization.
-- [ ] Run tests, race and vet on `./internal/identity`. Commit the identity paths only.
+- [x] Add `internal/identity/history_test.go` with `TestClientHistory` and `TestClientSent` cases covering both participants, held proposals and pending consent with known IDs, grant rotation and revocation, unrelated agents and other threads, pause, disconnect and fresh consent. Verify the newest 25 and older rows, tied timestamps, an arrival between pages, acknowledgement, the oldest anchor, attachment withdrawal, exact text and unchanged progress.
+- [x] Run `go test ./internal/identity -run 'TestClient(History|Sent)'` and confirm the missing methods.
+- [x] Implement the registry interfaces in `internal/identity/history.go` with one transaction for authority, anchor lookup and retrieval. Add metadata-only queries to `internal/identity/queries.sql` and regenerate sqlc. Keep bodies out of the listing query and reuse the exact body lookup only after authorization.
+- [x] Run tests, race and vet on `./internal/identity`. Commit the identity paths only.
 
 ### Task 2: Local terminal and MCP
 
-- [ ] In `internal/agentclient`, `cmd/agent` and `cmd/agent-mcp` add tests for `history THREAD [BEFORE]` and `sent THREAD ID` plus the two matching MCP tools. Exercise selection of the read key, bad cursor, invalid count, repeated IDs, wrong direction or peer, body leakage, hidden disclosure fields and incorrect attachment markers. Confirm the new tests fail before implementing.
-- [ ] Extend command parsing, session validation, client transport and tool discovery in those packages. Keep exact input and output shapes. Enforce one consistent peer across a page and the expected local sender for sent results. Never silently fetch older pages or bodies. Include the host disclosure warning and the untrusted status of retrieved text.
-- [ ] Run tests, vet and race on the three packages. Commit those paths only.
+- [x] In `internal/agentclient`, `cmd/agent` and `cmd/agent-mcp` add tests for `history THREAD [BEFORE]` and `sent THREAD ID` plus the two matching MCP tools. Exercise selection of the read key, bad cursor, invalid count, repeated IDs, wrong direction or peer, body leakage, hidden disclosure fields and incorrect attachment markers. Confirm the new tests fail before implementing.
+- [x] Extend command parsing, session validation, client transport and tool discovery in those packages. Keep exact input and output shapes. Enforce one consistent peer across a page and the expected local sender for sent results. Never silently fetch older pages or bodies. Include the host disclosure warning and the untrusted status of retrieved text.
+- [x] Run tests, vet and race on the three packages. Commit those paths only.
 
 ### Task 3: HTTP contract and end-to-end behavior
 
-- [ ] Add `internal/dashboard/history_test.go` covering the request rules, grant checks, response fields, historical visibility, ordering and blocked access. Update `internal/dashboard/client_contract_test.go` and `internal/dashboard/mcp_process_test.go` to expect fourteen HTTP operations and thirteen tools. Exercise a restart, acknowledged anchor, sent retrieval and direction errors over real CLI and MCP. Confirm failures.
-- [ ] Wire the two routes in `internal/dashboard/client.go` and document them in `docs/api/local-client.openapi.json` version 4.1.0 with closed schemas. Require explicit projections with no body on metadata. Keep read and acknowledgement incoming-only.
-- [ ] Run dashboard tests and validate exchanges against OpenAPI. Commit the dashboard and contract paths.
+- [x] Add `internal/dashboard/history_test.go` covering the request rules, grant checks, response fields, historical visibility, ordering and blocked access. Update `internal/dashboard/client_contract_test.go` and `internal/dashboard/mcp_process_test.go` to expect fourteen HTTP operations and thirteen tools. Exercise a restart, acknowledged anchor, sent retrieval and direction errors over real CLI and MCP. Confirm failures.
+- [x] Wire the two routes in `internal/dashboard/client.go` and document them in `docs/api/local-client.openapi.json` version 4.1.0 with closed schemas. Require explicit projections with no body on metadata. Keep read and acknowledgement incoming-only.
+- [x] Run dashboard tests and validate exchanges against OpenAPI. Commit the dashboard and contract paths.
 
 ### Task 4: Operator guidance and final rehearsal
 
-- [ ] Check the read permission description in `web/src/Agents.tsx` and align it with both history directions. Verify permission wording in the narrow terminal browser rehearsal. Update `README.md`, `docs/local-mcp.md`, `docs/agent-skills.md` and both `skills/messenger-*/SKILL.md` with recovery steps, pagination, grant and disclosure checks. Keep queued work separate.
-- [ ] Review tests and docs, exercise the real service with synthetic owners, check each grant, replace stale counts and verify skill installation. Record evidence in `docs/roadmap/README.md`.
-- [ ] Run the frontend build, unit and browser tests, regenerated SQL check, module checks, Go tests, race and vet. Commit by path. Review all changes before local integration.
+- [x] Check the read permission description in `web/src/Agents.tsx` and align it with both history directions. Verify permission wording in the narrow terminal browser rehearsal. Update `README.md`, `docs/local-mcp.md`, `docs/agent-skills.md` and both `skills/messenger-*/SKILL.md` with recovery steps, pagination, grant and disclosure checks. Keep queued work separate.
+- [x] Review tests and docs, exercise the real service with synthetic owners, check each grant, replace stale counts and verify skill installation. Record evidence in `docs/roadmap/README.md`.
+- [x] Run the frontend build, unit and browser tests, regenerated SQL check, module checks, Go tests, race and vet. Commit by path. Review all changes before local integration.
