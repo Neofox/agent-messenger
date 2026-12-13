@@ -67,7 +67,13 @@ export function Messages(props: Props) {
     pairs.sort((a, b) => priority[a.thread.state] - priority[b.thread.state]);
     return new Map(pairs.map(pair => [pair.thread.id, pair]));
   });
-  const current = () => props.demo ? seeded() : links().get(selection()) ?? links().values().next().value;
+  // Ordering is for discovery. Preserve even an implicitly selected thread
+  // across refreshes so a new request never replaces the focused view.
+  const current = createMemo<ClientConversation | undefined>(previous => {
+    if (props.demo) return seeded();
+    const available = links();
+    return available.get(selection()) ?? available.get(previous?.thread.id ?? "") ?? available.values().next().value;
+  });
 
   function choose(id: string) {
     if (id !== current()?.thread.id) props.leaveView();
@@ -106,11 +112,7 @@ export function Messages(props: Props) {
       </section>
     </Show>
     <Show when={session()} keyed fallback={<EmptyConversations />}>{_session =>
-      <Conversation {...props} link={current()!} decide={decision => {
-        // Stay on this pair if the decision changes its position in the list.
-        if ("threadId" in decision) setSelection(decision.threadId);
-        props.decide(decision);
-      }} />
+      <Conversation {...props} link={current()!} />
     }</Show>
   </div>;
 }

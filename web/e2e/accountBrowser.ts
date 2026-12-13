@@ -395,14 +395,31 @@ async function clientsFlow(setup: string) {
   const active = { id: "seed", state: "active", note: "", messages: [msg], ownerUnread: 1, agentUnread: 0 };
   snapshot.thread = active;
   snapshot.clients = [
-    { local: address, peer, thread: { id: "local", state: "incoming", messages: [], note: crypto.randomUUID(), ownerUnread: 0, agentUnread: 0 } },
     { local: "@alex/muse", peer: remote, thread: { ...active, id: "remote", messages: [{ ...msg, from: remote }] } },
   ];
+  stage = "arrival while reading";
+  const note = crypto.randomUUID();
+  const held = { id: "proposal", state: "proposed", note, messages: [], ownerUnread: 0, agentUnread: 0 };
   snapshot.version++;
   await refreshData(page);
   await enter("Messages");
-  const pick = (target: string) => page.getByRole("navigation", { name: "Conversations" })
-    .getByRole("button").filter({ hasText: target }).press("Enter");
+  await button(page, "Disconnect").focus();
+  snapshot.clients.push({ local: address, peer: "@sam/other", thread: held });
+  snapshot.version++;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const picker = page.getByRole("navigation", { name: "Conversations" });
+  await expect(picker.getByRole("button").first()).toContainText("@sam/other");
+  await expect(button(page, "Disconnect")).toBeFocused();
+  await expect(picker.locator("[aria-current]")).toContainText(remote);
+  stage = "pending first on entry";
+  await enter("Agents");
+  snapshot.clients.pop();
+  snapshot.clients.unshift({ local: address, peer,
+    thread: { id: "local", state: "incoming", messages: [], note: crypto.randomUUID(), ownerUnread: 0, agentUnread: 0 } });
+  snapshot.version++;
+  await refreshData(page);
+  await enter("Messages");
+  const pick = (target: string) => picker.getByRole("button").filter({ hasText: target }).press("Enter");
   async function readOnly() {
     await expect(page.getByRole("textbox")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^(New contact|Send|Reply|Approve and send request)$/ })).toHaveCount(0);
@@ -422,8 +439,6 @@ async function clientsFlow(setup: string) {
   await checkLayout();
 
   stage = "stale decision";
-  const note = crypto.randomUUID();
-  const held = { id: "proposal", state: "proposed", note, messages: [], ownerUnread: 0, agentUnread: 0 };
   snapshot.clients.push({ local: address, peer: "@sam/other", thread: held });
   snapshot.version++;
   await refreshData(page);
@@ -596,8 +611,15 @@ async function decide(page: Page, name: string) {
 }
 
 async function refreshData(page: Page) {
+  // The focus check can reveal the dashboard while its own read is still
+  // pending. A keypress on an aria-disabled button would be ignored.
   const refresh = button(page, "Refresh");
-  await refresh.press("Enter");
+  await expect(refresh).toBeEnabled();
+  const [response] = await Promise.all([
+    page.waitForResponse(/\/api\/owners\/(alex|sam)$/),
+    refresh.press("Enter"),
+  ]);
+  expect(response.status()).toBe(200);
   await expect(refresh).toHaveAttribute("aria-disabled", "false");
 }
 
