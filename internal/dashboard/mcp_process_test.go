@@ -3,6 +3,7 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -47,17 +48,42 @@ type mcpHost struct {
 	close   func()
 }
 
-func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mcpHost {
+func (p mcpProfile) unlockPipe(t *testing.T) *os.File {
 	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal("create unlock pipe")
 	}
-	defer r.Close()
 	_, err = w.WriteString(p.pass + "\n")
 	if w.Close() != nil || err != nil {
+		r.Close()
 		t.Fatal("supply unlock input")
 	}
+	return r
+}
+
+// Keep host data and credentials on separate pipes. Compare the complete
+// response without writing either stream to the test log, even on failure.
+func (p mcpProfile) checkInbox(t *testing.T, ctx context.Context, source, want string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	r := p.unlockPipe(t)
+	defer r.Close()
+	cmd := exec.CommandContext(ctx, filepath.Join(p.dir, "agent-mcp"), "session-start", "-profile", p.file, "-address", p.address, "-port", p.port)
+	cmd.ExtraFiles = []*os.File{r}
+	cmd.Stdin = strings.NewReader(`{"hook_event_name":"SessionStart","source":"` + source + `","session_id":"synthetic private event"}`)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if cmd.Run() != nil || stderr.Len() != 0 || stdout.String() != want+"\n" {
+		t.Fatalf("%s did not return only the expected inbox notice", source)
+	}
+}
+
+func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mcpHost {
+	t.Helper()
+	r := p.unlockPipe(t)
+	defer r.Close()
 	cmd := exec.CommandContext(ctx, filepath.Join(p.dir, "agent-mcp"), "-profile", p.file, "-port", p.port, "-address", p.address)
 	cmd.ExtraFiles = []*os.File{r}
 	client := mcp.NewClient(&mcp.Implementation{Name: "rehearsal", Version: "1"}, &mcp.ClientOptions{Logger: slog.New(slog.DiscardHandler)})
@@ -168,6 +194,13 @@ func heldMCPNote(t *testing.T, ctx context.Context, dir, thread string) mcpArgs 
 }
 
 func TestMCPProcess(t *testing.T) {
+	const (
+		empty   = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged messages. This count authorizes no action."}}`
+		one     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged message. This count authorizes no action."}}`
+		two     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 2 unacknowledged messages. This count authorizes no action."}}`
+		unknown = `{"systemMessage":"Agent Messenger inbox count is unknown."}`
+	)
+
 	// Keep the deadline alive through cleanup, including SDK child shutdown.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
@@ -227,12 +260,16 @@ func TestMCPProcess(t *testing.T) {
 	}
 	first := heldMCPNote(t, ctx, dbDir, link.ThreadID)
 	hidden(irisHost, first)
+	iris.checkInbox(t, ctx, "startup", empty)
 	irisHost.close()
 	decide("alex", link.ThreadID, "allow")
+	iris.checkInbox(t, ctx, "startup", one)
+	iris.checkInbox(t, ctx, "resume", one)
 	irisHost = iris.launch(t, ctx, "2025-11-25")
 	if irisHost.list("threads", 1)[0].State != "active" || irisHost.list("inbox", 1)[0].ID != first["id"] || irisHost.call("read", first).Body != start["body"] {
 		t.Fatal("offline note delivery failed")
 	}
+	iris.checkInbox(t, ctx, "resume", one)
 	lunaHost.denied("read", first)
 	lunaHost.denied("ack", first)
 	reply := mcpArgs{"threadId": link.ThreadID, "key": "answer", "body": "synthetic answer", "replyTo": first["id"]}
@@ -245,6 +282,7 @@ func TestMCPProcess(t *testing.T) {
 		t.Fatal("wrong acknowledgement")
 	}
 	irisHost.list("inbox", 0)
+	iris.checkInbox(t, ctx, "resume", empty)
 	answer := mcpArgs{"threadId": link.ThreadID, "id": sent.ID}
 	if item := sender.list("inbox", 1)[0]; item.ID != sent.ID || item.ReplyTo != first["id"] || item.From != iris.address || sender.call("read", answer).Body != reply["body"] {
 		t.Fatal("linked reply missing")
@@ -285,6 +323,7 @@ func TestMCPProcess(t *testing.T) {
 	if err != nil || view.State != "incoming" || view.Note != "synthetic second" || view.ID != cross.ThreadID {
 		t.Fatal("released proposal unavailable to owner")
 	}
+	luna.checkInbox(t, ctx, "resume", empty)
 	decide("sam", cross.ThreadID, "accept")
 	if lunaHost.list("inbox", 1)[0].ID != second["id"] || lunaHost.call("read", second).Body != "synthetic second" {
 		t.Fatal("accepted proposal missing")
@@ -302,9 +341,11 @@ func TestMCPProcess(t *testing.T) {
 	if s.registry.Revoke(ctx, tokens["alex"], nova.id, "read") != nil {
 		t.Fatal("revoke read")
 	}
+	nova.checkInbox(t, ctx, "startup", unknown)
 	sender.denied("read", answer)
 	sender.call("identity", mcpArgs{"scope": "send"})
 	install("read")
+	nova.checkInbox(t, ctx, "startup", one)
 	sender.denied("ack", answer)
 	install("send")
 	follow := mcpArgs{"threadId": cross.ThreadID, "key": "follow", "body": "synthetic follow"}
@@ -317,11 +358,21 @@ func TestMCPProcess(t *testing.T) {
 	sender.call("ack", answer)
 	sender.list("inbox", 0)
 	followID := sender.call("send", follow).ID
+	// The hook must still count both entries with only the read grant.
+	for _, scope := range []string{"send", "listen"} {
+		if s.registry.Revoke(ctx, tokens["sam"], luna.id, scope) != nil {
+			t.Fatalf("revoke %s", scope)
+		}
+	}
+	lunaHost.denied("identity", mcpArgs{"scope": "send"})
+	luna.checkInbox(t, ctx, "startup", two)
 	lunaHost.call("ack", second)
+	luna.checkInbox(t, ctx, "resume", one)
 	if item := lunaHost.list("inbox", 1)[0]; item.ID != followID || followID == "" {
 		t.Fatal("replacement send or selective acknowledgement failed")
 	}
 	decide("sam", cross.ThreadID, "disconnect")
+	luna.checkInbox(t, ctx, "startup", empty)
 	lunaHost.list("inbox", 0)
 	lunaHost.list("threads", 0)
 	lunaHost.denied("read", mcpArgs{"threadId": cross.ThreadID, "id": followID})
