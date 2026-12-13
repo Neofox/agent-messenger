@@ -17,17 +17,17 @@
 Validate privacy between agents, continuity after acknowledgement and completion of an anchor, tied deadlines, concurrent access loss and malformed responses. Independently review each change and the integrated result.
 
 ### Task 1: Registry
-- [ ] Test the two directions, several contacts, a third agent, unrelated links, denial, restart, retention, transition states, ties and pagination in `internal/identity/task_inbox_test.go`.
-- [ ] Implement `(*Registry).ClientTaskInbox(ctx, readKey, after) (TaskInboxPage, error)` in `internal/identity/task_inbox.go`. Export `Items []TaskInboxItem`, `Next string` and `Remaining int`. Use Go names ThreadID, ID, From, NextActor, NextAction, State, Deadline, Latest. Add scoped queries in `internal/identity/queries.sql`, regenerate sqlc and run identity tests.
+- [x] Test the two directions, several contacts, a third agent, unrelated links, denial, restart, retention, transition states, ties and pagination in `internal/identity/task_inbox_test.go`.
+- [x] Implement `(*Registry).ClientTaskInbox(ctx, readKey, after) (TaskInboxPage, error)` in `internal/identity/task_inbox.go`. Export `Items []TaskInboxItem`, `Next string` and `Remaining int`. Use Go names ThreadID, ID, From, NextActor, NextAction, State, Deadline, Latest. Add scoped queries in `internal/identity/queries.sql`, regenerate sqlc and run identity tests.
 
 ### Task 2: HTTP and OpenAPI
-- [ ] Add contract and handler tests for strict shape, read access, denied cursors and the exact output. Check invalid and missing credentials.
-- [ ] Update `internal/clientapi/routes.go`, `internal/dashboard/client.go` and `docs/api/local-client.openapi.json` for version 6.4.0. Keep authentication, expiry and errors consistent with inbox pages.
+- [x] Add contract and handler tests for strict shape, read access, denied cursors and the exact output. Check invalid and missing credentials.
+- [x] Update `internal/clientapi/routes.go`, `internal/dashboard/client.go` and `docs/api/local-client.openapi.json` for version 6.4.0. Keep authentication, expiry and errors consistent with inbox pages.
 
 ### Task 3: CLI and MCP
-- [ ] Exercise the command, discovery, denial before contact, read grant, output validation and pagination in `internal/agentclient`, `cmd/agent` and `cmd/agent-mcp`.
-- [ ] Connect both clients using shared request and response validation. Check identities, roles, order, IDs, canonical deadlines, state/action combinations and page consistency.
+- [x] Exercise the command, discovery, denial before contact, read grant, output validation and pagination in `internal/agentclient`, `cmd/agent` and `cmd/agent-mcp`.
+- [x] Connect both clients using shared request and response validation. Check identities, roles, order, IDs, canonical deadlines, state/action combinations and page consistency.
 
 ### Task 4: Integration and guidance
-- [ ] Exercise real CLI and stdio MCP clients on loopback across acknowledgement, restart, completion and loss of access. Update the guides, project skills and roadmap.
-- [ ] Review the complete change, run Go tests, race, vet, module checks and SQL regeneration. Verify the updated contract and guides, then merge locally and verify main.
+- [x] Exercise real CLI and stdio MCP clients on loopback across acknowledgement, restart, completion and loss of access. Update the guides, project skills and roadmap.
+- [x] Review the complete change, run Go tests, race, vet, module checks and SQL regeneration. Verify the updated contract and guides, then merge locally and verify main.
