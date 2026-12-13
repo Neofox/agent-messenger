@@ -1476,3 +1476,18 @@ it("only lets an owner stop a known target and refreshes rolling usage at the sa
   await demo.submit(demo.snapshot()!, action);
   expect(demoRequests).toHaveBeenCalledTimes(1);
 });
+
+it("rechecks the owner and explains a refused guest approval without resubmitting", async () => {
+  const pass = { id: "A".repeat(22), address: "@alex/guest-12456789abcd", host: registeredMuse.address,
+    state: "waiting", code: "a7a7a7a7", expires: "2026-12-13T00:15:00Z" } as const;
+  const snapshot = { ...account, guests: [pass] };
+  const requests = ownerTransport(snapshot).mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(Response.json(snapshot)).mockResolvedValueOnce(Response.json(signedIn));
+  const { auth, app } = bound();
+  await app.refresh();
+  await app.submit(app.snapshot()!, { kind: "approveGuest", passId: pass.id });
+  expect(auth.session()).toEqual(signedIn);
+  expect(app.snapshot()?.guests?.[0]).toEqual(pass);
+  expect(app.error()).toMatch(/guest.*Safety/i);
+  expect(requests.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+});

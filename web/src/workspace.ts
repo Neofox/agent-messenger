@@ -394,14 +394,17 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
         if (typeof failure === "number" && [400, 401, 403, 404, 405, 409, 413, 415].includes(failure)) {
           setRequestKind("rejected");
         }
-        if (binding && failure !== 409) throw failure;
+        const deniedGuest = failure === 403 && ["guestPass", "approveGuest", "revokeGuest"].includes(action.kind);
+        if (binding && failure !== 409 && !deniedGuest) throw failure;
         // A failed command can still have committed. Never repeat the POST.
         next = (await request(target, undefined, binding?.sessionId)).snapshot;
         if (stale()) return;
         const destination = checkMessages(action.kind)
           ? "Messages"
           : "the latest activity";
-        if (origin === view) setError(failure === 409
+        if (origin === view) setError(deniedGuest
+          ? "Guest access could not be changed. Check the pass expiry, the agent’s permissions and any stops in Safety."
+          : failure === 409
           ? "Another tab changed this account. Review the latest details before deciding again."
           : `We couldn’t confirm that change. Check ${destination} before trying again.`);
       }
@@ -470,6 +473,15 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
   function submit(before: Snapshot, action: Action, reveal?: (value: Handoff) => void) {
     // Bind the decision to the exact snapshot shown at confirmation time.
     if (!before || before !== snapshot()) return;
+    if (action.kind === "guestPass") {
+      const host = before.agents.find(agent => agent.id === action.agentId);
+      if (!binding || !host || host.status !== "active" || host.project !== "household" ||
+          host.projectPaused || !host.read || !host.send || host.name.startsWith("guest-")) return;
+    }
+    if (action.kind === "approveGuest" || action.kind === "revokeGuest") {
+      const pass = before.guests?.find(item => item.id === action.passId);
+      if (!binding || !pass || (action.kind === "approveGuest" && pass.state !== "waiting")) return;
+    }
     if (action.kind === "setAutomationLimits" && (!binding || !validLimits(action.limits))) return;
     if (action.kind === "stopAutomation" || action.kind === "resumeAutomation") {
       const row = before.automation?.targets.find(item => item.scope === action.scope && item.target === action.target);
