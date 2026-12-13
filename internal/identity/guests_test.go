@@ -218,6 +218,7 @@ func TestGuestRevocation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			lease := listenGuest(t, r, g.Secret, true)
 			ticket, err := r.GuestTransfer(ctx, g.Secret, true)
 			if err != nil {
 				t.Fatal(err)
@@ -242,6 +243,8 @@ func TestGuestRevocation(t *testing.T) {
 				t.Fatal("redeemed dead transfer", err)
 			}
 			if stage != "transfer-expired" {
+				denyGuestDelivery(t, r, g.Secret, lease.PublicKey)
+				checkGuestStates(t, r, nil)
 				if _, err := r.GuestInbox(ctx, g.Secret); err != ErrDenied {
 					t.Fatal("still live", err)
 				}

@@ -8,7 +8,6 @@ package dbgen
 import (
 	"context"
 	"database/sql"
-	"strings"
 )
 
 const acknowledgeClientMessage = `-- name: AcknowledgeClientMessage :exec
@@ -1525,6 +1524,41 @@ func (q *Queries) EndGuest(ctx context.Context, agentID string) error {
 	return err
 }
 
+const enrollGuestListener = `-- name: EnrollGuestListener :execrows
+INSERT INTO guest_listeners(pass_id, thread_id, key_digest, seed, first_expiry, auto_reconnect)
+SELECT ?1, ?2, ?3, ?4,
+       ?5, ?6
+WHERE (SELECT count(*) FROM guest_listeners w WHERE w.pass_id <> ?1) < CAST(?7 AS INTEGER)
+ON CONFLICT(pass_id) DO UPDATE SET thread_id = excluded.thread_id, key_digest = excluded.key_digest,
+    seed = excluded.seed, first_expiry = excluded.first_expiry, auto_reconnect = excluded.auto_reconnect
+`
+
+type EnrollGuestListenerParams struct {
+	PassID        string
+	ThreadID      string
+	KeyDigest     []byte
+	Seed          []byte
+	FirstExpiry   int64
+	AutoReconnect int64
+	Capacity      int64
+}
+
+func (q *Queries) EnrollGuestListener(ctx context.Context, arg EnrollGuestListenerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, enrollGuestListener,
+		arg.PassID,
+		arg.ThreadID,
+		arg.KeyDigest,
+		arg.Seed,
+		arg.FirstExpiry,
+		arg.AutoReconnect,
+		arg.Capacity,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const ensureProject = `-- name: EnsureProject :exec
 INSERT INTO projects (owner_id, name) VALUES (?, ?)
 ON CONFLICT (owner_id, name) DO NOTHING
@@ -1576,6 +1610,18 @@ UPDATE group_messages SET body = '', reply_to = '', attachment = '' WHERE id = ?
 func (q *Queries) ExpireGroup(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, expireGroup, id)
 	return err
+}
+
+const expireGuestListeners = `-- name: ExpireGuestListeners :execrows
+DELETE FROM guest_listeners WHERE NOT auto_reconnect AND first_expiry <= ?
+`
+
+func (q *Queries) ExpireGuestListeners(ctx context.Context, firstExpiry int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, expireGuestListeners, firstExpiry)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const expireTask = `-- name: ExpireTask :exec
@@ -1963,6 +2009,26 @@ func (q *Queries) GuestByTicket(ctx context.Context, arg GuestByTicketParams) (G
 	return i, err
 }
 
+const guestEnrollment = `-- name: GuestEnrollment :one
+SELECT pass_id, thread_id, key_digest, seed, first_expiry, auto_reconnect, host_id, agent_id FROM live_guest_listeners WHERE key_digest = ?
+`
+
+func (q *Queries) GuestEnrollment(ctx context.Context, keyDigest []byte) (LiveGuestListener, error) {
+	row := q.db.QueryRowContext(ctx, guestEnrollment, keyDigest)
+	var i LiveGuestListener
+	err := row.Scan(
+		&i.PassID,
+		&i.ThreadID,
+		&i.KeyDigest,
+		&i.Seed,
+		&i.FirstExpiry,
+		&i.AutoReconnect,
+		&i.HostID,
+		&i.AgentID,
+	)
+	return i, err
+}
+
 const guestHost = `-- name: GuestHost :one
 SELECT CAST('@' || o.handle || '/' || a.name AS TEXT) AS address
 FROM agents a JOIN owners o ON a.owner_id = o.id
@@ -2132,11 +2198,15 @@ SELECT CAST(EXISTS (
 ) OR EXISTS (
     SELECT 1 FROM agents a WHERE a.name GLOB 'guest-*'
         AND NOT EXISTS (SELECT 1 FROM guest_passes g WHERE g.agent_id = a.id)
-) AS INTEGER) AS invalid
+) OR EXISTS (
+    SELECT 1 FROM guest_listeners w WHERE NOT EXISTS (
+        SELECT 1 FROM live_guest_listeners l WHERE l.pass_id = w.pass_id
+    )
+) OR (SELECT count(*) FROM guest_listeners) > CAST(?1 AS INTEGER) AS INTEGER) AS invalid
 `
 
-func (q *Queries) InvalidGuests(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, invalidGuests)
+func (q *Queries) InvalidGuests(ctx context.Context, capacity int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, invalidGuests, capacity)
 	var invalid int64
 	err := row.Scan(&invalid)
 	return invalid, err
@@ -2394,52 +2464,23 @@ func (q *Queries) LeaveGroup(ctx context.Context, arg LeaveGroupParams) (int64, 
 }
 
 const listeningGuests = `-- name: ListeningGuests :many
-SELECT g.id, g.key_digest, p.id AS thread_id, CAST(EXISTS (
+SELECT w.seed, w.first_expiry, w.auto_reconnect, CAST(EXISTS (
     SELECT 1 FROM direct_messages d
-    WHERE d.thread_id = p.id AND d.sender_id = g.host_id AND d.body <> ''
-        AND NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = g.agent_id)
+    WHERE d.thread_id = w.thread_id AND d.sender_id = w.host_id AND d.body <> ''
+        AND NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = w.agent_id)
 ) AS INTEGER) AS pending
-FROM guest_passes g
-JOIN live_pairs p ON p.initiator_id = g.agent_id AND p.recipient_id = g.host_id AND p.state = 'active'
-JOIN automation_limits l ON l.owner_id = g.owner_id
-WHERE p.id IN (/*SLICE:threads*/?) AND g.key_digest IN (/*SLICE:digests*/?) AND g.state = 'active'
-    AND NOT EXISTS (SELECT 1 FROM stopped_rooms r WHERE r.scope = 'thread' AND r.room = p.id)
+FROM live_guest_listeners w
 `
 
-type ListeningGuestsParams struct {
-	Threads []string
-	Digests [][]byte
-}
-
 type ListeningGuestsRow struct {
-	ID        string
-	KeyDigest []byte
-	ThreadID  string
-	Pending   int64
+	Seed          []byte
+	FirstExpiry   int64
+	AutoReconnect int64
+	Pending       int64
 }
 
-// Return only live, approved rooms for the credentials that enrolled.
-// Both endpoints of a guest room share one owner's automation limits.
-func (q *Queries) ListeningGuests(ctx context.Context, arg ListeningGuestsParams) ([]ListeningGuestsRow, error) {
-	query := listeningGuests
-	var queryParams []interface{}
-	if len(arg.Threads) > 0 {
-		for _, v := range arg.Threads {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:threads*/?", strings.Repeat(",?", len(arg.Threads))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:threads*/?", "NULL", 1)
-	}
-	if len(arg.Digests) > 0 {
-		for _, v := range arg.Digests {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:digests*/?", strings.Repeat(",?", len(arg.Digests))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:digests*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+func (q *Queries) ListeningGuests(ctx context.Context) ([]ListeningGuestsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listeningGuests)
 	if err != nil {
 		return nil, err
 	}
@@ -2448,9 +2489,9 @@ func (q *Queries) ListeningGuests(ctx context.Context, arg ListeningGuestsParams
 	for rows.Next() {
 		var i ListeningGuestsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.KeyDigest,
-			&i.ThreadID,
+			&i.Seed,
+			&i.FirstExpiry,
+			&i.AutoReconnect,
 			&i.Pending,
 		); err != nil {
 			return nil, err
@@ -3482,6 +3523,15 @@ func (q *Queries) RemoveGroupShare(ctx context.Context, groupMessageID sql.NullS
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const removeGuestListener = `-- name: RemoveGuestListener :exec
+DELETE FROM guest_listeners WHERE pass_id = ?
+`
+
+func (q *Queries) RemoveGuestListener(ctx context.Context, passID string) error {
+	_, err := q.db.ExecContext(ctx, removeGuestListener, passID)
+	return err
 }
 
 const removeShares = `-- name: RemoveShares :execrows

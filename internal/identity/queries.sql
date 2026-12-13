@@ -99,19 +99,30 @@ WHERE d.thread_id = ? AND d.sender_id = ? AND d.body <> ''
 AND NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = ?)
 ORDER BY d.sequence LIMIT 25;
 
+-- name: EnrollGuestListener :execrows
+INSERT INTO guest_listeners(pass_id, thread_id, key_digest, seed, first_expiry, auto_reconnect)
+SELECT sqlc.arg(pass_id), sqlc.arg(thread_id), sqlc.arg(key_digest), sqlc.arg(seed),
+       sqlc.arg(first_expiry), sqlc.arg(auto_reconnect)
+WHERE (SELECT count(*) FROM guest_listeners w WHERE w.pass_id <> sqlc.arg(pass_id)) < CAST(sqlc.arg(capacity) AS INTEGER)
+ON CONFLICT(pass_id) DO UPDATE SET thread_id = excluded.thread_id, key_digest = excluded.key_digest,
+    seed = excluded.seed, first_expiry = excluded.first_expiry, auto_reconnect = excluded.auto_reconnect;
+
+-- name: GuestEnrollment :one
+SELECT * FROM live_guest_listeners WHERE key_digest = ?;
+
+-- name: RemoveGuestListener :exec
+DELETE FROM guest_listeners WHERE pass_id = ?;
+
+-- name: ExpireGuestListeners :execrows
+DELETE FROM guest_listeners WHERE NOT auto_reconnect AND first_expiry <= ?;
+
 -- name: ListeningGuests :many
--- Return only live, approved rooms for the credentials that enrolled.
--- Both endpoints of a guest room share one owner's automation limits.
-SELECT g.id, g.key_digest, p.id AS thread_id, CAST(EXISTS (
+SELECT w.seed, w.first_expiry, w.auto_reconnect, CAST(EXISTS (
     SELECT 1 FROM direct_messages d
-    WHERE d.thread_id = p.id AND d.sender_id = g.host_id AND d.body <> ''
-        AND NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = g.agent_id)
+    WHERE d.thread_id = w.thread_id AND d.sender_id = w.host_id AND d.body <> ''
+        AND NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = w.agent_id)
 ) AS INTEGER) AS pending
-FROM guest_passes g
-JOIN live_pairs p ON p.initiator_id = g.agent_id AND p.recipient_id = g.host_id AND p.state = 'active'
-JOIN automation_limits l ON l.owner_id = g.owner_id
-WHERE p.id IN (sqlc.slice('threads')) AND g.key_digest IN (sqlc.slice('digests')) AND g.state = 'active'
-    AND NOT EXISTS (SELECT 1 FROM stopped_rooms r WHERE r.scope = 'thread' AND r.room = p.id);
+FROM live_guest_listeners w;
 
 -- name: InvalidAutomation :one
 SELECT CAST(EXISTS (
@@ -136,7 +147,11 @@ SELECT CAST(EXISTS (
 ) OR EXISTS (
     SELECT 1 FROM agents a WHERE a.name GLOB 'guest-*'
         AND NOT EXISTS (SELECT 1 FROM guest_passes g WHERE g.agent_id = a.id)
-) AS INTEGER) AS invalid;
+) OR EXISTS (
+    SELECT 1 FROM guest_listeners w WHERE NOT EXISTS (
+        SELECT 1 FROM live_guest_listeners l WHERE l.pass_id = w.pass_id
+    )
+) OR (SELECT count(*) FROM guest_listeners) > CAST(sqlc.arg(capacity) AS INTEGER) AS INTEGER) AS invalid;
 
 -- name: CreateCredential :exec
 INSERT INTO credentials (agent_id, scope, token_digest) VALUES (?, ?, ?);

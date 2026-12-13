@@ -4,6 +4,7 @@ import (
 	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/identity/dbgen"
 	"context"
+	"crypto/ed25519"
 	"time"
 )
 
@@ -24,23 +25,36 @@ func (r *Registry) GuestSend(ctx context.Context, secret, key, body, replyTo str
 // The guest's entire readable surface is one page of unacknowledged text
 // addressed to this pass. Acknowledging a message makes room for the next.
 func (r *Registry) GuestInbox(ctx context.Context, key string) ([]GuestMessage, error) {
-	return r.guestInbox(ctx, key, false)
+	return r.guestInbox(ctx, key, nil)
 }
 
-// GuestCheck is the automated inbox read. A stop blocks it even if a
-// previously published wake board still signals pending text.
-func (r *Registry) GuestCheck(ctx context.Context, key string) ([]GuestMessage, error) {
-	return r.guestInbox(ctx, key, true)
+// GuestCheck requires a live enrollment even if a previously published
+// board still signals pending text. An empty public key cannot opt out.
+func (r *Registry) GuestCheck(ctx context.Context, key, publicKey string) ([]GuestMessage, error) {
+	return r.guestInbox(ctx, key, &publicKey)
 }
 
-func (r *Registry) guestInbox(ctx context.Context, key string, automated bool) ([]GuestMessage, error) {
+func (r *Registry) guestInbox(ctx context.Context, key string, publicKey *string) ([]GuestMessage, error) {
 	var items []GuestMessage
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		g, pair, err := r.guestDeliveryRoom(ctx, q, key, automated)
-		if err != nil {
-			return err
+		var params dbgen.GuestIncomingParams
+		if publicKey == nil {
+			g, pair, err := guestRoom(ctx, q, key, r.now().UnixNano())
+			if err != nil {
+				return err
+			}
+			params = dbgen.GuestIncomingParams{ThreadID: pair.ID, SenderID: g.HostID, ClientID: g.AgentID}
+		} else {
+			row, err := q.GuestEnrollment(ctx, tokenDigest(key))
+			if err != nil {
+				return requiredRow(err)
+			}
+			if guestPublicKey(ed25519.NewKeyFromSeed(row.Seed)) != *publicKey {
+				return ErrDenied
+			}
+			params = dbgen.GuestIncomingParams{ThreadID: row.ThreadID, SenderID: row.HostID, ClientID: row.AgentID}
 		}
-		rows, err := q.GuestIncoming(ctx, dbgen.GuestIncomingParams{ThreadID: pair.ID, SenderID: g.HostID, ClientID: g.AgentID})
+		rows, err := q.GuestIncoming(ctx, params)
 		if err != nil {
 			return err
 		}

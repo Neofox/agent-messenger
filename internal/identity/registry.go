@@ -112,7 +112,7 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte, expected
 		}
 	}
 	var version int
-	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 11 {
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 12 {
 		return errStore
 	}
 	if err := validateRegistry(tx); err != nil {
@@ -141,7 +141,7 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte, expected
 	if invalid, err := q.InvalidAutomation(ctx); err != nil || invalid != 0 {
 		return errStore
 	}
-	if invalid, err := q.InvalidGuests(ctx); err != nil || invalid != 0 {
+	if invalid, err := q.InvalidGuests(ctx, GuestWakeSlots); err != nil || invalid != 0 {
 		return errStore
 	}
 	if invalid, err := q.InvalidPairs(ctx); err != nil || invalid != 0 {
@@ -207,6 +207,8 @@ func storeError(err error) error {
 		return nil
 	case errors.Is(err, ErrDenied):
 		return ErrDenied
+	case errors.Is(err, ErrWakeCapacity):
+		return ErrWakeCapacity
 	case errors.Is(err, context.Canceled):
 		return context.Canceled
 	case errors.Is(err, context.DeadlineExceeded):
@@ -246,7 +248,7 @@ func (r *Registry) transaction(ctx context.Context, sweep bool, fn func(*dbgen.Q
 		}
 	}
 	if err := fn(q); err != nil {
-		if !changed || !errors.Is(err, ErrDenied) {
+		if !changed || (!errors.Is(err, ErrDenied) && !errors.Is(err, ErrWakeCapacity)) {
 			return storeError(err)
 		}
 		if _, err := tx.ExecContext(ctx, "ROLLBACK TO action"); err != nil {
@@ -255,7 +257,7 @@ func (r *Registry) transaction(ctx context.Context, sweep bool, fn func(*dbgen.Q
 		if err := tx.Commit(); err != nil {
 			return storeError(err)
 		}
-		return ErrDenied
+		return storeError(err)
 	}
 	return storeError(tx.Commit())
 }

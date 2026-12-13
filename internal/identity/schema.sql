@@ -594,4 +594,36 @@ FROM live_pairs p JOIN agents a ON a.id = p.initiator_id JOIN agents b ON b.id =
 JOIN owners x ON x.id = a.owner_id JOIN owners y ON y.id = b.owner_id
 JOIN owners o ON o.id = a.owner_id OR (o.id = b.owner_id AND p.state <> 'proposed');
 
-PRAGMA user_version = 11;
+-- The private signing seed belongs to one credential in one room. Store
+-- the first whole-second deadline so reconnects never drift with poll time.
+CREATE TABLE guest_listeners (
+    pass_id TEXT PRIMARY KEY NOT NULL REFERENCES guest_passes(id),
+    thread_id TEXT NOT NULL UNIQUE REFERENCES pairs(id),
+    key_digest BLOB NOT NULL CHECK (length(key_digest) = 32),
+    seed BLOB NOT NULL UNIQUE CHECK (length(seed) = 32),
+    first_expiry INTEGER NOT NULL CHECK (first_expiry > 0),
+    auto_reconnect INTEGER NOT NULL CHECK (auto_reconnect IN (0,1))
+) STRICT;
+
+-- Both endpoints of a guest room share one owner's automation limits.
+CREATE VIEW live_guest_listeners AS
+SELECT w.*, g.host_id, g.agent_id FROM guest_listeners w
+JOIN guest_passes g ON g.id = w.pass_id AND g.key_digest = w.key_digest AND g.state = 'active'
+JOIN live_pairs p ON p.id = w.thread_id AND p.initiator_id = g.agent_id
+    AND p.recipient_id = g.host_id AND p.state = 'active'
+JOIN automation_limits l ON l.owner_id = g.owner_id
+WHERE NOT EXISTS (SELECT 1 FROM stopped_rooms r WHERE r.scope = 'thread' AND r.room = p.id);
+
+-- Replacing or clearing a credential withdraws consent. A brief stop must
+-- also outlive a resume, even if no board was published in between.
+CREATE TRIGGER forget_guest_listener AFTER UPDATE OF key_digest ON guest_passes BEGIN
+    DELETE FROM guest_listeners WHERE pass_id = OLD.id;
+END;
+
+CREATE TRIGGER stop_guest_listeners AFTER INSERT ON automation_stops WHEN NEW.scope <> 'group' BEGIN
+    DELETE FROM guest_listeners WHERE thread_id IN (
+        SELECT room FROM stopped_rooms WHERE scope = 'thread' AND owner_id = NEW.owner_id
+    );
+END;
+
+PRAGMA user_version = 12;

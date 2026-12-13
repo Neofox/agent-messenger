@@ -107,6 +107,12 @@ func (r *Registry) Expire(ctx context.Context) error {
 // owners. All posts in the batch share one deadline check and one event per
 // affected owner, including the other side of a visible Household link.
 func expireContent(ctx context.Context, q *dbgen.Queries, now time.Time) (bool, error) {
+	// Remove fixed enrollments at their boundary, including on a denied
+	// automatic read. A clock adjustment cannot bring expired consent back.
+	expired, err := q.ExpireGuestListeners(ctx, now.Unix())
+	if err != nil {
+		return false, err
+	}
 	// A deadline ends the work without deleting or acknowledging any mail.
 	tasks, err := q.DueTasks(ctx, now.UnixNano())
 	if err != nil {
@@ -158,7 +164,7 @@ func expireContent(ctx context.Context, q *dbgen.Queries, now time.Time) (bool, 
 			return false, err
 		}
 	}
-	return len(tasks) != 0 || len(affected) != 0, nil
+	return expired != 0 || len(tasks) != 0 || len(affected) != 0, nil
 }
 
 func expirePost(ctx context.Context, q *dbgen.Queries, post dbgen.DueContentRow, messages sql.NullInt64) error {

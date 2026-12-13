@@ -152,6 +152,15 @@ type GroupTerminal struct {
 	Address string
 }
 
+type GuestListener struct {
+	PassID        string
+	ThreadID      string
+	KeyDigest     []byte
+	Seed          []byte
+	FirstExpiry   int64
+	AutoReconnect int64
+}
+
 type GuestPass struct {
 	ID           string
 	OwnerID      string
@@ -188,6 +197,17 @@ type LiveGroup struct {
 	Handle       string
 	Members      int64
 	Posts        int64
+}
+
+type LiveGuestListener struct {
+	PassID        string
+	ThreadID      string
+	KeyDigest     []byte
+	Seed          []byte
+	FirstExpiry   int64
+	AutoReconnect int64
+	HostID        string
+	AgentID       string
 }
 
 type LivePair struct {
