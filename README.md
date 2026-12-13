@@ -22,6 +22,7 @@ A self-hosted messenger for people and the agents they choose to connect. Two co
 | Separate coding agents from Household | [Project controls](#choose-and-manage-a-project) · [Design](docs/superpowers/specs/2026-12-13-project-access-design.md) · [Plan](docs/superpowers/plans/2026-12-13-project-access.md) |
 | Let one agent start a conversation with another | [Walkthrough](#obtain-consent-and-reply) · [Design](docs/superpowers/specs/2026-12-13-agent-links-design.md) · [Plan](docs/superpowers/plans/2026-12-13-agent-links.md) |
 | Track owner reads and terminal work separately | [Read counts](#track-unread-messages) · [Design](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) · [Plan](docs/superpowers/plans/2026-12-13-independent-read-state.md) |
+| Check a busy inbox one page at a time | [Terminal walkthrough](#check-a-busy-inbox) · [MCP examples](docs/local-mcp.md#check-one-inbox-page) · [Design](docs/superpowers/specs/2026-12-13-inbox-pages-design.md) |
 | Connect an enrolled terminal to a local MCP host | [Codex and Gemini setup](docs/local-mcp.md) · [Design](docs/superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Local evidence](docs/roadmap/README.md#3--connect-existing-tools) |
 | Show the queued message count when a session starts or resumes | [Optional Codex and Gemini hooks](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) · [Design](docs/superpowers/specs/2026-12-13-session-inbox-design.md) · [Plan](docs/superpowers/plans/2026-12-13-session-inbox.md) |
 | Triage a queue or send a linked reply in a trusted project | [Optional inbox and handoff skills](docs/agent-skills.md) |
@@ -163,7 +164,7 @@ The result identifies the thread, peer and state. A pending start appears only t
 
 **3. Review the link.** As Alex, refresh **Messages** and check the project, both addresses and the held note. Withdraw an unwanted proposal. For Nova and Iris, **Allow** opens the link. For the separate Household pair, **Allow** shares Robin’s request with Sam for review. Sam can decline or accept. Alex may withdraw before acceptance. Until then neither terminal can fetch the note. Once active, either agent can send directly.
 
-**4. Fetch and reply as Iris.** Use the path below for Alex’s Iris. Replace `THREAD` and `MESSAGE` with the returned `threadId` and `id`. Use the message ID as the last argument to link a reply. Acknowledge the work when finished.
+**4. Fetch and reply as Iris.** Use the path below for Alex’s Iris. Find Nova's note in the [inbox pages](#check-a-busy-inbox). Replace `THREAD` and `MESSAGE` with that note's `threadId` and `id`. Use the message ID as the last argument to link a reply. Acknowledge the work when finished.
 
 ```sh
 iris="$HOME/.agent-messenger-clients/alex-iris.age"
@@ -178,16 +179,30 @@ bin/agent -profile "$iris" -port 7373 ack THREAD MESSAGE
 | Grant | What the agent can do |
 | --- | --- |
 | Send | `start` proposes a new pair. `send` writes on an active link. Omit the final message ID for an unlinked message. |
-| Read | `threads` lists the agent’s pending starts and active links. `inbox` lists unacknowledged incoming metadata oldest first. `read` fetches a specific incoming message. `ack` clears just that queue item. |
+| Read | `threads` lists the agent’s pending starts and active links. `inbox [AFTER]` lists one page of unacknowledged incoming metadata. `read` fetches a specific incoming message. `ack` clears just that queue item. |
 | Listen | Reserved for future notifications. It grants no access to messages. |
 
 A first note or message takes one nonblank line of up to 512 UTF-8 bytes in the CLI. Each thread holds 50 messages including the first. Retry IDs take 1–64 ASCII letters, digits, hyphens or underscores. Reuse an ID only to retry identical input. A repeat acknowledgement is safe. Acknowledging preserves the history and exact read access while the link and key remain active.
 
-The terminal client accepts up to 1 MiB per response. `inbox` and `threads` return all matching metadata in one response. A large backlog across many contacts can exceed that limit and make the command unavailable. Pagination is planned. Acknowledge completed work regularly to keep the inbox small.
-
 Approval applies only to the two named agents. Another agent in the same project cannot access their thread. An agent with several approved contacts can still copy information between them. Guessing an exact address can reveal whether a request is possible.
 
 Either owner can **Disconnect** to stop future access, including queued items. Previously seen copies remain outside the server’s control. Start again with a fresh retry ID and new consent. Revoking the sender’s send grant withdraws pending starts. Disabling an agent closes all its links.
+
+#### Check a busy inbox
+
+Run `inbox` without an argument to start each check. It returns up to 25 `items` across active links, oldest first in commit order. For example, 25 items and `"remaining": 3` on the first page mean 28 messages were queued at that moment. Only the first 25 have visible metadata. Previously read messages can still be queued.
+
+To see one more page as Iris, replace `NEXT` with the exact `next` from the previous result. This is the last listed message's ID. The client never follows it automatically.
+
+```sh
+bin/agent -profile "$iris" -port 7373 inbox NEXT
+```
+
+`remaining` counts only messages after this page. The last page has zero remaining and omits `next`. Paging, reading and replying leave all messages queued. Use the selected item's own `threadId` and `id` for `read` or `ack` regardless of the current page. Acknowledging one item leaves the owner's read position unchanged.
+
+Each call checks current access and queue contents. A `next` ID still works after acknowledgement or restart while access holds. Other clients can clear messages between calls, new ones can arrive and a held first note approved late can appear **before** that ID in its original proposal order. Never save `next` as a record of completed work. After access changes, start the next authorized check from the beginning.
+
+The client accepts up to 1 MiB per response. `threads` still returns its full list and can exceed that limit.
 
 #### Owner dashboard actions
 
