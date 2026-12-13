@@ -25,9 +25,6 @@ func TestHistoryBoundary(t *testing.T) {
 		}
 		checkResponse(t, h, clientRequest(route, "", body), 401)
 		checkResponse(t, h, clientRequest(route, a.read, body), 403)
-		req := clientRequest(route, a.read, body)
-		req.Header.Set("Origin", origin)
-		checkResponse(t, h, req, 403)
 	}
 	for _, before := range []string{`""`, "null", "0", `"not-an-id"`, `"AAAAAAAAAAAAAAAAAAAAAB"`} {
 		checkResponse(t, h, clientRequest("history", a.read, fmt.Sprintf(`{"threadId":%q,"before":%s}`, id, before)), 400)
@@ -65,6 +62,13 @@ func TestHistoryContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := fmt.Sprintf(`{"threadId":%q,"id":%q}`, thread, reply)
+	// Both calls are otherwise valid. An unknown target would also return
+	// 403 and could hide a missing browser-origin check.
+	for route, body := range map[string]string{"history": request, "sent": target} {
+		req := clientRequest(route, b.read, body)
+		req.Header.Set("Origin", origin)
+		checkResponse(t, h, req, 403)
+	}
 	for _, token := range []string{a.send, b.send, b.listen, other.read} {
 		checkResponse(t, h, clientRequest("history", token, request), 403)
 		checkResponse(t, h, clientRequest("sent", token, target), 403)

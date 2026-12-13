@@ -546,6 +546,9 @@ func TestMCPProcessInboxPages(t *testing.T) {
 	sender.denied("ack", target)
 	sender.denied("read", target)
 	reader.denied("sent", target)
+	nova.transfer(t, ctx, "denied", "ack", link.ThreadID, history.Next)
+	nova.transfer(t, ctx, "denied", "read", link.ThreadID, history.Next)
+	iris.transfer(t, ctx, "denied", "sent", link.ThreadID, history.Next)
 	reader.list("inbox", 24)
 	if err := s.registry.SetProjectPaused(ctx, alex, "kite", true); err != nil {
 		t.Fatal(err)
