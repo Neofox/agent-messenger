@@ -72,10 +72,13 @@ func (r *Registry) ManageGroup(ctx context.Context, ownerToken, kind, groupID, t
 				return err
 			}
 			return r.groupEvent(ctx, q, "group_joined", g.Name, peer.ID)
-		case "markGroupRead":
+		case "markGroupRead", "unshareGroup":
 			post, err := q.GroupPost(ctx, dbgen.GroupPostParams{GroupID: g.ID, ID: target})
 			if err != nil {
 				return requiredRow(err)
+			}
+			if kind == "unshareGroup" {
+				return r.withdrawGroupShare(ctx, q, g.Name, post.ID, post.SenderID, post.Attachment)
 			}
 			if post.Position <= g.OwnerRead {
 				return nil
@@ -95,6 +98,9 @@ func rotateAudience(ctx context.Context, q *dbgen.Queries, id string) error {
 }
 
 func (r *Registry) endGroup(ctx context.Context, q *dbgen.Queries, id, name, proposer, state string) error {
+	if err := r.removeGroupShares(ctx, q, id, name, ""); err != nil {
+		return err
+	}
 	if err := q.SetGroupState(ctx, dbgen.SetGroupStateParams{ID: id, State: "closed"}); err != nil {
 		return err
 	}
@@ -113,6 +119,9 @@ func (r *Registry) removeGroupMember(ctx context.Context, q *dbgen.Queries, id, 
 	if n != 1 {
 		return ErrDenied
 	}
+	if err := r.removeGroupShares(ctx, q, id, name, member); err != nil {
+		return err
+	}
 	if err := r.groupEvent(ctx, q, "group_removed", name, member); err != nil {
 		return err
 	}
@@ -126,7 +135,7 @@ func (r *Registry) removeGroupMember(ctx context.Context, q *dbgen.Queries, id, 
 	return rotateAudience(ctx, q, id)
 }
 
-// A revoked send grant cancels only outgoing proposals. A disabled terminal
+// A revoked send grant withdraws uploads and outgoing proposals. A disabled terminal
 // also invalidates incoming proposals and leaves all its active rosters.
 func (r *Registry) cancelAgentGroups(ctx context.Context, q *dbgen.Queries, agentID string, disabled bool) error {
 	groups, err := q.OpenGroupsForAgent(ctx, agentID)
@@ -140,6 +149,10 @@ func (r *Registry) cancelAgentGroups(ctx context.Context, q *dbgen.Queries, agen
 			}
 		} else if disabled && g.State == "active" {
 			if err := r.removeGroupMember(ctx, q, g.ID, g.Name, g.ProposerID, agentID); err != nil {
+				return err
+			}
+		} else if g.State == "active" {
+			if err := r.removeGroupShares(ctx, q, g.ID, g.Name, agentID); err != nil {
 				return err
 			}
 		}

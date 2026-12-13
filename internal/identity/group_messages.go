@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-messenger/internal/identity/dbgen"
+	"agent-messenger/internal/sharing"
 )
 
 type groupAccess struct {
@@ -40,7 +41,14 @@ func (r *Registry) GroupSend(ctx context.Context, sendKey, groupID, audience, ke
 	if !validMessage(key, body) || audience == "" {
 		return "", ErrDenied
 	}
-	var id string
+	return r.deliverGroup(ctx, sendKey, groupID, audience, key, body, replyTo, nil)
+}
+
+func (r *Registry) deliverGroup(ctx context.Context, sendKey, groupID, audience, key, body, replyTo string, upload *sharing.GroupUpload) (string, error) {
+	var id, attachment string
+	if upload != nil {
+		attachment = upload.Kind
+	}
 	err := r.write(ctx, func(q *dbgen.Queries) error {
 		access, err := authorizeGroup(ctx, q, sendKey, "send", groupID)
 		if err != nil {
@@ -59,8 +67,12 @@ func (r *Registry) GroupSend(ctx context.Context, sendKey, groupID, audience, ke
 			if err != nil {
 				return requiredRow(err)
 			}
-			if prior.Audience != audience || prior.Body != body || prior.ReplyTo != replyTo || prior.Position <= access.joinedAfter {
+			if prior.Audience != audience || prior.Body != body || prior.ReplyTo != replyTo ||
+				prior.Position <= access.joinedAfter || prior.Attachment != attachment {
 				return ErrDenied
+			}
+			if upload != nil {
+				return access.shares().checkRetry(ctx, q, id, upload.Name, upload.Files)
 			}
 			return nil
 		}
@@ -75,9 +87,15 @@ func (r *Registry) GroupSend(ctx context.Context, sendKey, groupID, audience, ke
 		id = newID()
 		if err := q.CreateGroupMessage(ctx, dbgen.CreateGroupMessageParams{
 			GroupID: groupID, Position: g.Posts + 1, ID: id, SenderID: access.agent, RequestKey: key,
-			Audience: audience, Body: body, ReplyTo: replyTo, AtNs: r.now().UnixNano(),
+			Audience: audience, Body: body, ReplyTo: replyTo, Attachment: attachment, AtNs: r.now().UnixNano(),
 		}); err != nil {
 			return err
+		}
+		if upload != nil {
+			if err := access.shares().save(ctx, q, id, upload.Kind, upload.Name, upload.Files); err != nil {
+				return err
+			}
+			return r.groupEvent(ctx, q, "group_share_sent", g.Name, access.agent)
 		}
 		return r.groupEvent(ctx, q, "group_message", g.Name, access.agent)
 	})
@@ -89,7 +107,7 @@ func (r *Registry) GroupSend(ctx context.Context, sendKey, groupID, audience, ke
 
 func groupMessage(g dbgen.LiveGroup, row dbgen.GroupEntriesRow) GroupMessage {
 	return GroupMessage{GroupItem: GroupItem{
-		GroupID: g.ID, ID: row.ID, From: address(g.Handle, row.Name), ReplyTo: row.ReplyTo, At: time.Unix(0, row.AtNs).UTC(),
+		GroupID: g.ID, ID: row.ID, From: address(g.Handle, row.Name), ReplyTo: row.ReplyTo, Attachment: row.Attachment, At: time.Unix(0, row.AtNs).UTC(),
 	}, Body: row.Body}
 }
 

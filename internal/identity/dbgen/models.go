@@ -4,6 +4,10 @@
 
 package dbgen
 
+import (
+	"database/sql"
+)
+
 type Agent struct {
 	ID      string
 	OwnerID string
@@ -89,6 +93,7 @@ type GroupMessage struct {
 	Body       string
 	ReplyTo    string
 	AtNs       int64
+	Attachment string
 }
 
 type GroupTerminal struct {
@@ -135,9 +140,11 @@ type LiveRoute struct {
 }
 
 type LiveShare struct {
+	ShareID        int64
 	ID             string
 	Sequence       int64
 	ThreadID       string
+	GroupID        string
 	SenderID       string
 	Attachment     string
 	Name           string
@@ -214,17 +221,19 @@ type SenderRequest struct {
 }
 
 type Share struct {
-	MessageID      string
+	ID             int64
+	MessageID      sql.NullString
+	GroupMessageID sql.NullString
 	Name           string
 	FileCount      int64
 	ManifestSha256 string
 }
 
 type ShareFile struct {
-	MessageID string
-	Path      string
-	Data      []byte
-	Sha256    string
+	ShareID int64
+	Path    string
+	Data    []byte
+	Sha256  string
 }
 
 type TerminalProject struct {

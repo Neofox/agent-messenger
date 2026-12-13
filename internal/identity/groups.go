@@ -19,6 +19,7 @@ type ClientGroup struct {
 type GroupItem struct {
 	GroupID, ID, From, ReplyTo string
 	At                         time.Time
+	Attachment                 string
 }
 
 type GroupPage struct {

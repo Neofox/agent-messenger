@@ -97,7 +97,7 @@ func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, re
 			}
 			id = previous.ID
 			if upload != nil {
-				return checkShareRetry(ctx, q, id, *upload)
+				return (shareScope{threadID: threadID}).checkRetry(ctx, q, id, upload.Name, upload.Files)
 			}
 			return nil
 		}
@@ -119,7 +119,7 @@ func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, re
 			return err
 		}
 		if upload != nil {
-			if err := saveShare(ctx, q, id, *upload); err != nil {
+			if err := (shareScope{threadID: threadID}).save(ctx, q, id, upload.Kind, upload.Name, upload.Files); err != nil {
 				return err
 			}
 			return r.pairEvents(ctx, q, p, "share_sent", "share_received")

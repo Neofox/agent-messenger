@@ -111,7 +111,7 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 		}
 	}
 	var version int
-	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
 		return errStore
 	}
 	if err := validateRegistry(tx); err != nil {

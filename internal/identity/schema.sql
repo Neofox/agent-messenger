@@ -73,27 +73,6 @@ CREATE TABLE direct_messages (
 
 CREATE INDEX thread_sequence ON direct_messages(thread_id, sequence);
 
--- Message history keeps only a marker. Removing the root discards all
--- paths, bytes and hashes and leaves the sender's request key reserved.
-CREATE TABLE shares (
-    message_id TEXT PRIMARY KEY NOT NULL REFERENCES direct_messages(id),
-    name TEXT NOT NULL,
-    file_count INTEGER NOT NULL CHECK (file_count BETWEEN 1 AND 32),
-    manifest_sha256 TEXT NOT NULL CHECK (length(manifest_sha256) = 64)
-);
-
-CREATE TABLE share_files (
-    message_id TEXT NOT NULL REFERENCES shares(message_id) ON DELETE CASCADE,
-    path TEXT NOT NULL,
-    data BLOB NOT NULL CHECK (typeof(data) = 'blob'),
-    sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
-    PRIMARY KEY (message_id, path)
-);
-
-CREATE TRIGGER share_removed AFTER DELETE ON shares BEGIN
-    UPDATE direct_messages SET attachment = 'removed' WHERE id = OLD.message_id;
-END;
-
 -- Pin the original owner ID and handle independently of terminal enrollment.
 CREATE TABLE owner_accounts (
     owner_id TEXT PRIMARY KEY NOT NULL REFERENCES owners(id),
@@ -225,18 +204,6 @@ FROM verified_pairs v
 JOIN live_routes r ON r.initiator_id = v.initiator_id AND r.recipient_id = v.recipient_id
 WHERE v.state <> 'closed';
 
--- Missing sender authority or a tombstone must block both metadata and
--- exact file reads, even if inconsistent payload rows survived on disk.
-CREATE VIEW live_shares AS
-SELECT d.id, d.sequence, d.thread_id, d.sender_id, d.attachment, s.name, s.file_count, s.manifest_sha256
-FROM shares s
-JOIN direct_messages d ON d.id = s.message_id
-JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
-JOIN client_links l ON l.thread_id = p.id
-JOIN credentials c ON c.agent_id = d.sender_id AND c.scope = 'send'
-WHERE d.sender_id IN (p.initiator_id, p.recipient_id)
-    AND d.attachment IN ('file', 'folder');
-
 CREATE TABLE project_groups (
     id TEXT PRIMARY KEY NOT NULL,
     owner_id TEXT NOT NULL,
@@ -275,6 +242,11 @@ CREATE TABLE group_messages (
     body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) BETWEEN 1 AND 512),
     reply_to TEXT NOT NULL,
     at_ns INTEGER NOT NULL,
+    attachment TEXT NOT NULL DEFAULT '' CHECK (attachment IN ('', 'file', 'folder', 'removed')),
+    CHECK (attachment = '' OR (reply_to = '' AND (
+        (attachment IN ('file', 'removed') AND body = 'Shared a file.') OR
+        (attachment IN ('folder', 'removed') AND body = 'Shared a folder.')
+    ))),
     PRIMARY KEY (group_id, position),
     UNIQUE (sender_id, request_key),
     FOREIGN KEY (group_id, sender_id) REFERENCES group_members(group_id, agent_id)
@@ -339,4 +311,49 @@ JOIN group_messages d ON d.group_id = m.group_id AND d.position > m.joined_after
 LEFT JOIN group_acks a ON a.group_id = m.group_id AND a.agent_id = m.agent_id AND a.position = d.position
 WHERE m.present AND a.position IS NULL;
 
-PRAGMA user_version = 6;
+-- Message history keeps only a marker. Removing the root discards all
+-- paths, bytes and hashes and leaves the sender's request key reserved.
+CREATE TABLE shares (
+    id INTEGER PRIMARY KEY,
+    message_id TEXT UNIQUE REFERENCES direct_messages(id),
+    group_message_id TEXT UNIQUE REFERENCES group_messages(id),
+    name TEXT NOT NULL,
+    file_count INTEGER NOT NULL CHECK (file_count BETWEEN 1 AND 32),
+    manifest_sha256 TEXT NOT NULL CHECK (length(manifest_sha256) = 64),
+    CHECK ((message_id IS NULL) <> (group_message_id IS NULL))
+);
+
+CREATE TABLE share_files (
+    share_id INTEGER NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    data BLOB NOT NULL CHECK (typeof(data) = 'blob'),
+    sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+    PRIMARY KEY (share_id, path)
+);
+
+CREATE TRIGGER share_removed AFTER DELETE ON shares BEGIN
+    UPDATE direct_messages SET attachment = 'removed' WHERE id = OLD.message_id;
+    UPDATE group_messages SET attachment = 'removed' WHERE id = OLD.group_message_id;
+END;
+
+-- Missing sender authority or a tombstone must block both metadata and
+-- exact file reads, even if inconsistent payload rows survived on disk.
+CREATE VIEW live_shares AS
+SELECT s.id AS share_id, d.id, d.sequence, d.thread_id, CAST('' AS TEXT) AS group_id, d.sender_id, d.attachment, s.name, s.file_count, s.manifest_sha256
+FROM shares s
+JOIN direct_messages d ON d.id = s.message_id
+JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN client_links l ON l.thread_id = p.id
+JOIN credentials c ON c.agent_id = d.sender_id AND c.scope = 'send'
+WHERE d.sender_id IN (p.initiator_id, p.recipient_id)
+    AND d.attachment IN ('file', 'folder')
+UNION ALL
+SELECT s.id, d.id, d.position, '', d.group_id, d.sender_id, d.attachment, s.name, s.file_count, s.manifest_sha256
+FROM shares s
+JOIN group_messages d ON d.id = s.group_message_id
+JOIN live_groups g ON g.id = d.group_id AND g.state = 'active'
+JOIN group_members m ON m.group_id = d.group_id AND m.agent_id = d.sender_id
+JOIN credentials c ON c.agent_id = d.sender_id AND c.scope = 'send'
+WHERE m.present AND d.position > m.joined_after AND d.attachment IN ('file', 'folder');
+
+PRAGMA user_version = 7;

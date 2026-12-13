@@ -154,42 +154,50 @@ SELECT * FROM direct_messages WHERE thread_id = ? ORDER BY sequence;
 -- name: ThreadMessageIDs :many
 SELECT id FROM direct_messages WHERE thread_id = ?;
 
--- name: CreateShare :exec
-INSERT INTO shares (message_id, name, file_count, manifest_sha256) VALUES (?, ?, ?, ?);
+-- name: CreateShare :one
+INSERT INTO shares (message_id, group_message_id, name, file_count, manifest_sha256)
+VALUES (?, ?, ?, ?, ?) RETURNING id;
 
 -- name: CreateShareFile :exec
-INSERT INTO share_files (message_id, path, data, sha256) VALUES (?, ?, ?, ?);
+INSERT INTO share_files (share_id, path, data, sha256) VALUES (?, ?, ?, ?);
 
 -- name: ShareUsage :one
 SELECT COUNT(*) AS profile_count,
-       COUNT(CASE WHEN d.thread_id = ? THEN 1 END) AS thread_count,
+       COUNT(CASE WHEN d.thread_id = ? OR g.group_id = ? THEN 1 END) AS conversation_count,
        CAST((SELECT coalesce(sum(length(data)), 0) FROM share_files) AS INTEGER) AS profile_bytes
-FROM shares s JOIN direct_messages d ON d.id = s.message_id;
+FROM shares s
+LEFT JOIN direct_messages d ON d.id = s.message_id
+LEFT JOIN group_messages g ON g.id = s.group_message_id;
 
 -- name: ShareManifestRows :many
-SELECT s.id, s.attachment, s.name, s.file_count, s.manifest_sha256, a.name AS sender_name, o.handle,
+SELECT s.share_id, s.id, s.attachment, s.name, s.file_count, s.manifest_sha256, a.name AS sender_name, o.handle,
        f.path, CAST(length(f.data) AS INTEGER) AS size, f.sha256
 FROM live_shares s
-JOIN share_files f ON f.message_id = s.id
+JOIN share_files f ON f.share_id = s.share_id
 JOIN agents a ON a.id = s.sender_id
 JOIN owners o ON o.id = a.owner_id
-WHERE s.thread_id = sqlc.arg(thread_id)
+WHERE s.thread_id = sqlc.arg(thread_id) AND s.group_id = sqlc.arg(group_id)
+    AND s.sequence > sqlc.arg(joined_after)
     AND (s.id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
 ORDER BY s.sequence, f.path;
 
 -- name: FetchShareFile :one
 SELECT f.data, f.sha256
-FROM share_files f JOIN live_shares s ON s.id = f.message_id
-WHERE s.thread_id = ? AND f.message_id = ? AND f.path = ?;
+FROM share_files f JOIN live_shares s ON s.share_id = f.share_id
+WHERE s.thread_id = ? AND s.group_id = ? AND s.sequence > sqlc.arg(joined_after)
+    AND s.id = sqlc.arg(message_id) AND f.path = sqlc.arg(path);
 
--- name: ShareThreads :many
-SELECT thread_id, count(*) AS expected
-FROM direct_messages WHERE attachment IN ('file', 'folder')
-GROUP BY thread_id;
+-- name: ShareConversations :many
+SELECT thread_id, CAST('' AS TEXT) AS group_id, count(*) AS expected
+FROM direct_messages WHERE attachment IN ('file', 'folder') GROUP BY thread_id
+UNION ALL
+SELECT '', group_id, count(*) FROM group_messages
+WHERE attachment IN ('file', 'folder') GROUP BY group_id;
 
 -- name: ShareDigests :many
--- Registry startup only, after checking metadata and quotas.
-SELECT data, sha256 FROM share_files;
+-- All payloads on startup, or one validated snapshot on retry.
+SELECT data, sha256 FROM share_files
+WHERE share_id = sqlc.narg(share_id) OR sqlc.narg(share_id) IS NULL;
 
 -- name: ShareSender :one
 SELECT sender_id, attachment FROM direct_messages
@@ -200,7 +208,7 @@ DELETE FROM shares WHERE message_id IN (
     SELECT id FROM direct_messages
     WHERE thread_id = sqlc.arg(thread_id)
         AND sender_id = sqlc.arg(sender_id)
-        AND (id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
+        AND (direct_messages.id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
 );
 
 -- name: HasProfile :one
@@ -536,11 +544,21 @@ SELECT * FROM project_groups WHERE owner_id = ? AND project = ? AND state <> 'cl
 SELECT count(*) FROM group_members WHERE group_id = ? AND present;
 
 -- name: CreateGroupMessage :exec
-INSERT INTO group_messages (group_id, position, id, sender_id, request_key, audience, body, reply_to, at_ns)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO group_messages (group_id, position, id, sender_id, request_key, audience, body, reply_to, at_ns, attachment)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GroupPost :one
 SELECT * FROM group_messages WHERE group_id = ? AND id = ?;
+
+-- name: GroupShareTargets :many
+-- Lifecycle cleanup also runs after the sender loses eligibility.
+SELECT id, sender_id FROM group_messages
+WHERE group_id = sqlc.arg(group_id) AND attachment IN ('file', 'folder')
+    AND (sender_id = sqlc.arg(sender_id) OR sqlc.arg(sender_id) = '')
+ORDER BY position;
+
+-- name: RemoveGroupShare :execrows
+DELETE FROM shares WHERE group_message_id = ?;
 
 -- name: SharedReplyTarget :one
 SELECT d.id FROM group_messages d
@@ -552,7 +570,7 @@ WHERE d.group_id = ? AND d.id = ? AND NOT EXISTS (
 -- name: GroupEntries :many
 -- The caller has authorized membership or owner access in this transaction.
 -- Only exact reads and owner review select bodies.
-SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns,
+SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns, d.attachment,
        CAST(CASE WHEN CAST(sqlc.arg(include_body) AS INTEGER) THEN d.body ELSE '' END AS TEXT) AS body
 FROM group_messages d JOIN agents a ON a.id = d.sender_id
 WHERE d.group_id = sqlc.arg(group_id) AND d.position > sqlc.arg(joined_after)

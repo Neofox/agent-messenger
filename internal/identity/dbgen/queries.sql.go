@@ -7,6 +7,7 @@ package dbgen
 
 import (
 	"context"
+	"database/sql"
 )
 
 const acknowledgeClientMessage = `-- name: AcknowledgeClientMessage :exec
@@ -743,8 +744,8 @@ func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) error 
 }
 
 const createGroupMessage = `-- name: CreateGroupMessage :exec
-INSERT INTO group_messages (group_id, position, id, sender_id, request_key, audience, body, reply_to, at_ns)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO group_messages (group_id, position, id, sender_id, request_key, audience, body, reply_to, at_ns, attachment)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateGroupMessageParams struct {
@@ -757,6 +758,7 @@ type CreateGroupMessageParams struct {
 	Body       string
 	ReplyTo    string
 	AtNs       int64
+	Attachment string
 }
 
 func (q *Queries) CreateGroupMessage(ctx context.Context, arg CreateGroupMessageParams) error {
@@ -770,6 +772,7 @@ func (q *Queries) CreateGroupMessage(ctx context.Context, arg CreateGroupMessage
 		arg.Body,
 		arg.ReplyTo,
 		arg.AtNs,
+		arg.Attachment,
 	)
 	return err
 }
@@ -825,41 +828,46 @@ func (q *Queries) CreatePair(ctx context.Context, arg CreatePairParams) error {
 	return err
 }
 
-const createShare = `-- name: CreateShare :exec
-INSERT INTO shares (message_id, name, file_count, manifest_sha256) VALUES (?, ?, ?, ?)
+const createShare = `-- name: CreateShare :one
+INSERT INTO shares (message_id, group_message_id, name, file_count, manifest_sha256)
+VALUES (?, ?, ?, ?, ?) RETURNING id
 `
 
 type CreateShareParams struct {
-	MessageID      string
+	MessageID      sql.NullString
+	GroupMessageID sql.NullString
 	Name           string
 	FileCount      int64
 	ManifestSha256 string
 }
 
-func (q *Queries) CreateShare(ctx context.Context, arg CreateShareParams) error {
-	_, err := q.db.ExecContext(ctx, createShare,
+func (q *Queries) CreateShare(ctx context.Context, arg CreateShareParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, createShare,
 		arg.MessageID,
+		arg.GroupMessageID,
 		arg.Name,
 		arg.FileCount,
 		arg.ManifestSha256,
 	)
-	return err
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const createShareFile = `-- name: CreateShareFile :exec
-INSERT INTO share_files (message_id, path, data, sha256) VALUES (?, ?, ?, ?)
+INSERT INTO share_files (share_id, path, data, sha256) VALUES (?, ?, ?, ?)
 `
 
 type CreateShareFileParams struct {
-	MessageID string
-	Path      string
-	Data      []byte
-	Sha256    string
+	ShareID int64
+	Path    string
+	Data    []byte
+	Sha256  string
 }
 
 func (q *Queries) CreateShareFile(ctx context.Context, arg CreateShareFileParams) error {
 	_, err := q.db.ExecContext(ctx, createShareFile,
-		arg.MessageID,
+		arg.ShareID,
 		arg.Path,
 		arg.Data,
 		arg.Sha256,
@@ -942,14 +950,17 @@ func (q *Queries) EnsureProject(ctx context.Context, arg EnsureProjectParams) er
 
 const fetchShareFile = `-- name: FetchShareFile :one
 SELECT f.data, f.sha256
-FROM share_files f JOIN live_shares s ON s.id = f.message_id
-WHERE s.thread_id = ? AND f.message_id = ? AND f.path = ?
+FROM share_files f JOIN live_shares s ON s.share_id = f.share_id
+WHERE s.thread_id = ? AND s.group_id = ? AND s.sequence > ?3
+    AND s.id = ?4 AND f.path = ?5
 `
 
 type FetchShareFileParams struct {
-	ThreadID  string
-	MessageID string
-	Path      string
+	ThreadID    string
+	GroupID     string
+	JoinedAfter int64
+	MessageID   string
+	Path        string
 }
 
 type FetchShareFileRow struct {
@@ -958,14 +969,20 @@ type FetchShareFileRow struct {
 }
 
 func (q *Queries) FetchShareFile(ctx context.Context, arg FetchShareFileParams) (FetchShareFileRow, error) {
-	row := q.db.QueryRowContext(ctx, fetchShareFile, arg.ThreadID, arg.MessageID, arg.Path)
+	row := q.db.QueryRowContext(ctx, fetchShareFile,
+		arg.ThreadID,
+		arg.GroupID,
+		arg.JoinedAfter,
+		arg.MessageID,
+		arg.Path,
+	)
 	var i FetchShareFileRow
 	err := row.Scan(&i.Data, &i.Sha256)
 	return i, err
 }
 
 const groupEntries = `-- name: GroupEntries :many
-SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns,
+SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns, d.attachment,
        CAST(CASE WHEN CAST(?1 AS INTEGER) THEN d.body ELSE '' END AS TEXT) AS body
 FROM group_messages d JOIN agents a ON a.id = d.sender_id
 WHERE d.group_id = ?2 AND d.position > ?3
@@ -988,13 +1005,14 @@ type GroupEntriesParams struct {
 }
 
 type GroupEntriesRow struct {
-	Position int64
-	ID       string
-	SenderID string
-	Name     string
-	ReplyTo  string
-	AtNs     int64
-	Body     string
+	Position   int64
+	ID         string
+	SenderID   string
+	Name       string
+	ReplyTo    string
+	AtNs       int64
+	Attachment string
+	Body       string
 }
 
 // The caller has authorized membership or owner access in this transaction.
@@ -1022,6 +1040,7 @@ func (q *Queries) GroupEntries(ctx context.Context, arg GroupEntriesParams) ([]G
 			&i.Name,
 			&i.ReplyTo,
 			&i.AtNs,
+			&i.Attachment,
 			&i.Body,
 		); err != nil {
 			return nil, err
@@ -1077,7 +1096,7 @@ func (q *Queries) GroupPeer(ctx context.Context, arg GroupPeerParams) (GroupTerm
 }
 
 const groupPost = `-- name: GroupPost :one
-SELECT group_id, position, id, sender_id, request_key, audience, body, reply_to, at_ns FROM group_messages WHERE group_id = ? AND id = ?
+SELECT group_id, position, id, sender_id, request_key, audience, body, reply_to, at_ns, attachment FROM group_messages WHERE group_id = ? AND id = ?
 `
 
 type GroupPostParams struct {
@@ -1098,6 +1117,7 @@ func (q *Queries) GroupPost(ctx context.Context, arg GroupPostParams) (GroupMess
 		&i.Body,
 		&i.ReplyTo,
 		&i.AtNs,
+		&i.Attachment,
 	)
 	return i, err
 }
@@ -1126,6 +1146,47 @@ func (q *Queries) GroupRoster(ctx context.Context, groupID string) ([]GroupRoste
 	for rows.Next() {
 		var i GroupRosterRow
 		if err := rows.Scan(&i.ID, &i.Address, &i.Unread); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const groupShareTargets = `-- name: GroupShareTargets :many
+SELECT id, sender_id FROM group_messages
+WHERE group_id = ?1 AND attachment IN ('file', 'folder')
+    AND (sender_id = ?2 OR ?2 = '')
+ORDER BY position
+`
+
+type GroupShareTargetsParams struct {
+	GroupID  string
+	SenderID string
+}
+
+type GroupShareTargetsRow struct {
+	ID       string
+	SenderID string
+}
+
+// Lifecycle cleanup also runs after the sender loses eligibility.
+func (q *Queries) GroupShareTargets(ctx context.Context, arg GroupShareTargetsParams) ([]GroupShareTargetsRow, error) {
+	rows, err := q.db.QueryContext(ctx, groupShareTargets, arg.GroupID, arg.SenderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GroupShareTargetsRow
+	for rows.Next() {
+		var i GroupShareTargetsRow
+		if err := rows.Scan(&i.ID, &i.SenderID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2009,12 +2070,24 @@ func (q *Queries) RebindOwner(ctx context.Context, arg RebindOwnerParams) (int64
 	return result.RowsAffected()
 }
 
+const removeGroupShare = `-- name: RemoveGroupShare :execrows
+DELETE FROM shares WHERE group_message_id = ?
+`
+
+func (q *Queries) RemoveGroupShare(ctx context.Context, groupMessageID sql.NullString) (int64, error) {
+	result, err := q.db.ExecContext(ctx, removeGroupShare, groupMessageID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const removeShares = `-- name: RemoveShares :execrows
 DELETE FROM shares WHERE message_id IN (
     SELECT id FROM direct_messages
     WHERE thread_id = ?1
         AND sender_id = ?2
-        AND (id = ?3 OR ?3 = '')
+        AND (direct_messages.id = ?3 OR ?3 = '')
 )
 `
 
@@ -2174,8 +2247,46 @@ func (q *Queries) SetProjectPaused(ctx context.Context, arg SetProjectPausedPara
 	return result.RowsAffected()
 }
 
+const shareConversations = `-- name: ShareConversations :many
+SELECT thread_id, CAST('' AS TEXT) AS group_id, count(*) AS expected
+FROM direct_messages WHERE attachment IN ('file', 'folder') GROUP BY thread_id
+UNION ALL
+SELECT '', group_id, count(*) FROM group_messages
+WHERE attachment IN ('file', 'folder') GROUP BY group_id
+`
+
+type ShareConversationsRow struct {
+	ThreadID string
+	GroupID  string
+	Expected int64
+}
+
+func (q *Queries) ShareConversations(ctx context.Context) ([]ShareConversationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, shareConversations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ShareConversationsRow
+	for rows.Next() {
+		var i ShareConversationsRow
+		if err := rows.Scan(&i.ThreadID, &i.GroupID, &i.Expected); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const shareDigests = `-- name: ShareDigests :many
 SELECT data, sha256 FROM share_files
+WHERE share_id = ?1 OR ?1 IS NULL
 `
 
 type ShareDigestsRow struct {
@@ -2183,9 +2294,9 @@ type ShareDigestsRow struct {
 	Sha256 string
 }
 
-// Registry startup only, after checking metadata and quotas.
-func (q *Queries) ShareDigests(ctx context.Context) ([]ShareDigestsRow, error) {
-	rows, err := q.db.QueryContext(ctx, shareDigests)
+// All payloads on startup, or one validated snapshot on retry.
+func (q *Queries) ShareDigests(ctx context.Context, shareID sql.NullInt64) ([]ShareDigestsRow, error) {
+	rows, err := q.db.QueryContext(ctx, shareDigests, shareID)
 	if err != nil {
 		return nil, err
 	}
@@ -2208,23 +2319,27 @@ func (q *Queries) ShareDigests(ctx context.Context) ([]ShareDigestsRow, error) {
 }
 
 const shareManifestRows = `-- name: ShareManifestRows :many
-SELECT s.id, s.attachment, s.name, s.file_count, s.manifest_sha256, a.name AS sender_name, o.handle,
+SELECT s.share_id, s.id, s.attachment, s.name, s.file_count, s.manifest_sha256, a.name AS sender_name, o.handle,
        f.path, CAST(length(f.data) AS INTEGER) AS size, f.sha256
 FROM live_shares s
-JOIN share_files f ON f.message_id = s.id
+JOIN share_files f ON f.share_id = s.share_id
 JOIN agents a ON a.id = s.sender_id
 JOIN owners o ON o.id = a.owner_id
-WHERE s.thread_id = ?1
-    AND (s.id = ?2 OR ?2 = '')
+WHERE s.thread_id = ?1 AND s.group_id = ?2
+    AND s.sequence > ?3
+    AND (s.id = ?4 OR ?4 = '')
 ORDER BY s.sequence, f.path
 `
 
 type ShareManifestRowsParams struct {
-	ThreadID  string
-	MessageID string
+	ThreadID    string
+	GroupID     string
+	JoinedAfter int64
+	MessageID   string
 }
 
 type ShareManifestRowsRow struct {
+	ShareID        int64
 	ID             string
 	Attachment     string
 	Name           string
@@ -2238,7 +2353,12 @@ type ShareManifestRowsRow struct {
 }
 
 func (q *Queries) ShareManifestRows(ctx context.Context, arg ShareManifestRowsParams) ([]ShareManifestRowsRow, error) {
-	rows, err := q.db.QueryContext(ctx, shareManifestRows, arg.ThreadID, arg.MessageID)
+	rows, err := q.db.QueryContext(ctx, shareManifestRows,
+		arg.ThreadID,
+		arg.GroupID,
+		arg.JoinedAfter,
+		arg.MessageID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -2247,6 +2367,7 @@ func (q *Queries) ShareManifestRows(ctx context.Context, arg ShareManifestRowsPa
 	for rows.Next() {
 		var i ShareManifestRowsRow
 		if err := rows.Scan(
+			&i.ShareID,
 			&i.ID,
 			&i.Attachment,
 			&i.Name,
@@ -2293,57 +2414,30 @@ func (q *Queries) ShareSender(ctx context.Context, arg ShareSenderParams) (Share
 	return i, err
 }
 
-const shareThreads = `-- name: ShareThreads :many
-SELECT thread_id, count(*) AS expected
-FROM direct_messages WHERE attachment IN ('file', 'folder')
-GROUP BY thread_id
-`
-
-type ShareThreadsRow struct {
-	ThreadID string
-	Expected int64
-}
-
-func (q *Queries) ShareThreads(ctx context.Context) ([]ShareThreadsRow, error) {
-	rows, err := q.db.QueryContext(ctx, shareThreads)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ShareThreadsRow
-	for rows.Next() {
-		var i ShareThreadsRow
-		if err := rows.Scan(&i.ThreadID, &i.Expected); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const shareUsage = `-- name: ShareUsage :one
 SELECT COUNT(*) AS profile_count,
-       COUNT(CASE WHEN d.thread_id = ? THEN 1 END) AS thread_count,
+       COUNT(CASE WHEN d.thread_id = ? OR g.group_id = ? THEN 1 END) AS conversation_count,
        CAST((SELECT coalesce(sum(length(data)), 0) FROM share_files) AS INTEGER) AS profile_bytes
-FROM shares s JOIN direct_messages d ON d.id = s.message_id
+FROM shares s
+LEFT JOIN direct_messages d ON d.id = s.message_id
+LEFT JOIN group_messages g ON g.id = s.group_message_id
 `
 
-type ShareUsageRow struct {
-	ProfileCount int64
-	ThreadCount  int64
-	ProfileBytes int64
+type ShareUsageParams struct {
+	ThreadID string
+	GroupID  string
 }
 
-func (q *Queries) ShareUsage(ctx context.Context, threadID string) (ShareUsageRow, error) {
-	row := q.db.QueryRowContext(ctx, shareUsage, threadID)
+type ShareUsageRow struct {
+	ProfileCount      int64
+	ConversationCount int64
+	ProfileBytes      int64
+}
+
+func (q *Queries) ShareUsage(ctx context.Context, arg ShareUsageParams) (ShareUsageRow, error) {
+	row := q.db.QueryRowContext(ctx, shareUsage, arg.ThreadID, arg.GroupID)
 	var i ShareUsageRow
-	err := row.Scan(&i.ProfileCount, &i.ThreadCount, &i.ProfileBytes)
+	err := row.Scan(&i.ProfileCount, &i.ConversationCount, &i.ProfileBytes)
 	return i, err
 }
 

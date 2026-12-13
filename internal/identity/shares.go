@@ -3,6 +3,7 @@ package identity
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 
@@ -10,29 +11,61 @@ import (
 	"agent-messenger/internal/sharing"
 )
 
+// Exactly one conversation ID is set. The group boundary is exclusive.
+type shareScope struct {
+	threadID, groupID string
+	joinedAfter       int64
+}
+
+type storedManifest struct {
+	shareID              int64
+	ID, From, Kind, Name string
+	Files                []sharing.FileInfo
+}
+
+func (m storedManifest) direct(id string) sharing.Manifest {
+	return sharing.Manifest{ThreadID: id, ID: m.ID, From: m.From, Kind: m.Kind, Name: m.Name, Files: m.Files}
+}
+
+func (m storedManifest) group(id string) sharing.GroupManifest {
+	return sharing.GroupManifest{GroupID: id, ID: m.ID, From: m.From, Kind: m.Kind, Name: m.Name, Files: m.Files}
+}
+
+func (s shareScope) valid(m storedManifest) bool {
+	if s.groupID != "" {
+		return sharing.ValidGroupManifest(m.group(s.groupID))
+	}
+	return sharing.ValidManifest(m.direct(s.threadID))
+}
+
 // validateShares runs under the startup lock. Match every live marker to
 // an authorized, complete manifest before reading any stored bytes.
 func validateShares(ctx context.Context, q *dbgen.Queries) error {
-	usage, err := q.ShareUsage(ctx, "")
+	usage, err := q.ShareUsage(ctx, dbgen.ShareUsageParams{})
 	if err != nil || usage.ProfileCount > sharing.MaxProfileShares || usage.ProfileBytes > sharing.MaxProfileBytes {
 		return errStore
 	}
-	threads, err := q.ShareThreads(ctx)
+	conversations, err := q.ShareConversations(ctx)
 	if err != nil {
 		return err
 	}
 	var count int64
-	for _, thread := range threads {
-		items, err := shareManifests(ctx, q, thread.ThreadID, "")
-		if err != nil || len(items) > sharing.MaxShares || int64(len(items)) != thread.Expected {
+	for _, c := range conversations {
+		scope := shareScope{threadID: c.ThreadID, groupID: c.GroupID}
+		items, err := scope.manifests(ctx, q, "")
+		if err != nil || len(items) > sharing.MaxShares || int64(len(items)) != c.Expected {
 			return errStore
 		}
-		count += thread.Expected
+		count += c.Expected
 	}
 	if count != usage.ProfileCount {
 		return errStore
 	}
-	files, err := q.ShareDigests(ctx)
+	return validateShareBytes(ctx, q, sql.NullInt64{})
+}
+
+func validateShareBytes(ctx context.Context, q *dbgen.Queries, shareID sql.NullInt64) error {
+	files, err := q.ShareDigests(ctx, shareID)
 	if err != nil {
 		return err
 	}
@@ -71,29 +104,34 @@ func fileInfos(files []sharing.File) []sharing.FileInfo {
 	return infos
 }
 
-func saveShare(ctx context.Context, q *dbgen.Queries, id string, u sharing.Upload) error {
-	usage, err := q.ShareUsage(ctx, u.ThreadID)
+func (s shareScope) save(ctx context.Context, q *dbgen.Queries, id, kind, name string, files []sharing.File) error {
+	usage, err := q.ShareUsage(ctx, dbgen.ShareUsageParams{ThreadID: s.threadID, GroupID: s.groupID})
 	if err != nil {
 		return err
 	}
-	if usage.ProfileCount >= sharing.MaxProfileShares || usage.ThreadCount >= sharing.MaxShares {
+	if usage.ProfileCount >= sharing.MaxProfileShares || usage.ConversationCount >= sharing.MaxShares {
 		return ErrDenied
 	}
-	for _, f := range u.Files {
+	for _, f := range files {
 		usage.ProfileBytes += int64(len(f.Data))
 	}
 	if usage.ProfileBytes > sharing.MaxProfileBytes {
 		return ErrDenied
 	}
-	infos := fileInfos(u.Files)
-	if err := q.CreateShare(ctx, dbgen.CreateShareParams{
-		MessageID: id, Name: u.Name, FileCount: int64(len(infos)), ManifestSha256: manifestDigest(u.Kind, u.Name, infos),
-	}); err != nil {
+	infos := fileInfos(files)
+	root, err := q.CreateShare(ctx, dbgen.CreateShareParams{
+		MessageID:      sql.NullString{String: id, Valid: s.threadID != ""},
+		GroupMessageID: sql.NullString{String: id, Valid: s.groupID != ""},
+		Name:           name,
+		FileCount:      int64(len(infos)),
+		ManifestSha256: manifestDigest(kind, name, infos),
+	})
+	if err != nil {
 		return err
 	}
-	for i, f := range u.Files {
+	for i, f := range files {
 		if err := q.CreateShareFile(ctx, dbgen.CreateShareFileParams{
-			MessageID: id, Path: f.Path, Data: f.Data, Sha256: infos[i].SHA256,
+			ShareID: root, Path: f.Path, Data: f.Data, Sha256: infos[i].SHA256,
 		}); err != nil {
 			return err
 		}
@@ -118,9 +156,15 @@ func (r *Registry) Shares(ctx context.Context, readKey, threadID string) ([]shar
 		if err := authorizeShareRead(ctx, q, readKey, threadID); err != nil {
 			return err
 		}
-		var err error
-		items, err = shareManifests(ctx, q, threadID, "")
-		return err
+		rows, err := (shareScope{threadID: threadID}).manifests(ctx, q, "")
+		if err != nil {
+			return err
+		}
+		items = make([]sharing.Manifest, len(rows))
+		for i, m := range rows {
+			items[i] = m.direct(threadID)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -128,22 +172,24 @@ func (r *Registry) Shares(ctx context.Context, readKey, threadID string) ([]shar
 	return items, nil
 }
 
-func shareManifests(ctx context.Context, q *dbgen.Queries, threadID, id string) ([]sharing.Manifest, error) {
-	rows, err := q.ShareManifestRows(ctx, dbgen.ShareManifestRowsParams{ThreadID: threadID, MessageID: id})
+func (s shareScope) manifests(ctx context.Context, q *dbgen.Queries, id string) ([]storedManifest, error) {
+	rows, err := q.ShareManifestRows(ctx, dbgen.ShareManifestRowsParams{
+		ThreadID: s.threadID, GroupID: s.groupID, JoinedAfter: s.joinedAfter, MessageID: id,
+	})
 	if err != nil {
 		return nil, err
 	}
-	items := make([]sharing.Manifest, 0)
+	var items []storedManifest
 	for i, row := range rows {
 		if len(items) == 0 || items[len(items)-1].ID != row.ID {
-			items = append(items, sharing.Manifest{
-				ThreadID: threadID, ID: row.ID, From: address(row.Handle, row.SenderName), Kind: row.Attachment, Name: row.Name,
+			items = append(items, storedManifest{
+				shareID: row.ShareID, ID: row.ID, From: address(row.Handle, row.SenderName), Kind: row.Attachment, Name: row.Name,
 			})
 		}
 		m := &items[len(items)-1]
 		m.Files = append(m.Files, sharing.FileInfo{Path: row.Path, Size: int(row.Size), SHA256: row.Sha256})
 		if i+1 == len(rows) || rows[i+1].ID != row.ID {
-			if int64(len(m.Files)) != row.FileCount || !sharing.ValidManifest(*m) ||
+			if int64(len(m.Files)) != row.FileCount || !s.valid(*m) ||
 				manifestDigest(m.Kind, m.Name, m.Files) != row.ManifestSha256 {
 				return nil, errStore
 			}
@@ -153,43 +199,27 @@ func shareManifests(ctx context.Context, q *dbgen.Queries, threadID, id string) 
 }
 
 // Check the entire canonical tree. A removed snapshot is never a retry.
-func checkShareRetry(ctx context.Context, q *dbgen.Queries, id string, u sharing.Upload) error {
-	items, err := shareManifests(ctx, q, u.ThreadID, id)
+func (s shareScope) checkRetry(ctx context.Context, q *dbgen.Queries, id, name string, files []sharing.File) error {
+	items, err := s.manifests(ctx, q, id)
 	if err != nil {
 		return err
 	}
-	if len(items) != 1 || items[0].Name != u.Name || !slices.Equal(items[0].Files, fileInfos(u.Files)) {
+	if len(items) != 1 || items[0].Name != name || !slices.Equal(items[0].Files, fileInfos(files)) {
 		return ErrDenied
 	}
-	return nil
+	return validateShareBytes(ctx, q, sql.NullInt64{Int64: items[0].shareID, Valid: true})
 }
 
 // Fetch checks the live grant and link anew for each exact file.
 func (r *Registry) Fetch(ctx context.Context, readKey, threadID, id, path string) (sharing.Content, error) {
-	if id == "" || !sharing.ValidPath(path) {
-		return sharing.Content{}, ErrDenied
-	}
 	var content sharing.Content
 	err := r.write(ctx, func(q *dbgen.Queries) error {
 		if err := authorizeShareRead(ctx, q, readKey, threadID); err != nil {
 			return err
 		}
-		items, err := shareManifests(ctx, q, threadID, id)
+		row, err := (shareScope{threadID: threadID}).fetch(ctx, q, id, path)
 		if err != nil {
 			return err
-		}
-		if len(items) != 1 {
-			return ErrDenied
-		}
-		row, err := q.FetchShareFile(ctx, dbgen.FetchShareFileParams{ThreadID: threadID, MessageID: id, Path: path})
-		if err != nil {
-			return requiredRow(err)
-		}
-		if len(row.Data) > sharing.MaxBytes || sharing.Digest(row.Data) != row.Sha256 {
-			return errStore
-		}
-		if row.Data == nil {
-			row.Data = []byte{}
 		}
 		content = sharing.Content{ThreadID: threadID, ID: id, Path: path, Data: row.Data, SHA256: row.Sha256}
 		return nil
@@ -198,6 +228,33 @@ func (r *Registry) Fetch(ctx context.Context, readKey, threadID, id, path string
 		return sharing.Content{}, err
 	}
 	return content, nil
+}
+
+// Check the complete manifest before returning a file from the snapshot.
+func (s shareScope) fetch(ctx context.Context, q *dbgen.Queries, id, path string) (dbgen.FetchShareFileRow, error) {
+	if id == "" || !sharing.ValidPath(path) {
+		return dbgen.FetchShareFileRow{}, ErrDenied
+	}
+	items, err := s.manifests(ctx, q, id)
+	if err != nil {
+		return dbgen.FetchShareFileRow{}, err
+	}
+	if len(items) != 1 {
+		return dbgen.FetchShareFileRow{}, ErrDenied
+	}
+	row, err := q.FetchShareFile(ctx, dbgen.FetchShareFileParams{
+		ThreadID: s.threadID, GroupID: s.groupID, JoinedAfter: s.joinedAfter, MessageID: id, Path: path,
+	})
+	if err != nil {
+		return dbgen.FetchShareFileRow{}, requiredRow(err)
+	}
+	if len(row.Data) > sharing.MaxBytes || sharing.Digest(row.Data) != row.Sha256 {
+		return dbgen.FetchShareFileRow{}, errStore
+	}
+	if row.Data == nil {
+		row.Data = []byte{}
+	}
+	return row, nil
 }
 
 // Unshare requires a current send grant belonging to the original sender.
