@@ -4,7 +4,7 @@ import {
   Search, Send, ShieldBan, X,
 } from "lucide-solid";
 import { comparisonCode, type Agent, type Snapshot } from "./api";
-import { groups, roster } from "./workspace";
+import { groups, projectLabel, roster } from "./workspace";
 import type { Decision } from "./Decision";
 import { Avatar, Disclosure, display } from "./Identity";
 import { Recent } from "./Activity";
@@ -21,11 +21,13 @@ export function Roster(props: {
   select: (agent: Agent) => void;
 }) {
   let input!: HTMLInputElement;
+  const hasProjects = () => props.agents.some(agent => agent.project);
   const matches = createMemo(() => roster(props.agents, props.query));
   return <aside class={s.panel} aria-label="Agent roster">
     <search class={s.search}>
       <Search size={17} />
-      <input ref={input} type="search" placeholder="Search agents" aria-label="Search agents" value={props.query}
+      <input ref={input} type="search" placeholder={hasProjects() ? "Search agents or projects" : "Search agents"}
+        aria-label="Search agents" aria-description={hasProjects() ? "Enter an address or an exact project name." : undefined} value={props.query}
         autocomplete="off" autocapitalize="none" spellcheck={false}
         onInput={e => props.search(e.currentTarget.value)}
         onKeyDown={e => { if (e.key === "Escape") props.search(""); }} />
@@ -45,7 +47,9 @@ export function Roster(props: {
               <button class={s.row} aria-current={agent.id === props.selected?.id ? "true" : undefined}
                 onClick={() => props.select(agent)}>
                 <Avatar name={agent.name} />
-                <span>{display(agent.name)}<small>{agent.address}</small></span>
+                <span>{display(agent.name)}<small>{agent.address}</small>
+                  <Show when={agent.project && props.query.trim()}><small>Project · {projectLabel(agent.project!)}</small></Show>
+                </span>
                 <Show when={status === "pending"} fallback={<ChevronRight class={s.chevron} size={16} />}>
                   <span class={s.review}>Review<ChevronRight size={14} /></span>
                 </Show>
@@ -116,6 +120,18 @@ export function Profile(props: {
           </Show>
         </div>
       </Show>
+      <Show when={props.agent.project}>{project =>
+        <section class={s.notice} data-status={props.agent.projectPaused ? "pending" : undefined}>
+          <div>
+            <h3>{project() === "household" ? "Shared project" : "Private project"}</h3>
+            <p><strong>{projectLabel(project())}</strong> · {props.agent.projectPaused ? "Paused" : "Active"}</p>
+          </div>
+          <button class={s.secondary} aria-haspopup="dialog" disabled={props.busy}
+            onClick={() => props.decide({ kind: props.agent.projectPaused ? "resumeProject" : "pauseProject", project: project() })}>
+            {props.agent.projectPaused ? "Resume project" : "Pause project"}
+          </button>
+        </section>
+      }</Show>
       <section class={s.permissions}>
         <header><h3>Key permissions</h3>
           <Show when={active() && granted() < 3}><span>{granted()} of 3 on</span></Show>

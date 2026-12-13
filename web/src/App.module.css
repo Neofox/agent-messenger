@@ -264,7 +264,7 @@ small { display: block; font-weight: 440; font-size: .8125rem; color: var(--mute
 .scopeIcon { color: var(--muted); background: var(--subtle); border-radius: 10px; width: 36px; height: 36px; }
 .permission small { font-size: .78125rem; }
 .rotate, .blocked { margin-inline-start: auto; font-weight: 530; color: var(--muted); font-size: .8125rem; display: inline-flex; align-items: center; gap: 6px; }
-.rotate { padding: 8px 9px; }
+.rotate { flex: none; padding: 8px 9px; }
 .rotate:hover { color: var(--violet); background: var(--soft); }
 .toggle { width: 37px; height: 36px; flex: none; position: relative; }
 .toggle:hover { background: none; }
@@ -277,7 +277,7 @@ small { display: block; font-weight: 440; font-size: .8125rem; color: var(--mute
 .link:hover, .back:hover { color: var(--violet); text-decoration: underline; background: none; }
 .activity { padding-top: 14px; }
 .activity header { margin-bottom: 6px; }
-.recent li { gap: 11px; min-height: 32px; font-size: .8125rem; color: var(--muted); }
+.recent li { overflow-wrap: anywhere; gap: 11px; min-height: 32px; font-size: .8125rem; color: var(--muted); }
 .recent svg { color: var(--muted); }
 time { margin-inline-start: auto; font-size: .78125rem; color: var(--muted); font-weight: 430; text-align: end; min-width: 88px; }
 .filter { justify-content: space-between; padding: 20px 24px; gap: 12px; }
@@ -441,6 +441,10 @@ div.record { padding-right: 53px; }
 .confirm { display: flex; align-items: start; gap: 10px; margin-top: 12px; }
 .modal .confirm input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
 .confirm label { cursor: pointer; }
+.projectChoice { margin-block-start: 1rem; }
+.projectChoice select, .projectChoice ~ input { width: 100%; margin-block: 6px; min-height: 48px; font-size: 1rem; }
+.projectChoice + label { display: block; margin-block-start: 12px; }
+.projectChoice .paused { color: var(--pending); font-weight: 600; }
 @container (max-width: 30rem) {
   .notice { flex-wrap: wrap; }
 }

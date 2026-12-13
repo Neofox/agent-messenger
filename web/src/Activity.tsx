@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
-import { BadgeCheck, ChevronRight, KeyRound, Link2, Link2Off, MailPlus, MessageCircle, ShieldBan, UserPlus, UserRoundCheck } from "lucide-solid";
+import { BadgeCheck, ChevronRight, KeyRound, Link2, Link2Off, MailPlus, MessageCircle, CirclePause, CirclePlay, ShieldBan, UserPlus, UserRoundCheck } from "lucide-solid";
 import type { Agent, AuditEvent, Snapshot } from "./api";
-import { activity } from "./workspace";
+import { activity, projectLabel } from "./workspace";
 import { Avatar, display } from "./Identity";
 import s from "./App.module.css";
 
@@ -10,6 +10,8 @@ const events = {
   invited: ["Invitation created", MailPlus],
   claimed: ["Invitation claimed", UserRoundCheck],
   approved: ["Agent approved", BadgeCheck],
+  project_paused: ["Project paused", CirclePause],
+  project_resumed: ["Project resumed", CirclePlay],
   disabled: ["Agent disabled", ShieldBan],
   rotated: ["key rotated", KeyRound],
   revoked: ["key revoked", KeyRound],
@@ -27,6 +29,9 @@ const events = {
 
 function describe(event: AuditEvent) {
   const title = events[event.kind][0];
+  if (event.scope && ["approved", "project_paused", "project_resumed"].includes(event.kind)) {
+    return title + " · " + projectLabel(event.scope);
+  }
   return event.scope ? display(event.scope) + " " + title : title;
 }
 

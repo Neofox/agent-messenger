@@ -1,7 +1,7 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
-  activity, attention, compose, createSession, createStatus, createWorkspace, initialOwner, inviteError, measureMessage, roster,
+  activity, attention, compose, createSession, createStatus, createWorkspace, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
 } from "./workspace";
 import { comparisonCode, type Agent, type Snapshot } from "./api";
 
@@ -40,6 +40,14 @@ it("filters by name or address and keeps approvals first", () => {
   expect(roster(alex.agents, "none")).toEqual([]);
 });
 
+it("finds terminals by exact project without matching similarly named projects", () => {
+  const reviewer = { ...agent("reviewer", "active"), project: "kite" };
+  const author = { ...agent("author", "active"), project: "kite" };
+  const other = { ...agent("helper", "active"), project: "kite-run" };
+  expect(roster([reviewer, author, other], " kite ")).toEqual([reviewer, author]);
+  expect(roster([{ ...other, project: "household" }], "Household")).toHaveLength(1);
+});
+
 it("includes pre-claim invitations in per-agent history, newest first", () => {
   expect(activity(alex.events, muse)).toEqual([alex.events[1], alex.events[0]]);
   expect(activity(alex.events)).toEqual([alex.events[2], alex.events[1], alex.events[0]]);
@@ -53,6 +61,23 @@ it("rejects noncanonical or reserved names in this owner only", () => {
     expect(inviteError(name, alex.agents)).toBe("");
   }
   expect(inviteError("scout", sam.agents)).toBe("");
+});
+
+it("requires a new private name and never turns private text into shared access", () => {
+  const projects = new Map([["kite", true]]);
+  for (const name of ["", "Kite", "1abc", "a b", "a".repeat(33), "kite", "household", " household ", "Household"]) {
+    expect(projectError(name, projects)).toBeTruthy();
+  }
+  for (const name of ["a", "new", "a_1-x", "w".repeat(32), "constructor"]) {
+    expect(projectError(name, projects)).toBe("");
+  }
+});
+
+it("labels mixed Muse reviews as Household while preserving exact terminal projects", () => {
+  const agents = [muse, { ...agent("nova", "active"), project: "kite_2-x" }];
+  expect(contactProject(agents, "@alex/muse")).toBe("household");
+  expect(contactProject(agents, "@alex/nova")).toBe("kite_2-x");
+  expect(contactProject(agents, "@alex/unknown")).toBeUndefined();
 });
 
 // Control the order of HTTP replies to exercise races and response loss.

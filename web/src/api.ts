@@ -4,6 +4,8 @@ export type Agent = {
   id: string;
   name: string;
   address: string;
+  project?: string;
+  projectPaused?: boolean;
   status: "pending" | "active" | "disabled";
 } & Record<Scope, boolean>;
 
@@ -11,11 +13,12 @@ export interface AuditEvent {
   sequence: number;
   at: string;
   kind: "owner_created" | "invited" | "claimed" | "approved" | "disabled" | "rotated" | "revoked"
+    | "project_paused" | "project_resumed"
     | "pair_proposed" | "pair_allowed" | "pair_requested" | "pair_received" | "pair_withdrawn" | "pair_declined" | "pair_accepted"
     | "pair_disconnected" | "message_sent" | "message_received";
   agentId: string;
   name: string;
-  scope: Scope | "";
+  scope: string; // A key permission, a project name, or empty.
 }
 
 export interface DirectMessage {
@@ -73,7 +76,9 @@ export type ConversationAction =
 export type Action =
   | ConversationAction
   | { kind: "invite"; name: string }
-  | { kind: "approve" | "disable"; agentId: string }
+  | { kind: "approve"; agentId: string; project?: string }
+  | { kind: "pauseProject" | "resumeProject"; project: string }
+  | { kind: "disable"; agentId: string }
   | { kind: "rotate" | "revoke"; agentId: string; scope: Scope };
 
 export type SignedIn = { mode: "accounts"; owner: Owner; sessionId: string };

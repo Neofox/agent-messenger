@@ -10,7 +10,7 @@ export const groups = ["pending", "active", "disabled"] as const;
 
 export function roster(agents: Agent[], query: string) {
   const term = query.trim().toLowerCase();
-  return agents.filter(agent => agent.address.includes(term))
+  return agents.filter(agent => agent.address.includes(term) || agent.project === term)
     .sort((a, b) => groups.indexOf(a.status) - groups.indexOf(b.status));
 }
 
@@ -30,6 +30,23 @@ export function inviteError(name: string, agents: Agent[]) {
   const existing = agents.find(agent => agent.name === name);
   if (existing?.status === "disabled") return "This address is permanently reserved.";
   return existing ? "This address is already in use." : "";
+}
+
+export function projectError(name: string, projects: ReadonlyMap<string, boolean>) {
+  if (!name) return "Enter a private project name.";
+  if (name === "household") return "Household is shared. Choose a different private name.";
+  if (!validName.test(name)) return "Use the name format shown above.";
+  return projects.has(name) ? "This project already exists. Select it from the list." : "";
+}
+
+export function projectLabel(project: string) {
+  return project === "household" ? "Household" : project;
+}
+
+// Legacy contact reviews can have a local simulated Muse and a remote terminal.
+export function contactProject(agents: Agent[], local: string) {
+  const agent = agents.find(agent => agent.address === local);
+  return agent?.name === "muse" ? "household" : agent?.project;
 }
 
 export function muse(snapshot: Snapshot) {

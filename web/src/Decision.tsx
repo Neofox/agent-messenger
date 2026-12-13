@@ -1,7 +1,7 @@
-import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { X } from "lucide-solid";
 import { comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type LinkDecision, type Snapshot } from "./api";
-import { inviteError, nameHint } from "./workspace";
+import { contactProject, inviteError, nameHint, projectError, projectLabel } from "./workspace";
 import s from "./App.module.css";
 
 type Change = Exclude<Action, ConversationAction | { kind: "invite" }>;
@@ -17,6 +17,11 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
       ? "Create a single-use code for a local terminal client. Reissuing it for an unclaimed name cancels the previous code."
       : "The agent will claim this invitation automatically. You’ll review the agent before any keys work."];
     case "approve": return ["Approve agent", "Activate the read, send and listen keys for this identity. Approval grants no contacts, conversation access or permission to run tools."];
+    case "pauseProject": {
+      const count = snapshot.agents.filter(a => a.project === action.project && a.status === "active").length;
+      return ["Pause project", `You have ${count} enabled ${count === 1 ? "terminal" : "terminals"} in this project. Pausing stops all incoming and outgoing communication for your terminals here. You and your terminals lose access to previous conversations, pending requests and queued messages. Keys and audit activity stay intact. Resuming requires fresh requests and approval.`];
+    }
+    case "resumeProject": return ["Resume project", "All your enabled terminals in this project can make and receive fresh requests. Each pair needs approval again. Old conversations, pending requests and queued messages stay closed."];
     case "allow": return ["Allow", pair && sharedOwner(pair)
       ? "You own both agents. This opens the conversation now and queues the first note. Both agents can send without further approval."
       : "This shares the note and both addresses with the other owner. " + (snapshot.owner === "alex" ? "Sam" : "Alex") + " must accept before the agents can exchange messages."];
@@ -65,13 +70,27 @@ export function DecisionDialog(props: {
   const [name, setName] = createSignal("");
   const [error, setError] = createSignal("");
   const code = decision.kind === "approve" && agent && comparisonCode(agent);
+  const assign = !!code && props.persistent;
+  const projects = new Map<string, boolean>();
+  if (assign) {
+    for (const member of props.snapshot.agents) {
+      if (member.project) projects.set(member.project, !!member.projectPaused);
+    }
+  }
+  const privateNames = [...projects.keys()].filter(name => name !== "household").sort();
+  const [choice, setChoice] = createSignal("");
+  const creating = () => choice() === "+new";
   const [compared, setCompared] = createSignal(false);
   const pair = conversation ? props.snapshot.clients?.find(link => link.thread.id === decision.threadId) : undefined;
   const [title, description] = explanation(decision, agent, props.snapshot, props.persistent, pair);
-  const danger = ["disconnect", "decline", "withdraw", "disable", "revoke"].includes(decision.kind);
+  const project = pair ? contactProject(props.snapshot.agents, pair.local) : undefined;
+  const target = decision.kind === "pauseProject" || decision.kind === "resumeProject"
+    ? projectLabel(decision.project)
+    : pair ? pair.local + " and " + pair.peer : conversation ? "@alex/muse and @sam/muse" : agent?.address;
+  const danger = ["pauseProject", "disconnect", "decline", "withdraw", "disable", "revoke"].includes(decision.kind);
 
   function validate() {
-    const message = inviteError(input.value, props.snapshot.agents);
+    const message = invite ? inviteError(input.value, props.snapshot.agents) : projectError(input.value, projects);
     input.setCustomValidity(message);
     setError(message);
     return !message;
@@ -92,31 +111,69 @@ export function DecisionDialog(props: {
     <form method="dialog" onSubmit={e => {
       e.preventDefault();
       if (props.busy || !dialog.open || (code && !compared())) return;
-      if (invite && !validate()) return input.focus();
+      if ((invite || creating()) && !validate()) return input.focus();
+      if (assign && decision.kind === "approve") {
+        if (!choice()) return;
+        return props.confirm({ ...decision, project: creating() ? input.value : choice() });
+      }
       props.confirm(invite ? { kind: "invite", name: input.value } : decision);
     }}>
       <header>
-        <h1 id={id}>{title}{!invite && "?"}</h1>
+        <h1 id={id} tabindex={assign ? -1 : undefined} autofocus={assign}>{title}{!invite && "?"}</h1>
         <button class={s.iconButton} type="button" aria-label="Close" onClick={() => dialog.close()}>
           <X size={19} aria-hidden="true" />
         </button>
       </header>
-      <Show when={!invite}><strong id={id + "-target"} class={s.address}>{pair ? pair.local + " and " + pair.peer : conversation ? "@alex/muse and @sam/muse" : agent?.address}</strong></Show>
+      <Show when={!invite}>
+        <strong id={id + "-target"} class={s.address}>
+          {target}
+          <Show when={project}>{name => <small>Project · {projectLabel(name())}</small>}</Show>
+        </strong>
+      </Show>
       <p id={id + "-effect"}>{description}</p>
       <Show when={code}>
         <strong>Comparison code</strong>
         <code class={s.comparison}>{code}</code>
         <div class={s.confirm}>
-          <input type="checkbox" id={id + "-confirm"} required autocomplete="off" checked={compared()}
+          <input type="checkbox" name="compared" id={id + "-confirm"} required autocomplete="off" checked={compared()}
             onChange={event => setCompared(event.currentTarget.checked)} />
           <label for={id + "-confirm"}>I compared all 16 digits with the claiming terminal and they match.</label>
         </div>
       </Show>
-      <Show when={invite}>
-        <label for={id + "-name"}>Agent name <span aria-hidden="true">(required)</span></label>
+      <Show when={assign}>
+        <div class={s.projectChoice}>
+          <label for={id + "-project"}>Project <span aria-hidden="true">(required)</span></label>
+          <select id={id + "-project"} name="project" required autocomplete="off" aria-describedby={id + "-scope"}
+            onChange={event => {
+              setChoice(event.currentTarget.value);
+              setError("");
+              edited = false;
+            }}>
+            <option value="">Choose a project</option>
+            <Show when={privateNames.length}>
+              <optgroup label="Your private projects">
+                <For each={privateNames}>{name => <option value={name}>{name}</option>}</For>
+              </optgroup>
+            </Show>
+            <option value="+new">New private project</option>
+            <option value="household">Household</option>
+          </select>
+          <div class={s.help} id={id + "-scope"} aria-live="polite">
+            <Show when={choice() && !creating()}><strong>{projectLabel(choice())} · </strong></Show>
+            {choice() === "household" ? "Allows contact with other owners in Household."
+              : "Private projects limit contact to your own terminals in the same project."}
+            {" "}This choice is permanent. Each pair still needs approval.
+            <Show when={projects.get(choice())}>
+              <div class={s.paused}>Paused. This terminal can’t communicate until you resume the project.</div>
+            </Show>
+          </div>
+        </div>
+      </Show>
+      <Show when={invite || creating()}>
+        <label for={id + "-name"}>{invite ? "Agent name" : "Private project name"} <span aria-hidden="true">(required)</span></label>
         <div id={id + "-hint"} class={s.help}>{nameHint}</div>
-        <input ref={input} id={id + "-name"} name="name" required pattern={namePattern} autofocus autocomplete="off"
-          placeholder="e.g. nova" autocorrect="off" autocapitalize="none" spellcheck={false}
+        <input ref={input} id={id + "-name"} name="name" required pattern={namePattern} autofocus={invite} autocomplete="off"
+          placeholder={invite ? "e.g. nova" : "e.g. kite"} autocorrect="off" autocapitalize="none" spellcheck={false}
           aria-describedby={error() ? `${id}-hint ${id}-error` : id + "-hint"} aria-invalid={!!error()}
           onInput={() => {
             edited = true;
@@ -130,11 +187,11 @@ export function DecisionDialog(props: {
             validate();
             input.focus();
           }} />
-        <div class={s.preview}>@{props.snapshot.owner}/{name() || "…"}</div>
+        <Show when={invite}><div class={s.preview}>@{props.snapshot.owner}/{name() || "…"}</div></Show>
         <div id={id + "-error"} aria-live="polite" class={s.invalid}>{error()}</div>
       </Show>
       <footer>
-        <button type="button" class={s.secondary} autofocus={!invite} onClick={() => dialog.close()}>Cancel</button>
+        <button type="button" class={s.secondary} autofocus={!invite && !assign} onClick={() => dialog.close()}>Cancel</button>
         <button type="submit" class={danger ? s.danger : s.primary} disabled={props.busy || (!!code && !compared())}>{title}</button>
       </footer>
     </form>

@@ -41,6 +41,10 @@ test("terminal enrollment, consent, offline delivery, linked retries and indepen
   await rehearse(binary, "terminal", buildAgent(binary));
 });
 
+test("private projects isolate terminals and require fresh approval after a pause", async ({ binary }) => {
+  await rehearse(binary, "projects", buildAgent(binary));
+});
+
 function buildAgent(binary: string) {
   const agent = join(dirname(binary), "agent");
   execFileSync("go", ["build", "-o", agent, "../cmd/agent"]);

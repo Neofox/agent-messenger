@@ -131,7 +131,7 @@
   flex-wrap: wrap;
   margin: 6px var(--pad) var(--pad);
 }
-.participants > div { min-width: 0; max-width: 100%; }
+.participants > div { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .participants strong { color: var(--violet); }
 .participants button { margin-inline-start: auto; padding-inline: 6px; }
 .empty {

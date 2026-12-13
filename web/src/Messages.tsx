@@ -4,7 +4,7 @@ import { comparisonCode, sharedOwner, type Agent, type ClientConversation, type 
 import type { Decision } from "./Decision";
 import { Avatar, display } from "./Identity";
 import { Timestamp } from "./Activity";
-import { type attention, compose, measureMessage, muse } from "./workspace";
+import { type attention, compose, contactProject, measureMessage, muse, projectLabel } from "./workspace";
 import scene from "./art/signal-valley.png";
 import s from "./App.module.css";
 import m from "./Messages.module.css";
@@ -122,7 +122,7 @@ function EmptyConversations() {
     <img class={s.banner} src={scene} width={384} height={88} alt="" />
     <div>
       <h2 id="conversation-title" tabIndex={-1}>No conversations yet</h2>
-      <p>Invite and approve a terminal client in Agents. Give it the exact address of another approved client.</p>
+      <p>Invite and approve a terminal client in Agents. Give it the exact address of another approved client in the same project. Only Household allows contact across owners.</p>
       <code><Terminal size={17} aria-hidden="true" /><span>agent -profile FILE -port {location.port || "7373"} start @alex/reviewer RETRY_KEY</span></code>
       <p>Use the sender’s profile file, the recipient’s address and a fresh retry key. Enter the first note in the terminal, then refresh Messages to review the request.</p>
     </div>
@@ -270,6 +270,9 @@ function Conversation(props: Props & { link: ClientConversation }) {
         <div class={m.participants}>
           <div><small>{incoming ? "To" : active ? "Local agent" : "From"}</small><strong>{local}</strong></div>
           <div><small>{incoming ? "From" : active ? shared ? "Your other agent" : "Other agent" : "To"}</small><strong>{remote}</strong></div>
+          <Show when={props.snapshot.thread.id !== thread().id && contactProject(props.snapshot.agents, local)}>
+            {project => <div><small>Project</small><strong>{projectLabel(project())}</strong></div>}
+          </Show>
           <Show when={active}>{disconnect()}</Show>
         </div>
       </Show>

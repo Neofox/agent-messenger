@@ -292,7 +292,7 @@ async function accessibleLayout(page: Page) {
 
 async function clientsFlow(setup: string) {
   stage = "client setup";
-  const { page } = await device(true);
+  const { page, cdp } = await device(true);
   expect(await begin(page, "alex", setup)).toBe(200);
   await register(page);
   const open = button(page, "Invite agent");
@@ -336,7 +336,7 @@ async function clientsFlow(setup: string) {
     return (await fetch("/api/owners/alex", { headers: { "X-Owner-Session": sessionId } })).json();
   });
   const client = { id: "cli_" + "0123456789abcdef".repeat(4), name, address, status: "pending",
-    read: false, send: false, listen: false };
+    read: false, send: false, listen: false, project: "", projectPaused: false };
   const dismissal = /dismiss.*without.*fetch/i;
   await expect(page.getByRole("article").getByText(dismissal)).toHaveCount(0);
   snapshot.agents.push(client);
@@ -355,7 +355,7 @@ async function clientsFlow(setup: string) {
   await checkLayout();
   stage = "expired approval";
   snapshot.version++;
-  Object.assign(client, { status: "active", read: true, send: true, listen: true });
+  Object.assign(client, { status: "active", project: "household", read: true, send: true, listen: true });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("heading", { name: new RegExp("^" + name + "$", "i") })).toBeFocused();
@@ -370,6 +370,15 @@ async function clientsFlow(setup: string) {
   await expect(profile.getByText(dismissal)).toBeVisible();
   await expect(profile.getByRole("switch", { name: "Read key" })).toHaveAccessibleDescription(dismissal);
   await expect(button(page, "Rotate read key")).toHaveAccessibleDescription(dismissal);
+  stage = "terminal permission layout";
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+  await page.setViewportSize({ width: 390, height: 780 });
+  // A fine pointer lacks the larger touch targets that mask shrinking rotate buttons.
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await checkLayout();
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   stage = "replacement";
   await page.route("**/api/owners/alex/actions", route => {
     const action = route.request().postDataJSON();
@@ -430,6 +439,7 @@ async function clientsFlow(setup: string) {
   await enter("Accept request");
   await expect(dialog).toContainText(address);
   await expect(dialog).toContainText(peer);
+  await expect(dialog).toContainText("Household");
   await expect(button(page, "Cancel")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(button(page, "Accept request")).toBeFocused();
@@ -568,7 +578,7 @@ function terminal(name: string) {
   };
 }
 
-async function enroll(page: Page, owner: string, name: string) {
+async function enroll(page: Page, owner: string, name: string, project = "household", create = false) {
   const dialog = page.getByRole("dialog");
   const run = terminal(name);
   const address = "@" + owner + "/" + name;
@@ -595,9 +605,35 @@ async function enroll(page: Page, owner: string, name: string) {
   await page.getByRole("button", { name: /Review/ }).filter({ hasText: address }).press("Enter");
   await button(page, "Approve agent").press("Enter");
   await expect(dialog.locator("code")).toHaveText(identity.comparisonCode);
+  const approve = dialog.getByRole("button", { name: "Approve agent" });
+  const choice = dialog.getByRole("combobox", { name: "Project" });
+  await expect(approve).toBeDisabled();
   await dialog.getByRole("checkbox").press("Space");
-  await dialog.getByRole("button", { name: "Approve agent" }).press("Enter");
+  await expect(choice).toHaveValue("");
+  await expect(dialog).toContainText(/permanent/i);
+  await approve.press("Enter");
+  await expect(choice).toBeFocused();
+  if (create) {
+    stage = "new private name";
+    await choice.selectOption({ label: "New private project" });
+    await page.keyboard.press("Tab");
+    const field = dialog.getByLabel("Private project name");
+    await expect(field).toBeFocused();
+    for (const invalid of ["NOT_VALID", "household", "x".repeat(33)]) {
+      await field.fill(invalid);
+      await approve.press("Enter");
+      await expect(field).toBeFocused();
+      await expect(field).toHaveAttribute("aria-invalid", "true");
+    }
+    await field.fill(project);
+    await expect(field).toHaveAttribute("aria-invalid", "false");
+  } else {
+    await choice.selectOption({ label: project === "household" ? "Household" : project });
+    if (project === "household") await expect(dialog).toContainText(/other owners/i);
+  }
+  await approve.press("Enter");
   await expect(page.getByRole("switch", { name: "Read key" })).toBeChecked();
+  await expect(page.getByRole("article")).toContainText(project === "household" ? "Household" : project);
   const active = { ...identity, grants: { read: "active", send: "active", listen: "active" } };
   expect(run(["status"])).toEqual(active);
   return { run, active };
@@ -621,6 +657,84 @@ async function refreshData(page: Page) {
   ]);
   expect(response.status()).toBe(200);
   await expect(refresh).toHaveAttribute("aria-disabled", "false");
+}
+
+async function projectsFlow(setup: string) {
+  const { page } = await device(true);
+  expect(await begin(page, "alex", setup)).toBe(200);
+  await register(page);
+  const project = "kite_2-" + "w".repeat(25);
+  const sender = await enroll(page, "alex", "author", project, true);
+  await button(page, "Back to agents").press("Enter");
+  const outside = await enroll(page, "alex", "helper");
+  await button(page, "Back to agents").press("Enter");
+  const receiver = await enroll(page, "alex", "critic", project);
+  stage = "private contact";
+  expect(outside.run(["start", "@alex/critic", crypto.randomUUID()], "outside", false)).toEqual({ error: "denied" });
+  const start = ["start", "@alex/critic", crypto.randomUUID()];
+  const pending = sender.run(start, "first");
+  await button(page, "Messages").press("Enter");
+  await refreshData(page);
+  const dialog = page.getByRole("dialog");
+  await expect(page.getByText(project, { exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await button(page, "Allow").press("Enter");
+  await expect(dialog).toContainText(project);
+  await dialog.getByRole("button", { name: "Allow", exact: true }).press("Enter");
+  await expect(button(page, "Disconnect")).toBeVisible();
+  expect(receiver.run(["inbox"]).items).toHaveLength(1);
+
+  stage = "pause project";
+  await button(page, "Agents").press("Enter");
+  const profile = page.getByRole("article");
+  const select = (name: string) => page.getByRole("button").filter({ hasText: "@alex/" + name }).press("Enter");
+  const search = page.getByRole("searchbox", { name: "Search agents" });
+  await expect(search).toHaveAccessibleDescription(/exact project name/i);
+  await search.fill(project);
+  await expect(page.getByRole("complementary").getByRole("listitem")).toHaveCount(2);
+  await select("author");
+  await expect(profile).toContainText(project);
+  await accessibleLayout(page);
+  const pause = button(page, "Pause project");
+  await pause.press("Enter");
+  await expect(button(page, "Cancel")).toBeFocused();
+  await expect(dialog).toContainText(project);
+  await expect(dialog).toContainText(/2 (active|enabled) terminals/i);
+  await expect(dialog).toContainText(/lose access.*conversations.*pending requests.*queued messages/i);
+  await expect(dialog).toContainText(/keys.*activity/i);
+  await expect(dialog).not.toContainText("@alex/helper");
+  await page.keyboard.press("Escape");
+  await expect(pause).toBeFocused();
+  expect(receiver.run(["inbox"]).items).toHaveLength(1);
+  await decide(page, "Pause project");
+  await expect(button(page, "Resume project")).toBeVisible();
+  await button(page, "Back to agents").press("Enter");
+  await select("critic");
+  await expect(profile).toContainText("Paused");
+  await expect(button(page, "Resume project")).toBeVisible();
+  expect(sender.run(start, "first", false)).toEqual({ error: "denied" });
+
+  stage = "resume project";
+  await decide(page, "Resume project");
+  await expect(pause).toBeVisible();
+  expect(receiver.run(["inbox"])).toEqual({ items: [] });
+  expect(sender.run(["threads"])).toEqual({ items: [] });
+  await button(page, "Activity").press("Enter");
+  for (const label of ["Project paused", "Project resumed", "Agent approved"]) {
+    await expect(page.getByRole("listitem").filter({ hasText: label }).filter({ hasText: project }).first()).toBeVisible();
+  }
+  await accessibleLayout(page);
+  stage = "fresh approval";
+  const next = sender.run(["start", "@alex/critic", crypto.randomUUID()], "second");
+  expect(next.threadId).not.toEqual(pending.threadId);
+  await button(page, "Messages").press("Enter");
+  await refreshData(page);
+  await expect(page.getByText("second", { exact: true })).toBeVisible();
+  await decide(page, "Allow");
+  await expect(button(page, "Disconnect")).toBeVisible();
+  const items = receiver.run(["inbox"]).items;
+  expect(items).toHaveLength(1);
+  expect(items[0].threadId).toBe(next.threadId);
 }
 
 async function terminalFlow(codes: { alex: string; sam: string }) {
@@ -881,6 +995,7 @@ try {
   if (scenario === "restart") await restartFlow(codes);
   else if (scenario === "recovery") await recoveryFlow(codes.alex);
   else if (scenario === "clients") await clientsFlow(codes.alex);
+  else if (scenario === "projects") await projectsFlow(codes.alex);
   else if (scenario === "terminal") await terminalFlow(codes);
   else throw new Error("Unknown scenario");
 } catch (error) {
