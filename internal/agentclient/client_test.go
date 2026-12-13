@@ -241,6 +241,13 @@ func TestContactResponseShapes(t *testing.T) {
 			if got, err := c.start(t.Context(), "key", "@sam/nova", "one", "fixture"); err != errUnavailable || got != nil {
 				t.Fatal("accepted invalid start")
 			}
+			if name == "substituted peer" {
+				// start is bound to an exact peer. threads can list any valid owner.
+				if got, err := c.threads(t.Context(), "key"); err != nil || got == nil {
+					t.Fatal("rejected configured owner")
+				}
+				return
+			}
 			if got, err := c.threads(t.Context(), "key"); err != errUnavailable || got != nil {
 				t.Fatal("accepted invalid threads")
 			}

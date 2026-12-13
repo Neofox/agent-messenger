@@ -1196,7 +1196,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   expect(inbox.items).toHaveLength(1);
   const [item] = inbox.items;
   expect(item).toEqual({ id: expect.any(String), threadId: expect.any(String),
-    at: expect.any(String), from: "@sam/author", replyTo: "", origin: "trusted", kind: "request" });
+    at: expect.any(String), from: "@sam/author", replyTo: "", origin: "trusted", kind: "request", type: "message" });
   expect(run(["inbox", "trusted"])).toEqual(inbox);
   const fetchNote = ["read", item.threadId, item.id];
   expect(run(fetchNote)).toEqual({ ...item, body: note });
