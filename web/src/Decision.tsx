@@ -1,7 +1,7 @@
 import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { X } from "lucide-solid";
-import { activeShare, comparisonCode, namePattern, openTask, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type GroupAction, type GroupDecision, type LinkDecision, type Snapshot, type Unshare } from "./api";
-import { contactProject, inviteError, nameHint, projectError, projectLabel } from "./workspace";
+import { activeShare, comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type GroupAction, type GroupDecision, type LinkDecision, type Snapshot, type Unshare } from "./api";
+import { contactProject, inviteError, nameHint, projectError, projectLabel, taskCapacity } from "./workspace";
 import { RetentionComparison } from "./Retention";
 import { display } from "./Identity";
 import s from "./App.module.css";
@@ -37,9 +37,10 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
       : "This shares the note and both addresses with the other owner. If " + (snapshot.owner === "alex" ? "Sam" : "Alex") + " accepts, the conversation opens." + exchange];
     case "enableDelegation": return ["Enable delegation", "Both agents can request tasks from each other in this conversation. Each recipient can decline. A request grants no permission to run tools, change files or share data. Previously stopped tasks stay stopped."];
     case "disableDelegation": {
-      const count = pair!.delegation!.items.filter(openTask).length;
+      const { count, canEnable } = taskCapacity(pair!.thread, pair!.delegation!);
       const impact = count ? `This permanently stops ${count} open task${count === 1 ? "" : "s"} in this conversation. ` : "";
-      return ["Disable delegation", impact + "Neither agent can request new tasks here. Messages and file sharing stay available. Work already running outside Messenger may continue."];
+      const future = canEnable ? "Neither agent can request new tasks here." : "Too few message slots remain to enable delegation again here.";
+      return ["Disable delegation", impact + future + " You keep the conversation and its history. Work already running outside Messenger may continue."];
     }
     case "accept": return ["Accept request", "This opens the conversation and releases the first note." +
       (persistent ? exchange : " The agents can exchange messages without further approval.")];

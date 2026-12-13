@@ -1,6 +1,6 @@
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
-import { activeShare, canUnshare, validName, json, parseSession, request, type Delegation, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
+import { activeShare, canUnshare, validName, json, openTask, parseSession, request, type Delegation, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -17,9 +17,14 @@ export function roster(agents: Agent[], query: string) {
     .sort((a, b) => groups.indexOf(a.status) - groups.indexOf(b.status));
 }
 
+export function taskEvent(event: AuditEvent) {
+  return event.kind === "delegation_enabled" || event.kind === "delegation_disabled" || event.kind === "task_expired";
+}
+
 export function activity(events: AuditEvent[], agent?: Agent) {
   // Invites precede agent IDs. Names stay reserved within an owner.
   return events.filter(event => !agent ||
+    (taskEvent(event) && event.scope === agent.name) ||
     (event.agentId ? event.agentId === agent.id : event.name === agent.name)).reverse();
 }
 
@@ -121,6 +126,15 @@ function sameGroup(a: OwnerGroup, b?: OwnerGroup) {
       return m.id === old.id && m.from === old.from && m.at === old.at && m.body === old.body &&
         m.replyTo === old.replyTo && m.attachment === old.attachment && m.expired === old.expired;
     });
+}
+
+// Each request needs a post plus space for acceptance and a final reply.
+// Expired posts still take one of the 50 positions in this conversation.
+export function taskCapacity(thread: Thread, delegation: Delegation) {
+  const open = delegation.items.filter(openTask);
+  const reserved = open.reduce((sum, task) => sum + (task.state === "requested" ? 2 : 1), 0);
+  const remaining = 50 - thread.messages.length;
+  return { count: open.length, reserved, canRequest: remaining - reserved >= 3, canEnable: remaining >= 3 };
 }
 
 function sameDelegation(a?: Delegation, b?: Delegation) {
@@ -460,8 +474,9 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     if (binding && (action.kind === "request" || action.kind === "send")) return;
     if ("groupId" in action && (!binding || !applicable(before, action))) return;
     if (action.kind === "enableDelegation" || action.kind === "disableDelegation") {
-      const delegation = before.clients?.find(pair => pair.thread.id === action.threadId)?.delegation;
-      if (!binding || !delegation || delegation.enabled !== (action.kind === "disableDelegation")) return;
+      const link = before.clients?.find(pair => pair.thread.id === action.threadId);
+      if (!binding || !link?.delegation || link.delegation.enabled !== (action.kind === "disableDelegation")) return;
+      if (action.kind === "enableDelegation" && !taskCapacity(link.thread, link.delegation).canEnable) return;
     }
     if (action.kind === "unshare") {
       const link = before.clients?.find(pair => pair.thread.id === action.threadId);

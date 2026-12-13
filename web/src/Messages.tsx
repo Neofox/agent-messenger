@@ -4,7 +4,7 @@ import { canUnshare, openTask, sharedOwner, type ClientConversation, type Conver
 import type { Decision } from "./Decision";
 import { Avatar, display } from "./Identity";
 import { Timestamp } from "./Activity";
-import { type attention, compose, contactProject, measureMessage, muse, projectLabel } from "./workspace";
+import { type attention, compose, contactProject, measureMessage, muse, projectLabel, taskCapacity } from "./workspace";
 import scene from "./art/signal-valley.png";
 import s from "./App.module.css";
 import m from "./Messages.module.css";
@@ -350,18 +350,26 @@ function Conversation(props: Props & { link: ClientConversation }) {
           <Show when={active}>{disconnect()}</Show>
         </div>
         <Show when={props.link.delegation} keyed>{delegation => {
-          const count = delegation.items.filter(openTask).length;
+          const { count, reserved, canRequest, canEnable } = taskCapacity(thread(), delegation);
           const action = delegation.enabled ? "disableDelegation" : "enableDelegation";
           return <section class={m.delegation}>
             <div>
               <h3>Task delegation</h3>
               <small>{delegation.enabled ? "On" : "Off"} · {count} open task{count !== 1 && "s"}</small>
+              <Show when={reserved > 0}>
+                <small>{reserved} message slot{reserved !== 1 && "s"} reserved for task updates.</small>
+              </Show>
+              <Show when={!canRequest}>
+                <small>Not enough space. A new task needs 3 free message slots.</small>
+              </Show>
             </div>
-            <button ref={focusOnRemoval} class={s.secondary} type="button" aria-disabled={props.busy}
-              data-focus-fallback="conversation-title" aria-haspopup="dialog"
-              onClick={event => review({ kind: action, threadId }, event.currentTarget)}>
-              {delegation.enabled ? "Disable delegation" : "Enable delegation"}
-            </button>
+            <Show when={delegation.enabled || canEnable}>
+              <button ref={focusOnRemoval} class={s.secondary} type="button" aria-disabled={props.busy}
+                data-focus-fallback="conversation-title" aria-haspopup="dialog"
+                onClick={event => review({ kind: action, threadId }, event.currentTarget)}>
+                {delegation.enabled ? "Disable delegation" : "Enable delegation"}
+              </button>
+            </Show>
           </section>;
         }}</Show>
       </Show>

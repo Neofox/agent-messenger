@@ -244,7 +244,7 @@ test("a shared owner can review either agent’s shares and a refresh invalidate
   expect(writes).toEqual([{ version: 6, kind: "unshare", threadId: "pair", messageId: "two" }]);
 });
 
-test("task delegation binds confirmation to the current pair and status on a narrow screen", async ({ page }) => {
+async function taskDashboard(page: Page) {
   await page.setViewportSize({ width: 320, height: 680 });
   await page.emulateMedia({ colorScheme: "dark" });
   const agents = ["writer", "reviewer"].map((name, i) => ({
@@ -254,11 +254,12 @@ test("task delegation binds confirmation to the current pair and status on a nar
   const [local, peer] = agents.map(a => a.address);
   const note = { id: "A".repeat(22), from: local, body: "Welcome", replyTo: "", at: "2026-12-13T00:00:00Z" };
   const request = { ...note, id: "B".repeat(21) + "Q", from: peer, body: "<b>Review</b> " + "w".repeat(450) };
-  const update = { ...note, id: "C".repeat(21) + "A", replyTo: request.id, body: "Accepted" };
+  const update = { ...note, id: "C".repeat(21) + "A", replyTo: request.id, body: "Task accepted." };
   const thread = { id: "pair", state: "active", note: "", messages: [note, request, update], ownerUnread: 2, agentUnread: 3 };
   const task = { id: request.id, from: peer, deadline: "2026-12-16T14:30:15Z", state: "accepted", latest: update.id };
   const delegation = { enabled: true, items: [task] };
-  const snapshot = { owner: "alex", agents, events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" },
+  const events = [{ sequence: 5, at: note.at, kind: "delegation_enabled", agentId: agents[0].id, name: "writer", scope: "reviewer" }];
+  const snapshot = { owner: "alex", agents, events, groups: [], version: 5, retention: { messages: "30d", files: "7d" },
     clients: [{ local, peer, thread, delegation }] };
   const writes: unknown[] = [];
   await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
@@ -267,10 +268,16 @@ test("task delegation binds confirmation to the current pair and status on a nar
     writes.push(route.request().postDataJSON());
     snapshot.version++;
     delegation.enabled = false;
+    if (task.state === "accepted") task.state = "stopped";
     return route.fulfill({ json: snapshot });
   });
   await page.reload();
   await button(page, "Messages").press("Enter");
+  return { note, request, snapshot, task, thread, writes };
+}
+
+test("task delegation binds confirmation to the current pair and status on a narrow screen", async ({ page }) => {
+  const { request, task, writes } = await taskDashboard(page);
   const original = items(page).nth(1);
   await expect(original).toContainText(/Task.*Accepted/);
   await expect(original.locator("time[datetime='" + task.deadline + "']")).toBeVisible();
@@ -300,9 +307,50 @@ test("task delegation binds confirmation to the current pair and status on a nar
   expect(writes).toEqual([{ version: 5, kind: "disableDelegation", threadId: "pair" }]);
   await expect(original).toContainText(/Task.*Expired/);
   await expect(page.getByText("Needs you 2", { exact: true })).toBeVisible();
+  await checkTaskLayout(page);
+});
+
+async function checkTaskLayout(page: Page) {
   expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([]);
   expect(await page.locator("html, main section, main ol, main li, button")
     .evaluateAll(nodes => nodes.some(el => el.scrollWidth > el.clientWidth + 1))).toBe(false);
+}
+
+test("a nearly full thread explains reserved slots and still allows stopping delegation", async ({ page }) => {
+  const { note, snapshot, thread, writes } = await taskDashboard(page);
+  thread.messages.push(...Array.from({ length: 45 }, (_, i) => ({ ...note, id: String(i) })));
+  snapshot.version++;
+  await button(page, "Refresh").press("Enter");
+  await expect(page.getByText(/1 message slot reserved/)).toBeVisible();
+  await expect(page.getByText(/3 free message slots/)).toBeVisible();
+  await checkTaskLayout(page);
+  await button(page, "Disable delegation").press("Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Disable delegation" }).press("Enter");
+  await expect(items(page).nth(1)).toContainText(/Task.*Stopped/);
+  await expect(button(page, "Enable delegation")).toHaveCount(0);
+  await expect(page.getByText(/3 free message slots/)).toBeVisible();
+  await expect(page.getByText(/1 message slot reserved/)).toHaveCount(0);
+  await checkTaskLayout(page);
+  expect(writes).toEqual([{ kind: "disableDelegation", threadId: thread.id, version: 6 }]);
+});
+
+test("task activity shows the other agent in both profiles", async ({ page }) => {
+  const { note, snapshot, task } = await taskDashboard(page);
+  task.state = "expired";
+  snapshot.events.push({ sequence: ++snapshot.version, at: note.at, kind: "task_expired",
+    agentId: snapshot.agents[1].id, name: "reviewer", scope: "writer" });
+  await button(page, "Refresh").press("Enter");
+  await button(page, "Activity").press("Enter");
+  for (const agent of snapshot.agents) {
+    await page.getByLabel("Filter activity by agent").selectOption(agent.id);
+    await expect(page.getByRole("listitem")).toHaveCount(2);
+  }
+  await button(page, "Agents").press("Enter");
+  await page.getByRole("button").filter({ hasText: "@alex/reviewer" }).press("Enter");
+  const recent = page.getByRole("article").getByRole("list");
+  await expect(recent).toContainText("Delegation enabled with Writer");
+  await expect(recent).toContainText("Task expired with Writer");
+  await checkTaskLayout(page);
 });
 
 test("the owner can mark a conversation when sending is off", async ({ page }) => {

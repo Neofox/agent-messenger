@@ -975,6 +975,35 @@ const disable = { ...enable, kind: "disableDelegation" } as const;
 const off = { enabled: false, items: [] };
 const withTasks = (delegation: unknown) => ({ ...teamAccount, clients: [{ ...privateLink, delegation }] });
 
+it("filters delegation and task expiry by either participant without treating unrelated scopes as agents", () => {
+  const [writer, reader, other] = team;
+  const entry = { ...alex.events[0], agentId: writer.id, name: writer.name, scope: reader.name };
+  const enabled = { ...entry, kind: "delegation_enabled" as const };
+  const disabled = { ...entry, kind: "delegation_disabled" as const };
+  const expired = { ...entry, kind: "task_expired" as const, agentId: reader.id, name: reader.name, scope: writer.name };
+  const unrelated = { ...entry, kind: "group_message" as const };
+  const events = [enabled, expired, disabled, unrelated];
+  expect(activity(events, reader)).toEqual([disabled, expired, enabled]);
+  expect(activity(events, writer)).toEqual([unrelated, disabled, expired, enabled]);
+  expect(activity(events, other)).toEqual([]);
+});
+
+it.each([47, 48, 50])("enables delegation only with room for three posts and always allows disabling (%i posts)", async length => {
+  const messages = Array.from({ length }, (_, i) => ({ ...received, id: String(i), from: codex }));
+  const thread = { ...pair, messages };
+  const contact = (enabled: boolean) => ({ ...teamAccount, clients: [{ ...privateLink, thread, delegation: { enabled, items: [] } }] });
+  for (const enabled of [false, true]) {
+    const requests = ownerTransport(contact(enabled))
+      .mockResolvedValueOnce(Response.json({ ...contact(!enabled), version: 4 })).mockResolvedValueOnce(Response.json(signedIn));
+    const { app } = bound();
+    await app.refresh();
+    await app.submit(app.snapshot()!, enabled ? disable : enable);
+    const expected = enabled || length === 47;
+    expect(app.snapshot()?.version).toBe(expected ? 4 : 3);
+    expect(requests.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(expected ? 1 : 0);
+  }
+});
+
 it("allows delegation decisions only for the exact private contact and permission shown", async () => {
   const requests = ownerTransport(withTasks(off))
     .mockResolvedValueOnce(Response.json({ ...withTasks({ enabled: true, items: [] }), version: 4 }))

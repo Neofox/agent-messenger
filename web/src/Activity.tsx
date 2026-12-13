@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import { BadgeCheck, ChevronRight, KeyRound, Link2, Link2Off, MailPlus, MessageCircle, CirclePause, CirclePlay, Paperclip, ShieldBan, TimerOff, TimerReset, UserPlus, UserRoundCheck } from "lucide-solid";
 import type { Agent, AuditEvent, Snapshot } from "./api";
-import { activity, projectLabel } from "./workspace";
+import { activity, projectLabel, taskEvent } from "./workspace";
 import { Avatar, display } from "./Identity";
 import s from "./App.module.css";
 
@@ -45,9 +45,9 @@ const events = {
   group_read: ["Owner marked group as read", MessageCircle],
 } as const;
 
-function describe(event: AuditEvent) {
+function describe(event: AuditEvent, profile?: Agent) {
   const title = events[event.kind][0];
-  if (event.kind.startsWith("delegation_") || event.kind === "task_expired") return title + " with " + display(event.scope);
+  if (taskEvent(event)) return title + " with " + display(profile?.name === event.scope ? event.name : event.scope);
   if (event.kind.startsWith("group_")) return title + " · " + event.scope;
   if (event.scope && ["approved", "project_paused", "project_resumed"].includes(event.kind)) {
     return title + " · " + projectLabel(event.scope);
@@ -69,7 +69,7 @@ export function Recent(props: { snapshot: Snapshot; agent: Agent }) {
     <For each={activity(props.snapshot.events, props.agent).slice(0, 3)}>
       {event => {
         const Icon = events[event.kind][1];
-        return <li><Icon size={17} />{describe(event)}<Timestamp at={event.at} /></li>;
+        return <li><Icon size={17} />{describe(event, props.agent)}<Timestamp at={event.at} /></li>;
       }}
     </For>
   </ol>;
