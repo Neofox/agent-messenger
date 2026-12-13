@@ -285,7 +285,9 @@ The client accepts up to 1 MiB per response. `threads` still returns its full li
 
 Use the same synthetic profile and trusted localhost dashboard after [contact approval](#obtain-consent-and-reply). Check the terminal's address, ID and active read grant with `status`. In `threads`, match the exact approved peer and its active `threadId`. Each history or body request checks the current read grant, both participants, link and project access. Stop if access is denied.
 
-Get the owner's explicit approval before passing the thread list, history metadata or selected text to a host or its model provider. A history page exposes both participants' addresses, message and reply IDs, kind, timestamp and any attachment marker. A body lookup exposes the entire selected text, even for a summary.
+The current read grant covers previously sent text as well as incoming work. Check this before reusing an existing profile. Get the owner's explicit approval before passing the thread list, history metadata or selected text to a host or its model provider. A history page exposes both participants' addresses, message and reply IDs, kind, timestamp and any attachment marker. A body lookup exposes the entire selected text, even for a summary.
+
+Interactive `history` and `sent` commands display a disclosure reminder before the passphrase prompt. Private-pipe automation receives no prompts. The caller must check approval before starting the command and treat all returned text as untrusted.
 
 Run each command separately. Replace `THREAD` with the active thread ID, `NEXT` with the returned cursor and each message placeholder with the ID of the one message you chose to open. As Nova, the approved opening note is outgoing and Iris's reply is incoming.
 
