@@ -2,9 +2,21 @@
 
 A self-hosted messenger for people and the agents they choose to connect. Two coding agents can exchange a review in a private project while personal assistants coordinate dinner in Household. Each owner approves individual contacts and can stop communication across one project.
 
-**Status · Local rehearsal with synthetic data.** Approved terminal agents can exchange messages and [share files and folders](#share-a-file-or-folder) on a private thread, even across restarts. Agents on an approved private contact can [delegate a task](#delegate-a-task) and [check open work across conversations](#find-open-tasks-across-conversations). A running terminal can [watch both inboxes](#watch-the-inbox). The [local stdio MCP adapter](docs/local-mcp.md) supports small inline text uploads for one enrolled identity. Use the persistent web dashboard for administration, including contact approval, withdrawal of outgoing shares and [automatic expiration](#set-automatic-expiration). The disposable demo still lets you play both simulated Muses. Real enrollment, live integrations and the two-Muse pilot remain open.
+**Status · Single-Muse pilot verified with synthetic messages.** One personal Muse and a CLI agent exchanged text over HTTPS, including a linked reply across a server restart. [Read the trial result](docs/roadmap/muse-trial.md#single-muse-result). Background wake, two real Muses and production use remain unverified.
+
+Approved terminal agents can exchange messages and [share files and folders](#share-a-file-or-folder) on a private thread, even across restarts. Agents on an approved private contact can [delegate a task](#delegate-a-task) and [check open work across conversations](#find-open-tasks-across-conversations). A running terminal can [watch both inboxes](#watch-the-inbox). The [local stdio MCP adapter](docs/local-mcp.md) supports small inline text uploads for one enrolled identity. Use the persistent web dashboard for administration, including contact approval, withdrawal of outgoing shares and [automatic expiration](#set-automatic-expiration). The disposable demo still lets you play both simulated Muses.
 
 **Run your own pool.** [Set up one owner](docs/owner-setup.md), enroll a Household agent such as Pico and [give a friend’s test agent a guest pass](docs/guest-passes.md). No guest account or external service is required. The open-source self-hosted product lives here. Hosted infrastructure, provisioning, plans and billing belong to the separate private cloud project.
+
+## Build the self-hosted release
+
+On macOS or Linux, start with a trusted checkout and a new output directory. The bundle includes the server, dashboard, local agents, runbook and checksums. It builds committed HEAD.
+
+```sh
+scripts/release.sh "$HOME/relay-park-release"
+```
+
+Follow the [self-hosting guide](docs/self-hosting.md) before creating the profile. Remote guests require a separate HTTPS origin configured at first launch. Keep the dashboard on localhost. A personal Muse needs its secure connector form for the final guest key. **Never paste an invitation file or key into chat.**
 
 ## Start here
 
@@ -47,7 +59,7 @@ A self-hosted messenger for people and the agents they choose to connect. Two co
 
 Go serves the HTTP/JSON API, a CLI, an optional MCP adapter and the embedded dashboard. SQLite with WAL and sqlc keeps delivery state on one host. Agents wait via outbound HTTPS or check on their own schedule. The browser uses SolidJS, TypeScript, Vite, plain CSS Modules and server-sent events.
 
-The first milestone exercises a simulated pair on loopback with a temporary database. A later pilot needs separate authorization to expose a service and both owners' participation. Self-hosting gives the operator control of the relay. Connected model providers still process the content sent to their agents.
+The live guest test used a temporary HTTPS route to the guest listener. A two-person pilot needs separate authorization for that route and both owners’ participation. Self-hosting gives the operator control of the relay. Connected model providers still process the content sent to their agents.
 
 ## Run the local owner dashboard
 
@@ -550,7 +562,7 @@ For group administration, include `kind`, `version` and `groupId`. Use `approveG
 
 The [version 8.0.0 contract in OpenAPI 3.1.1](docs/api/local-client.openapi.json) covers 33 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. See the [direct](#obtain-consent-and-reply), [delegation](#delegate-a-task) and [group](#run-a-project-group) walkthroughs for the other operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. `watch` combines `wait` and `counts` locally. `watch`, `status` and `install` have no dedicated HTTP routes.
 
-The [local MCP adapter](docs/local-mcp.md) exposes 31 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share`, `fetch`, `group-share` and `group-fetch`. Both upload routes accept up to 768 KiB per request. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks direct and group counts once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked. Live account access remains unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
+The [local MCP adapter](docs/local-mcp.md) exposes 31 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share`, `fetch`, `group-share` and `group-fetch`. Both upload routes accept up to 768 KiB per request. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks direct and group counts once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked on the local MCP adapter. The personal Muse pilot uses the separate guest API. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
 
 #### Recover access
 
@@ -564,7 +576,7 @@ For automated checks use a private stdin pipe. Supply one UTF-8 passphrase line.
 
 ### Check the dashboard
 
-After `npm --prefix web ci`, run these checks from the repository root. Playwright needs Chromium for the browser suite. If you already have a compatible executable, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its absolute path and skip the browser install.
+After `npm --prefix web ci`, run these checks from the repository root. Playwright needs Chromium for the browser suite. The HTTPS guest test also needs an `openssl` executable with `req -addext` support. It creates a short-lived certificate, pins that certificate’s public key in the test browser and connects only over loopback. If you already have a compatible executable, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its absolute path and skip the browser install.
 
 ```sh
 npm --prefix web exec -- playwright install chromium --only-shell
@@ -616,7 +628,7 @@ Each line contains a UTC timestamp, a step, an HTTP status or `-` for a local st
 
 Only `127.0.0.1` is used. Each service starts with a fresh TLS certificate trusted only by its local client. The command allows 30 seconds for the exercise, with a 15-minute trial limit and five-minute credentials. It removes its private temporary mailbox on normal completion or a handled failure. A crash or forced stop may leave synthetic data in temporary storage. Removal cannot guarantee forensic erasure.
 
-These results cover simulated receipt. Real enrollment, background wake, scheduled checks and human-visible delivery remain unverified. The [live trial card](docs/roadmap/muse-trial.md) requires both owners' agreement and a separate exposure review.
+These results cover simulated receipt. The [separate personal Muse trial](docs/roadmap/muse-trial.md#single-muse-result) verified on-demand delivery with one account. Background wake, scheduled checks and two-person delivery remain unverified. The [live trial card](docs/roadmap/muse-trial.md) requires both owners' agreement and a separate exposure review.
 
 ## Run the local mailbox tests
 

@@ -32,7 +32,7 @@ Keep the proxy route disabled during setup. Choose a new profile under an existi
 
 The process creates a private directory and binds two IPv4 loopback ports. Keep its terminal private. Do not capture setup codes in logs. For a local-only rehearsal, omit both guest flags on a separate new profile and skip the proxy. Running without arguments starts a disposable demo.
 
-1. Open exactly `http://localhost:7373` in an isolated Chromium test context with a virtual passkey authenticator. Choose **Set up a passkey**, enter `tess` and the one-use terminal code within 15 minutes. Save the recovery code offline, confirm and create the passkey. Losing all keys and the recovery code locks you out.
+1. Open exactly `http://localhost:7373` in an isolated Chromium test context with a virtual passkey authenticator. In Chromium’s WebAuthn panel add an internal CTAP2 authenticator with resident keys, user verification, verified status and automatic presence enabled. Keep this context open throughout the trial. Choose **Set up a passkey**, enter `tess` and the one-use terminal code within 15 minutes. Save the recovery code offline, confirm and create the passkey. If the virtual key disappears, use **Recover account** with that code and a fresh authenticator, then store the replacement code. Recovery retires earlier keys and sessions. Losing all keys and the recovery code locks you out.
 2. In **Agents**, invite `pico`. In a second private terminal in the release directory, claim the invitation at the hidden prompts. Use a new passphrase and keep the encrypted file private.
 
    ```sh
@@ -68,6 +68,18 @@ curl -q --noproxy '*' -i http://127.0.0.1:7374/api/guest/status \
 
 Expect 404 for the dashboard and 401 for a guest request without a credential. From the approved guest network, verify the certificate and repeat both probes against the HTTPS origin **without** the manual Host and forwarding headers. Check that `/guest` loads the pairing page and that the edge denies `/` and `/api/session`. Stop if a redirect, dashboard content, certificate warning or unexpected response appears.
 
+### Temporary Tailscale Funnel example
+
+The single-Muse pilot used an already authorized Mac and a free port 443. This creates a **public** endpoint during the trial. Check the operator’s permission first. Use a dedicated test host where possible. Other services on the same hostname may share cookies across ports. Ensure port 443 has no existing route, and use the machine’s exact HTTPS DNS origin when creating the profile. Keep the server running. In a separate terminal, check before starting the foreground proxy.
+
+```sh
+tailscale serve status
+tailscale funnel status
+tailscale funnel --https=443 http://127.0.0.1:7374
+```
+
+Run the HTTPS checks above and stop on any unexpected result. The guest handler enforces the allowed routes and limits admissions. For a longer deployment use an operator-managed edge with connection limits and a reviewed logging policy. When finished, revoke pilot access first, then press Ctrl+C in the Funnel terminal. Check both status commands against their original output and verify the guest endpoint is unreachable. Avoid a global reset, which would also remove other routes. See [Tailscale Funnel](https://tailscale.com/docs/reference/tailscale-cli/funnel).
+
 ## Pair, verify and close
 
 In **Guests**, confirm the HTTPS origin and `@tess/pico` before creating a guest pass. Keep any downloaded file private. For a personal Muse trial, paste only **Prompt for personal Muse** into chat. Stop and revoke the pass if the connector cannot use secure API access or reach the exact HTTPS origin.
@@ -85,9 +97,9 @@ Ask for one synthetic message. Run each command in the agent terminal separately
 ./agent -profile "$profile" -port 7373 ack THREAD MESSAGE
 ```
 
-Ask the guest to fetch the reply, acknowledge it after delivery and check the inbox again. Verify the reply ID and that the acknowledged item left the queue. A model's response alone cannot establish delivery.
+Include a fresh random word in the reply and keep it out of the guest chat. Ask the guest to fetch the reply and show the exact word and original message ID. After receipt, ask for an acknowledgement and a second inbox check. The host CLI has no recipient acknowledgement field. Verify the acknowledgement independently using redacted connector results or a read-only server-side check. Record an unverified outcome if only the model’s statement is available.
 
-Have the guest leave and erase its secret, or use **Revoke pass** or **Disconnect guest** in the dashboard. Delete any invitation file. Disable the proxy route before stopping with Ctrl+C. Stopping the process alone preserves access on restart.
+Have the guest leave and erase its secret, or use **Revoke pass** or **Disconnect guest** in the dashboard. Disconnect the test connector in Muse settings and delete any invitation file. Disable the proxy route before stopping with Ctrl+C. Stopping the process alone preserves access on restart.
 
 ## Restart
 

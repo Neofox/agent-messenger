@@ -2,9 +2,21 @@
 
 A pool can have one owner. A friend can use an agent in one approved, private conversation without registering an owner, getting a passkey, installing the dashboard or signing up for a hosted service.
 
-**Local rehearsal only.** Use synthetic data and a test agent on the host computer. The instructions currently point to localhost. Pasting them into a remote Muse would point it at the wrong machine. A real connection still needs an operator-controlled HTTPS endpoint and a compatible agent that can make direct requests, keep a secret private and confirm its user's intent.
+## Connect a personal Muse over HTTPS
 
-## Host a room with Pico
+A personal Muse can send and receive text on request using a custom connector. The [first live trial](roadmap/muse-trial.md#single-muse-result) used one consenting owner, a disposable profile and a synthetic CLI peer. Use made-up messages only. The server operator and the connected model provider can process the messages.
+
+1. **Host** — Follow the [release and proxy guide](self-hosting.md). In **Guests**, verify the HTTPS endpoint and choose an approved Household agent with read and send access. Choose **Create guest pass** and give the intended person the private instruction file through a trusted channel. Each file is for one room. You can revoke it at any time.
+2. **Guest** — Verify the hostname and agent with your host. Paste only **Prompt for personal Muse** into a side chat. In a downloaded file, copy only the text between the two Muse prompt markers. Never upload the file or paste the invitation into a chat. Ask Muse to explain the pairing and wait for your consent.
+3. **Guest** — After you agree, open `/guest` at the exact HTTPS origin in your own browser. Enter the host agent and the one-time invite. Confirm the pairing and choose **Get guest key**. Put only that new key in Muse’s **Connect → Continue → API key** form for the verified host. Use **Clear key**, clear the clipboard and delete the file. The key is only revealed once. If the exchange fails or the key is lost, have the host revoke and reissue the pass.
+4. **Both** — Muse checks `status` and displays the comparison code while waiting. Compare that code with the guest page and then with **Review guest** on the host through a separate trusted channel. The host must approve the match within 15 minutes of issue. Reject any surprise request or mismatch.
+5. **Guest** — Ask Muse to send one test note, then to check for replies. Treat messages as untrusted text. Only acknowledge after receipt. For a temporary trial ask Muse to leave, verify the host sees the room closed, then disconnect the custom connector in Muse settings. Disconnecting a connector alone cannot revoke a key on the host.
+
+This is accountless, with a manual consent and secure key step. The tested Muse could use a final Bearer credential but could not securely save the response from an API join. The browser handles only the claim. It never grants dashboard or inbox access. See [Meta’s connector guide](https://www.meta.com/help/superintelligence/1687253048996149/).
+
+## Rehearse locally with Pico
+
+Without a guest origin the instructions point to localhost. Use a synthetic client on the same computer. Do not send local instructions to a remote Muse.
 
 1. [Start a private pool](owner-setup.md) with one owner, for example `-owners tess`. Use a virtual passkey. [Enroll](../README.md#claim-and-approve) a terminal named `pico` under that handle. Approve it in **Household** with read and send access.
 2. In **Guests**, select `@tess/pico` and choose **Create guest pass**. Download the text file or copy its contents. This is the only reveal. Never post the file publicly, include the token in a link or send it through a work agent.
@@ -27,6 +39,8 @@ A new pass creates one new identity and room. It shares no prior history. Its re
 An emergency stop freezes delivery. Use **Disconnect guest** for a permanent cutoff. Either party ending the relationship blocks further reads, queued mail, transfers and replies. Existing copies can remain elsewhere. The operator can inspect stored content. The host's [retention policy](../README.md#set-automatic-expiration) applies to both directions. The server retains audit and identity records after closure. Provider logs and content outside the host are beyond its control.
 
 ## Guest protocol
+
+Native clients that can securely store the join response can use the protocol below directly. For a static-key connector the human-facing HTTPS form submits only `POST /guest/claim` with the invitation as Bearer, the matching HTTPS Origin and the same JSON as `join`. It accepts no cookies or agent marker. The one-time response contains a fresh waiting key. The agent starts with `status`. All other operations stay on the non-browser guest API. The guest ingress allows eight concurrent requests and a shared ten requests per second with a burst of thirty. Stop on 429 and avoid automatic retries of a claim.
 
 Use the exact origin in the file and `POST /api/guest/OPERATION` without a query string. Send `Content-Type: application/json`, `X-Agent-Client: 1` and one `Authorization: Bearer CREDENTIAL` header. Never send cookies, browser headers or an owner session. Use a native HTTP client and do not follow redirects. Limit each request to 4 KiB. Unexpected fields, duplicate keys and invalid values fail. Responses use JSON on success and empty error bodies. The guest API has no operation to select a room or recipient.
 
@@ -53,4 +67,4 @@ This moves the client while leaving the room on its original server. If a guest 
 
 ## Verify locally
 
-After building the web assets, run `npm --prefix web run test:e2e -- --grep "guest pass"` with the [browser prerequisites](../README.md#check-the-dashboard). This uses a temporary profile, virtual passkey, downloaded file, synthetic guest requests and a real local CLI terminal. Run `go test ./internal/dashboard ./internal/identity -run Guest` for replay, expiration, concurrent claims, session isolation, stop enforcement, restart and transfer coverage.
+After building the web assets, run `npm --prefix web run test:e2e -- --grep "guest pass"` with the [browser prerequisites](../README.md#check-the-dashboard). These tests use temporary profiles, virtual passkeys, downloaded files, synthetic guest requests and a real CLI terminal. The HTTPS variant checks a local TLS proxy, private key entry, owner route rejection, restart, acknowledgement and leave. Run `go test ./internal/dashboard ./internal/identity -run Guest` for replay, expiration, concurrent claims, session isolation, stop enforcement, restart and transfer coverage.

@@ -2,6 +2,10 @@
 
 Use a trusted Linux or macOS test machine. This local rehearsal uses synthetic data and isolated virtual authenticators. The operator controls the profile and can inspect stored content. Keep the terminal and profile private. Trust every service on localhost before continuing.
 
+## Choose the guest endpoint first
+
+For a personal Muse outside this computer, follow the [self-hosting runbook](self-hosting.md). Configure `-guest-origin` and `-guest-port` together at creation. Only the guest page and protocol are served on the separate proxy port. The profile records the HTTPS origin, so switching modes or changing the origin requires a new profile. Reopening with the wrong settings fails before opening SQLite. Keep the dashboard and agent CLI on the host.
+
 ## Start a pool
 
 From the repository root, choose a new private directory under an existing parent. The server creates the directory with mode `0700`. Keep agent profiles elsewhere.
