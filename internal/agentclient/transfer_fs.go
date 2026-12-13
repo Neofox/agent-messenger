@@ -29,7 +29,7 @@ func openTransferEntry(dir *os.File, name string, flags int) (*os.File, error) {
 
 func transferParent(path string) (*os.File, string, error) {
 	for part := range strings.SplitSeq(path, "/") {
-		if part != "." && strings.HasPrefix(part, ".") {
+		if part == ".." {
 			return nil, "", errInput
 		}
 	}
@@ -47,6 +47,10 @@ func transferParent(path string) (*os.File, string, error) {
 	for part := range strings.SplitSeq(filepath.Dir(abs), "/") {
 		if part == "" {
 			continue
+		}
+		if strings.HasPrefix(part, ".") {
+			dir.Close()
+			return nil, "", errInput
 		}
 		next, err := openTransferEntry(dir, part, unix.O_DIRECTORY)
 		dir.Close()

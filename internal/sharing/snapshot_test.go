@@ -30,7 +30,7 @@ func TestUpload(t *testing.T) {
 	if !ValidUpload(ok) {
 		t.Fatal("valid upload")
 	}
-	for _, bad := range [][]File{nil, {}, {{"a", nil}}, {{"a", []byte{1}}, {"a", []byte{}}}, {{"a", []byte{}}, {"a/b", []byte{1}}}, {{"Z/a", []byte{}}, {"z/b", []byte{}}}, {{"A", []byte{}}, {"a", []byte{}}}, {{"e\u0301", []byte{}}, {"é", []byte{}}}, {{"b", []byte{}}, {"a", []byte{}}}, {{"x", []byte{1}}, {"y", make([]byte, MaxBytes)}}, make([]File, MaxFiles+1)} {
+	for _, bad := range [][]File{nil, {}, {{"a", nil}}, {{"a", []byte{1}}, {"a", []byte{}}}, {{"a", []byte{}}, {"a/b", []byte{1}}}, {{"Z/a", []byte{}}, {"z/b", []byte{}}}, {{"A", []byte{}}, {"a", []byte{}}}, {{"e\u0301", []byte{}}, {"é", []byte{}}}, {{"ś/a", []byte{}}, {"ſ\u0301/b", []byte{}}}, {{"b", []byte{}}, {"a", []byte{}}}, {{"x", []byte{1}}, {"y", make([]byte, MaxBytes)}}, make([]File, MaxFiles+1)} {
 		u := ok
 		u.Files = bad
 		if ValidUpload(u) {

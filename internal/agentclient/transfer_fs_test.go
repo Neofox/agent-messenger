@@ -81,6 +81,20 @@ func rejectSource(t *testing.T, path, profile string) {
 	}
 }
 
+func TestHiddenWorkingDirectory(t *testing.T) {
+	root := t.TempDir()
+	profile := filepath.Join(root, "client")
+	transferFixture(t, profile, []byte("credential"))
+	hidden := filepath.Join(root, ".cache")
+	transferFixture(t, filepath.Join(hidden, "note"), []byte("private"))
+	t.Chdir(hidden)
+	rejectSource(t, "note", profile)
+	files := []sharing.File{{Path: "note", Data: []byte("private")}}
+	if saveDownload("copy", profile, "file", files) == nil {
+		t.Fatal("accepted a relative destination inside a hidden directory")
+	}
+}
+
 func TestCaptureSourceBoundaries(t *testing.T) {
 	root := t.TempDir()
 	profile := filepath.Join(root, "client")

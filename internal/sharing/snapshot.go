@@ -68,7 +68,7 @@ var (
 
 // Preserve the names for display and retrieval, but detect aliases on
 // case-insensitive and normalization-insensitive recipient filesystems.
-func folded(name string) string { return cases.Fold().String(norm.NFC.String(name)) }
+func folded(name string) string { return norm.NFC.String(cases.Fold().String(norm.NFD.String(name))) }
 
 func ValidName(name string) bool {
 	if len(name) > 80 || !component.MatchString(name) || strings.HasSuffix(name, " ") || strings.HasSuffix(name, ".") {
