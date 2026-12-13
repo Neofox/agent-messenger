@@ -261,7 +261,7 @@ WITH candidates AS (
     ORDER BY sequence
     LIMIT 25
 )
-SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, page.kind, page.origin, page.total
+SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, d.attachment, page.kind, page.origin, page.total
 FROM page
 JOIN direct_messages d ON d.sequence = page.sequence
 JOIN agents sender ON sender.id = d.sender_id
@@ -277,16 +277,17 @@ type ClientIncomingParams struct {
 }
 
 type ClientIncomingRow struct {
-	Sequence int64
-	ThreadID string
-	ID       string
-	Handle   string
-	Name     string
-	AtNs     int64
-	ReplyTo  string
-	Kind     string
-	Origin   string
-	Total    int64
+	Sequence   int64
+	ThreadID   string
+	ID         string
+	Handle     string
+	Name       string
+	AtNs       int64
+	ReplyTo    string
+	Attachment string
+	Kind       string
+	Origin     string
+	Total      int64
 }
 
 // Exact targets (anchors, reads and acknowledgements) may already be
@@ -313,6 +314,7 @@ func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) 
 			&i.Name,
 			&i.AtNs,
 			&i.ReplyTo,
+			&i.Attachment,
 			&i.Kind,
 			&i.Origin,
 			&i.Total,
@@ -534,8 +536,8 @@ func (q *Queries) CreateCredential(ctx context.Context, arg CreateCredentialPara
 }
 
 const createDirectMessage = `-- name: CreateDirectMessage :exec
-INSERT INTO direct_messages (id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO direct_messages (id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateDirectMessageParams struct {
@@ -547,6 +549,7 @@ type CreateDirectMessageParams struct {
 	Body       string
 	ReplyTo    string
 	AtNs       int64
+	Attachment string
 }
 
 func (q *Queries) CreateDirectMessage(ctx context.Context, arg CreateDirectMessageParams) error {
@@ -559,6 +562,7 @@ func (q *Queries) CreateDirectMessage(ctx context.Context, arg CreateDirectMessa
 		arg.Body,
 		arg.ReplyTo,
 		arg.AtNs,
+		arg.Attachment,
 	)
 	return err
 }
@@ -614,6 +618,41 @@ func (q *Queries) CreatePair(ctx context.Context, arg CreatePairParams) error {
 	return err
 }
 
+const createShare = `-- name: CreateShare :exec
+INSERT INTO shares (message_id, name) VALUES (?, ?)
+`
+
+type CreateShareParams struct {
+	MessageID string
+	Name      string
+}
+
+func (q *Queries) CreateShare(ctx context.Context, arg CreateShareParams) error {
+	_, err := q.db.ExecContext(ctx, createShare, arg.MessageID, arg.Name)
+	return err
+}
+
+const createShareFile = `-- name: CreateShareFile :exec
+INSERT INTO share_files (message_id, path, data, sha256) VALUES (?, ?, ?, ?)
+`
+
+type CreateShareFileParams struct {
+	MessageID string
+	Path      string
+	Data      []byte
+	Sha256    string
+}
+
+func (q *Queries) CreateShareFile(ctx context.Context, arg CreateShareFileParams) error {
+	_, err := q.db.ExecContext(ctx, createShareFile,
+		arg.MessageID,
+		arg.Path,
+		arg.Data,
+		arg.Sha256,
+	)
+	return err
+}
+
 const deleteOwnerSessions = `-- name: DeleteOwnerSessions :exec
 DELETE FROM owner_sessions WHERE owner_id = ?
 `
@@ -633,7 +672,7 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenDigest []byte) error {
 }
 
 const directByKey = `-- name: DirectByKey :one
-SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns FROM direct_messages WHERE sender_id = ? AND request_key = ?
+SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment FROM direct_messages WHERE sender_id = ? AND request_key = ?
 `
 
 type DirectByKeyParams struct {
@@ -654,6 +693,7 @@ func (q *Queries) DirectByKey(ctx context.Context, arg DirectByKeyParams) (Direc
 		&i.Body,
 		&i.ReplyTo,
 		&i.AtNs,
+		&i.Attachment,
 	)
 	return i, err
 }
@@ -689,6 +729,30 @@ type EnsureProjectParams struct {
 func (q *Queries) EnsureProject(ctx context.Context, arg EnsureProjectParams) error {
 	_, err := q.db.ExecContext(ctx, ensureProject, arg.OwnerID, arg.Name)
 	return err
+}
+
+const fetchShareFile = `-- name: FetchShareFile :one
+SELECT f.data, f.sha256
+FROM share_files f JOIN live_shares s ON s.id = f.message_id
+WHERE s.thread_id = ? AND f.message_id = ? AND f.path = ?
+`
+
+type FetchShareFileParams struct {
+	ThreadID  string
+	MessageID string
+	Path      string
+}
+
+type FetchShareFileRow struct {
+	Data   []byte
+	Sha256 string
+}
+
+func (q *Queries) FetchShareFile(ctx context.Context, arg FetchShareFileParams) (FetchShareFileRow, error) {
+	row := q.db.QueryRowContext(ctx, fetchShareFile, arg.ThreadID, arg.MessageID, arg.Path)
+	var i FetchShareFileRow
+	err := row.Scan(&i.Data, &i.Sha256)
+	return i, err
 }
 
 const hasProfile = `-- name: HasProfile :one
@@ -1234,6 +1298,29 @@ func (q *Queries) RebindOwner(ctx context.Context, arg RebindOwnerParams) (int64
 	return result.RowsAffected()
 }
 
+const removeShares = `-- name: RemoveShares :execrows
+DELETE FROM shares WHERE message_id IN (
+    SELECT id FROM direct_messages
+    WHERE thread_id = ?1
+        AND (sender_id = ?2 OR ?2 = '')
+        AND (id = ?3 OR ?3 = '')
+)
+`
+
+type RemoveSharesParams struct {
+	ThreadID  string
+	SenderID  string
+	MessageID string
+}
+
+func (q *Queries) RemoveShares(ctx context.Context, arg RemoveSharesParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, removeShares, arg.ThreadID, arg.SenderID, arg.MessageID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const reservedDigest = `-- name: ReservedDigest :one
 SELECT CAST(EXISTS (SELECT 1 FROM credentials WHERE credentials.token_digest = ?1)
     OR EXISTS (SELECT 1 FROM owners WHERE owners.token_digest = ?1)
@@ -1340,6 +1427,169 @@ func (q *Queries) SetProjectPaused(ctx context.Context, arg SetProjectPausedPara
 	return result.RowsAffected()
 }
 
+const shareDigests = `-- name: ShareDigests :many
+SELECT data, sha256 FROM share_files
+`
+
+type ShareDigestsRow struct {
+	Data   []byte
+	Sha256 string
+}
+
+// Registry startup only, after checking metadata and quotas.
+func (q *Queries) ShareDigests(ctx context.Context) ([]ShareDigestsRow, error) {
+	rows, err := q.db.QueryContext(ctx, shareDigests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ShareDigestsRow
+	for rows.Next() {
+		var i ShareDigestsRow
+		if err := rows.Scan(&i.Data, &i.Sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const shareManifestRows = `-- name: ShareManifestRows :many
+SELECT s.id, s.attachment, s.name, a.name AS sender_name, o.handle,
+       f.path, CAST(length(f.data) AS INTEGER) AS size, f.sha256
+FROM live_shares s
+JOIN share_files f ON f.message_id = s.id
+JOIN agents a ON a.id = s.sender_id
+JOIN owners o ON o.id = a.owner_id
+WHERE s.thread_id = ?
+ORDER BY s.sequence, f.path
+`
+
+type ShareManifestRowsRow struct {
+	ID         string
+	Attachment string
+	Name       string
+	SenderName string
+	Handle     string
+	Path       string
+	Size       int64
+	Sha256     string
+}
+
+func (q *Queries) ShareManifestRows(ctx context.Context, threadID string) ([]ShareManifestRowsRow, error) {
+	rows, err := q.db.QueryContext(ctx, shareManifestRows, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ShareManifestRowsRow
+	for rows.Next() {
+		var i ShareManifestRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Attachment,
+			&i.Name,
+			&i.SenderName,
+			&i.Handle,
+			&i.Path,
+			&i.Size,
+			&i.Sha256,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const shareSender = `-- name: ShareSender :one
+SELECT sender_id, attachment FROM direct_messages
+WHERE thread_id = ? AND id = ? AND attachment <> ''
+`
+
+type ShareSenderParams struct {
+	ThreadID string
+	ID       string
+}
+
+type ShareSenderRow struct {
+	SenderID   string
+	Attachment string
+}
+
+func (q *Queries) ShareSender(ctx context.Context, arg ShareSenderParams) (ShareSenderRow, error) {
+	row := q.db.QueryRowContext(ctx, shareSender, arg.ThreadID, arg.ID)
+	var i ShareSenderRow
+	err := row.Scan(&i.SenderID, &i.Attachment)
+	return i, err
+}
+
+const shareThreads = `-- name: ShareThreads :many
+SELECT thread_id, count(*) AS expected
+FROM direct_messages WHERE attachment IN ('file', 'folder')
+GROUP BY thread_id
+`
+
+type ShareThreadsRow struct {
+	ThreadID string
+	Expected int64
+}
+
+func (q *Queries) ShareThreads(ctx context.Context) ([]ShareThreadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, shareThreads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ShareThreadsRow
+	for rows.Next() {
+		var i ShareThreadsRow
+		if err := rows.Scan(&i.ThreadID, &i.Expected); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const shareUsage = `-- name: ShareUsage :one
+SELECT COUNT(*) AS profile_count,
+       COUNT(CASE WHEN d.thread_id = ? THEN 1 END) AS thread_count,
+       CAST((SELECT coalesce(sum(length(data)), 0) FROM share_files) AS INTEGER) AS profile_bytes
+FROM shares s JOIN direct_messages d ON d.id = s.message_id
+`
+
+type ShareUsageRow struct {
+	ProfileCount int64
+	ThreadCount  int64
+	ProfileBytes int64
+}
+
+func (q *Queries) ShareUsage(ctx context.Context, threadID string) (ShareUsageRow, error) {
+	row := q.db.QueryRowContext(ctx, shareUsage, threadID)
+	var i ShareUsageRow
+	err := row.Scan(&i.ProfileCount, &i.ThreadCount, &i.ProfileBytes)
+	return i, err
+}
+
 const threadMessageIDs = `-- name: ThreadMessageIDs :many
 SELECT id FROM direct_messages WHERE thread_id = ?
 `
@@ -1368,7 +1618,7 @@ func (q *Queries) ThreadMessageIDs(ctx context.Context, threadID string) ([]stri
 }
 
 const threadMessages = `-- name: ThreadMessages :many
-SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns FROM direct_messages WHERE thread_id = ? ORDER BY sequence
+SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment FROM direct_messages WHERE thread_id = ? ORDER BY sequence
 `
 
 func (q *Queries) ThreadMessages(ctx context.Context, threadID string) ([]DirectMessage, error) {
@@ -1390,6 +1640,7 @@ func (q *Queries) ThreadMessages(ctx context.Context, threadID string) ([]Direct
 			&i.Body,
 			&i.ReplyTo,
 			&i.AtNs,
+			&i.Attachment,
 		); err != nil {
 			return nil, err
 		}

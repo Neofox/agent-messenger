@@ -144,6 +144,11 @@ func (r *Registry) startPair(ctx context.Context, q *dbgen.Queries, p participan
 }
 
 func (r *Registry) transition(ctx context.Context, q *dbgen.Queries, p participants, pair dbgen.VerifiedPair, state, kind string) error {
+	if state == "closed" && pair.State == "active" && p.terminals() {
+		if err := r.removeShares(ctx, q, p, dbgen.RemoveSharesParams{ThreadID: pair.ID}); err != nil {
+			return err
+		}
+	}
 	if err := q.SetPairState(ctx, dbgen.SetPairStateParams{ID: pair.ID, State: state}); err != nil {
 		return err
 	}
@@ -205,16 +210,33 @@ func (r *Registry) DecidePair(ctx context.Context, ownerToken, threadID, decisio
 	})
 }
 
-// Revocation only withdraws outgoing requests. Disabling closes every link.
+// Revoking send withdraws outgoing requests and snapshots. Disabling closes every link.
 func (r *Registry) closeAgentPairs(ctx context.Context, q *dbgen.Queries, agentID string, disabled bool) error {
 	pairs, err := q.AgentPairs(ctx, agentID)
 	if err != nil {
 		return err
 	}
 	for _, pair := range pairs {
+		if !disabled && pair.State == "active" {
+			if !clientid.Valid(agentID) {
+				continue
+			}
+			p, err := lookupParticipants(ctx, q, pair.InitiatorID, pair.RecipientID)
+			if err != nil {
+				return err
+			}
+			if p.to.ID == agentID {
+				p.from, p.to = p.to, p.from
+			}
+			filter := dbgen.RemoveSharesParams{ThreadID: pair.ID, SenderID: agentID}
+			if err := r.removeShares(ctx, q, p, filter); err != nil {
+				return err
+			}
+			continue
+		}
 		kind := "pair_disconnected"
 		if !disabled {
-			if pair.InitiatorID != agentID || pair.State == "active" {
+			if pair.InitiatorID != agentID {
 				continue
 			}
 			kind = "pair_withdrawn"

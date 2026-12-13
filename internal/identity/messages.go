@@ -11,17 +11,19 @@ import (
 	"unicode/utf8"
 
 	"agent-messenger/internal/identity/dbgen"
+	"agent-messenger/internal/sharing"
 )
 
 // DirectMessage contains only the content and metadata visible to a participant.
 type DirectMessage struct {
+	Attachment                  string `json:"attachment,omitempty"`
 	ID, SenderID, Body, ReplyTo string
 	At                          time.Time
 }
 
 func directMessage(row dbgen.DirectMessage) DirectMessage {
 	return DirectMessage{
-		ID: row.ID, SenderID: row.SenderID, Body: row.Body, ReplyTo: row.ReplyTo,
+		ID: row.ID, SenderID: row.SenderID, Body: row.Body, ReplyTo: row.ReplyTo, Attachment: row.Attachment,
 		At: time.Unix(0, row.AtNs).UTC(),
 	}
 }
@@ -38,6 +40,10 @@ func authorizedSender(ctx context.Context, q *dbgen.Queries, token, threadID str
 	if err != nil {
 		return participants{}, requiredRow(err)
 	}
+	return activeParticipants(ctx, q, agent.ID, threadID)
+}
+
+func activeParticipants(ctx context.Context, q *dbgen.Queries, agentID, threadID string) (participants, error) {
 	pair, err := q.OpenPairByID(ctx, threadID)
 	if err != nil {
 		return participants{}, requiredRow(err)
@@ -46,10 +52,10 @@ func authorizedSender(ctx context.Context, q *dbgen.Queries, token, threadID str
 		return participants{}, ErrDenied
 	}
 	from, to := pair.InitiatorID, pair.RecipientID
-	if agent.ID == to {
+	if agentID == to {
 		from, to = to, from
 	}
-	if agent.ID != from {
+	if agentID != from {
 		return participants{}, ErrDenied
 	}
 	p, err := lookupParticipants(ctx, q, from, to)
@@ -67,18 +73,32 @@ func (r *Registry) SendDirect(ctx context.Context, sendKey, threadID, key, body,
 	if !validMessage(key, body) {
 		return "", ErrDenied
 	}
-	var id string
+	return r.deliver(ctx, sendKey, threadID, key, body, replyTo, nil)
+}
+
+// All deliveries share the sender's key namespace, message cap and transaction.
+func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, replyTo string, upload *sharing.Upload) (string, error) {
+	var id, attachment string
+	if upload != nil {
+		attachment = upload.Kind
+	}
 	err := r.write(ctx, func(q *dbgen.Queries) error {
 		p, err := authorizedSender(ctx, q, sendKey, threadID)
 		if err != nil {
 			return err
 		}
+		if upload != nil && !p.terminals() {
+			return ErrDenied
+		}
 		previous, err := q.DirectByKey(ctx, dbgen.DirectByKeyParams{SenderID: p.from.ID, RequestKey: key})
 		if err == nil {
-			if previous.FirstNote || previous.ThreadID != threadID || previous.Body != body || previous.ReplyTo != replyTo {
+			if previous.FirstNote || previous.Attachment != attachment || previous.ThreadID != threadID || previous.Body != body || previous.ReplyTo != replyTo {
 				return ErrDenied
 			}
 			id = previous.ID
+			if upload != nil {
+				return checkShareRetry(ctx, q, id, *upload)
+			}
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -94,9 +114,15 @@ func (r *Registry) SendDirect(ctx context.Context, sendKey, threadID, key, body,
 		}
 		id = newID()
 		if err := q.CreateDirectMessage(ctx, dbgen.CreateDirectMessageParams{
-			ID: id, ThreadID: threadID, SenderID: p.from.ID, RequestKey: key, Body: body, ReplyTo: replyTo, AtNs: r.now().UnixNano(),
+			ID: id, ThreadID: threadID, SenderID: p.from.ID, RequestKey: key, Body: body, ReplyTo: replyTo, Attachment: attachment, AtNs: r.now().UnixNano(),
 		}); err != nil {
 			return err
+		}
+		if upload != nil {
+			if err := saveShare(ctx, q, id, *upload); err != nil {
+				return err
+			}
+			return r.pairEvents(ctx, q, p, "share_sent", "share_received")
 		}
 		return r.pairEvents(ctx, q, p, "message_sent", "message_received")
 	})

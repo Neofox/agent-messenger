@@ -142,8 +142,8 @@ ORDER BY p.id;
 UPDATE pairs SET state = ? WHERE id = ?;
 
 -- name: CreateDirectMessage :exec
-INSERT INTO direct_messages (id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO direct_messages (id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: DirectByKey :one
 SELECT * FROM direct_messages WHERE sender_id = ? AND request_key = ?;
@@ -153,6 +153,54 @@ SELECT * FROM direct_messages WHERE thread_id = ? ORDER BY sequence;
 
 -- name: ThreadMessageIDs :many
 SELECT id FROM direct_messages WHERE thread_id = ?;
+
+-- name: CreateShare :exec
+INSERT INTO shares (message_id, name) VALUES (?, ?);
+
+-- name: CreateShareFile :exec
+INSERT INTO share_files (message_id, path, data, sha256) VALUES (?, ?, ?, ?);
+
+-- name: ShareUsage :one
+SELECT COUNT(*) AS profile_count,
+       COUNT(CASE WHEN d.thread_id = ? THEN 1 END) AS thread_count,
+       CAST((SELECT coalesce(sum(length(data)), 0) FROM share_files) AS INTEGER) AS profile_bytes
+FROM shares s JOIN direct_messages d ON d.id = s.message_id;
+
+-- name: ShareManifestRows :many
+SELECT s.id, s.attachment, s.name, a.name AS sender_name, o.handle,
+       f.path, CAST(length(f.data) AS INTEGER) AS size, f.sha256
+FROM live_shares s
+JOIN share_files f ON f.message_id = s.id
+JOIN agents a ON a.id = s.sender_id
+JOIN owners o ON o.id = a.owner_id
+WHERE s.thread_id = ?
+ORDER BY s.sequence, f.path;
+
+-- name: FetchShareFile :one
+SELECT f.data, f.sha256
+FROM share_files f JOIN live_shares s ON s.id = f.message_id
+WHERE s.thread_id = ? AND f.message_id = ? AND f.path = ?;
+
+-- name: ShareThreads :many
+SELECT thread_id, count(*) AS expected
+FROM direct_messages WHERE attachment IN ('file', 'folder')
+GROUP BY thread_id;
+
+-- name: ShareDigests :many
+-- Registry startup only, after checking metadata and quotas.
+SELECT data, sha256 FROM share_files;
+
+-- name: ShareSender :one
+SELECT sender_id, attachment FROM direct_messages
+WHERE thread_id = ? AND id = ? AND attachment <> '';
+
+-- name: RemoveShares :execrows
+DELETE FROM shares WHERE message_id IN (
+    SELECT id FROM direct_messages
+    WHERE thread_id = sqlc.arg(thread_id)
+        AND (sender_id = sqlc.arg(sender_id) OR sqlc.arg(sender_id) = '')
+        AND (id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
+);
 
 -- name: HasProfile :one
 SELECT CAST(EXISTS (SELECT 1 FROM owner_accounts) AS INTEGER) AS marked;
@@ -309,7 +357,7 @@ WITH candidates AS (
     ORDER BY sequence
     LIMIT 25
 )
-SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, page.kind, page.origin, page.total
+SELECT d.sequence, d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to, d.attachment, page.kind, page.origin, page.total
 FROM page
 JOIN direct_messages d ON d.sequence = page.sequence
 JOIN agents sender ON sender.id = d.sender_id

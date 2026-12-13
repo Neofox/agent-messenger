@@ -32,7 +32,7 @@ func TestRequirePositiveConsent(t *testing.T) {
 	if _, err := r.SendDirect(ctx, b.Keys.Send, "forged", "send", firstNote, ""); err != ErrDenied {
 		t.Error("sent without consent")
 	}
-	if _, err := r.db.Exec("INSERT INTO direct_messages VALUES (1,'note','forged',?,'first',1,'secret','',1)", a.Agent.ID); err != nil {
+	if _, err := r.db.Exec("INSERT INTO direct_messages VALUES (1,'note','forged',?,'first',1,'secret','',1,'')", a.Agent.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.ClientRead(ctx, b.Keys.Read, "forged", "note"); err != ErrDenied {

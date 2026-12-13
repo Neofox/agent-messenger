@@ -56,6 +56,7 @@ type DirectMessage struct {
 	Body       string
 	ReplyTo    string
 	AtNs       int64
+	Attachment string
 }
 
 type Invitation struct {
@@ -75,6 +76,15 @@ type LivePair struct {
 type LiveRoute struct {
 	InitiatorID string
 	RecipientID string
+}
+
+type LiveShare struct {
+	ID         string
+	Sequence   int64
+	ThreadID   string
+	SenderID   string
+	Attachment string
+	Name       string
 }
 
 type Owner struct {
@@ -124,6 +134,18 @@ type Project struct {
 	OwnerID string
 	Name    string
 	Paused  int64
+}
+
+type Share struct {
+	MessageID string
+	Name      string
+}
+
+type ShareFile struct {
+	MessageID string
+	Path      string
+	Data      []byte
+	Sha256    string
 }
 
 type TerminalProject struct {

@@ -62,10 +62,34 @@ CREATE TABLE direct_messages (
     body TEXT NOT NULL,
     reply_to TEXT NOT NULL,
     at_ns INTEGER NOT NULL,
+    attachment TEXT NOT NULL DEFAULT '' CHECK (attachment IN ('', 'file', 'folder', 'removed')),
+    CHECK (attachment = '' OR (NOT first_note AND reply_to = '' AND (
+        (attachment IN ('file', 'removed') AND body = 'Shared a file.') OR
+        (attachment IN ('folder', 'removed') AND body = 'Shared a folder.')
+    ))),
     UNIQUE (sender_id, request_key)
 );
 
 CREATE INDEX thread_sequence ON direct_messages(thread_id, sequence);
+
+-- Message history keeps only a marker. Removing the root discards all
+-- paths, bytes and hashes and leaves the sender's request key reserved.
+CREATE TABLE shares (
+    message_id TEXT PRIMARY KEY NOT NULL REFERENCES direct_messages(id),
+    name TEXT NOT NULL
+);
+
+CREATE TABLE share_files (
+    message_id TEXT NOT NULL REFERENCES shares(message_id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    data BLOB NOT NULL CHECK (typeof(data) = 'blob'),
+    sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+    PRIMARY KEY (message_id, path)
+);
+
+CREATE TRIGGER share_removed AFTER DELETE ON shares BEGIN
+    UPDATE direct_messages SET attachment = 'removed' WHERE id = OLD.message_id;
+END;
 
 -- Pin the original owner ID and handle independently of terminal enrollment.
 CREATE TABLE owner_accounts (
@@ -198,4 +222,16 @@ FROM verified_pairs v
 JOIN live_routes r ON r.initiator_id = v.initiator_id AND r.recipient_id = v.recipient_id
 WHERE v.state <> 'closed';
 
-PRAGMA user_version = 4;
+-- Missing sender authority or a tombstone must block both metadata and
+-- exact file reads, even if inconsistent payload rows survived on disk.
+CREATE VIEW live_shares AS
+SELECT d.id, d.sequence, d.thread_id, d.sender_id, d.attachment, s.name
+FROM shares s
+JOIN direct_messages d ON d.id = s.message_id
+JOIN live_pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN client_links l ON l.thread_id = p.id
+JOIN credentials c ON c.agent_id = d.sender_id AND c.scope = 'send'
+WHERE d.sender_id IN (p.initiator_id, p.recipient_id)
+    AND d.attachment IN ('file', 'folder');
+
+PRAGMA user_version = 5;

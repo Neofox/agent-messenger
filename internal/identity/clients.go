@@ -98,6 +98,7 @@ func (r *Registry) ClientConversations(ctx context.Context, ownerToken string) (
 
 // ClientMessage carries incoming metadata. Only ClientRead populates Body.
 type ClientMessage struct {
+	Attachment                        string `json:"attachment,omitempty"`
 	ThreadID, ID, From, ReplyTo, Body string
 	Kind, Origin                      string
 	At                                time.Time
@@ -182,7 +183,7 @@ func (r *Registry) ClientRead(ctx context.Context, readKey, threadID, id string)
 func incomingMetadata(row dbgen.ClientIncomingRow) ClientMessage {
 	return ClientMessage{
 		ThreadID: row.ThreadID, ID: row.ID, From: address(row.Handle, row.Name),
-		At: time.Unix(0, row.AtNs).UTC(), ReplyTo: row.ReplyTo, Kind: row.Kind, Origin: row.Origin,
+		At: time.Unix(0, row.AtNs).UTC(), ReplyTo: row.ReplyTo, Kind: row.Kind, Origin: row.Origin, Attachment: row.Attachment,
 	}
 }
 
