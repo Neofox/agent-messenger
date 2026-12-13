@@ -21,6 +21,11 @@ type AuditEvent struct {
 	Scope    string
 }
 
+type ClientAck struct {
+	ClientID  string
+	MessageID string
+}
+
 type Credential struct {
 	AgentID     string
 	Scope       string
@@ -60,6 +65,12 @@ type OwnerAccount struct {
 	CredentialID   []byte
 	CredentialJson []byte
 	RecoveryDigest []byte
+}
+
+type OwnerRead struct {
+	OwnerID         string
+	ThreadID        string
+	ThroughSequence int64
 }
 
 type OwnerSession struct {

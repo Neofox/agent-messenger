@@ -89,12 +89,12 @@ func (r *Registry) ClientConversations(ctx context.Context, ownerToken string) (
 				continue
 			}
 			local, peer := address(pair.ClientHandle, pair.Name), address(pair.MuseHandle, "muse")
-			localID := pair.ClientID
+			localID, peerID := pair.ClientID, pair.MuseID
 			if owner.ID != pair.ClientOwner {
 				local, peer = peer, local
-				localID = pair.MuseID
+				localID, peerID = peerID, localID
 			}
-			thread, err := threadView(ctx, q, pair.ID, pair.State, pair.InitiatorID, localID)
+			thread, err := threadView(ctx, q, pair.ID, pair.State, pair.InitiatorID, localID, peerID)
 			if err != nil {
 				return err
 			}
@@ -137,16 +137,7 @@ func (r *Registry) ClientRead(ctx context.Context, readKey, threadID, id string)
 func (r *Registry) clientIncoming(ctx context.Context, readKey, threadID, id string) ([]ClientMessage, error) {
 	var messages []ClientMessage
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		client, err := q.ActiveAgent(ctx, dbgen.ActiveAgentParams{TokenDigest: tokenDigest(readKey), Scope: "read"})
-		if err != nil {
-			return requiredRow(err)
-		}
-		if !clientid.Valid(client.ID) {
-			return ErrDenied
-		}
-		rows, err := q.ClientIncoming(ctx, dbgen.ClientIncomingParams{
-			OwnerID: client.OwnerID, ClientID: client.ID, ThreadID: threadID, MessageID: id,
-		})
+		_, rows, err := clientIncomingRows(ctx, q, readKey, threadID, id)
 		if err != nil {
 			return err
 		}
@@ -163,4 +154,20 @@ func (r *Registry) clientIncoming(ctx context.Context, readKey, threadID, id str
 		return nil, err
 	}
 	return messages, nil
+}
+
+// Use the same live credential and link checks for the inbox, exact reads
+// and acknowledgements. The caller holds the write transaction throughout.
+func clientIncomingRows(ctx context.Context, q *dbgen.Queries, readKey, threadID, id string) (string, []dbgen.ClientIncomingRow, error) {
+	client, err := q.ActiveAgent(ctx, dbgen.ActiveAgentParams{TokenDigest: tokenDigest(readKey), Scope: "read"})
+	if err != nil {
+		return "", nil, requiredRow(err)
+	}
+	if !clientid.Valid(client.ID) {
+		return "", nil, ErrDenied
+	}
+	rows, err := q.ClientIncoming(ctx, dbgen.ClientIncomingParams{
+		OwnerID: client.OwnerID, ClientID: client.ID, ThreadID: threadID, MessageID: id,
+	})
+	return client.ID, rows, err
 }

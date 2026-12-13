@@ -9,6 +9,21 @@ import (
 	"context"
 )
 
+const acknowledgeClientMessage = `-- name: AcknowledgeClientMessage :exec
+INSERT INTO client_acks (client_id, message_id) VALUES (?, ?)
+ON CONFLICT (client_id, message_id) DO NOTHING
+`
+
+type AcknowledgeClientMessageParams struct {
+	ClientID  string
+	MessageID string
+}
+
+func (q *Queries) AcknowledgeClientMessage(ctx context.Context, arg AcknowledgeClientMessageParams) error {
+	_, err := q.db.ExecContext(ctx, acknowledgeClientMessage, arg.ClientID, arg.MessageID)
+	return err
+}
+
 const activeAgent = `-- name: ActiveAgent :one
 SELECT agents.id, agents.owner_id, agents.name, owners.handle
 FROM credentials
@@ -72,6 +87,23 @@ func (q *Queries) ActiveByAddress(ctx context.Context, address string) (ActiveBy
 	var i ActiveByAddressRow
 	err := row.Scan(&i.ID, &i.OwnerID)
 	return i, err
+}
+
+const advanceOwnerRead = `-- name: AdvanceOwnerRead :exec
+INSERT INTO owner_reads (owner_id, thread_id, through_sequence) VALUES (?, ?, ?)
+ON CONFLICT (owner_id, thread_id) DO UPDATE SET through_sequence = excluded.through_sequence
+WHERE excluded.through_sequence > owner_reads.through_sequence
+`
+
+type AdvanceOwnerReadParams struct {
+	OwnerID         string
+	ThreadID        string
+	ThroughSequence int64
+}
+
+func (q *Queries) AdvanceOwnerRead(ctx context.Context, arg AdvanceOwnerReadParams) error {
+	_, err := q.db.ExecContext(ctx, advanceOwnerRead, arg.OwnerID, arg.ThreadID, arg.ThroughSequence)
+	return err
 }
 
 const agentByID = `-- name: AgentByID :one
@@ -178,7 +210,9 @@ JOIN agents sender ON sender.id = m.muse_id AND sender.owner_id = m.owner_id AND
 WHERE m.owner_id <> ?2
     AND ((p.initiator_id = m.muse_id AND p.recipient_id = ?3)
       OR (p.recipient_id = m.muse_id AND p.initiator_id = ?3))
-    AND (?1 = '' OR (d.thread_id = ?4 AND d.id = ?1))
+    AND ((?1 = '' AND NOT EXISTS (
+        SELECT 1 FROM client_acks a WHERE a.client_id = ?3 AND a.message_id = d.id
+    )) OR (d.thread_id = ?4 AND d.id = ?1))
 ORDER BY d.sequence
 `
 
@@ -726,6 +760,31 @@ func (q *Queries) OwnerHandle(ctx context.Context, id string) (string, error) {
 	return handle, err
 }
 
+const ownerIncomingSequence = `-- name: OwnerIncomingSequence :one
+SELECT d.sequence
+FROM direct_messages d
+JOIN pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
+JOIN agents recipient ON recipient.owner_id = ?1 AND recipient.status = 'active'
+WHERE d.thread_id = ?2 AND d.id = ?3
+    AND sender.owner_id <> recipient.owner_id
+    AND ((p.initiator_id = sender.id AND p.recipient_id = recipient.id)
+      OR (p.recipient_id = sender.id AND p.initiator_id = recipient.id))
+`
+
+type OwnerIncomingSequenceParams struct {
+	OwnerID   string
+	ThreadID  string
+	MessageID string
+}
+
+func (q *Queries) OwnerIncomingSequence(ctx context.Context, arg OwnerIncomingSequenceParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, ownerIncomingSequence, arg.OwnerID, arg.ThreadID, arg.MessageID)
+	var sequence int64
+	err := row.Scan(&sequence)
+	return sequence, err
+}
+
 const profileOwners = `-- name: ProfileOwners :many
 SELECT p.owner_id, p.handle, p.muse_id
 FROM owner_accounts p
@@ -958,6 +1017,34 @@ func (q *Queries) ThreadMessages(ctx context.Context, threadID string) ([]Direct
 		return nil, err
 	}
 	return items, nil
+}
+
+const threadUnread = `-- name: ThreadUnread :one
+SELECT COUNT(CASE WHEN r.through_sequence IS NULL OR d.sequence > r.through_sequence THEN 1 END) AS owner_unread,
+       COUNT(CASE WHEN a.message_id IS NULL THEN 1 END) AS agent_unread
+FROM direct_messages d
+JOIN agents local ON local.id = ?1
+LEFT JOIN owner_reads r ON r.owner_id = local.owner_id AND r.thread_id = d.thread_id
+LEFT JOIN client_acks a ON a.client_id = local.id AND a.message_id = d.id
+WHERE d.thread_id = ?2 AND d.sender_id = ?3
+`
+
+type ThreadUnreadParams struct {
+	LocalID  string
+	ThreadID string
+	PeerID   string
+}
+
+type ThreadUnreadRow struct {
+	OwnerUnread int64
+	AgentUnread int64
+}
+
+func (q *Queries) ThreadUnread(ctx context.Context, arg ThreadUnreadParams) (ThreadUnreadRow, error) {
+	row := q.db.QueryRowContext(ctx, threadUnread, arg.LocalID, arg.ThreadID, arg.PeerID)
+	var i ThreadUnreadRow
+	err := row.Scan(&i.OwnerUnread, &i.AgentUnread)
+	return i, err
 }
 
 const updatePasskey = `-- name: UpdatePasskey :execrows

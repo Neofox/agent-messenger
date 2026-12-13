@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"crypto/sha256"
 
 	"agent-messenger/internal/identity/dbgen"
 )
@@ -9,6 +10,34 @@ import (
 // RuntimeOwner holds process-local keys. SendKey is empty without an active send grant.
 type RuntimeOwner struct {
 	Handle, Token, MuseID, SendKey string
+}
+
+// OpenProfile requires the caller to hold the profile locks. It verifies
+// the pinned identities before upgrading an intact version-zero registry.
+func OpenProfile(path string, marker [sha256.Size]byte) (*Registry, error) {
+	return openRegistry(path, false, &marker)
+}
+
+// ProfileDigest binds the directory marker to both pinned owners and Muses.
+// ProfileOwners orders by handle and joins the original identities.
+func (r *Registry) ProfileDigest(ctx context.Context) ([sha256.Size]byte, error) {
+	return profileDigest(ctx, r.queries)
+}
+
+func profileDigest(ctx context.Context, q *dbgen.Queries) ([sha256.Size]byte, error) {
+	n, err := q.CountOwners(ctx)
+	if err != nil || n != 2 {
+		return [sha256.Size]byte{}, ErrDenied
+	}
+	rows, err := q.ProfileOwners(ctx)
+	if err != nil || len(rows) != 2 || rows[0].Handle != "alex" || rows[1].Handle != "sam" {
+		return [sha256.Size]byte{}, ErrDenied
+	}
+	h := sha256.New()
+	for _, row := range rows {
+		h.Write([]byte(row.OwnerID + "\x00" + row.MuseID + "\x00"))
+	}
+	return [sha256.Size]byte(h.Sum(nil)), nil
 }
 
 // InitializeProfile pins both owner and Muse identities once, after seeding.

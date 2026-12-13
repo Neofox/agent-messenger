@@ -24,7 +24,10 @@ var ErrDenied = errors.New("identity operation denied")
 var errStore = errors.New("identity storage unavailable")
 
 //go:embed schema.sql
-var schema string
+var legacySchema string
+
+//go:embed read_state.sql
+var readSchema string
 
 var canonicalName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
@@ -49,16 +52,16 @@ type Registry struct {
 
 // Open opens or creates the registry file in the caller's private directory.
 func Open(path string) (*Registry, error) {
-	return openRegistry(path, true)
+	return openRegistry(path, true, nil)
 }
 
 // OpenExisting requires an intact WAL registry. It neither creates the file
 // nor installs a missing part of the schema.
 func OpenExisting(path string) (*Registry, error) {
-	return openRegistry(path, false)
+	return openRegistry(path, false, nil)
 }
 
-func openRegistry(path string, create bool) (*Registry, error) {
+func openRegistry(path string, create bool, marker *[sha256.Size]byte) (*Registry, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, errStore
@@ -79,8 +82,14 @@ func openRegistry(path string, create bool) (*Registry, error) {
 	if err != nil {
 		return nil, errStore
 	}
+	var pages int
+	if create && db.QueryRow("PRAGMA page_count").Scan(&pages) != nil {
+		db.Close()
+		return nil, errStore
+	}
+	fresh := create && pages == 0
 	journal := "PRAGMA journal_mode"
-	if create {
+	if fresh {
 		journal += "=WAL"
 	}
 	var journalMode string
@@ -88,21 +97,57 @@ func openRegistry(path string, create bool) (*Registry, error) {
 		db.Close()
 		return nil, errStore
 	}
-	if create {
-		_, err = db.Exec(schema)
-	} else {
-		err = validateRegistry(db)
-	}
-	if err != nil {
+	if err := prepareRegistry(db, fresh, marker); err != nil {
 		db.Close()
 		return nil, errStore
 	}
 	return &Registry{db: db, queries: dbgen.New(db), now: time.Now}, nil
 }
 
+// Only a verified dashboard profile may upgrade. Hold the SQLite write lock
+// across schema inspection, marker verification and installation.
+func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	schema := legacySchema + readSchema
+	upgrade := version == 0 && marker != nil
+	switch {
+	case fresh && version == 0:
+		if _, err := tx.Exec(schema); err != nil {
+			return err
+		}
+	case upgrade:
+		schema = legacySchema
+	case version != 1:
+		return errStore
+	}
+	if err := validateRegistry(tx, schema); err != nil {
+		return err
+	}
+	if marker != nil {
+		actual, err := profileDigest(context.Background(), dbgen.New(tx))
+		if err != nil || actual != *marker {
+			return errStore
+		}
+	}
+	if upgrade {
+		if _, err := tx.Exec(readSchema); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // Compare SQLite's normalized definitions against a clean installation of
 // the embedded schema, including indexes, constraints and any extra triggers.
-func validateRegistry(db *sql.DB) error {
+func validateRegistry(db *sql.Tx, schema string) error {
 	reference, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		return errStore
@@ -121,20 +166,6 @@ func validateRegistry(db *sql.DB) error {
 		return errStore
 	}
 	return nil
-}
-
-// ProfileDigest binds the directory marker to both pinned owners and Muses.
-// ProfileOwners orders by handle and joins the original identities.
-func (r *Registry) ProfileDigest(ctx context.Context) ([sha256.Size]byte, error) {
-	rows, err := r.queries.ProfileOwners(ctx)
-	if err != nil || len(rows) != 2 || rows[0].Handle != "alex" || rows[1].Handle != "sam" {
-		return [sha256.Size]byte{}, ErrDenied
-	}
-	h := sha256.New()
-	for _, row := range rows {
-		h.Write([]byte(row.OwnerID + "\x00" + row.MuseID + "\x00"))
-	}
-	return [sha256.Size]byte(h.Sum(nil)), nil
 }
 
 // Close releases database connections and preserves the registry file.

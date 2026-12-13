@@ -204,5 +204,36 @@ JOIN agents sender ON sender.id = m.muse_id AND sender.owner_id = m.owner_id AND
 WHERE m.owner_id <> sqlc.arg(owner_id)
     AND ((p.initiator_id = m.muse_id AND p.recipient_id = sqlc.arg(client_id))
       OR (p.recipient_id = m.muse_id AND p.initiator_id = sqlc.arg(client_id)))
-    AND (sqlc.arg(message_id) = '' OR (d.thread_id = sqlc.arg(thread_id) AND d.id = sqlc.arg(message_id)))
+    AND ((sqlc.arg(message_id) = '' AND NOT EXISTS (
+        SELECT 1 FROM client_acks a WHERE a.client_id = sqlc.arg(client_id) AND a.message_id = d.id
+    )) OR (d.thread_id = sqlc.arg(thread_id) AND d.id = sqlc.arg(message_id)))
 ORDER BY d.sequence;
+
+-- name: OwnerIncomingSequence :one
+SELECT d.sequence
+FROM direct_messages d
+JOIN pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
+JOIN agents recipient ON recipient.owner_id = sqlc.arg(owner_id) AND recipient.status = 'active'
+WHERE d.thread_id = sqlc.arg(thread_id) AND d.id = sqlc.arg(message_id)
+    AND sender.owner_id <> recipient.owner_id
+    AND ((p.initiator_id = sender.id AND p.recipient_id = recipient.id)
+      OR (p.recipient_id = sender.id AND p.initiator_id = recipient.id));
+
+-- name: AdvanceOwnerRead :exec
+INSERT INTO owner_reads (owner_id, thread_id, through_sequence) VALUES (?, ?, ?)
+ON CONFLICT (owner_id, thread_id) DO UPDATE SET through_sequence = excluded.through_sequence
+WHERE excluded.through_sequence > owner_reads.through_sequence;
+
+-- name: AcknowledgeClientMessage :exec
+INSERT INTO client_acks (client_id, message_id) VALUES (?, ?)
+ON CONFLICT (client_id, message_id) DO NOTHING;
+
+-- name: ThreadUnread :one
+SELECT COUNT(CASE WHEN r.through_sequence IS NULL OR d.sequence > r.through_sequence THEN 1 END) AS owner_unread,
+       COUNT(CASE WHEN a.message_id IS NULL THEN 1 END) AS agent_unread
+FROM direct_messages d
+JOIN agents local ON local.id = sqlc.arg(local_id)
+LEFT JOIN owner_reads r ON r.owner_id = local.owner_id AND r.thread_id = d.thread_id
+LEFT JOIN client_acks a ON a.client_id = local.id AND a.message_id = d.id
+WHERE d.thread_id = sqlc.arg(thread_id) AND d.sender_id = sqlc.arg(peer_id);

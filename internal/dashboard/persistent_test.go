@@ -388,3 +388,103 @@ func TestPersistentDamagedWAL(t *testing.T) {
 		})
 	}
 }
+
+// Keep real account and message data, removing only the additions to version 0.
+const legacyRegistry = "DROP TABLE IF EXISTS owner_reads; DROP TABLE IF EXISTS client_acks; PRAGMA user_version = 0;"
+
+func editRegistry(t *testing.T, dir, statements string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "registry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if statements != "" {
+		if _, err := db.Exec(statements); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	return version
+}
+
+func TestPersistentUpgrade(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "profile")
+	s, _ := openPersistent(t, dir)
+	service := s.http.Handler.(handler).service
+	held := applyOwner(t, service, "alex", Action{Kind: "request", AgentID: service.muses["alex"].id, Key: noteKey, Body: "synthetic"}, nil)
+	applyOwner(t, service, "sam", Action{Kind: "accept", ThreadID: held.Thread.ID}, nil)
+	before := readOwner(t, service, "sam")
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if version := editRegistry(t, dir, ""); version != 1 {
+		t.Errorf("new registry version = %d, want 1", version)
+	}
+	editRegistry(t, dir, legacyRegistry)
+	for _, want := range []int{1, 0} {
+		s, _ = openPersistent(t, dir)
+		service = s.http.Handler.(handler).service
+		got := readOwner(t, service, "sam")
+		if !reflect.DeepEqual(before.Thread.Messages, got.Thread.Messages) || !reflect.DeepEqual(before.Events, got.Events) {
+			t.Fatal("upgrade changed owner history")
+		}
+		ctx := t.Context()
+		token := service.tokens["sam"]
+		view, err := s.registry.Conversation(ctx, token, service.muses["sam"].id, service.muses["alex"].id)
+		if err != nil || view.OwnerUnread != want || len(view.Messages) != 1 || view.AgentUnread != 0 {
+			t.Fatal("upgrade lost unread state", err)
+		}
+		if err := s.registry.MarkOwnerRead(ctx, token, view.ID, view.Messages[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if version := editRegistry(t, dir, ""); version != 1 {
+			t.Fatalf("reopened registry version = %d, want 1", version)
+		}
+	}
+}
+
+func TestPersistentUpgradeRefusesDamage(t *testing.T) {
+	for name, statements := range map[string]string{
+		"unknown":                "PRAGMA user_version = 2",
+		"legacy with new tables": "PRAGMA user_version = 0",
+		"missing read state":     legacyRegistry + "PRAGMA user_version = 1",
+		"partial migration":      "DROP TABLE client_acks; PRAGMA user_version = 0",
+		"altered read table":     "ALTER TABLE owner_reads ADD COLUMN extra TEXT",
+		"incomplete legacy":      legacyRegistry + "DROP TABLE direct_messages",
+		"altered legacy":         legacyRegistry + "ALTER TABLE agents ADD COLUMN extra TEXT",
+		"trigger":                legacyRegistry + "CREATE TRIGGER unexpected BEFORE UPDATE ON owners BEGIN SELECT 1; END",
+		"wrong marker":           legacyRegistry,
+		"extra owner":            legacyRegistry + "INSERT INTO owners VALUES ('extra','extra',randomblob(32))",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "profile")
+			s, _ := openPersistent(t, dir)
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			editRegistry(t, dir, statements)
+			if name == "wrong marker" {
+				marker := profileVersion + strings.Repeat("x", sha256.Size)
+				if err := os.WriteFile(filepath.Join(dir, "profile"), []byte(marker), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(dir, "registry.db")
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rejectPersistent(t, dir, 0)
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+				t.Fatal("failed upgrade changed registry")
+			}
+		})
+	}
+}

@@ -280,43 +280,35 @@ func (s *Server) loadProfile(dir string) (*Service, error) {
 		return nil, err
 	}
 	ctx := context.Background()
-	var service *Service
-	if fresh {
-		s.registry, err = identity.Open(p.db.Name())
+	if !fresh {
+		// inspect checked the marker's prefix and exact size under lock.
+		digest := [sha256.Size]byte([]byte(p.marker[len(profileVersion):]))
+		s.registry, err = identity.OpenProfile(p.db.Name(), digest)
 		if err != nil {
 			return nil, err
 		}
-		service, err = NewService(ctx, s.registry)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.registry.InitializeProfile(ctx); err != nil {
-			return nil, err
-		}
-	} else {
-		s.registry, err = identity.OpenExisting(p.db.Name())
-		if err != nil {
-			return nil, err
-		}
+		return resumeService(ctx, s.registry)
 	}
-	// Tie the directory to this specific registry. An absent database or
-	// a different, otherwise valid one must never trigger setup or rebind.
+	s.registry, err = identity.Open(p.db.Name())
+	if err != nil {
+		return nil, err
+	}
+	service, err := NewService(ctx, s.registry)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.registry.InitializeProfile(ctx); err != nil {
+		return nil, err
+	}
 	digest, err := s.registry.ProfileDigest(ctx)
 	if err != nil {
 		return nil, err
 	}
-	marker := profileVersion + string(digest[:])
 	name := filepath.Join(path, "profile")
-	if fresh {
-		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			return nil, err
-		}
-		_, err = f.WriteString(marker)
-		return service, errors.Join(err, f.Close())
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return nil, err
 	}
-	if p.marker != marker {
-		return nil, errProfile
-	}
-	return resumeService(ctx, s.registry)
+	_, err = f.WriteString(profileVersion + string(digest[:]))
+	return service, errors.Join(err, f.Close())
 }

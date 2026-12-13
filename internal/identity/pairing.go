@@ -5,13 +5,15 @@ import (
 	"database/sql"
 	"errors"
 
+	"agent-messenger/internal/clientid"
 	"agent-messenger/internal/identity/dbgen"
 )
 
 // Thread is an owner's view of one pair. Only pending requests expose Note.
 type Thread struct {
-	ID, State, Note string
-	Messages        []DirectMessage
+	ID, State, Note          string
+	OwnerUnread, AgentUnread int
+	Messages                 []DirectMessage
 }
 
 type participants struct {
@@ -205,7 +207,7 @@ func (r *Registry) Conversation(ctx context.Context, ownerToken, localID, peerID
 		if err != nil {
 			return err
 		}
-		view, err = threadView(ctx, q, pair.ID, pair.State, pair.InitiatorID, localID)
+		view, err = threadView(ctx, q, pair.ID, pair.State, pair.InitiatorID, localID, peerID)
 		return err
 	})
 	if err != nil {
@@ -214,7 +216,7 @@ func (r *Registry) Conversation(ctx context.Context, ownerToken, localID, peerID
 	return view, nil
 }
 
-func threadView(ctx context.Context, q *dbgen.Queries, id, state, initiatorID, localID string) (Thread, error) {
+func threadView(ctx context.Context, q *dbgen.Queries, id, state, initiatorID, localID, peerID string) (Thread, error) {
 	var view Thread
 	rows, err := q.ThreadMessages(ctx, id)
 	if err != nil {
@@ -232,7 +234,17 @@ func threadView(ctx context.Context, q *dbgen.Queries, id, state, initiatorID, l
 		}
 		return view, nil
 	}
+	counts, err := q.ThreadUnread(ctx, dbgen.ThreadUnreadParams{
+		LocalID: localID, ThreadID: id, PeerID: peerID,
+	})
+	if err != nil {
+		return Thread{}, err
+	}
 	view.State = "active"
+	view.OwnerUnread = int(counts.OwnerUnread)
+	if clientid.Valid(localID) {
+		view.AgentUnread = int(counts.AgentUnread)
+	}
 	for _, row := range rows {
 		view.Messages = append(view.Messages, directMessage(row))
 	}
