@@ -24,6 +24,7 @@ type Server struct {
 	registry    *identity.Registry
 	http        *http.Server
 	cancel      context.CancelFunc
+	maintenance sync.WaitGroup
 	connections sync.WaitGroup
 	served      chan error
 	done        chan struct{}
@@ -74,6 +75,9 @@ func (s *Server) serve(listener net.Listener, h handler) {
 	s.url = "http://" + h.host
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
+	if h.service.persistent {
+		s.maintenance.Go(func() { h.service.maintainRetention(ctx) })
+	}
 	s.http = &http.Server{
 		Handler:                      h,
 		DisableGeneralOptionsHandler: true,
@@ -103,6 +107,26 @@ func (s *Server) serve(listener net.Listener, h handler) {
 	}()
 }
 
+// Requests enforce their own deadlines. The timer also expires content
+// while no owner or agent is using a persistent profile.
+func (s *Service) maintainRetention(ctx context.Context) {
+	ticks := time.NewTicker(time.Minute)
+	defer ticks.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks.C:
+			s.mu.Lock()
+			err := s.registry.Expire(ctx)
+			s.mu.Unlock()
+			if err != nil && ctx.Err() == nil {
+				log.Print("dashboard retention check failed, retrying in one minute")
+			}
+		}
+	}
+}
+
 func (s *Server) URL() string { return s.url }
 
 // Done closes after cleanup, including on unexpected listener failure.
@@ -121,6 +145,7 @@ func (s *Server) Close() error {
 			// for handlers that may still be touching SQLite after Close.
 			s.err = errors.Join(s.err, <-s.served)
 			s.connections.Wait()
+			s.maintenance.Wait()
 		}
 		if s.registry != nil && s.registry.Close() != nil {
 			s.err = errors.Join(s.err, errors.New("dashboard storage close failed"))

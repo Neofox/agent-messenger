@@ -206,12 +206,23 @@ func writeJSON(w http.ResponseWriter, value any) {
 
 // An optional field must be absent, never empty or null. This preserves the
 // distinction needed by Action.valid when checking for unrelated fields.
-var nonEmptyStrings = json.WithUnmarshalers(json.UnmarshalFunc(func(data []byte, dst *string) error {
+var stringField = json.UnmarshalFunc(func(data []byte, dst *string) error {
 	if json.Unmarshal(data, dst) != nil || *dst == "" {
 		return ErrInvalidAction
 	}
 	return nil
-}))
+})
+
+var nonEmptyStrings = json.WithUnmarshalers(stringField)
+
+// A supplied policy must be complete, even on an unrelated action. Reject
+// null and {} rather than silently treating them as an omitted field.
+var actionFields = json.WithUnmarshalers(json.JoinUnmarshalers(stringField, json.UnmarshalFunc(func(data []byte, dst *identity.Retention) error {
+	if json.Unmarshal(data, dst, json.RejectUnknownMembers(true)) != nil || !dst.Valid() {
+		return ErrInvalidAction
+	}
+	return nil
+})))
 
 func readJSON(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, int) {
 	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -238,7 +249,7 @@ func readAction(w http.ResponseWriter, r *http.Request) (Action, int) {
 	}
 	// JSON v2 rejects duplicate keys, invalid UTF-8 and case variants.
 	var action Action
-	if json.Unmarshal(data, &action, json.RejectUnknownMembers(true), nonEmptyStrings) != nil {
+	if json.Unmarshal(data, &action, json.RejectUnknownMembers(true), actionFields) != nil {
 		return Action{}, http.StatusBadRequest
 	}
 	return action, 0

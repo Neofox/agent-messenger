@@ -27,6 +27,7 @@ type ClientConversation struct {
 }
 
 type Message struct {
+	Expired    bool      `json:"expired,omitzero"`
 	Attachment string    `json:"attachment,omitempty"`
 	ID         string    `json:"id"`
 	From       string    `json:"from"`
@@ -82,7 +83,10 @@ func projectThread(view identity.Thread, firstID, firstAddress, secondID, second
 		default:
 			return Thread{}, identity.ErrDenied
 		}
-		thread.Messages[i] = Message{ID: m.ID, From: from, Body: m.Body, ReplyTo: m.ReplyTo, At: m.At, Attachment: m.Attachment}
+		thread.Messages[i] = Message{
+			ID: m.ID, From: from, Body: m.Body, ReplyTo: m.ReplyTo,
+			At: m.At, Attachment: m.Attachment, Expired: m.Body == "",
+		}
 	}
 	return thread, nil
 }

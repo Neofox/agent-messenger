@@ -102,12 +102,13 @@ type groupEntry struct {
 }
 
 type groupMessage struct {
+	Expired bool `json:"expired,omitzero"`
 	groupEntry
 	Body string `json:"body"`
 }
 
 func projectGroupMessage(m identity.GroupMessage) groupMessage {
-	return groupMessage{groupEntry(m.GroupItem), m.Body}
+	return groupMessage{groupEntry: groupEntry(m.GroupItem), Body: m.Body, Expired: m.Body == ""}
 }
 
 func (s *Service) runGroup(ctx context.Context, token, route string, g groupCommand) (any, error) {

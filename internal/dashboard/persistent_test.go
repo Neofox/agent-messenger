@@ -453,9 +453,9 @@ func editRegistry(t *testing.T, dir, statements string) int {
 
 func TestPersistentRefusesUnsupportedProfiles(t *testing.T) {
 	for name, statements := range map[string]string{
-		"future":              "PRAGMA user_version = 8",
+		"future":              "PRAGMA user_version = 9",
 		"unversioned":         "PRAGMA user_version = 0",
-		"previous":            "PRAGMA user_version = 6",
+		"previous":            "PRAGMA user_version = 7",
 		"missing link table":  "DROP TABLE client_links",
 		"missing membership":  "DROP TABLE terminal_projects",
 		"missing read state":  "DROP TABLE owner_reads",
@@ -467,6 +467,7 @@ func TestPersistentRefusesUnsupportedProfiles(t *testing.T) {
 		"altered agents":      "ALTER TABLE agents ADD COLUMN extra TEXT",
 		"trigger":             "CREATE TRIGGER unexpected BEFORE UPDATE ON owners BEGIN SELECT 1; END",
 		"wrong marker":        "",
+		"previous marker":     "",
 		"extra owner":         "INSERT INTO owners VALUES ('extra','extra',randomblob(32))",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -475,12 +476,19 @@ func TestPersistentRefusesUnsupportedProfiles(t *testing.T) {
 			if err := s.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if got := editRegistry(t, dir, ""); got != 7 {
+			if got := editRegistry(t, dir, ""); got != 8 {
 				t.Fatalf("schema version %d", got)
 			}
 			editRegistry(t, dir, statements)
-			if strings.HasSuffix(name, "wrong marker") {
+			if name == "wrong marker" || name == "previous marker" {
 				marker := profileVersion + strings.Repeat("x", sha256.Size)
+				if name == "previous marker" {
+					current, err := os.ReadFile(filepath.Join(dir, "profile"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					marker = "owner-dashboard-v5\x00" + string(current[len(profileVersion):])
+				}
 				if err := os.WriteFile(filepath.Join(dir, "profile"), []byte(marker), 0600); err != nil {
 					t.Fatal(err)
 				}

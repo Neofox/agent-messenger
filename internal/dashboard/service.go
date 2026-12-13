@@ -18,14 +18,15 @@ var (
 )
 
 type Snapshot struct {
-	Owner   string               `json:"owner"`
-	Version int64                `json:"version"`
-	Agents  []Agent              `json:"agents"`
-	Events  []Event              `json:"events"`
-	Thread  Thread               `json:"thread,omitzero"`
-	Clients []ClientConversation `json:"clients,omitzero"`
-	Groups  []ownerGroup         `json:"groups,omitzero"`
-	Handoff *Handoff             `json:"handoff,omitempty"`
+	Retention *identity.Retention  `json:"retention,omitempty"`
+	Owner     string               `json:"owner"`
+	Version   int64                `json:"version"`
+	Agents    []Agent              `json:"agents"`
+	Events    []Event              `json:"events"`
+	Thread    Thread               `json:"thread,omitzero"`
+	Clients   []ClientConversation `json:"clients,omitzero"`
+	Groups    []ownerGroup         `json:"groups,omitzero"`
+	Handoff   *Handoff             `json:"handoff,omitempty"`
 }
 
 type Handoff struct {
@@ -62,19 +63,20 @@ type Event struct {
 }
 
 type Action struct {
-	Version   int64  `json:"version"`
-	Kind      string `json:"kind"`
-	Name      string `json:"name,omitempty"`
-	Project   string `json:"project,omitempty"`
-	AgentID   string `json:"agentId,omitempty"`
-	Scope     string `json:"scope,omitempty"`
-	GroupID   string `json:"groupId,omitempty"`
-	Member    string `json:"member,omitempty"`
-	ThreadID  string `json:"threadId,omitempty"`
-	MessageID string `json:"messageId,omitempty"`
-	Key       string `json:"key,omitempty"`
-	Body      string `json:"body,omitempty"`
-	ReplyTo   string `json:"replyTo,omitempty"`
+	Retention identity.Retention `json:"retention,omitzero"`
+	Version   int64              `json:"version"`
+	Kind      string             `json:"kind"`
+	Name      string             `json:"name,omitempty"`
+	Project   string             `json:"project,omitempty"`
+	AgentID   string             `json:"agentId,omitempty"`
+	Scope     string             `json:"scope,omitempty"`
+	GroupID   string             `json:"groupId,omitempty"`
+	Member    string             `json:"member,omitempty"`
+	ThreadID  string             `json:"threadId,omitempty"`
+	MessageID string             `json:"messageId,omitempty"`
+	Key       string             `json:"key,omitempty"`
+	Body      string             `json:"body,omitempty"`
+	ReplyTo   string             `json:"replyTo,omitempty"`
 }
 
 var uuidKey = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -82,6 +84,10 @@ var uuidKey = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 func (a Action) valid(persistent bool) bool {
 	if a.Version <= 0 || !persistent && (a.Kind == "allow" || a.Kind == "unshare") {
 		return false
+	}
+	if a.Kind == "setRetention" || a.Retention != (identity.Retention{}) {
+		return persistent && a.Kind == "setRetention" && a.Retention.Valid() &&
+			a == (Action{Kind: a.Kind, Version: a.Version, Retention: a.Retention})
 	}
 	if a.GroupID != "" || a.Member != "" {
 		return persistent && a.validGroupAction()
@@ -222,6 +228,16 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 	if !ok {
 		return Snapshot{}, ErrUnknownOwner
 	}
+	var retention *identity.Retention
+	if s.persistent {
+		// One cutoff for the policy, audit version and all owner projections.
+		ctx = s.registry.WithRetentionTime(ctx)
+		policy, err := s.registry.Retention(ctx, token)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		retention = &policy
+	}
 	agents, err := s.registry.Agents(ctx, token)
 	if err != nil {
 		return Snapshot{}, err
@@ -231,7 +247,7 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 		return Snapshot{}, err
 	}
 	snap := Snapshot{
-		Owner: owner, Version: int64(len(events)),
+		Owner: owner, Version: int64(len(events)), Retention: retention,
 		Agents: make([]Agent, len(agents)), Events: make([]Event, len(events)),
 	}
 	for i, agent := range agents {
@@ -277,6 +293,13 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 	if !action.valid(s.persistent) {
 		return Snapshot{}, ErrInvalidAction
 	}
+	if s.persistent {
+		// Expiration may invalidate an earlier owner decision.
+		ctx = s.registry.WithRetentionTime(ctx)
+		if err := s.registry.Expire(ctx); err != nil {
+			return Snapshot{}, err
+		}
+	}
 	events, err := s.registry.Audit(ctx, token)
 	if err != nil {
 		return Snapshot{}, err
@@ -287,6 +310,8 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 	var replacement string
 	var handoff *Handoff
 	switch action.Kind {
+	case "setRetention":
+		err = s.registry.SetRetention(ctx, token, action.Retention)
 	case "invite":
 		if s.persistent {
 			handoff = &Handoff{Kind: "invite", Address: "@" + owner + "/" + action.Name}
