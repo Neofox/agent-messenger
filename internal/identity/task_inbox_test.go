@@ -174,6 +174,9 @@ func TestClientTaskInboxConcurrentOptOut(t *testing.T) {
 
 	// A cursor check before opt-out followed by a page query after opt-out
 	// would expose just the third task instead of denying the entire request.
+	// Two connections let the operations race without a pileup of writers
+	// waiting on SQLite's busy timeout during instrumented test runs.
+	r.db.SetMaxOpenConns(2)
 	type outcome struct {
 		page TaskInboxPage
 		err  error
@@ -186,7 +189,7 @@ func TestClientTaskInboxConcurrentOptOut(t *testing.T) {
 		}()
 	}
 	if err := r.SetDelegation(ctx, a.Owner.Token, ab, false); err != nil {
-		t.Fatal(err)
+		t.Errorf("disable delegation: %v", err)
 	}
 	for range cap(results) {
 		got := <-results
@@ -194,7 +197,7 @@ func TestClientTaskInboxConcurrentOptOut(t *testing.T) {
 			continue
 		}
 		if got.err != nil || !slices.Equal(got.page.Items, want) || got.page.Next != "" || got.page.Remaining != 0 {
-			t.Fatal("inconsistent task page during delegation change", got)
+			t.Errorf("inconsistent task page during delegation change: page=%+v err=%v", got.page, got.err)
 		}
 	}
 	denyTaskInbox(t, r, a.Keys.Read, anchor)
