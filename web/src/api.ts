@@ -260,8 +260,10 @@ function validDelegation({ delegation, thread }: ClientConversation) {
     } else {
       const last = messages.findIndex(message => message.id === latest);
       const update = messages[last];
+      // A backward clock correction can expire an update before its request.
+      // validThread already checked the empty placeholder, which loses replyTo.
       if (state === "requested" || !recordId.test(latest) || last <= index ||
-          update.expired || update.attachment || update.replyTo !== id ||
+          update.attachment || (!update.expired && update.replyTo !== id) ||
           (update.from === from) !== (state === "cancelled")) return false;
     }
   }

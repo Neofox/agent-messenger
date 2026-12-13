@@ -1065,6 +1065,26 @@ it("rejects missing, malformed or unbound delegation metadata and embedded conte
   }
 });
 
+it("keeps a live request visible when a clock correction expires its update first", async () => {
+  const update = { ...taskReply, at: "2026-12-12T23:59:00Z", expired: true, replyTo: "", body: "" };
+  const snapshot = (change: object) => {
+    const view = withTasks({ enabled: true, items: [{ ...task, state: "accepted", latest: update.id }] });
+    const messages = [{ ...received, from: codex }, taskNote, { ...update, ...change }];
+    return { ...view, clients: [{ ...view.clients[0], thread: { ...privateLink.thread, messages } }] };
+  };
+  const live = snapshot({});
+  ownerTransport(live);
+  const { app } = bound();
+  await app.refresh();
+  expect(app.snapshot()).toEqual(live);
+  for (const change of [{ from: codex }, { replyTo: taskNote.id }, { body: "retained" }, { expired: undefined, body: "unlinked" }]) {
+    ownerTransport(snapshot(change));
+    const next = bound();
+    await next.app.refresh();
+    expect(next.app.snapshot()).toBeUndefined();
+  }
+});
+
 it("updates task status on deadline expiry without an event or a new message", async () => {
   const current = { ...task, state: "accepted", latest: taskReply.id };
   const before = withTasks({ enabled: true, items: [current] });
