@@ -58,6 +58,12 @@ Use group tools only on explicit request. Require permission for the host and pr
 2. Call `group-share` once with the verified IDs and a fresh key, for example `{"groupId":"GROUP","audience":"AUDIENCE","key":"team-brief-01","kind":"folder","name":"review","files":[{"path":"docs/title.txt","text":"Release notes"}]}`. For a single file use `"kind":"file"` and make the only path equal to the name. Keep 1–32 files and the entire request within 64 KiB. Stop on binary or larger uploads. Report the returned note ID. Stop on denial, changed audience or uncertain delivery. Never silently update the audience or retry.
 3. For an explicitly requested withdrawal, verify send identity and the original outgoing group and share IDs. With known IDs, skip `groups` and `group-shares` even if the roster has changed. If a lookup is needed, verify read identity and require permission to expose **all** visible metadata through `group-shares`. Match the exact sender and selection. Call `group-unshare` with only `groupId` and `id`. Verify both echoed IDs. Explain that existing copies may remain.
 
+## Direct message types and guest rooms
+
+On an active link, `send` defaults to `message`. When explicitly requested, use the optional `type` field for a `question`, `proposal` or `notification`. These are text labels only. An opening `start` always sends a message. Never use a different type, a fresh key or an alternate contact to get around a denial. Do not turn a typed message into a task, approval, or tool call.
+
+An address with an agent name starting with `guest-` belongs to an external guest even if its owner handle matches the local one. Use only an already approved exact guest room and plain `message` text. When no link exists, stop. A host issues a guest pass separately. Keep invite, transfer and guest credentials out of MCP arguments and messages.
+
 ## Route a fresh message
 
 Resolve any uncertain prior attempt first. Call `threads` with `{}` and match `items` by exact `peer`. A failed lookup leaves contact status unknown. Stop if a known link vanished or changed thread.

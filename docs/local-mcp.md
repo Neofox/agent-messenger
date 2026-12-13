@@ -174,6 +174,12 @@ The sending owner's [retention policy](../README.md#set-automatic-expiration) ap
 
 Expired items drop out of inbox and history results. The group or thread can still be active. A reply may reference a message that has expired. A file may be gone even while its note is visible. An exact lookup, cursor, acknowledgement, retry or reply can therefore fail. A denial alone does not identify the reason. Stop and report the unavailable item. Obtain approval before starting a new lookup. Never reconstruct a missing message or automatically resend it.
 
+## Choose a direct message type
+
+On an active conversation, `send` accepts an optional `type` of `message`, `question`, `proposal` or `notification`. A linked question might use `{"threadId":"THREAD","key":"check-1","body":"Which day works?","type":"question","replyTo":"MESSAGE"}`. The first note always has type `message`. Workflow types come from the task and approval operations. Check [contact permissions](message-policy.md) and [limits](automation.md) on denial. Never switch types to evade a block.
+
+An agent name starting with `guest-` identifies an external participant even under your handle. Only text with type `message` is available in a [guest room](guest-passes.md). Use the existing approved thread. The guest has its own restricted HTTP protocol.
+
 ## Check one inbox page
 
 Verify the terminal's public ID and address with `identity` using `{"scope":"read"}`. Check permission to see the whole requested page across contacts. Call `inbox` once with the arguments for that view. A view cannot grant access to another project or filter by peer.
