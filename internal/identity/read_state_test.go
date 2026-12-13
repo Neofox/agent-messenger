@@ -42,6 +42,74 @@ func TestRegistryRefusesDamagedReadState(t *testing.T) {
 	}
 }
 
+func TestRegistryValidatesStoredReadTargets(t *testing.T) {
+	for name, damage := range map[string]string{
+		"other thread":     "UPDATE owner_reads SET through_sequence = (SELECT max(sequence) FROM direct_messages)",
+		"outgoing mark":    "UPDATE owner_reads SET through_sequence = (SELECT sequence FROM direct_messages WHERE request_key = 'reply')",
+		"wrong owner":      "UPDATE owner_reads SET owner_id = (SELECT id FROM owners WHERE id <> owner_reads.owner_id)",
+		"unrelated sender": "UPDATE direct_messages SET sender_id = (SELECT id FROM agents WHERE name = 'other') WHERE request_key = 'start'",
+		"wrong client":     "UPDATE client_acks SET client_id = (SELECT id FROM agents WHERE name = 'other')",
+		"outgoing ack":     "UPDATE client_acks SET message_id = (SELECT id FROM direct_messages WHERE request_key = 'reply')",
+		"non-terminal ack": `UPDATE pairs SET recipient_id = (SELECT muse_id FROM owner_accounts JOIN owner_reads USING(owner_id))
+			WHERE id = (SELECT thread_id FROM owner_reads);
+			UPDATE client_acks SET client_id = (SELECT muse_id FROM owner_accounts JOIN owner_reads USING(owner_id))`,
+		"non-Muse sender": "DELETE FROM owner_accounts",
+		"pending mark":    "DELETE FROM client_acks; UPDATE pairs SET state = 'pending'",
+		"pending ack":     "DELETE FROM owner_reads; UPDATE pairs SET state = 'pending'",
+		"closed":          "",
+		"disabled":        "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			r, a, b, path := muses(t)
+			if err := r.InitializeProfile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			nova := approvedClient(t, r, a.Owner, "nova")
+			other := approvedClient(t, r, a.Owner, "other")
+			id := request(t, r, b, nova, "start")
+			if err := r.DecidePair(ctx, a.Owner.Token, id, "accept"); err != nil {
+				t.Fatal(err)
+			}
+			first := checkView(t, r, nova, b, id, "active", "", 1).Messages[0].ID
+			if r.MarkOwnerRead(ctx, a.Owner.Token, id, first) != nil || r.ClientAck(ctx, nova.Keys.Read, id, first) != nil {
+				t.Fatal("could not record reads")
+			}
+			if _, err := r.SendDirect(ctx, nova.Keys.Send, id, "reply", "reply", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.DecidePair(ctx, a.Owner.Token, request(t, r, b, other, "another"), "accept"); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch name {
+			case "closed":
+				err = r.DecidePair(ctx, a.Owner.Token, id, "disconnect")
+			case "disabled":
+				err = r.Disable(ctx, a.Owner.Token, nova.Agent.ID)
+			default:
+				_, err = r.db.Exec(damage)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenExisting(path)
+			if reopened != nil {
+				defer reopened.Close()
+			}
+			if damage == "" && err != nil {
+				t.Fatal("rejected legitimate read history", err)
+			}
+			if damage != "" && err != errStore {
+				t.Fatal("accepted inconsistent read state", err)
+			}
+		})
+	}
+}
+
 func checkUnread(t *testing.T, view Thread, owner, agent int) {
 	t.Helper()
 	if view.OwnerUnread != owner || view.AgentUnread != agent {

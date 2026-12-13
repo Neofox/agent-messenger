@@ -474,6 +474,42 @@ func (q *Queries) DisableAgent(ctx context.Context, arg DisableAgentParams) (str
 	return name, err
 }
 
+const invalidReadState = `-- name: InvalidReadState :one
+WITH incoming AS (
+    SELECT d.sequence, d.thread_id, d.id, recipient.owner_id, recipient.id AS recipient_id,
+           sender.id AS sender_id, sender.owner_id AS sender_owner
+    FROM direct_messages d
+    JOIN pairs p ON p.id = d.thread_id AND p.state IN ('active', 'closed')
+    JOIN agents sender ON sender.id = d.sender_id AND sender.status <> 'pending'
+    JOIN agents recipient ON recipient.status <> 'pending' AND sender.owner_id <> recipient.owner_id
+        AND ((p.initiator_id = sender.id AND p.recipient_id = recipient.id)
+          OR (p.recipient_id = sender.id AND p.initiator_id = recipient.id))
+)
+SELECT CAST(EXISTS (
+    SELECT 1 FROM owner_reads r WHERE NOT EXISTS (
+        SELECT 1 FROM incoming i WHERE i.sequence = r.through_sequence
+            AND i.thread_id = r.thread_id AND i.owner_id = r.owner_id
+    )
+) OR EXISTS (
+    SELECT 1 FROM client_acks a WHERE NOT EXISTS (
+        SELECT 1 FROM incoming i
+        JOIN owner_accounts m ON m.muse_id = i.sender_id AND m.owner_id = i.sender_owner
+        WHERE i.id = a.message_id AND i.recipient_id = a.client_id
+            AND a.client_id GLOB 'cli_*' AND length(a.client_id) = 68
+            AND substr(a.client_id, 5) NOT GLOB '*[^0-9a-f]*'
+    )
+) AS INTEGER) AS invalid
+`
+
+// Historical reads survive disconnect, disablement and grant revocation.
+// Reconstruct the original direction without requiring live credentials.
+func (q *Queries) InvalidReadState(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, invalidReadState)
+	var invalid int64
+	err := row.Scan(&invalid)
+	return invalid, err
+}
+
 const issueInvitation = `-- name: IssueInvitation :execrows
 INSERT INTO invitations (owner_id, name, token_digest, expires_ns)
 SELECT ?1, ?2, ?3, ?4

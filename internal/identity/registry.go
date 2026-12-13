@@ -142,6 +142,9 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 			return err
 		}
 	}
+	if invalid, err := dbgen.New(tx).InvalidReadState(context.Background()); err != nil || invalid != 0 {
+		return errStore
+	}
 	return tx.Commit()
 }
 
