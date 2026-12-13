@@ -188,6 +188,28 @@ FROM direct_messages d JOIN tasks t ON t.id = d.id
 JOIN agents a ON a.id = d.sender_id JOIN owners o ON o.id = a.owner_id
 WHERE d.thread_id = ? AND d.body <> '' ORDER BY d.sequence;
 
+-- name: ClientTaskInbox :many
+-- A retained request can anchor a page even after the task ends. Apply the
+-- same live contact and delegation checks to both anchors and open work.
+WITH candidates AS (
+    SELECT x.id, x.deadline_ns, x.state, x.accepted_id FROM tasks x
+    WHERE x.id = sqlc.arg(task_id) AND sqlc.arg(task_id) <> ''
+    UNION ALL
+    SELECT x.id, x.deadline_ns, x.state, x.accepted_id FROM tasks x
+    WHERE sqlc.arg(task_id) = '' AND x.state IN ('requested','accepted')
+        AND (x.deadline_ns > sqlc.arg(after_deadline)
+            OR (x.deadline_ns = sqlc.arg(after_deadline) AND x.id > sqlc.arg(after_id)))
+)
+SELECT d.thread_id, t.id, t.deadline_ns, t.state, CAST(coalesce(t.accepted_id, t.id) AS TEXT) AS latest,
+       c.initiator, c.recipient, c.initiator_id, d.sender_id, COUNT(*) OVER () AS total
+FROM candidates t
+JOIN direct_messages d ON d.id = t.id AND d.body <> ''
+JOIN task_contacts c ON c.id = d.thread_id AND c.enabled
+WHERE (c.initiator_id = sqlc.arg(client_id) OR c.recipient_id = sqlc.arg(client_id))
+    AND d.sender_id IN (c.initiator_id, c.recipient_id)
+ORDER BY t.deadline_ns, t.id
+LIMIT 25;
+
 -- name: HasIncomingTask :one
 SELECT CAST(EXISTS(SELECT 1 FROM open_tasks WHERE recipient_id = ?) AS INTEGER) AS blocked;
 

@@ -463,6 +463,88 @@ func (q *Queries) ClientNotices(ctx context.Context, arg ClientNoticesParams) ([
 	return items, nil
 }
 
+const clientTaskInbox = `-- name: ClientTaskInbox :many
+WITH candidates AS (
+    SELECT x.id, x.deadline_ns, x.state, x.accepted_id FROM tasks x
+    WHERE x.id = ?2 AND ?2 <> ''
+    UNION ALL
+    SELECT x.id, x.deadline_ns, x.state, x.accepted_id FROM tasks x
+    WHERE ?2 = '' AND x.state IN ('requested','accepted')
+        AND (x.deadline_ns > ?3
+            OR (x.deadline_ns = ?3 AND x.id > ?4))
+)
+SELECT d.thread_id, t.id, t.deadline_ns, t.state, CAST(coalesce(t.accepted_id, t.id) AS TEXT) AS latest,
+       c.initiator, c.recipient, c.initiator_id, d.sender_id, COUNT(*) OVER () AS total
+FROM candidates t
+JOIN direct_messages d ON d.id = t.id AND d.body <> ''
+JOIN task_contacts c ON c.id = d.thread_id AND c.enabled
+WHERE (c.initiator_id = ?1 OR c.recipient_id = ?1)
+    AND d.sender_id IN (c.initiator_id, c.recipient_id)
+ORDER BY t.deadline_ns, t.id
+LIMIT 25
+`
+
+type ClientTaskInboxParams struct {
+	ClientID      string
+	TaskID        string
+	AfterDeadline int64
+	AfterID       string
+}
+
+type ClientTaskInboxRow struct {
+	ThreadID    string
+	ID          string
+	DeadlineNs  int64
+	State       string
+	Latest      string
+	Initiator   string
+	Recipient   string
+	InitiatorID string
+	SenderID    string
+	Total       int64
+}
+
+// A retained request can anchor a page even after the task ends. Apply the
+// same live contact and delegation checks to both anchors and open work.
+func (q *Queries) ClientTaskInbox(ctx context.Context, arg ClientTaskInboxParams) ([]ClientTaskInboxRow, error) {
+	rows, err := q.db.QueryContext(ctx, clientTaskInbox,
+		arg.ClientID,
+		arg.TaskID,
+		arg.AfterDeadline,
+		arg.AfterID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClientTaskInboxRow
+	for rows.Next() {
+		var i ClientTaskInboxRow
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.ID,
+			&i.DeadlineNs,
+			&i.State,
+			&i.Latest,
+			&i.Initiator,
+			&i.Recipient,
+			&i.InitiatorID,
+			&i.SenderID,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clientThreadHistory = `-- name: ClientThreadHistory :many
 SELECT d.sequence, d.thread_id, d.id, d.sender_id, sender_owner.handle AS sender_handle,
        sender.name AS sender_name, recipient_owner.handle AS recipient_handle,
