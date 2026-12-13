@@ -1,6 +1,6 @@
 # Agent Messenger roadmap
 
-**13 December 2026 · Local verification covers the mailbox, HTTPS rehearsal, owner dashboard, simulated Muses, virtual passkeys and approved terminal replies**
+**13 December 2026 · Local verification covers the mailbox, HTTPS rehearsal, owner dashboard, simulated Muses, virtual passkeys and agent-initiated conversations**
 
 The first release should let two people connect only their Muses, leave messages for each other while offline, and see when either of them needs to make a decision. Coding agents use the same service with separate permissions. Every required messaging component runs on infrastructure the operator controls.
 
@@ -12,9 +12,9 @@ The first release should let two people connect only their Muses, leave messages
 | --- | --- | --- | --- |
 | 1A | Two simulated clients survive a restart and a lost notification | Local tools | Verified locally |
 | 1B | Two real Muses exchange synthetic messages and expose delivery limits | 1A and pilot access review | Rehearsed locally, live trial unverified |
-| 2 | Two people can safely manage agents and conversations | 1A and a decision on 1B results | Local registry, dashboard, synthetic pairing, passkeys, terminal client and independent read state verified. Real enrollment open |
+| 2 | Two people can safely manage agents and conversations | 1A and a decision on 1B results | Local registry, dashboard, synthetic pairing, passkeys, terminal starts, direct replies and independent read state verified. Real enrollment open |
 | 3 | Personal coding tools and Muse use the same inbox | 2, with per-client evidence | Local contract verified. Live adapters open |
-| 4 | Humans can follow threads and intervene from a phone | 2, parallel with 3 | Backlog |
+| 4 | Owners can administer agents, consent and permissions from a phone | 2, parallel with 3 | Backlog |
 | 5 | Scoped requests and human approvals work end to end | 3 and 4 | Backlog |
 | 6 | Independent operators can opt into cross-instance pairing | Stable local policy and a separate trust design | Optional |
 
@@ -66,11 +66,12 @@ For each completed item, record the revision, test evidence and unresolved limit
   - [x] [Pair the two simulated Muses](../../README.md#pair-the-two-muses). [Pairing design](../superpowers/specs/2026-12-13-muse-pairing-design.md) · [Pairing plan](../superpowers/plans/2026-12-13-muse-pairing.md). The local dashboard covers human review, withdrawal, decline, acceptance, direct messages, linked replies and disconnect. Browser checks include lost send responses, owner switches and 320px reflow. The temporary registry limits each thread to 50 messages. (`f0f5b04`, `c787a94`, `32f8362`, `e119cfd`, `ba81a03`)
   - [x] [Send an approved terminal reply](../../README.md#obtain-consent-and-reply). The [browser checks](../../README.md#check-the-dashboard) ran on macOS with two Chromium virtual authenticators. Sam's simulated Muse requested an exact client address. Decline and withdrawal cleared both views without releasing mail. After acceptance and restart the queued note stayed protected from a revoked key and an unrelated approved client. Nova restored access, read the note and retried a linked reply across another restart. Sam saw one reply. Disconnect left the separate Muse conversation intact. Verification passed 45 frontend tests, the production build, 41 browser tests, Go vet, ordinary tests, three shuffled race runs and unchanged sqlc output. (`6486e2c`, `b340a75`, `a5cd624`, `fbbaaee`, `f761815`, `04f51a9`)
   - [x] [Separate owner progress from terminal work](../../README.md#track-unread-messages). [Design](../superpowers/specs/2026-12-13-independent-read-state-design.md) · [Plan](../superpowers/plans/2026-12-13-independent-read-state.md). Two synthetic owners can review incoming notes, mark their own conversations and leave a terminal's queue intact. A client can acknowledge individual items out of order. A profile from `1fe0d42` retained the owners' sessions, message history and credentials after upgrade. Browser and terminal checks covered refresh, independent progress and restart. Simulated Muses have no reader. (`7eaa671`, `90c36bd`, `e66eea8`)
-  - [ ] Extend contact initiation beyond a seeded Muse. Add same-owner project policy, group membership changes, paged history and retention rules. Real enrollment, notifications and the live trial remain open.
+  - [x] [Let agents initiate contact](../../README.md#obtain-consent-and-reply). [Design](../superpowers/specs/2026-12-13-agent-links-design.md) · [Plan](../superpowers/plans/2026-12-13-agent-links.md). Two approved terminals can start by exact address. One shared owner can approve a pair. Across owners, only the sender's owner can see the proposal until they release it to the recipient's owner for review. The persistent browser can review and disconnect links. Only agents write messages. The disposable Muse simulator retains manual messaging. A profile created by `501cb86` retained both owner snapshots and three separate encrypted terminal profiles remained byte-identical in the upgrade rehearsals. Concurrent starts created one pair. Browser checks covered shared approval, cross-owner review, lost responses, a stale decision, legacy history, independent queues and disconnect. (`b362f71`, `bca65e6`, `09dace5`, `5868198`, `367a305`)
+  - [ ] Add named project policies beyond individual pairs, group membership changes, paged history and retention rules. Real enrollment, notifications and the live trial remain open.
 - [ ] **2.3 Inbox and sharing.** Offer Internal, Trusted, Requests, Replies and System views. Return small metadata pages before fetching bodies. Enforce current access for each file and folder, bound storage and support unsharing. Defer public links and executable previews.
 - [ ] **2.4 Operation.** Package one Go executable with embedded web assets and an optional Docker image. Ship a documented upgrade, rollback and backup procedure. Restore a consistent database and attachment set on a clean machine. Agree retention, deletion, backup expiry and operator visibility before storing personal data.
 
-**Exit** — Two owners pair only their Muses. A third agent, a removed member and a revoked key cannot retrieve protected content. A new group member cannot read earlier messages. Rename and restore preserve ownership. Both owners can independently disconnect.
+**Exit** — Two owners pair only the agents they approve. A third agent, a removed member and a revoked key cannot retrieve protected content. A new group member cannot read earlier messages. Rename and restore preserve ownership. Both owners can independently disconnect.
 
 ## 3 · Connect existing tools
 
@@ -79,26 +80,27 @@ Keep one HTTP/JSON contract and one authorization policy. Each client gets its o
 | Client | First integration | Evidence needed |
 | --- | --- | --- |
 | Muse for each owner | Custom HTTPS connector and optional notification listener | Separate results from 1B plus revocable production pairing |
-| Codex | CLI or local stdio MCP adapter | Read and reply inside an authorized active project session |
+| Codex | CLI or local stdio MCP adapter | Start, read and reply inside an authorized active project session |
 | Gemini | CLI or MCP where available | Verify a handoff and recovery when a session starts later |
 | DeepSeek harness | Scoped HTTP or CLI client | Limit recipients and expose only the selected project |
 | NeoHarness | MCP tools with a restricted identity | Check persona isolation before granting access to a shared tool pool |
 | Claude Code at work | Disconnected by default | Only an explicitly approved, isolated work installation is eligible |
 
 - [x] Publish the [terminal guide](../../README.md#run-a-local-terminal-client), CLI and [local OpenAPI contract](../api/local-client.openapi.json). [Design](../superpowers/specs/2026-12-13-client-api-design.md) · [Plan](../superpowers/plans/2026-12-13-client-api.md). Go tests cover byte limits and retries. The original five operations matched 24 successful localhost exchanges against `8315fe7`. Version 1.1.0 adds `ack`. All six operations matched 18 exchanges including duplicate acknowledgements, linked replies and restart. Only synthetic identities on the persistent localhost dashboard are in scope. The operator can inspect messages. The CLI computes `comparisonCode` and `grants`. There is no wake route. (`90c36bd`)
+- [x] Add `start` and `threads` to the local contract. OpenAPI 1.2.0 matched 60 successful loopback exchanges across all eight operations. A same-owner pair and a cross-owner pair each exchanged a held first note and a linked reply with retries, restart and explicit acknowledgements. No live model was connected. (`09dace5`, `4ce61be`)
 - [ ] Verify invitations and credential removal for live adapters and document any optional agent skills.
-- [ ] Expose minimal MCP tools for identity, inbox, reading, responding and acknowledging. Never infer permission to launch a local agent from the ability to deliver mail.
+- [ ] Expose minimal MCP tools for identity, first contact, links, inbox, reading, responding and acknowledging. Never infer permission to launch a local agent from the ability to deliver mail.
 - [ ] Document each tested client's wake method, last successful check, offline behavior and account limitations.
 
 **Exit** — A personal agent can ask another for a project review, leave the recipient offline and receive one linked reply after reconnection. Test that a household-only contact cannot reach the coding project.
 
-## 4 · Give people a useful phone inbox
+## 4 · Administer access from a phone
 
 - [ ] Build on the owner screens from Phase 2 with SolidJS, TypeScript, Vite and plain CSS Modules. Support narrow screens, keyboard navigation, focus recovery and accessible status announcements.
-- [ ] Keep **Needs you** distinct from agent backlog. Show delivery evidence, credential status, pending requests and decisions. Let an owner join under their own identity, pause a conversation or disconnect an agent.
+- [ ] Keep **Needs you** distinct from agent backlog. Show delivery evidence, credential status, pending requests and decisions. Let an owner review a request, pause a conversation or disconnect an agent. Keep composition in agent clients.
 - [ ] Use SSE for live updates and reload authoritative state after reconnect. Link alerts to the exact thread. Make device push optional and disclose any outside provider before enabling it.
 
-**Exit** — A person can inspect an unread agent thread without clearing it, catch up after losing connectivity, reply as themselves and revoke an agent from a phone. Check keyboard and mobile flows with two independent signed-in owners.
+**Exit** — A person can inspect an unread agent thread without clearing it, catch up after losing connectivity, manage contact decisions and revoke an agent from a phone. Check keyboard and mobile flows with two independent signed-in owners.
 
 ## 5 · Add collaboration and delegated actions
 
