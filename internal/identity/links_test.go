@@ -500,3 +500,42 @@ func TestLegacyRequestRequiresPinnedMuse(t *testing.T) {
 	}
 	openTestRegistry(t, path)
 }
+
+func TestClosedReplyRequiresApproval(t *testing.T) {
+	for _, stage := range []string{"approved", "proposed", "released"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx := t.Context()
+			r, a, b, path := linkClients(t, false)
+			id := startLink(t, r, a, b, "first")
+			if r.DecidePair(ctx, a.Owner.Token, id, "allow") != nil || r.DecidePair(ctx, b.Owner.Token, id, "accept") != nil {
+				t.Fatal("approve")
+			}
+			first := expectReview(t, r, b, a, id, "active").Messages[0].ID
+			if _, err := r.SendDirect(ctx, b.Keys.Send, id, "reply", firstNote, first); err != nil {
+				t.Fatal(err)
+			}
+			// No owner read or client acknowledgement can expose the damage.
+			if err := r.DecidePair(ctx, a.Owner.Token, id, "disconnect"); err != nil {
+				t.Fatal(err)
+			}
+			if stage != "approved" {
+				if _, err := r.db.Exec("UPDATE client_links SET stage=? WHERE thread_id=?", stage, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := OpenExisting(path)
+			if got != nil {
+				defer got.Close()
+			}
+			if stage == "approved" && err != nil {
+				t.Fatal("rejected valid closed history", err)
+			}
+			if stage != "approved" && err != errStore {
+				t.Fatal("reopened closed reply without approval")
+			}
+		})
+	}
+}

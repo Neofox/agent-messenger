@@ -193,6 +193,7 @@ SELECT CAST(EXISTS (
     JOIN agents a ON a.id = p.initiator_id
     JOIN agents b ON b.id = p.recipient_id
     LEFT JOIN verified_pairs v ON v.id = p.id
+    LEFT JOIN client_links l ON l.thread_id = p.id
     WHERE v.id IS NULL OR a.status = 'pending' OR b.status = 'pending'
         OR (p.state <> 'closed' AND (a.status <> 'active' OR b.status <> 'active'))
         OR (p.state = 'pending' AND NOT EXISTS (
@@ -201,7 +202,7 @@ SELECT CAST(EXISTS (
         OR (SELECT count(*) FROM direct_messages d
             WHERE d.thread_id = p.id AND d.first_note AND d.sender_id = a.id) <> 1
         OR (SELECT count(*) FROM direct_messages d WHERE d.thread_id = p.id)
-            > CASE WHEN p.state = 'pending' THEN 1 ELSE 50 END
+            > CASE WHEN p.state = 'pending' OR l.stage <> 'approved' THEN 1 ELSE 50 END
 ) OR EXISTS (
     SELECT 1 FROM direct_messages d JOIN pairs p ON p.id = d.thread_id
     WHERE d.sender_id NOT IN (p.initiator_id, p.recipient_id)
