@@ -63,8 +63,10 @@ func actionDigest(row dbgen.ReservationTask) []byte {
 	for _, field := range []string{
 		"reservation/v1", row.OwnerID, row.Handle, row.Project, row.ThreadID,
 		row.SenderID, row.Requester, row.ExecutorID, row.Executor,
-		row.ID, row.RequestKey, row.Body, strconv.FormatInt(row.DeadlineNs, 10),
-		row.AcceptedID.String, row.ReviewKey, row.Decision, row.FinalID.String, row.ResultKey, row.State,
+		row.ID, row.RequestKey, row.Body, strconv.FormatInt(row.AtNs, 10), strconv.FormatInt(row.DeadlineNs, 10),
+		row.AcceptedID.String, row.ReviewKey, row.ReviewSender, row.ReviewThread, strconv.FormatInt(row.ReviewNs, 10),
+		row.FinalID.String, row.ResultKey, row.ResultSender, row.ResultThread, strconv.FormatInt(row.ResultNs, 10),
+		row.Decision, row.State,
 	} {
 		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
 		h.Write([]byte(field))
@@ -109,11 +111,18 @@ func checkedApproval(row dbgen.ReservationTask) (Approval, bool) {
 	case "withdrawn":
 		evidence = "action_approved,action_withdrawn"
 	}
-	if row.Evidence != evidence || (row.State == "completed" && row.Result != "" && row.Result != reservationReceipt) {
+	if row.Evidence != evidence || row.Linked == 0 || (row.Review != "" && row.Review != taskAccepted) ||
+		(row.State == "completed" && row.Result != "" && row.Result != reservationReceipt) {
 		return Approval{}, false
 	}
 	if row.Body == "" {
 		return Approval{}, row.ActionDigest == nil && row.State != "requested" && row.State != "accepted"
+	}
+	// All three posts belong to one owner. A reply cannot expire before
+	// a retained request unless the clock moved back when it was sent.
+	if (row.AcceptedID.Valid && row.Review == "" && row.ReviewNs >= row.AtNs) ||
+		(row.FinalID.Valid && row.Result == "" && row.ResultNs >= row.AtNs) {
+		return Approval{}, false
 	}
 	venue, slot, ok := strings.Cut(strings.TrimPrefix(strings.TrimSuffix(row.Body, "."), proposalPrefix), " on ")
 	deadline := time.Unix(0, row.DeadlineNs).UTC().Format(time.RFC3339)
@@ -175,7 +184,7 @@ func liveApproval(ctx context.Context, q *dbgen.Queries, contact dbgen.TaskConta
 		return row, requiredRow(err)
 	}
 	if contact.Enabled == 0 || contact.BothSend == 0 || contact.ID != row.ThreadID ||
-		contact.OwnerID != row.OwnerID || row.Body == "" {
+		contact.OwnerID != row.OwnerID || row.Body == "" || (row.AcceptedID.Valid && row.Review == "") {
 		return row, ErrDenied
 	}
 	if _, ok := checkedApproval(row); !ok {

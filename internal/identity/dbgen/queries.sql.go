@@ -2184,7 +2184,7 @@ func (q *Queries) OwnerAgents(ctx context.Context, ownerID string) ([]OwnerAgent
 }
 
 const ownerApprovals = `-- name: OwnerApprovals :many
-SELECT id, deadline_ns, state, accepted_id, final_id, decision, action_digest, approval, sequence, thread_id, sender_id, request_key, body, owner_id, handle, project, requester, executor_id, executor, review_key, result_key, result, evidence FROM reservation_tasks
+SELECT id, deadline_ns, state, accepted_id, final_id, decision, action_digest, approval, sequence, thread_id, sender_id, request_key, at_ns, body, owner_id, handle, project, requester, executor_id, executor, review_key, review_sender, review_thread, review_ns, review, result_key, result_sender, result_thread, result_ns, result, linked, evidence FROM reservation_tasks
 WHERE owner_id = ? AND accepted_id IS NOT NULL AND body <> '' ORDER BY sequence
 `
 
@@ -2210,6 +2210,7 @@ func (q *Queries) OwnerApprovals(ctx context.Context, ownerID string) ([]Reserva
 			&i.ThreadID,
 			&i.SenderID,
 			&i.RequestKey,
+			&i.AtNs,
 			&i.Body,
 			&i.OwnerID,
 			&i.Handle,
@@ -2218,8 +2219,16 @@ func (q *Queries) OwnerApprovals(ctx context.Context, ownerID string) ([]Reserva
 			&i.ExecutorID,
 			&i.Executor,
 			&i.ReviewKey,
+			&i.ReviewSender,
+			&i.ReviewThread,
+			&i.ReviewNs,
+			&i.Review,
 			&i.ResultKey,
+			&i.ResultSender,
+			&i.ResultThread,
+			&i.ResultNs,
 			&i.Result,
+			&i.Linked,
 			&i.Evidence,
 		); err != nil {
 			return nil, err
@@ -2615,7 +2624,7 @@ func (q *Queries) RemoveShares(ctx context.Context, arg RemoveSharesParams) (int
 }
 
 const reservationTaskByID = `-- name: ReservationTaskByID :one
-SELECT id, deadline_ns, state, accepted_id, final_id, decision, action_digest, approval, sequence, thread_id, sender_id, request_key, body, owner_id, handle, project, requester, executor_id, executor, review_key, result_key, result, evidence FROM reservation_tasks WHERE id = ?
+SELECT id, deadline_ns, state, accepted_id, final_id, decision, action_digest, approval, sequence, thread_id, sender_id, request_key, at_ns, body, owner_id, handle, project, requester, executor_id, executor, review_key, review_sender, review_thread, review_ns, review, result_key, result_sender, result_thread, result_ns, result, linked, evidence FROM reservation_tasks WHERE id = ?
 `
 
 func (q *Queries) ReservationTaskByID(ctx context.Context, id string) (ReservationTask, error) {
@@ -2634,6 +2643,7 @@ func (q *Queries) ReservationTaskByID(ctx context.Context, id string) (Reservati
 		&i.ThreadID,
 		&i.SenderID,
 		&i.RequestKey,
+		&i.AtNs,
 		&i.Body,
 		&i.OwnerID,
 		&i.Handle,
@@ -2642,8 +2652,16 @@ func (q *Queries) ReservationTaskByID(ctx context.Context, id string) (Reservati
 		&i.ExecutorID,
 		&i.Executor,
 		&i.ReviewKey,
+		&i.ReviewSender,
+		&i.ReviewThread,
+		&i.ReviewNs,
+		&i.Review,
 		&i.ResultKey,
+		&i.ResultSender,
+		&i.ResultThread,
+		&i.ResultNs,
 		&i.Result,
+		&i.Linked,
 		&i.Evidence,
 	)
 	return i, err
@@ -3114,7 +3132,7 @@ func (q *Queries) StopTasks(ctx context.Context, arg StopTasksParams) ([]StopTas
 }
 
 const storedApprovals = `-- name: StoredApprovals :many
-SELECT id, deadline_ns, state, accepted_id, final_id, decision, action_digest, approval, sequence, thread_id, sender_id, request_key, body, owner_id, handle, project, requester, executor_id, executor, review_key, result_key, result, evidence FROM reservation_tasks
+SELECT id, deadline_ns, state, accepted_id, final_id, decision, action_digest, approval, sequence, thread_id, sender_id, request_key, at_ns, body, owner_id, handle, project, requester, executor_id, executor, review_key, review_sender, review_thread, review_ns, review, result_key, result_sender, result_thread, result_ns, result, linked, evidence FROM reservation_tasks
 `
 
 func (q *Queries) StoredApprovals(ctx context.Context) ([]ReservationTask, error) {
@@ -3139,6 +3157,7 @@ func (q *Queries) StoredApprovals(ctx context.Context) ([]ReservationTask, error
 			&i.ThreadID,
 			&i.SenderID,
 			&i.RequestKey,
+			&i.AtNs,
 			&i.Body,
 			&i.OwnerID,
 			&i.Handle,
@@ -3147,8 +3166,16 @@ func (q *Queries) StoredApprovals(ctx context.Context) ([]ReservationTask, error
 			&i.ExecutorID,
 			&i.Executor,
 			&i.ReviewKey,
+			&i.ReviewSender,
+			&i.ReviewThread,
+			&i.ReviewNs,
+			&i.Review,
 			&i.ResultKey,
+			&i.ResultSender,
+			&i.ResultThread,
+			&i.ResultNs,
 			&i.Result,
+			&i.Linked,
 			&i.Evidence,
 		); err != nil {
 			return nil, err

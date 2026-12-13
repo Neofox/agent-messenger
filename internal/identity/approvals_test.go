@@ -371,24 +371,44 @@ func TestApprovalConcurrentDecisionsAndExecution(t *testing.T) {
 
 func TestApprovalIntegrity(t *testing.T) {
 	for name, statement := range map[string]string{
-		"proposal":    "UPDATE direct_messages SET body=replace(body,'juniper','willow')",
-		"deadline":    "UPDATE tasks SET deadline_ns = deadline_ns + 1000000000",
-		"key":         "UPDATE direct_messages SET request_key='other' WHERE request_key='request'",
-		"decision":    "UPDATE audit_events SET kind='action_refused' WHERE kind='action_approved'",
-		"evidence":    "UPDATE audit_events SET scope='other' WHERE kind='action_approved'",
-		"executor":    "UPDATE agents SET name='rewritten' WHERE name='reader'",
-		"revived":     "UPDATE tasks SET state='accepted'",
-		"review key":  "UPDATE direct_messages SET request_key='other' WHERE request_key='yes'",
-		"receipt key": "UPDATE direct_messages SET request_key='other' WHERE request_key='go'",
-		"promotion":   "UPDATE tasks SET decision='approved'",
-		"grant":       "DELETE FROM credentials WHERE scope='send'",
-		"receipt":     "UPDATE direct_messages SET body='Done' WHERE request_key='go'",
+		"proposal":      "UPDATE direct_messages SET body=replace(body,'juniper','willow')",
+		"deadline":      "UPDATE tasks SET deadline_ns = deadline_ns + 1000000000",
+		"key":           "UPDATE direct_messages SET request_key='other' WHERE request_key='request'",
+		"decision":      "UPDATE audit_events SET kind='action_refused' WHERE kind='action_approved'",
+		"evidence":      "UPDATE audit_events SET scope='other' WHERE kind='action_approved'",
+		"executor":      "UPDATE agents SET name='rewritten' WHERE name='reader'",
+		"revived":       "UPDATE tasks SET state='accepted'",
+		"request time":  "UPDATE direct_messages SET at_ns = at_ns + 7200000000000 WHERE request_key='request'",
+		"review time":   "UPDATE direct_messages SET at_ns = at_ns + 1000000000 WHERE request_key='yes'",
+		"review author": "UPDATE direct_messages SET sender_id=(SELECT sender_id FROM direct_messages WHERE request_key='request') WHERE request_key='yes'",
+		"review link":   "UPDATE direct_messages SET reply_to='wrong' WHERE request_key='yes'",
+		"review erased": "UPDATE direct_messages SET body='',reply_to='' WHERE request_key='yes'",
+		"review body":   "UPDATE direct_messages SET body='Not accepted.' WHERE request_key='yes'",
+		"receipt time":  "UPDATE direct_messages SET at_ns = at_ns + 1000000000 WHERE request_key='go'",
+		"review key":    "UPDATE direct_messages SET request_key='other' WHERE request_key='yes'",
+		"receipt key":   "UPDATE direct_messages SET request_key='other' WHERE request_key='go'",
+		"promotion":     "UPDATE tasks SET decision='approved'",
+		"grant":         "DELETE FROM credentials WHERE scope='send'",
+		"receipt":       "UPDATE direct_messages SET body='Done' WHERE request_key='go'",
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			r, a, b, _, profile := groupClients(t)
 			thread := allowTasks(t, r, a, b, "open")
+			// Retiming the request from 25 to 23 hours old must not extend its retention.
+			now := r.now()
+			clock := now
+			r.now = func() time.Time { return clock }
+			if name == "request time" {
+				if err := r.SetRetention(ctx, a.Owner.Token, Retention{"1d", "7d"}); err != nil {
+					t.Fatal(err)
+				}
+				clock = now.Add(-25 * time.Hour)
+			}
 			p := reservation(t, r, a, b, thread, "request")
+			if name == "request time" {
+				clock = now.Add(-2 * time.Hour)
+			}
 			updateTask(t, r, b, thread, p.TaskID, "yes", "accept", "")
 			if name != "promotion" {
 				if err := r.DecideApproval(ctx, a.Owner.Token, thread, p.TaskID, "approve"); err != nil {
@@ -403,7 +423,7 @@ func TestApprovalIntegrity(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if name == "receipt" || name == "receipt key" {
+			if strings.HasPrefix(name, "receipt") {
 				if _, err := r.ExecuteApproval(ctx, b.Keys.Send, thread, p.TaskID, "go", p.Venue, p.Slot); err != nil {
 					t.Fatal(err)
 				}
@@ -411,6 +431,7 @@ func TestApprovalIntegrity(t *testing.T) {
 			if _, err := r.db.Exec(statement); err != nil {
 				t.Fatal(err)
 			}
+			clock = now
 			denyExecution(t, r, b.Keys.Send, "go", p)
 			if name == "receipt key" {
 				denyExecution(t, r, b.Keys.Send, "other", p)
@@ -427,5 +448,44 @@ func TestApprovalIntegrity(t *testing.T) {
 				t.Fatal("reopened damaged approval")
 			}
 		})
+	}
+}
+
+func TestApprovalReplyTombstones(t *testing.T) {
+	ctx := t.Context()
+	r, a, b, _, profile := groupClients(t)
+	thread := allowTasks(t, r, a, b, "open")
+	if err := r.SetRetention(ctx, a.Owner.Token, Retention{"1d", "7d"}); err != nil {
+		t.Fatal(err)
+	}
+	now := r.now()
+	r.now = func() time.Time { return now }
+	p := reservation(t, r, a, b, thread, "request")
+	now = now.Add(time.Hour)
+	accepted := updateTask(t, r, b, thread, p.TaskID, "yes", "accept", "")
+	if err := r.DecideApproval(ctx, a.Owner.Token, thread, p.TaskID, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	receipt, err := r.ExecuteApproval(ctx, b.Keys.Send, thread, p.TaskID, "go", p.Venue, p.Slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(23 * time.Hour)
+	for _, expired := range []bool{false, true} {
+		checkApprovals(t, r, a.Owner)
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r = profile.reopen(t)
+		r.now = func() time.Time { return now }
+		if _, err := r.ClientRead(ctx, a.Keys.Read, thread, accepted); err != ErrDenied {
+			t.Fatal("review survived retention", err)
+		}
+		_, err := r.ClientRead(ctx, a.Keys.Read, thread, receipt)
+		if expired && err != ErrDenied || !expired && err != nil {
+			t.Fatal("unexpected receipt retention", err)
+		}
+		now = now.Add(time.Hour)
 	}
 }

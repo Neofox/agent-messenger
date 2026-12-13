@@ -314,11 +314,23 @@ FROM tasks t;
 -- Reconstruct the scope even after a link has closed. Only the original
 -- post holds the venue and slot. An audit event identifies its task by ID.
 CREATE VIEW reservation_tasks AS
-SELECT t.*, d.sequence, d.thread_id, d.sender_id, d.request_key, d.body,
+SELECT t.*, d.sequence, d.thread_id, d.sender_id, d.request_key, d.at_ns, d.body,
        a.owner_id, o.handle, x.project, a.name AS requester, b.id AS executor_id, b.name AS executor,
        CAST(coalesce(r.request_key,'') AS TEXT) AS review_key,
+       CAST(coalesce(r.sender_id,'') AS TEXT) AS review_sender,
+       CAST(coalesce(r.thread_id,'') AS TEXT) AS review_thread,
+       CAST(coalesce(r.at_ns,0) AS INTEGER) AS review_ns,
+       CAST(coalesce(r.body,'') AS TEXT) AS review,
        CAST(coalesce(f.request_key,'') AS TEXT) AS result_key,
+       CAST(coalesce(f.sender_id,'') AS TEXT) AS result_sender,
+       CAST(coalesce(f.thread_id,'') AS TEXT) AS result_thread,
+       CAST(coalesce(f.at_ns,0) AS INTEGER) AS result_ns,
        CAST(coalesce(f.body,'') AS TEXT) AS result,
+       CAST(NOT d.first_note AND d.attachment = '' AND d.reply_to = ''
+           AND (r.id IS NULL OR (NOT r.first_note AND r.attachment = '' AND r.sequence > d.sequence
+               AND (r.body = '' OR r.reply_to = d.id)))
+           AND (f.id IS NULL OR (NOT f.first_note AND f.attachment = '' AND f.sequence > coalesce(r.sequence,d.sequence)
+               AND (f.body = '' OR f.reply_to = d.id))) AS INTEGER) AS linked,
        CAST(coalesce((SELECT group_concat(kind) FROM (SELECT e.kind FROM audit_events e
            WHERE e.scope = t.id AND e.owner_id = a.owner_id AND e.agent_id = b.id AND e.name = b.name
              AND e.kind IN ('action_approved','action_refused','action_withdrawn') AND e.at_ns < t.deadline_ns

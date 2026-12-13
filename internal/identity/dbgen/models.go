@@ -238,6 +238,7 @@ type ReservationTask struct {
 	ThreadID     string
 	SenderID     string
 	RequestKey   string
+	AtNs         int64
 	Body         string
 	OwnerID      string
 	Handle       string
@@ -246,8 +247,16 @@ type ReservationTask struct {
 	ExecutorID   string
 	Executor     string
 	ReviewKey    string
+	ReviewSender string
+	ReviewThread string
+	ReviewNs     int64
+	Review       string
 	ResultKey    string
+	ResultSender string
+	ResultThread string
+	ResultNs     int64
 	Result       string
+	Linked       int64
 	Evidence     string
 }
 
