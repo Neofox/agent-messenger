@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/sharing"
 )
 
@@ -107,10 +108,9 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	if c.action == "group-start" && !c.validGroupPeers(c.args[2:]) {
 		return nil, errInput
 	}
-	scope := "read"
-	switch c.action {
-	case "send", "start", "share", "unshare", "group-start", "group-send", "group-share", "group-unshare", "task-request", "task-update":
-		scope = "send"
+	scope := clientapi.Scope(c.action)
+	if scope == "" {
+		return nil, errInput
 	}
 	key := p.Keys[scope]
 	if err = c.verify(ctx, p.identity, scope, key); err != nil {
@@ -160,8 +160,8 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 			return c.history(ctx, key, c.args[0], anchor)
 		}
 		return c.groupPage(ctx, c.action, key, c.args[0], anchor)
-	case "ack":
-		return c.ack(ctx, key, c.args[0], c.args[1])
+	case "ack", "unshare":
+		return c.confirm(ctx, c.action, key, c.args[0], c.args[1])
 	case "read":
 		return c.read(ctx, key, c.args[0], c.args[1])
 	case "sent":
@@ -187,8 +187,6 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		return c.shares(ctx, key, c.args[0])
 	case "fetch":
 		return c.download(ctx, key)
-	case "unshare":
-		return c.confirm(ctx, "unshare", key, c.args[0], c.args[1])
 	case "send":
 		var replyTo string
 		if len(c.args) == 3 {

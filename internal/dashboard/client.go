@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/clientid"
 	"agent-messenger/internal/identity"
 	"agent-messenger/internal/inbox"
@@ -48,11 +49,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	switch route {
-	case "tasks", "task-request", "task-update", "claim", "identity", "counts", "wait", "start", "threads", "inbox", "history", "sent", "read", "ack", "send", "share", "shares", "fetch", "unshare",
-		"groups", "group-start", "group-send", "group-inbox", "group-history", "group-read", "group-ack",
-		"group-share", "group-shares", "group-fetch", "group-unshare":
-	default:
+	if route != "claim" && route != "identity" && clientapi.Scope(route) == "" {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -325,12 +322,9 @@ func (s *Service) runClientLocked(ctx context.Context, token string, c clientCom
 		}
 		return map[string]string{"id": agent.ID, "address": agent.Address}, nil
 	}
-	scope := "read"
-	switch c.route {
-	case "identity":
+	scope := clientapi.Scope(c.route)
+	if c.route == "identity" {
 		scope = c.identity.Scope
-	case "task-request", "task-update", "send", "start", "share", "unshare", "group-start", "group-send", "group-share", "group-unshare":
-		scope = "send"
 	}
 	agent, err := s.registry.Authenticate(ctx, token, scope)
 	if err != nil {

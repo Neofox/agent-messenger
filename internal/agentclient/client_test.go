@@ -173,7 +173,7 @@ func TestAckRejectsUntrustedEcho(t *testing.T) {
 			}))
 			defer server.Close()
 			c := client{port: server.Listener.Addr().(*net.TCPAddr).Port}
-			if out, err := c.ack(t.Context(), strings.Repeat("A", 43), thread, message); err != errUnavailable || out != nil {
+			if out, err := c.confirm(t.Context(), "ack", strings.Repeat("A", 43), thread, message); err != errUnavailable || out != nil {
 				t.Fatal("accepted an unsafe acknowledgement")
 			}
 		})

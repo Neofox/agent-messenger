@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/inbox"
 	"agent-messenger/internal/sharing"
 )
@@ -61,8 +62,18 @@ func TestClientContract(t *testing.T) {
 	if len(paths) != len(scopes) {
 		t.Fatal("unexpected client route count")
 	}
+	if clientapi.Scope("unknown") != "" {
+		t.Fatal("unknown operations must not select a credential")
+	}
 	ids := map[string]bool{}
 	for route, allowed := range scopes {
+		var fixed string
+		if len(allowed) == 1 {
+			fixed = allowed[0].(string)
+		}
+		if got := clientapi.Scope(route); got != fixed {
+			t.Errorf("%s selected %q, want %q", route, got, fixed)
+		}
 		path := contractAt(t, paths, "/api/client/"+route)
 		op := contractAt(t, path, "post")
 		id, _ := op["operationId"].(string)

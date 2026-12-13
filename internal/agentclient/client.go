@@ -303,10 +303,6 @@ type messageTarget struct {
 	ID       string `json:"id"`
 }
 
-func (c client) ack(ctx context.Context, key, thread, id string) (any, error) {
-	return c.confirm(ctx, "ack", key, thread, id)
-}
-
 func (c client) confirm(ctx context.Context, route, key, thread, id string) (any, error) {
 	in := messageTarget{ThreadID: thread, ID: id}
 	var out messageTarget

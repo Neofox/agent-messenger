@@ -11,6 +11,7 @@ import (
 	"os"
 	"syscall"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/sharing"
 )
 
@@ -74,6 +75,28 @@ func IsInvalidInput(err error) bool { return errors.Is(err, errInput) }
 // IsDenied reports whether Call failed an identity or access check.
 func IsDenied(err error) bool { return errors.Is(err, errDenied) }
 
+// authorize checks a single grant against this session's identity.
+func (s *Session) authorize(ctx context.Context, scope string) (string, error) {
+	var key string
+	switch scope {
+	case "read":
+		key = s.readKey
+	case "send":
+		key = s.sendKey
+	case "listen":
+		key = s.listenKey
+	default:
+		return "", errInput
+	}
+	if key == "" {
+		return "", errDenied
+	}
+	if err := s.client.verify(ctx, s.who, scope, key); err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
 // Counts is a snapshot of unacknowledged incoming deliveries.
 type Counts struct {
 	Direct int `json:"direct"`
@@ -82,17 +105,15 @@ type Counts struct {
 
 // Counts verifies read access without fetching any message metadata.
 func (s *Session) Counts(ctx context.Context) (Counts, error) {
-	if s.readKey == "" {
-		return Counts{}, errDenied
-	}
-	if err := s.client.verify(ctx, s.who, "read", s.readKey); err != nil {
+	key, err := s.authorize(ctx, clientapi.Scope("counts"))
+	if err != nil {
 		return Counts{}, err
 	}
 	var out struct {
 		Direct *uint `json:"direct"`
 		Group  *uint `json:"group"`
 	}
-	if err := s.client.post(ctx, "counts", s.readKey, struct{}{}, &out); err != nil {
+	if err := s.client.post(ctx, "counts", key, struct{}{}, &out); err != nil {
 		return Counts{}, err
 	}
 	if out.Direct == nil || out.Group == nil || *out.Direct > math.MaxInt || *out.Group > math.MaxInt {
@@ -113,10 +134,8 @@ func (s *Session) Wait(ctx context.Context, cursor string) (Signal, error) {
 	if cursor != "" && !encoded(cursor, 32) {
 		return Signal{}, errInput
 	}
-	if s.listenKey == "" {
-		return Signal{}, errDenied
-	}
-	if err := s.client.verify(ctx, s.who, "listen", s.listenKey); err != nil {
+	key, err := s.authorize(ctx, clientapi.Scope("wait"))
+	if err != nil {
 		return Signal{}, err
 	}
 	in := struct {
@@ -126,7 +145,7 @@ func (s *Session) Wait(ctx context.Context, cursor string) (Signal, error) {
 		Pending *bool  `json:"pending"`
 		Cursor  string `json:"cursor"`
 	}
-	if err := s.client.post(ctx, "wait", s.listenKey, in, &out); err != nil {
+	if err := s.client.post(ctx, "wait", key, in, &out); err != nil {
 		return Signal{}, err
 	}
 	if out.Pending == nil || !encoded(out.Cursor, 32) {
@@ -147,7 +166,7 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 			return nil, errInput
 		}
 	}
-	scope := "read"
+	scope := clientapi.Scope(name)
 	switch name {
 	case "identity":
 		scope = a["scope"]
@@ -170,12 +189,10 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 			return counts, nil
 		}
 	case "group-start":
-		scope = "send"
 		if json.Unmarshal(arguments, &proposal, json.RejectUnknownMembers(true)) != nil || !proposal.valid() || !s.client.validGroupPeers(proposal.Peers) {
 			return nil, errInput
 		}
 	case "group-send":
-		scope = "send"
 		validShape := len(a) == 4 || len(a) == 5 && encoded(a["replyTo"], 16)
 		if !validShape || !encoded(a["groupId"], 16) || !encoded(a["audience"], 16) || !retryID.MatchString(a["key"]) || !validText(a["body"]) {
 			return nil, errInput
@@ -197,9 +214,6 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 			return nil, errInput
 		}
 	case "group-ack", "group-read", "group-unshare":
-		if name == "group-unshare" {
-			scope = "send"
-		}
 		if len(a) != 2 || !encoded(a["groupId"], 16) || !encoded(a["id"], 16) {
 			return nil, errInput
 		}
@@ -207,12 +221,11 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if !encoded(a["threadId"], 16) || !(len(a) == 1 || len(a) == 2 && encoded(a["before"], 16)) {
 			return nil, errInput
 		}
-	case "ack", "read", "sent":
+	case "ack", "read", "sent", "unshare":
 		if len(a) != 2 || !encoded(a["threadId"], 16) || !encoded(a["id"], 16) {
 			return nil, errInput
 		}
 	case "share", "group-share":
-		scope = "send"
 		var err error
 		upload, err = inlineUpload(name, arguments)
 		if err != nil {
@@ -223,12 +236,10 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 			return nil, errInput
 		}
 	case "task-request":
-		scope = "send"
 		if len(a) != 4 || !encoded(a["threadId"], 16) || !retryID.MatchString(a["key"]) || !validTaskDeadline(a["deadline"]) || !validText(a["body"]) {
 			return nil, errInput
 		}
 	case "task-update":
-		scope = "send"
 		needsResult := taskNeedsResult(a["action"])
 		if !validTaskUpdate(a["threadId"], a["taskId"], a["key"], a["action"]) ||
 			needsResult && (len(a) != 5 || !validText(a["result"])) || !needsResult && len(a) != 4 {
@@ -238,18 +249,11 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if len(a) != 3 || !encoded(a["threadId"], 16) || !encoded(a["id"], 16) || !sharing.ValidPath(a["path"]) {
 			return nil, errInput
 		}
-	case "unshare":
-		scope = "send"
-		if len(a) != 2 || !encoded(a["threadId"], 16) || !encoded(a["id"], 16) {
-			return nil, errInput
-		}
 	case "start":
-		scope = "send"
 		if len(a) != 3 || !s.client.validPeer(a["peer"]) || !retryID.MatchString(a["key"]) || !validText(a["body"]) {
 			return nil, errInput
 		}
 	case "send":
-		scope = "send"
 		validShape := len(a) == 3 || len(a) == 4 && encoded(a["replyTo"], 16)
 		if !validShape || !encoded(a["threadId"], 16) || !retryID.MatchString(a["key"]) || !validText(a["body"]) {
 			return nil, errInput
@@ -258,20 +262,14 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		return nil, errInput
 	}
 
-	key := s.readKey
-	if scope == "send" {
-		key = s.sendKey
-	}
-	if key == "" {
-		return nil, errDenied
-	}
-	c := s.client
-	if err := c.verify(ctx, s.who, scope, key); err != nil {
+	key, err := s.authorize(ctx, scope)
+	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	c := s.client
 	switch name {
 	case "identity":
 		return s.who, nil
@@ -299,8 +297,8 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		return c.inbox(ctx, key, a)
 	case "history":
 		return c.history(ctx, key, a["threadId"], a["before"])
-	case "ack":
-		return c.ack(ctx, key, a["threadId"], a["id"])
+	case "ack", "unshare":
+		return c.confirm(ctx, name, key, a["threadId"], a["id"])
 	case "read":
 		return c.read(ctx, key, a["threadId"], a["id"])
 	case "sent":
@@ -321,8 +319,6 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		return c.taskUpdate(ctx, key, a)
 	case "fetch":
 		return c.inlineFetch(ctx, key, a["threadId"], a["id"], a["path"])
-	case "unshare":
-		return c.confirm(ctx, "unshare", key, a["threadId"], a["id"])
 	default:
 		return nil, errInput
 	}
