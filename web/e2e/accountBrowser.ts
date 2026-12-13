@@ -1,6 +1,7 @@
 // Run as a child of accounts.spec.ts. Only post fixed stage names and source
 // line numbers. Browser errors can contain input values and full page text.
 import { spawn, spawnSync } from "node:child_process";
+import { request as httpRequest } from "node:http";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -760,6 +761,76 @@ async function refreshData(page: Page) {
   await expect(refresh).toHaveAttribute("aria-disabled", "false");
 }
 
+async function guestFlow(setup: string) {
+  const { page } = await device(true);
+  expect(await begin(page, "alex", setup)).toBe(200);
+  await register(page);
+  const { run } = await enroll(page, "alex", "pico");
+  stage = "guest issue";
+  await button(page, "Guests").click();
+  await accessibleLayout(page);
+  await button(page, "Create guest pass").click();
+  const field = page.getByLabel("Instructions for the guest agent");
+  await expect(field).toBeVisible();
+  const instructions = await field.inputValue();
+  expect(instructions).toContain(origin + "/api/guest/");
+  expect(instructions).toContain("@alex/pico");
+  await accessibleLayout(page);
+  const ready = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download instructions" }).click();
+  const download = await ready;
+  expect(readFileSync(await download.path(), "utf8")).toBe(instructions);
+  await download.delete();
+  const secret = /credential\n([A-Za-z0-9_-]{43})\n/.exec(instructions)![1];
+  await button(page, "Done").click();
+  await expect(field).toHaveCount(0);
+  const post = async (route: string, key: string, body = {}, status = 200) => {
+    // Node fetch adds Sec-Fetch-Mode, which the service rejects by design.
+    const req = httpRequest({
+      hostname: "127.0.0.1", port: new URL(origin).port, path: "/api/guest/" + route,
+      method: "POST", headers: { Host: new URL(origin).host,
+        "X-Agent-Client": "1", "Authorization": "Bearer " + key, "Content-Type": "application/json",
+      },
+    });
+    const response = once(req, "response");
+    req.end(JSON.stringify(body));
+    const [result] = await response;
+    let data = "";
+    for await (const chunk of result) data += chunk;
+    expect(result.statusCode).toBe(status);
+    if (status === 200) return JSON.parse(data);
+  };
+  stage = "guest consent";
+  const consent = { host: "@alex/pico", consent: true };
+  await post("join", secret, { ...consent, consent: false }, 400);
+  const guest = await post("join", secret, consent);
+  await post("join", secret, consent, 403);
+  await post("inbox", guest.secret, {}, 403);
+  await refreshData(page);
+  await button(page, "Review guest").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("code")).toHaveText(guest.code);
+  await expect(button(page, "Approve guest")).toBeDisabled();
+  await dialog.getByRole("checkbox").check();
+  await button(page, "Approve guest").click();
+  await expect(button(page, "Disconnect guest")).toBeVisible();
+  await accessibleLayout(page);
+  stage = "guest conversation";
+  const key = crypto.randomUUID();
+  const sent = await post("send", guest.secret, { key, body: "Hello Pico" });
+  const message = run(["inbox", "trusted"]).items.find((m: {id: string}) => m.id === sent.id);
+  expect(message.from).toBe(guest.address);
+  expect(run(["inbox", "internal"]).items).toHaveLength(0);
+  const answer = run(["send", message.threadId, crypto.randomUUID(), message.id], "Welcome");
+  expect((await post("inbox", guest.secret)).items).toMatchObject([{ id: answer.id, body: "Welcome" }]);
+  await post("ack", guest.secret, { id: answer.id });
+  await post("leave", guest.secret);
+  await post("status", guest.secret, {}, 403);
+  await refreshData(page);
+  await expect(button(page, "Disconnect guest")).toHaveCount(0);
+  expect(run(["threads"])).toEqual({ items: [] });
+}
+
 async function groupsFlow(setup: string) {
   const { page } = await device(true);
   expect(await begin(page, "alex", setup)).toBe(200);
@@ -1286,6 +1357,7 @@ try {
   if (scenario === "restart") await restartFlow(codes);
   else if (scenario === "passkeys") await passkeysFlow(codes.solo!);
   else if (scenario === "recovery") await recoveryFlow(codes.alex);
+  else if (scenario === "guests") await guestFlow(codes.alex);
   else if (scenario === "clients") await clientsFlow(codes.alex);
   else if (scenario === "groups") await groupsFlow(codes.alex);
   else if (scenario === "projects") await projectsFlow(codes.alex);

@@ -37,6 +37,10 @@ test("cancel keeps the old key, recovery rejects replays, stale sessions and the
   await rehearse(binary, "recovery");
 });
 
+test("guest pass connects a private text room without an account and permits guest exit", async ({ binary }) => {
+  await rehearse(binary, "guests", buildAgent(binary));
+});
+
 test("one-time invitation, client review and isolated conversations on a narrow phone", async ({ binary }) => {
   await rehearse(binary, "clients");
 });
