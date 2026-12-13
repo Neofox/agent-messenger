@@ -47,6 +47,27 @@ func rejectPersistent(t *testing.T, dir string, port int) {
 	}
 }
 
+func TestPersistentServiceCannotAuthor(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "profile")
+	for range 2 {
+		server, _ := openPersistent(t, dir)
+		service := server.http.Handler.(handler).service
+		applyOwner(t, service, "alex", Action{Kind: "request", AgentID: service.muses["alex"].id, Key: noteKey, Body: "fixture"}, ErrInvalidAction)
+		if server.Close() != nil {
+			t.Fatal("close profile")
+		}
+	}
+}
+
+func seedMuseThread(t *testing.T, s *Service) string {
+	t.Helper()
+	thread, err := s.registry.RequestPair(t.Context(), s.tokens["alex"], s.muses["alex"].sendKey, s.muses["sam"].id, noteKey, "synthetic")
+	if err != nil {
+		t.Fatal("legacy Muse fixture failed")
+	}
+	return thread
+}
+
 func TestPersistentRestart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "profile ?#%")
 	s, codes := openPersistent(t, dir)
@@ -71,7 +92,7 @@ func TestPersistentRestart(t *testing.T) {
 	service := s.http.Handler.(handler).service
 	alex := findAgent(t, readOwner(t, service, "alex"), "muse").ID
 	sam := findAgent(t, readOwner(t, service, "sam"), "muse").ID
-	held := applyOwner(t, service, "alex", Action{Kind: "request", AgentID: alex, Key: noteKey, Body: "synthetic"}, nil)
+	thread := seedMuseThread(t, service)
 	restart := func() {
 		t.Helper()
 		before := []Snapshot{readOwner(t, service, "alex"), readOwner(t, service, "sam")}
@@ -92,29 +113,36 @@ func TestPersistentRestart(t *testing.T) {
 		r := request(t, s, "GET", alexPath, "")
 		r.AddCookie(&http.Cookie{Name: "__Host-session-" + r.URL.Port(), Value: session.Token})
 		r.Header.Set("X-Owner-Session", session.ID)
-		// Account snapshots extend the base service view with the client
-		// list, which must remain present and empty in this seeded profile.
+		// The client list must remain present and empty in this seeded profile.
 		var got Snapshot
 		dec := json.NewDecoder(bytes.NewReader(exchange(t, r, 200)))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&got) != nil || got.Clients == nil || len(got.Clients) != 0 {
 			t.Fatal("invalid persistent snapshot")
 		}
-		got.Clients = nil
-		checkSnapshotJSON(t, service, got)
 		if !reflect.DeepEqual(before[0], got) {
 			t.Fatal("session lost or changed on restart")
 		}
+		got.Clients = nil // Check the remaining demo fields and credential boundary.
+		checkSnapshotJSON(t, service, got)
 	}
 	restart()
-	applyOwner(t, service, "sam", Action{Kind: "accept", ThreadID: held.Thread.ID}, nil)
-	send := Action{Kind: "send", ThreadID: held.Thread.ID, Key: replyKey, Body: "reply"}
-	applyOwner(t, service, "sam", send, nil)
+	applyOwner(t, service, "sam", Action{Kind: "accept", ThreadID: thread}, nil)
+	send := Action{Kind: "send", ThreadID: thread, Key: replyKey, Body: "reply"}
+	applyOwner(t, service, "sam", send, ErrInvalidAction)
+	if _, err := s.registry.SendDirect(t.Context(), service.muses["sam"].sendKey, thread, send.Key, send.Body, ""); err != nil {
+		t.Fatal("legacy Muse reply failed")
+	}
 	applyOwner(t, service, "alex", Action{Kind: "revoke", AgentID: alex, Scope: "send"}, nil)
 	restart()
 	send.Key = "aad1030f-cb0c-4720-8c47-a2f8ad4bfbed"
-	applyOwner(t, service, "alex", send, identity.ErrDenied)
-	applyOwner(t, service, "sam", send, nil)
+	if _, err := s.registry.SendDirect(t.Context(), service.muses["alex"].sendKey, thread, send.Key, send.Body, ""); err != identity.ErrDenied {
+		t.Fatal("revoked Muse retained access")
+	}
+	applyOwner(t, service, "sam", send, ErrInvalidAction)
+	if _, err := s.registry.SendDirect(t.Context(), service.muses["sam"].sendKey, thread, send.Key, send.Body, ""); err != nil {
+		t.Fatal("legacy Muse reply failed")
+	}
 	applyOwner(t, service, "sam", Action{Kind: "disable", AgentID: sam}, nil)
 	restart()
 	if service.muses["alex"].sendKey != "" || service.muses["sam"].sendKey != "" {
@@ -416,8 +444,8 @@ func TestPersistentUpgrade(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "profile")
 	s, _ := openPersistent(t, dir)
 	service := s.http.Handler.(handler).service
-	held := applyOwner(t, service, "alex", Action{Kind: "request", AgentID: service.muses["alex"].id, Key: noteKey, Body: "synthetic"}, nil)
-	applyOwner(t, service, "sam", Action{Kind: "accept", ThreadID: held.Thread.ID}, nil)
+	thread := seedMuseThread(t, service)
+	applyOwner(t, service, "sam", Action{Kind: "accept", ThreadID: thread}, nil)
 	before := readOwner(t, service, "sam")
 	if err := s.Close(); err != nil {
 		t.Fatal(err)

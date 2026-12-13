@@ -89,10 +89,17 @@ func TestClientHTTPBoundary(t *testing.T) {
 	}
 	for route, bad := range map[string][]string{
 		"claim": {"{}", `{"invitation":"x"}`},
-		"inbox": {"null", `{"threadId":"x"}`},
-		"send":  {`{"key":"a","body":"b"}`, `{"threadId":"t","key":"a","body":"b","replyTo":null}`, `{"threadId":"t","key":"a","body":"b","replyTo":""}`, `{"threadId":"t","key":"a","body":"` + strings.Repeat("x", 513) + `"}`},
-		"read":  {`{"id":"m"}`, `{"threadID":"t","id":"m"}`},
-		"ack":   {`{"id":"m"}`, `{"threadId":"t"}`, `{"threadID":"t","id":"m"}`, `{"threadId":"t","id":null}`, `{"threadId":"t","id":""}`, `{"threadId":"t","id":"m","id":"m"}`, `{"threadId":"t","id":"m","body":"x"}`},
+		"start": {
+			"{}", `{"key":"k","body":"x"}`, `{"peer":null,"key":"k","body":"x"}`,
+			`{"peer":"@sam/nova","key":"a b","body":"x"}`, `{"peer":"@sam/nova","key":"k","body":" "}`,
+			`{"peer":"@sam/nova","key":"k","body":"` + strings.Repeat("x", 513) + `"}`,
+			`{"peer":"@sam/nova","key":"k","body":"x","replyTo":"m"}`, `{"peer":"@sam/nova","peer":"@alex/nova","key":"k","body":"x"}`,
+		},
+		"threads": {"null", `{"peer":"@sam/nova"}`},
+		"inbox":   {"null", `{"threadId":"x"}`},
+		"send":    {`{"key":"a","body":"b"}`, `{"threadId":"t","key":"a","body":"b","replyTo":null}`, `{"threadId":"t","key":"a","body":"b","replyTo":""}`, `{"threadId":"t","key":"a","body":"` + strings.Repeat("x", 513) + `"}`},
+		"read":    {`{"id":"m"}`, `{"threadID":"t","id":"m"}`},
+		"ack":     {`{"id":"m"}`, `{"threadId":"t"}`, `{"threadID":"t","id":"m"}`, `{"threadId":"t","id":null}`, `{"threadId":"t","id":""}`, `{"threadId":"t","id":"m","id":"m"}`, `{"threadId":"t","id":"m","body":"x"}`},
 	} {
 		token := key
 		if route == "claim" {
@@ -283,6 +290,93 @@ func TestPersistentClientHandoff(t *testing.T) {
 	checkResponse(t, h, clientRequest("inbox", c.read, "{}"), 403)
 }
 
+func approvedClient(t *testing.T, h handler, owner, name string) testClient {
+	t.Helper()
+	s := h.service
+	invite, err := s.registry.Invite(t.Context(), s.tokens[owner], name)
+	if err != nil {
+		t.Fatal("invite failed")
+	}
+	c := clientFixture()
+	id := responseFields(t, checkResponse(t, h, c.claim("@"+owner+"/"+name, invite), 200), 2)["id"]
+	if s.registry.Approve(t.Context(), s.tokens[owner], id) != nil {
+		t.Fatal("approval failed")
+	}
+	return c
+}
+
+func TestClientLinks(t *testing.T) {
+	h, codes := accountHandler(t)
+	a := ownerSession(t, h, "alex", codes["alex"])
+	b := ownerSession(t, h, "sam", codes["sam"])
+	alex := func() accountView { return viewAccount(t, h, a, alexPath, "") }
+	sam := func() accountView { return viewAccount(t, h, b, samPath, "") }
+	sender := approvedClient(t, h, "sam", "nova")
+	receiver := approvedClient(t, h, "alex", "nova")
+	before, remote := sam(), alex()
+	const start = `{"peer":"@alex/nova","key":"one","body":"fixture"}`
+	for _, key := range []string{sender.listen, sender.read, h.service.muses["sam"].sendKey} {
+		checkResponse(t, h, clientRequest("start", key, start), 403)
+	}
+	for _, key := range []string{sender.listen, sender.send} {
+		checkResponse(t, h, clientRequest("threads", key, "{}"), 403)
+	}
+	for _, peer := range []string{"@sam/nova", "@alex/codex", "@alex/muse", "@alex/nov", "@alex/Nova", "nova", "@sam/unknown"} {
+		checkResponse(t, h, clientRequest("start", sender.send, strings.Replace(start, "@alex/nova", peer, 1)), 403)
+	}
+	for _, r := range []*http.Request{clientRequest("start", sender.send, start), clientRequest("threads", sender.read, "{}")} {
+		r.Header.Set("Origin", origin)
+		checkResponse(t, h, r, 403)
+	}
+	link := responseFields(t, checkResponse(t, h, clientRequest("start", sender.send, start), 200), 3)
+	thread := link["threadId"]
+	if thread == "" || link["peer"] != "@alex/nova" || link["state"] != "pending" {
+		t.Fatal("incorrect start metadata")
+	}
+	checkThreads := func(key, peer, state string) {
+		t.Helper()
+		w := checkResponse(t, h, clientRequest("threads", key, "{}"), 200)
+		var result struct{ Items []map[string]string }
+		want := []map[string]string{}
+		if peer != "" {
+			want = append(want, map[string]string{"threadId": thread, "peer": peer, "state": state})
+		}
+		if json.Unmarshal(w.Body.Bytes(), &result) != nil || !reflect.DeepEqual(result.Items, want) {
+			t.Fatal("incorrect thread visibility")
+		}
+	}
+	checkThreads(sender.read, "@alex/nova", "pending")
+	checkThreads(receiver.read, "", "")
+	proposed := sam()
+	if len(proposed.Clients) != 1 || proposed.Clients[0].Thread.State != "proposed" || proposed.Clients[0].Thread.Note != "fixture" || !reflect.DeepEqual(remote, alex()) {
+		t.Fatal("incorrect private proposal")
+	}
+	const allow = `"kind":"allow","threadId":%q`
+	const accept = `"kind":"accept","threadId":%q`
+	path := samPath + "/actions"
+	checkResponse(t, h, b.request(path, before.action(allow, thread)), 409)
+	checkResponse(t, h, b.request(path, proposed.action(allow+`,"body":"x"`, thread)), 400)
+	checkResponse(t, h, a.request(actions, remote.action(accept, thread)), 403)
+	checkResponse(t, h, a.request(actions, remote.action(allow, thread)), 403)
+	checkResponse(t, h, a.request(path, proposed.action(allow, thread)), 403)
+	released := viewAccount(t, h, b, path, proposed.action(allow, thread))
+	incoming := alex()
+	if len(released.Clients) != 1 || released.Clients[0].Thread.State != "outgoing" || len(incoming.Clients) != 1 || incoming.Clients[0].Thread.State != "incoming" || incoming.Clients[0].Thread.Note != "fixture" {
+		t.Fatal("incorrect released request")
+	}
+	checkThreads(receiver.read, "", "")
+	active := viewAccount(t, h, a, actions, incoming.action(accept, thread))
+	checkThreads(receiver.read, "@sam/nova", "active")
+	checkThreads(sender.read, "@alex/nova", "active")
+	if len(active.Clients) != 1 || len(active.Clients[0].Thread.Messages) != 1 || active.Clients[0].Thread.Messages[0].From != "@sam/nova" {
+		t.Fatal("incorrect released sender")
+	}
+	checkResponse(t, h, a.request(actions, active.action(`"kind":"send","threadId":%q,"key":%q,"body":"x"`, thread, replyKey)), 400)
+	if !reflect.DeepEqual(active, alex()) {
+		t.Fatal("owner authored a message")
+	}
+}
+
 func TestPersistentClientConsent(t *testing.T) {
 	h, codes := accountHandler(t)
 	a := ownerSession(t, h, "alex", codes["alex"])
@@ -316,17 +410,29 @@ func TestPersistentClientConsent(t *testing.T) {
 	const accept = `"kind":"accept","threadId":%q`
 	const send = `"kind":"send","threadId":%q,"body":"second","key":"58577fe4-5b3f-4d78-842b-03ba90211cfc"`
 	muse := h.service.muses["sam"]
-	post(sam(), 403, target, muse.id, noteKey, "@alex/nova")
+	post(sam(), 400, target, muse.id, noteKey, "@alex/nova")
 	post(pending, 200, `"kind":"approve","agentId":%q`, id)
-	post(alex(), 403, target, id, noteKey, "@alex/nova")
-	post(alex(), 403, target, h.service.muses["alex"].id, noteKey, "@alex/nova")
-	for _, peer := range []string{"@alex/codex", "@alex/muse", "@alex/nov", "@alex/Nova", "nova", "@sam/nova"} {
-		post(sam(), 403, target, muse.id, noteKey, peer)
+	post(alex(), 400, target, id, noteKey, "@alex/nova")
+	post(alex(), 400, target, h.service.muses["alex"].id, noteKey, "@alex/nova")
+	before := sam()
+	post(before, 400, ask, muse.id, replyKey)
+	if !reflect.DeepEqual(before, sam()) {
+		t.Fatal("owner created a request")
 	}
-	seeded := post(sam(), 200, ask, muse.id, replyKey)
+	// Simulate an upgraded profile with both kinds of historical Muse contact.
+	seed := func(peerID, key string) {
+		t.Helper()
+		if _, err := h.service.registry.RequestPair(t.Context(), h.service.tokens["sam"], muse.sendKey, peerID, key, "note"); err != nil {
+			t.Fatal("legacy fixture failed")
+		}
+	}
+	seed(h.service.muses["alex"].id, replyKey)
+	seeded := sam()
 	active := post(alex(), 200, accept, seeded.Thread.ID)
 	firstMuse := active.Thread.Messages[0].ID
-	outgoing := post(sam(), 200, target, muse.id, noteKey, "@alex/nova")
+	post(active, 400, send, seeded.Thread.ID)
+	seed(id, noteKey)
+	outgoing := sam()
 	incoming := alex()
 	if len(outgoing.Clients) != 1 || len(incoming.Clients) != 1 {
 		t.Fatal("missing conversation")
@@ -358,7 +464,7 @@ func TestPersistentClientConsent(t *testing.T) {
 	post(incoming, 403, accept, "other")
 	accepted := post(incoming, 200, accept, thread)
 	post(incoming, 409, accept, thread)
-	post(accepted, 403, send, thread)
+	post(accepted, 400, send, thread)
 	post(accepted, 400, send+`,"agentId":%q`, thread, id)
 	if len(accepted.Clients) != 1 || len(accepted.Clients[0].Thread.Messages) != 1 {
 		t.Fatal("first note not released")
@@ -391,7 +497,10 @@ func TestPersistentClientConsent(t *testing.T) {
 	if updated.Version != outgoing.Version+2 || updated.Thread.ID != seeded.Thread.ID || len(updated.Thread.Messages) != 1 || len(messages) != 2 || messages[1].ReplyTo != note.ID || messages[1].From != "@alex/nova" || messages[1].Body != "answer" || messages[1].ID != linked {
 		t.Fatal("unexpected linked reply or retry event")
 	}
-	post(updated, 200, send, thread)
+	post(updated, 400, send, thread)
+	if _, err := h.service.registry.SendDirect(t.Context(), muse.sendKey, thread, "second", "second", ""); err != nil {
+		t.Fatal("legacy message fixture failed")
+	}
 	if inbox(2)[0]["id"] != note.ID {
 		t.Fatal("incorrect ordering")
 	}
@@ -402,7 +511,7 @@ func TestPersistentClientConsent(t *testing.T) {
 	inbox(0)
 	checkResponse(t, h, read(note.ID), 403)
 	checkResponse(t, h, submit(c.send, thread, note.ID), 403)
-	post(sam(), 403, target, muse.id, noteKey, "@alex/nova")
+	post(sam(), 400, target, muse.id, noteKey, "@alex/nova")
 }
 
 func TestClientClaimRace(t *testing.T) {

@@ -297,7 +297,7 @@ func (s *Server) loadProfile(dir string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.registry.InitializeProfile(ctx); err != nil {
+	if err := service.initializeProfile(ctx); err != nil {
 		return nil, err
 	}
 	digest, err := s.registry.ProfileDigest(ctx)

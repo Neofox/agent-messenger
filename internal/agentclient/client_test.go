@@ -179,3 +179,66 @@ func TestAckRejectsUntrustedEcho(t *testing.T) {
 		})
 	}
 }
+
+func TestIncomingPeerAddresses(t *testing.T) {
+	const thread, message = "-AAAAAAAAAAAAAAAAAAAAA", "--AAAAAAAAAAAAAAAAAAAA"
+	for peer, valid := range map[string]bool{
+		"@sam/reviewer": true, "@alex/nova": true, "@sam/muse": true,
+		"@alex/local": false, "@alex/muse": false, "@other/agent": false, "@alex/scout": false, "@sam/Nova": false,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			fields := `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":""`
+			if r.URL.Path == "/api/client/read" {
+				io.WriteString(w, `{`+fields+`,"body":"fixture"}`)
+				return
+			}
+			io.WriteString(w, `{"items":[{`+fields+`}]}`)
+		}))
+		c := client{port: server.Listener.Addr().(*net.TCPAddr).Port, local: "@alex/local"}
+		_, inboxErr := c.inbox("key")
+		_, readErr := c.read("key", thread, message)
+		server.Close()
+		if (inboxErr == nil) != valid || (readErr == nil) != valid {
+			t.Fatal("incorrect peer address validation")
+		}
+	}
+}
+
+func TestContactResponseShapes(t *testing.T) {
+	const thread = "-AAAAAAAAAAAAAAAAAAAAA"
+	const fields = `"threadId":"` + thread + `","peer":"@sam/nova","state":"pending"`
+	const link = "{" + fields + "}"
+	for name, body := range map[string]string{
+		"invalid ID":       strings.Replace(link, thread, "bad", 1),
+		"unexpected state": strings.Replace(link, "pending", "proposed", 1),
+		"substituted peer": strings.Replace(link, "@sam/nova", "@other/nova", 1),
+		"self":             strings.Replace(link, "@sam/nova", "@alex/local", 1),
+		"pending Muse":     strings.Replace(link, "@sam/nova", "@sam/muse", 1),
+		"extra":            `{` + fields + `,"body":"fixture"}`,
+		"missing":          `{"peer":"@sam/nova","threadId":"` + thread + `"}`,
+		"duplicate":        `{` + fields + `,"state":"active"}`,
+		"null":             `null`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				if r.URL.Path == "/api/client/start" {
+					io.WriteString(w, body)
+					return
+				}
+				io.WriteString(w, `{"items":[`+body+`]}`)
+			}))
+			defer server.Close()
+			c := client{port: server.Listener.Addr().(*net.TCPAddr).Port, local: "@alex/local"}
+			if got, err := c.start("key", "@sam/nova", "one", "fixture"); err != errUnavailable || got != nil {
+				t.Fatal("accepted invalid start")
+			}
+			if got, err := c.threads("key"); err != errUnavailable || got != nil {
+				t.Fatal("accepted invalid threads")
+			}
+		})
+	}
+}

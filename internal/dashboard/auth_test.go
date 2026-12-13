@@ -46,7 +46,7 @@ func accountHandler(t *testing.T) (handler, map[string]string) {
 
 func accountHandlerForService(t *testing.T, s *Service) (handler, map[string]string) {
 	t.Helper()
-	if err := s.registry.InitializeProfile(t.Context()); err != nil {
+	if err := s.initializeProfile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	a, codes, err := newAccounts(s.registry, authHost)

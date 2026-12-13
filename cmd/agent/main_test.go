@@ -39,12 +39,13 @@ func TestAgentProcess(t *testing.T) {
 	const thread = "-AAAAAAAAAAAAAAAAAAAAA"
 	const message = "--AAAAAAAAAAAAAAAAAAAA"
 	const sent = "BBBBBBBBBBBBBBBBBBBBBA"
-	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"@sam/muse","at":"2026-12-13T00:00:00Z","replyTo":""`
+	const peer = "@alex/reviewer"
+	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":""`
 	const text = "  fixture reply  "
 	token := func(b byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 	invitation, replacement, foreign := token(1), token(2), token(3)
 	var requests, sends atomic.Int32
-	var active, rotated, mismatched atomic.Bool
+	var active, rotated, mismatched, substitute atomic.Bool
 	var id string
 	var staged []byte
 	claimReply := "lost"
@@ -128,6 +129,26 @@ func TestAgentProcess(t *testing.T) {
 				responseID = "cli_" + strings.Repeat("0", 64)
 			}
 			io.WriteString(w, `{"id":"`+responseID+`","address":"`+address+`"}`)
+		case "/api/client/start":
+			if scope != "send" || len(q) != 3 || q["peer"] != peer || q["key"] != "-first" || q["body"] != text {
+				t.Error("invalid start request")
+				return
+			}
+			target := peer
+			if substitute.Load() {
+				target = "@sam/reviewer"
+			}
+			io.WriteString(w, `{"threadId":"`+thread+`","peer":"`+target+`","state":"pending"}`)
+		case "/api/client/threads":
+			if scope != "read" || len(q) != 0 {
+				t.Error("invalid thread query")
+				return
+			}
+			state := "active"
+			if substitute.Load() {
+				state = "proposed"
+			}
+			io.WriteString(w, `{"items":[{"threadId":"`+thread+`","peer":"`+peer+`","state":"`+state+`"}]}`)
 		case "/api/client/inbox":
 			if scope != "read" || len(q) != 0 {
 				t.Error("bad inbox")
@@ -187,6 +208,10 @@ func TestAgentProcess(t *testing.T) {
 	run(false, pass+text+"\nsecond line\n", "send", thread, "-retry", message)
 	run(false, pass+strings.Repeat("x", 513)+"\n", "send", thread, "-retry", message)
 	run(false, pass+text+"\n", "ack", thread, message)
+	for _, input := range []string{pass, pass + "  \n", pass + strings.Repeat("가", 171) + "\n", pass + text + "\nextra\n"} {
+		run(false, input, "start", peer, "-first")
+	}
+	run(false, pass+text+"\n", "threads")
 	if requests.Load() != 1 {
 		t.Fatal("invalid local input reached server")
 	}
@@ -211,15 +236,44 @@ func TestAgentProcess(t *testing.T) {
 	rotated.Store(true)
 	run(true, pass+replacement+"\n", "install", "read")
 	status("active")
-	if items, _ := run(true, pass, "inbox")["items"].([]any); len(items) != 1 || len(items[0].(map[string]any)) != 5 {
+	if items, _ := run(true, pass, "inbox")["items"].([]any); len(items) != 1 || len(items[0].(map[string]any)) != 5 || items[0].(map[string]any)["from"] != peer {
 		t.Fatal("unexpected metadata")
 	}
-	if run(true, pass, "read", thread, message)["body"] != "\x1b[0m\u009b\x7f\u202e" {
+	if got := run(true, pass, "read", thread, message); got["from"] != peer || got["body"] != "\x1b[0m\u009b\x7f\u202e" {
 		t.Fatal("read lost text")
 	}
 	saved, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal("profile missing")
+	}
+	before := requests.Load()
+	link := run(true, pass+text+"\n", "start", peer, "-first")
+	if len(link) != 3 || link["threadId"] != thread || link["peer"] != peer || link["state"] != "pending" || requests.Load() != before+2 {
+		t.Fatal("invalid start or missing send identity check")
+	}
+	links, _ := run(true, pass, "threads")["items"].([]any)
+	if len(links) != 1 || requests.Load() != before+4 {
+		t.Fatal("missing contact or read identity check")
+	}
+	item, _ := links[0].(map[string]any)
+	if len(item) != 3 || item["threadId"] != thread || item["peer"] != peer || item["state"] != "active" {
+		t.Fatal("invalid active contact")
+	}
+	for _, test := range []struct {
+		input string
+		args  []string
+	}{{pass, []string{"threads"}}, {pass + text + "\n", []string{"start", peer, "-first"}}} {
+		mismatched.Store(true)
+		n := requests.Load()
+		if got := run(false, test.input, test.args...); len(got) != 1 || got["error"] != "denied" || requests.Load() != n+1 {
+			t.Fatal("contact operation ignored identity mismatch")
+		}
+		mismatched.Store(false)
+		substitute.Store(true)
+		if got := run(false, test.input, test.args...); len(got) != 1 || got["error"] != "unavailable" {
+			t.Fatal("contact operation accepted invalid response")
+		}
+		substitute.Store(false)
 	}
 	start := requests.Load()
 	ack := run(true, pass, "ack", thread, message)
@@ -232,7 +286,7 @@ func TestAgentProcess(t *testing.T) {
 	}
 	mismatched.Store(false)
 	if after, err := os.ReadFile(file); err != nil || !bytes.Equal(saved, after) {
-		t.Fatal("ack changed profile")
+		t.Fatal("contact operation or ack changed profile")
 	}
 	for range 2 {
 		if run(true, pass+text+"\n", "send", thread, "-retry", message)["id"] != sent {

@@ -65,13 +65,12 @@ type Action struct {
 	Key       string `json:"key,omitempty"`
 	Body      string `json:"body,omitempty"`
 	ReplyTo   string `json:"replyTo,omitempty"`
-	Peer      string `json:"peer,omitempty"`
 }
 
 var uuidKey = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func (a Action) valid(persistent bool) bool {
-	if a.Version <= 0 || a.Peer != "" && (!persistent || a.Kind != "request") {
+	if a.Version <= 0 || !persistent && a.Kind == "allow" {
 		return false
 	}
 	if (a.Kind == "markRead") != (a.MessageID != "") {
@@ -87,12 +86,12 @@ func (a Action) valid(persistent bool) bool {
 	case "rotate", "revoke":
 		return noMessage && a.Name == "" && a.AgentID != "" && (a.Scope == "read" || a.Scope == "send" || a.Scope == "listen")
 	case "request":
-		return a.AgentID != "" && a.Name == "" && a.Scope == "" && a.ThreadID == "" &&
+		return !persistent && a.AgentID != "" && a.Name == "" && a.Scope == "" && a.ThreadID == "" &&
 			a.ReplyTo == "" && uuidKey.MatchString(a.Key) && a.Body != ""
-	case "accept", "decline", "withdraw", "disconnect", "markRead":
+	case "allow", "accept", "decline", "withdraw", "disconnect", "markRead":
 		return noAgent && a.ThreadID != "" && a.Key == "" && a.Body == "" && a.ReplyTo == ""
 	case "send":
-		return noAgent && a.ThreadID != "" && uuidKey.MatchString(a.Key) && a.Body != ""
+		return !persistent && noAgent && a.ThreadID != "" && uuidKey.MatchString(a.Key) && a.Body != ""
 	default:
 		return false
 	}
@@ -100,10 +99,11 @@ func (a Action) valid(persistent bool) bool {
 
 // Service serializes all registry access for the two simulated owners.
 type Service struct {
-	mu       sync.Mutex
-	registry *identity.Registry
-	tokens   map[string]string
-	muses    map[string]*muse
+	persistent bool
+	mu         sync.Mutex
+	registry   *identity.Registry
+	tokens     map[string]string
+	muses      map[string]*muse
 }
 
 // NewService seeds a fresh registry. The caller closes it after use.
@@ -148,12 +148,21 @@ func NewService(ctx context.Context, registry *identity.Registry) (*Service, err
 	return s, nil
 }
 
+// Bind the mode once before serving, so all owner entry points enforce the same boundary.
+func (s *Service) initializeProfile(ctx context.Context) error {
+	if err := s.registry.InitializeProfile(ctx); err != nil {
+		return err
+	}
+	s.persistent = true
+	return nil
+}
+
 func resumeService(ctx context.Context, registry *identity.Registry) (*Service, error) {
 	owners, err := registry.ResumeProfile(ctx)
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{registry: registry, tokens: make(map[string]string), muses: make(map[string]*muse)}
+	s := &Service{persistent: true, registry: registry, tokens: make(map[string]string), muses: make(map[string]*muse)}
 	for _, o := range owners {
 		s.tokens[o.Handle] = o.Token
 		s.muses[o.Handle] = &muse{id: o.MuseID, address: "@" + o.Handle + "/muse", sendKey: o.SendKey}
@@ -175,10 +184,10 @@ func (s *Service) invite(ctx context.Context, token, name string) (identity.Agen
 func (s *Service) Snapshot(ctx context.Context, owner string) (Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.snapshotLocked(ctx, owner, false)
+	return s.snapshotLocked(ctx, owner)
 }
 
-func (s *Service) snapshotLocked(ctx context.Context, owner string, persistent bool) (Snapshot, error) {
+func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, error) {
 	token, ok := s.tokens[owner]
 	if !ok {
 		return Snapshot{}, ErrUnknownOwner
@@ -206,7 +215,7 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string, persistent b
 	for i, event := range events {
 		snap.Events[i] = Event(event)
 	}
-	if persistent {
+	if s.persistent {
 		snap.Clients, err = s.clientConversations(ctx, owner)
 		if err != nil {
 			return Snapshot{}, err
@@ -221,15 +230,15 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string, persistent b
 func (s *Service) Apply(ctx context.Context, owner string, action Action) (Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.applyLocked(ctx, owner, action, false)
+	return s.applyLocked(ctx, owner, action)
 }
 
-func (s *Service) applyLocked(ctx context.Context, owner string, action Action, persistent bool) (Snapshot, error) {
+func (s *Service) applyLocked(ctx context.Context, owner string, action Action) (Snapshot, error) {
 	token, ok := s.tokens[owner]
 	if !ok {
 		return Snapshot{}, ErrUnknownOwner
 	}
-	if !action.valid(persistent) {
+	if !action.valid(s.persistent) {
 		return Snapshot{}, ErrInvalidAction
 	}
 	events, err := s.registry.Audit(ctx, token)
@@ -243,7 +252,7 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action, 
 	var handoff *Handoff
 	switch action.Kind {
 	case "invite":
-		if persistent {
+		if s.persistent {
 			handoff = &Handoff{Kind: "invite", Address: "@" + owner + "/" + action.Name}
 			handoff.Secret, err = s.registry.Invite(ctx, token, action.Name)
 		} else {
@@ -258,7 +267,7 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action, 
 	case "revoke":
 		err = s.registry.Revoke(ctx, token, action.AgentID, action.Scope)
 	default:
-		err = s.applyConversation(ctx, owner, action, persistent)
+		err = s.applyConversation(ctx, owner, action)
 	}
 	if err != nil {
 		return Snapshot{}, err
@@ -268,11 +277,11 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action, 
 		// Only a successful rotation supplies a replacement. Revoke and disable clear it.
 		local.sendKey = replacement
 	}
-	snap, err := s.snapshotLocked(ctx, owner, persistent)
+	snap, err := s.snapshotLocked(ctx, owner)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if persistent && action.Kind == "rotate" && clientid.Valid(action.AgentID) {
+	if s.persistent && action.Kind == "rotate" && clientid.Valid(action.AgentID) {
 		for _, agent := range snap.Agents {
 			if agent.ID == action.AgentID {
 				handoff = &Handoff{Kind: "rotate", Address: agent.Address, Scope: action.Scope, Secret: replacement}

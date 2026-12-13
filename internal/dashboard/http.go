@@ -185,10 +185,13 @@ func (h handler) ownerOperation(r *http.Request, owner string, action Action) (S
 		}
 		owner = s.Handle
 	}
-	if r.Method == "GET" {
-		return h.service.snapshotLocked(r.Context(), owner, a != nil)
+	if h.service.persistent != (a != nil) {
+		return Snapshot{}, identity.ErrDenied
 	}
-	return h.service.applyLocked(r.Context(), owner, action, a != nil)
+	if r.Method == "GET" {
+		return h.service.snapshotLocked(r.Context(), owner)
+	}
+	return h.service.applyLocked(r.Context(), owner, action)
 }
 
 func writeJSON(w http.ResponseWriter, value any) {

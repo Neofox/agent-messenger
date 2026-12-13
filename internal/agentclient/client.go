@@ -18,7 +18,10 @@ var (
 	errUnavailable = errors.New("unavailable")
 )
 
-type client struct{ port int }
+type client struct {
+	port  int
+	local string
+}
 
 // RoundTrip makes exactly one request. The numeric destination bypasses
 // DNS, while the server requires the literal localhost authority.
@@ -80,13 +83,76 @@ type metadata struct {
 	ReplyTo  *string   `json:"replyTo"`
 }
 
-func (m metadata) valid() bool {
-	return encoded(m.ThreadID, 16) && encoded(m.ID, 16) && addressPattern.MatchString(m.From) &&
+// Only the two synthetic owners have terminals. Seeded agents cannot enroll.
+func terminalAddress(address string) bool {
+	switch address {
+	case "@alex/muse", "@sam/muse", "@alex/codex", "@alex/gemini", "@alex/deepseek", "@alex/scout":
+		return false
+	}
+	return (strings.HasPrefix(address, "@alex/") || strings.HasPrefix(address, "@sam/")) && addressPattern.MatchString(address)
+}
+
+// Historical contacts can include the opposite owner's Muse.
+func (c client) validPeer(peer string) bool {
+	if peer == "@alex/muse" || peer == "@sam/muse" {
+		owner, _, _ := strings.Cut(c.local, "/")
+		return peer != owner+"/muse"
+	}
+	return peer != c.local && terminalAddress(peer)
+}
+
+func (c client) validMetadata(m metadata) bool {
+	return encoded(m.ThreadID, 16) && encoded(m.ID, 16) && c.validPeer(m.From) &&
 		!m.At.IsZero() && m.At.Location() == time.UTC && m.ReplyTo != nil && (*m.ReplyTo == "" || encoded(*m.ReplyTo, 16))
 }
 
 func validText(s string) bool {
 	return len(s) <= 512 && utf8.ValidString(s) && strings.TrimSpace(s) != ""
+}
+
+type link struct {
+	ThreadID string `json:"threadId"`
+	Peer     string `json:"peer"`
+	State    string `json:"state"`
+}
+
+func (c client) validLink(l link) bool {
+	if !encoded(l.ThreadID, 16) || !c.validPeer(l.Peer) {
+		return false
+	}
+	return l.State == "active" || l.State == "pending" && terminalAddress(l.Peer)
+}
+
+func (c client) start(key, peer, retry, body string) (any, error) {
+	in := map[string]string{"peer": peer, "key": retry, "body": body}
+	var out link
+	if err := c.post("start", key, in, &out); err != nil {
+		return nil, err
+	}
+	if !c.validLink(out) || out.Peer != peer {
+		return nil, errUnavailable
+	}
+	return out, nil
+}
+
+func (c client) threads(key string) (any, error) {
+	var out struct {
+		Items []link `json:"items"`
+	}
+	if err := c.post("threads", key, struct{}{}, &out); err != nil {
+		return nil, err
+	}
+	if out.Items == nil {
+		return nil, errUnavailable
+	}
+	ids, peers := map[string]bool{}, map[string]bool{}
+	for _, l := range out.Items {
+		if !c.validLink(l) || ids[l.ThreadID] || peers[l.Peer] {
+			return nil, errUnavailable
+		}
+		ids[l.ThreadID], peers[l.Peer] = true, true
+	}
+	return out, nil
 }
 
 func (c client) inbox(key string) (any, error) {
@@ -100,7 +166,7 @@ func (c client) inbox(key string) (any, error) {
 		return nil, errUnavailable
 	}
 	for _, m := range out.Items {
-		if !m.valid() {
+		if !c.validMetadata(m) {
 			return nil, errUnavailable
 		}
 	}
@@ -132,7 +198,7 @@ func (c client) read(key, thread, id string) (any, error) {
 	if err := c.post("read", key, messageTarget{ThreadID: thread, ID: id}, &out); err != nil {
 		return nil, err
 	}
-	if !out.valid() || out.ID != id || out.ThreadID != thread || !validText(out.Body) {
+	if !c.validMetadata(out.metadata) || out.ID != id || out.ThreadID != thread || !validText(out.Body) {
 		return nil, errUnavailable
 	}
 	return out, nil

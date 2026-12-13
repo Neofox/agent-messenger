@@ -60,7 +60,9 @@ func parse(args []string) (command, error) {
 	switch cmd.action {
 	case "claim":
 		valid = len(a) == 1 && addressPattern.MatchString(a[0])
-	case "status", "inbox":
+	case "start":
+		valid = len(a) == 2 && terminalAddress(a[0]) && retryID.MatchString(a[1])
+	case "status", "inbox", "threads":
 		valid = len(a) == 0
 	case "install":
 		valid = len(a) == 1 && slices.Contains(scopes, a[0])
@@ -76,7 +78,7 @@ func parse(args []string) (command, error) {
 }
 
 func readInput(action string, in *os.File, prompt io.Writer) (string, string, error) {
-	second := map[string]string{"claim": "Invitation", "install": "Replacement key", "send": "Message"}[action]
+	second := map[string]string{"claim": "Invitation", "install": "Replacement key", "send": "Message", "start": "Message"}[action]
 	var pass, value string
 	if term.IsTerminal(int(in.Fd())) {
 		read := func(label string) (string, error) {
@@ -116,7 +118,7 @@ func readInput(action string, in *os.File, prompt io.Writer) (string, string, er
 		strings.Trim(trimmed, string(first)) == "" {
 		return "", "", errInput
 	}
-	if action == "send" && !validText(value) || (action == "claim" || action == "install") && !encoded(value, 32) {
+	if (action == "send" || action == "start") && !validText(value) || (action == "claim" || action == "install") && !encoded(value, 32) {
 		return "", "", errInput
 	}
 	return pass, value, nil

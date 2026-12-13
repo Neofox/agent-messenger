@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
@@ -73,18 +73,74 @@
         }
       }
     },
-    "/api/client/inbox": {
+    "/api/client/start": {
       "post": {
-        "operationId": "inbox",
-        "summary": "List pending incoming metadata",
-        "description": "Poll with an empty object. Only unacknowledged messages from the other owner's simulated Muse on accepted, active links appear, oldest first in commit order. Polling, reading, replying and owner actions do not acknowledge messages. No message text or held notes are returned.",
+        "operationId": "start",
+        "summary": "Propose a conversation with one terminal",
+        "description": "Use the exact address of a distinct, approved terminal under either owner. The sender's owner must allow the held first note. Across owners, the receiving owner must then accept. An identical retry with the same peer, key and body recovers the open thread and its current state. Rejected peers, conflicting starts, changed retries and retries after closure receive the same denial. Do not retry automatically.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["send"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StartRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Thread metadata only. Pending covers both review stages.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Link" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/threads": {
+      "post": {
+        "operationId": "threads",
+        "summary": "List open contacts",
+        "description": "Poll with an empty object. Includes pending starts made by this terminal and all its active contacts, including historical Muse links. No held notes, read state or reasons for closure.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
         "requestBody": {
           "required": true,
           "x-maxBytes": 4096,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InboxRequest" } } }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The items array is empty when the terminal has no visible contacts.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Threads" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/inbox": {
+      "post": {
+        "operationId": "inbox",
+        "summary": "List pending incoming metadata",
+        "description": "Poll with an empty object. Only unacknowledged messages from each active link's peer appear, oldest first in commit order. Polling, reading, replying and owner actions do not acknowledge messages. No message text or held notes are returned.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyRequest" } } }
         },
         "responses": {
           "200": {
@@ -293,7 +349,7 @@
         "required": ["scope"],
         "properties": { "scope": { "type": "string", "enum": ["read", "send", "listen"] } }
       },
-      "InboxRequest": { "type": "object", "additionalProperties": false, "properties": {} },
+      "EmptyRequest": { "type": "object", "additionalProperties": false, "properties": {} },
       "ReadRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -303,19 +359,30 @@
           "id": { "$ref": "#/components/schemas/RecordId" }
         }
       },
+      "RetryKey": {
+        "type": "string",
+        "description": "Sender-wide retry ID. Choose a new one for each distinct start or send. This field carries no authority.",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[A-Za-z0-9_-]{1,64}$"
+      },
+      "StartRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["peer", "key", "body"],
+        "properties": {
+          "peer": { "$ref": "#/components/schemas/Address" },
+          "key": { "$ref": "#/components/schemas/RetryKey" },
+          "body": { "$ref": "#/components/schemas/Text" }
+        }
+      },
       "SendRequest": {
         "type": "object",
         "additionalProperties": false,
         "required": ["threadId", "key", "body"],
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
-          "key": {
-            "type": "string",
-            "description": "Sender-wide retry ID. Choose a new one for each distinct send. This field carries no authority.",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[A-Za-z0-9_-]{1,64}$"
-          },
+          "key": { "$ref": "#/components/schemas/RetryKey" },
           "body": { "$ref": "#/components/schemas/Text" },
           "replyTo": { "$ref": "#/components/schemas/RecordId" }
         }
@@ -335,6 +402,28 @@
           "address": { "$ref": "#/components/schemas/Address" }
         }
       },
+      "Peer": {
+        "type": "string",
+        "description": "Exact address of the other terminal or a historical simulated Muse.",
+        "pattern": "^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$",
+        "not": { "enum": ["@alex/codex", "@alex/gemini", "@alex/deepseek", "@alex/scout"] }
+      },
+      "Link": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "peer", "state"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "peer": { "$ref": "#/components/schemas/Peer" },
+          "state": { "type": "string", "enum": ["pending", "active"] }
+        }
+      },
+      "Threads": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Link" } } }
+      },
       "Inbox": {
         "type": "object",
         "additionalProperties": false,
@@ -348,11 +437,7 @@
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
-          "from": {
-            "type": "string",
-            "description": "The other owner's simulated Muse.",
-            "enum": ["@alex/muse", "@sam/muse"]
-          },
+          "from": { "$ref": "#/components/schemas/Peer" },
           "at": {
             "type": "string",
             "description": "RFC 3339 UTC timestamp with up to nine fractional digits.",
@@ -372,11 +457,7 @@
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
-          "from": {
-            "type": "string",
-            "description": "The other owner's simulated Muse.",
-            "enum": ["@alex/muse", "@sam/muse"]
-          },
+          "from": { "$ref": "#/components/schemas/Peer" },
           "at": {
             "type": "string",
             "description": "RFC 3339 UTC timestamp with up to nine fractional digits.",

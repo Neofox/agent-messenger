@@ -67,3 +67,26 @@ func TestAckArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestContactArguments(t *testing.T) {
+	valid := func(args ...string) bool {
+		_, err := parse(append([]string{"-profile", "a"}, args...))
+		return err == nil
+	}
+	if !valid("threads") || !valid("start", "@alex/nova", "-retry") || !valid("start", "@sam/codex", "1") {
+		t.Fatal("refused valid contact arguments")
+	}
+	for _, args := range [][]string{
+		{"start"}, {"start", "@alex/nova"}, {"start", "@sam/a", "bad key"}, {"start", "@alex/nova", strings.Repeat("a", 65)},
+		{"start", "@sam/nova", "one", "extra"}, {"threads", "extra"},
+	} {
+		if valid(args...) {
+			t.Fatal("accepted invalid contact arguments")
+		}
+	}
+	for _, peer := range []string{" @alex/nova", "@Alex/nova", "@other/nova", "@sam/Nova", "@alex/nova/", "@sam/", "@sam/muse", "@alex/scout"} {
+		if valid("start", peer, "one") {
+			t.Fatal("accepted invalid terminal address")
+		}
+	}
+}

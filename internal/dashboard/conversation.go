@@ -57,18 +57,7 @@ func (s *Service) clientConversations(ctx context.Context, owner string) ([]Clie
 	}
 	clients := make([]ClientConversation, len(views))
 	for i, view := range views {
-		muse, address := s.muses[owner], view.Peer
-		if view.Local != muse.address {
-			muse, address = s.peer(owner), view.Local
-			if view.Peer != muse.address {
-				return nil, identity.ErrDenied
-			}
-		}
-		client, err := s.registry.ClientTarget(ctx, address)
-		if err != nil {
-			return nil, err
-		}
-		thread, err := projectThread(view.Thread, muse.id, muse.address, client.ID, client.Address)
+		thread, err := projectThread(view.Thread, view.LocalID, view.Local, view.PeerID, view.Peer)
 		if err != nil {
 			return nil, err
 		}
@@ -97,22 +86,14 @@ func projectThread(view identity.Thread, firstID, firstAddress, secondID, second
 	return thread, nil
 }
 
-func (s *Service) applyConversation(ctx context.Context, owner string, action Action, persistent bool) error {
+func (s *Service) applyConversation(ctx context.Context, owner string, action Action) error {
 	local, peer := s.muses[owner], s.peer(owner)
 	token := s.tokens[owner]
 	if action.Kind == "request" {
 		if action.AgentID != local.id {
 			return identity.ErrDenied
 		}
-		target := peer.id
-		if action.Peer != "" {
-			client, err := s.registry.ClientTarget(ctx, action.Peer)
-			if err != nil {
-				return err
-			}
-			target = client.ID
-		}
-		_, err := s.registry.RequestPair(ctx, token, local.sendKey, target, action.Key, action.Body)
+		_, err := s.registry.RequestPair(ctx, token, local.sendKey, peer.id, action.Key, action.Body)
 		return err
 	}
 
@@ -122,14 +103,14 @@ func (s *Service) applyConversation(ctx context.Context, owner string, action Ac
 		return err
 	}
 	allowed := view.ID == action.ThreadID
-	if !allowed && persistent {
+	if !allowed && s.persistent {
 		clients, err := s.registry.ClientConversations(ctx, token)
 		if err != nil {
 			return err
 		}
 		for _, client := range clients {
 			if client.Thread.ID == action.ThreadID {
-				allowed = action.Kind != "send" || client.Local == local.address
+				allowed = true
 				break
 			}
 		}

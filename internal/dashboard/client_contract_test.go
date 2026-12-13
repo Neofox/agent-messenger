@@ -45,6 +45,7 @@ func TestClientContract(t *testing.T) {
 	doc := loadClientContract(t)
 	paths := contractAt(t, doc, "paths")
 	scopes := map[string][]any{
+		"start": {"send"}, "threads": {"read"},
 		"claim": {}, "identity": {"read", "send", "listen"},
 		"inbox": {"read"}, "read": {"read"}, "ack": {"read"}, "send": {"send"},
 	}
@@ -210,7 +211,7 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, send bo
 		case name == "items":
 			items, ok := value.([]any)
 			if !ok || field["type"] != "array" {
-				t.Fatal("expected inbox array")
+				t.Fatal("expected metadata array")
 			}
 			metadata := contractRef(t, doc, contractAt(t, field, "items"), "schemas")
 			for _, item := range items {
@@ -251,7 +252,8 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, send bo
 
 func TestClientContractExchange(t *testing.T) {
 	doc := loadClientContract(t)
-	h, _ := accountHandler(t)
+	h, codes := accountHandler(t)
+	a := ownerSession(t, h, "alex", codes["alex"])
 	post := func(r *http.Request) contractObject {
 		t.Helper()
 		op := contractAt(t, doc, "paths", r.URL.Path, "post")
@@ -290,6 +292,36 @@ func TestClientContractExchange(t *testing.T) {
 		}
 	}
 	inbox := func() []any { return post(clientRequest("inbox", c.read, "{}"))["items"].([]any) }
+	peer := approvedClient(t, h, "alex", "reviewer")
+	list := func(key string) []any { return post(clientRequest("threads", key, "{}"))["items"].([]any) }
+	start := func() contractObject {
+		return post(clientRequest("start", peer.send, `{"peer":"@alex/nova","key":"first","body":"fixture"}`))
+	}
+	link := start()
+	pair := link["threadId"].(string)
+	if link["peer"] != "@alex/nova" || link["state"] != "pending" || !reflect.DeepEqual(list(peer.read), []any{link}) || len(list(c.read)) != 0 || len(inbox()) != 0 {
+		t.Fatal("invalid pending contact")
+	}
+	proposal := viewAccount(t, h, a, alexPath, "")
+	allowed := viewAccount(t, h, a, actions, proposal.action(`"kind":"allow","threadId":%q`, pair))
+	if len(allowed.Clients) != 1 || allowed.Clients[0].Local != "@alex/reviewer" || allowed.Clients[0].Peer != "@alex/nova" || allowed.Clients[0].Thread.State != "active" {
+		t.Fatal("shared approval failed")
+	}
+	link["state"] = "active"
+	if !reflect.DeepEqual(start(), link) || !reflect.DeepEqual(list(c.read), []any{contractObject{"threadId": pair, "peer": "@alex/reviewer", "state": "active"}}) {
+		t.Fatal("invalid active contact")
+	}
+	mail := inbox()
+	if len(mail) != 1 || mail[0].(contractObject)["from"] != "@alex/reviewer" {
+		t.Fatal("terminal sender missing")
+	}
+	targetID := mail[0].(contractObject)["id"]
+	if post(clientRequest("read", c.read, fmt.Sprintf(`{"threadId":%q,"id":%q}`, pair, targetID)))["from"] != "@alex/reviewer" {
+		t.Fatal("wrong sender on read")
+	}
+	if s.registry.DecidePair(ctx, s.tokens["alex"], pair, "disconnect") != nil || len(list(peer.read)) != 0 {
+		t.Fatal("disconnect failed")
+	}
 	thread, err := s.registry.RequestPair(ctx, s.tokens["sam"], s.muses["sam"].sendKey, id, noteKey, "fixture")
 	if err != nil || len(inbox()) != 0 || s.registry.DecidePair(ctx, s.tokens["alex"], thread, "accept") != nil {
 		t.Fatal("unexpected consent state")

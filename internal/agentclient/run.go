@@ -93,22 +93,29 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		return p.summary(), nil
 	}
 	scope := "read"
-	if c.action == "send" {
+	if c.action == "send" || c.action == "start" {
 		scope = "send"
 	}
 	key := p.Keys[scope]
 	if err = c.verify(p.identity, scope, key); err != nil {
 		return nil, err
 	}
+	c.local = p.Address
 	switch c.action {
+	case "threads":
+		return c.threads(key)
+	case "start":
+		return c.start(key, c.args[0], c.args[1], value)
 	case "inbox":
 		return c.inbox(key)
 	case "ack":
 		return c.ack(key, c.args[0], c.args[1])
 	case "read":
 		return c.read(key, c.args[0], c.args[1])
-	default:
+	case "send":
 		return c.send(key, c.args, value)
+	default:
+		return nil, errInput
 	}
 }
 

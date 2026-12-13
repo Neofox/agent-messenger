@@ -47,7 +47,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch route {
-	case "claim", "identity", "inbox", "read", "ack", "send":
+	case "claim", "identity", "start", "threads", "inbox", "read", "ack", "send":
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -112,6 +112,11 @@ type clientCommand struct {
 		ThreadID string `json:"threadId"`
 		ID       string `json:"id"`
 	}
+	start struct {
+		Peer string `json:"peer"`
+		Key  string `json:"key"`
+		Body string `json:"body"`
+	}
 	send struct {
 		ThreadID string `json:"threadId"`
 		Key      string `json:"key"`
@@ -136,15 +141,21 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 		return err == nil
 	case "identity":
 		return decode(&c.identity) && (c.identity.Scope == "read" || c.identity.Scope == "send" || c.identity.Scope == "listen")
-	case "inbox":
+	case "inbox", "threads":
 		var empty *struct{}
 		return decode(&empty) && empty != nil
 	case "read", "ack":
 		return decode(&c.read) && c.read.ThreadID != "" && c.read.ID != ""
+	case "start":
+		return decode(&c.start) && c.start.Peer != "" && validClientMessage(c.start.Key, c.start.Body)
 	case "send":
-		return decode(&c.send) && c.send.ThreadID != "" && clientRetryKey.MatchString(c.send.Key) && len(c.send.Body) <= 512 && strings.TrimSpace(c.send.Body) != ""
+		return decode(&c.send) && c.send.ThreadID != "" && validClientMessage(c.send.Key, c.send.Body)
 	}
 	return false
+}
+
+func validClientMessage(key, body string) bool {
+	return clientRetryKey.MatchString(key) && len(body) <= 512 && strings.TrimSpace(body) != ""
 }
 
 func (c *clientCommand) digests() clientid.Digests {
@@ -165,6 +176,12 @@ func metadata(m identity.ClientMessage) clientMetadata {
 	return clientMetadata{ThreadID: m.ThreadID, ID: m.ID, From: m.From, At: m.At, ReplyTo: m.ReplyTo}
 }
 
+type clientLink struct {
+	ThreadID string `json:"threadId"`
+	Peer     string `json:"peer"`
+	State    string `json:"state"`
+}
+
 func (s *Service) runClient(ctx context.Context, token string, c clientCommand) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -179,7 +196,7 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 	switch c.route {
 	case "identity":
 		scope = c.identity.Scope
-	case "send":
+	case "send", "start":
 		scope = "send"
 	}
 	agent, err := s.registry.Authenticate(ctx, token, scope)
@@ -192,6 +209,22 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 	switch c.route {
 	case "identity":
 		return map[string]string{"id": agent.ID, "address": agent.Address}, nil
+	case "start":
+		link, err := s.registry.ClientStart(ctx, token, c.start.Peer, c.start.Key, c.start.Body)
+		if err != nil {
+			return nil, err
+		}
+		return clientLink(link), nil
+	case "threads":
+		links, err := s.registry.ClientThreads(ctx, token)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]clientLink, len(links))
+		for i, link := range links {
+			items[i] = clientLink(link)
+		}
+		return map[string][]clientLink{"items": items}, nil
 	case "inbox":
 		messages, err := s.registry.ClientInbox(ctx, token)
 		if err != nil {
