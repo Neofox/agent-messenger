@@ -170,3 +170,56 @@ func TestWakeSnapshotFreshness(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestWakeCapacity(t *testing.T) {
+	h, _ := accountHandler(t)
+	s := h.service
+	ctx := t.Context()
+	approvedClient(t, h, "alex", "iris")
+	id := readOwner(t, s, "alex").Agents[0].ID
+	s.guestOrigin = "https://room.example"
+	ingress := newGuestIngress("room.example", s)
+	enroll := func(secret string, want int) {
+		t.Helper()
+		r := guestRequest("listen", secret, `{"consent":true}`)
+		r.Host = "room.example"
+		r.Header.Set("X-Forwarded-Proto", "https")
+		w := httptest.NewRecorder()
+		ingress.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("listen returned %d, want %d", w.Code, want)
+		}
+	}
+	create := func() string {
+		t.Helper()
+		owner := s.tokens["alex"]
+		pass, err := s.registry.IssueGuest(ctx, owner, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		guest, err := s.registry.JoinGuest(ctx, pass.Secret, pass.Host, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.registry.ReviewGuest(ctx, owner, guest.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		return guest.Secret
+	}
+	first := create()
+	enroll(first, 200)
+	for i := 1; i < guestWakeSlots; i++ {
+		enroll(create(), 200)
+	}
+	extra := create()
+	enroll(extra, 429)
+	if _, err := s.registry.GuestInbox(ctx, extra); err != nil {
+		t.Fatal("full board blocked manual delivery", err)
+	}
+	enroll(first, 200)
+	if err := s.registry.LeaveGuest(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	s.publishGuestWake(ctx, time.Now())
+	enroll(extra, 200)
+}
