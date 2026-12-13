@@ -27,11 +27,12 @@ type ClientConversation struct {
 }
 
 type Message struct {
-	ID      string    `json:"id"`
-	From    string    `json:"from"`
-	Body    string    `json:"body"`
-	ReplyTo string    `json:"replyTo"`
-	At      time.Time `json:"at"`
+	Attachment string    `json:"attachment,omitempty"`
+	ID         string    `json:"id"`
+	From       string    `json:"from"`
+	Body       string    `json:"body"`
+	ReplyTo    string    `json:"replyTo"`
+	At         time.Time `json:"at"`
 }
 
 func (s *Service) peer(owner string) *muse {
@@ -81,7 +82,7 @@ func projectThread(view identity.Thread, firstID, firstAddress, secondID, second
 		default:
 			return Thread{}, identity.ErrDenied
 		}
-		thread.Messages[i] = Message{ID: m.ID, From: from, Body: m.Body, ReplyTo: m.ReplyTo, At: m.At}
+		thread.Messages[i] = Message{ID: m.ID, From: from, Body: m.Body, ReplyTo: m.ReplyTo, At: m.At, Attachment: m.Attachment}
 	}
 	return thread, nil
 }
@@ -91,6 +92,9 @@ func (s *Service) applyConversation(ctx context.Context, owner string, action Ac
 	if s.persistent {
 		// Registry decisions and read markers require the authenticated
 		// owner to participate in the exact, currently eligible link.
+		if action.Kind == "unshare" {
+			return s.registry.OwnerUnshare(ctx, token, action.ThreadID, action.MessageID)
+		}
 		if action.Kind == "markRead" {
 			return s.registry.MarkOwnerRead(ctx, token, action.ThreadID, action.MessageID)
 		}

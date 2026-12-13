@@ -77,10 +77,10 @@ type Action struct {
 var uuidKey = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func (a Action) valid(persistent bool) bool {
-	if a.Version <= 0 || !persistent && a.Kind == "allow" {
+	if a.Version <= 0 || !persistent && (a.Kind == "allow" || a.Kind == "unshare") {
 		return false
 	}
-	if (a.Kind == "markRead") != (a.MessageID != "") {
+	if (a.Kind == "markRead" || a.Kind == "unshare") != (a.MessageID != "") {
 		return false
 	}
 	noMessage := a.ThreadID == "" && a.Key == "" && a.Body == "" && a.ReplyTo == ""
@@ -101,7 +101,7 @@ func (a Action) valid(persistent bool) bool {
 	case "request":
 		return !persistent && a.AgentID != "" && a.Name == "" && a.Scope == "" && a.ThreadID == "" &&
 			a.ReplyTo == "" && uuidKey.MatchString(a.Key) && a.Body != ""
-	case "allow", "accept", "decline", "withdraw", "disconnect", "markRead":
+	case "allow", "accept", "decline", "withdraw", "disconnect", "markRead", "unshare":
 		return noAgent && a.ThreadID != "" && a.Key == "" && a.Body == "" && a.ReplyTo == ""
 	case "send":
 		return !persistent && noAgent && a.ThreadID != "" && uuidKey.MatchString(a.Key) && a.Body != ""

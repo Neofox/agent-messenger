@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"agent-messenger/internal/inbox"
+	"agent-messenger/internal/sharing"
 )
 
 type contractObject = map[string]any
@@ -47,6 +48,7 @@ func TestClientContract(t *testing.T) {
 	doc := loadClientContract(t)
 	paths := contractAt(t, doc, "paths")
 	scopes := map[string][]any{
+		"share": {"send"}, "shares": {"read"}, "fetch": {"read"}, "unshare": {"send"},
 		"start": {"send"}, "threads": {"read"},
 		"claim": {}, "identity": {"read", "send", "listen"},
 		"inbox": {"read"}, "read": {"read"}, "ack": {"read"}, "send": {"send"},
@@ -163,7 +165,11 @@ func TestClientContractHTTP(t *testing.T) {
 			t.Fatal("expected client marker on every request")
 		}
 		req := contractAt(t, op, "requestBody")
-		if req["required"] != true || req["x-maxBytes"] != float64(4096) {
+		limit := 4096
+		if path == "/api/client/share" {
+			limit = sharing.MaxWire
+		}
+		if req["required"] != true || req["x-maxBytes"] != float64(limit) {
 			t.Fatal("expected required request with raw byte limit")
 		}
 		clientContractSchema(t, doc, req)
@@ -247,6 +253,7 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 				t.Fatal("expected at most 25 metadata entries")
 			}
 			var record contractObject
+			var optionalFields []string
 			if slices.Contains(optional, "next") {
 				choices := []any{
 					contractObject{"items": contractObject{"$ref": "#/components/schemas/Metadata"}},
@@ -258,6 +265,8 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 				name := "Metadata"
 				if len(items) > 0 && items[0].(contractObject)["kind"] == "contact_approved" {
 					name = "ContactReceipt"
+				} else {
+					optionalFields = []string{"attachment"}
 				}
 				record = contractAt(t, doc, "components", "schemas", name)
 			} else {
@@ -265,7 +274,7 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			}
 			for _, item := range items {
 				entry, _ := item.(contractObject)
-				checkContractFields(t, doc, record, entry)
+				checkContractFields(t, doc, record, entry, optionalFields...)
 				if _, ok := entry["body"]; ok {
 					t.Fatal("message text in metadata")
 				}
@@ -317,6 +326,8 @@ func contractExchange(t *testing.T, h handler) func(*http.Request) contractObjec
 		requestSchema := clientContractSchema(t, doc, contractAt(t, op, "requestBody"))
 		var optionalRequest, optionalResponse []string
 		switch r.URL.Path {
+		case "/api/client/read":
+			optionalResponse = []string{"attachment"}
 		case "/api/client/send":
 			optionalRequest = []string{"replyTo"}
 		case "/api/client/inbox":

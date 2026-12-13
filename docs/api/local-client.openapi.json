@@ -2,8 +2,8 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "3.0.0",
-    "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
+    "version": "4.0.0",
+    "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. The operator can also inspect stored files. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
     {
@@ -240,6 +240,118 @@
           "500": { "$ref": "#/components/responses/InternalError" }
         }
       }
+    },
+    "/api/client/share": {
+      "post": {
+        "operationId": "share",
+        "summary": "Share a snapshot on an active thread",
+        "description": "Creates one note. Its ID identifies the snapshot. Upload at most 512 KiB decoded. Limits are eight live shares per thread, 64 per profile and 8 MiB live per profile. The 50-message limit includes withdrawn shares. An identical live retry returns the same ID. A changed or withdrawn retry is denied.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["send"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 786432,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShareRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The new or previously committed message ID.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sent" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/shares": {
+      "post": {
+        "operationId": "shares",
+        "summary": "List live snapshots for this thread",
+        "description": "Either current participant can list both directions. This discloses filenames and hashes. Treat them as untrusted input. No message or acknowledgement state changes.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SharesRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "All current manifests without file contents.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShareList" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/fetch": {
+      "post": {
+        "operationId": "fetch",
+        "summary": "Read one exact file",
+        "description": "Select a manifest path with its original spelling. Every file requires a fresh access check. Verify length and digest against the selected manifest. Never execute downloaded content.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FetchRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "A single file and its SHA-256 digest.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FileContent" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/unshare": {
+      "post": {
+        "operationId": "unshare",
+        "summary": "Stop sharing one snapshot",
+        "description": "Only the original sending agent can withdraw a share here. Repetition is safe while access remains active. The note remains with a removed marker. Previously downloaded copies may persist.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["send"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReadRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The withdrawn thread and message IDs.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReadRequest" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
     }
   },
   "components": {
@@ -351,7 +463,7 @@
       },
       "RetryKey": {
         "type": "string",
-        "description": "Sender-wide retry ID. Choose a new one for each distinct start or send. This field carries no authority.",
+        "description": "Sender-wide retry ID. Choose a new one for each distinct start, send or share. This field carries no authority.",
         "minLength": 1,
         "maxLength": 64,
         "pattern": "^[A-Za-z0-9_-]{1,64}$"
@@ -465,13 +577,17 @@
       "Metadata": {
         "type": "object",
         "additionalProperties": false,
-        "allOf": [{ "$ref": "#/components/schemas/ReplyLink" }],
+        "allOf": [
+          { "$ref": "#/components/schemas/ReplyLink" },
+          { "if": { "required": ["attachment"] }, "then": { "properties": { "kind": { "const": "note" } } } }
+        ],
         "required": ["kind", "origin", "threadId", "id", "from", "at", "replyTo"],
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
           "kind": { "$ref": "#/components/schemas/MessageKind" },
           "origin": { "$ref": "#/components/schemas/MessageOrigin" },
+          "attachment": { "$ref": "#/components/schemas/Attachment" },
           "from": { "$ref": "#/components/schemas/Address" },
           "at": {
             "type": "string",
@@ -488,13 +604,17 @@
       "Message": {
         "type": "object",
         "additionalProperties": false,
-        "allOf": [{ "$ref": "#/components/schemas/ReplyLink" }],
+        "allOf": [
+          { "$ref": "#/components/schemas/ReplyLink" },
+          { "if": { "required": ["attachment"] }, "then": { "properties": { "kind": { "const": "note" } } } }
+        ],
         "required": ["kind", "origin", "threadId", "id", "from", "at", "replyTo", "body"],
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
           "kind": { "$ref": "#/components/schemas/MessageKind" },
           "origin": { "$ref": "#/components/schemas/MessageOrigin" },
+          "attachment": { "$ref": "#/components/schemas/Attachment" },
           "from": { "$ref": "#/components/schemas/Address" },
           "at": {
             "type": "string",
@@ -507,6 +627,144 @@
             "oneOf": [{ "const": "" }, { "$ref": "#/components/schemas/RecordId" }]
           },
           "body": { "$ref": "#/components/schemas/Text" }
+        }
+      },
+      "Attachment": {
+        "type": "string",
+        "description": "Present only on an unlinked share note, including after withdrawal.",
+        "enum": ["file", "folder", "removed"]
+      },
+      "ShareName": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "x-maxUtf8Bytes": 80,
+        "description": "One component. Start with a Unicode letter, number or one of _+@()-. The rest may also contain combining marks, internal spaces and dots. No device names, .age suffix, registry.db prefix or trailing dots or spaces."
+      },
+      "SharePath": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240,
+        "x-maxUtf8Bytes": 240,
+        "pattern": "^[^/]+(/[^/]+){0,7}$",
+        "description": "One to eight slash-separated ShareName components."
+      },
+      "FileData": {
+        "type": "string",
+        "contentEncoding": "base64",
+        "maxLength": 699052,
+        "description": "Canonical padded standard base64, including the empty string for zero bytes. Up to 524288 bytes decoded across the entire share."
+      },
+      "Digest": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "SharedFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "data"],
+        "properties": {
+          "path": { "$ref": "#/components/schemas/SharePath" },
+          "data": { "$ref": "#/components/schemas/FileData" }
+        }
+      },
+      "ShareRequest": {
+        "type": "object",
+        "description": "Paths must be sorted by UTF-8 byte order. Reject duplicate, conflicting, case-folded or canonically equivalent file and directory names. A single file has exactly one path equal to its name. Folder paths are relative to the named root.",
+        "additionalProperties": false,
+        "required": ["threadId", "key", "kind", "name", "files"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "key": { "$ref": "#/components/schemas/RetryKey" },
+          "kind": {
+            "type": "string",
+            "enum": ["file", "folder"]
+          },
+          "name": { "$ref": "#/components/schemas/ShareName" },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": { "$ref": "#/components/schemas/SharedFile" }
+          }
+        }
+      },
+      "SharesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" }
+        }
+      },
+      "FileInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "size", "sha256"],
+        "properties": {
+          "path": { "$ref": "#/components/schemas/SharePath" },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 524288
+          },
+          "sha256": { "$ref": "#/components/schemas/Digest" }
+        }
+      },
+      "ShareManifest": {
+        "type": "object",
+        "description": "Paths must be sorted by UTF-8 byte order. Reject duplicate, conflicting, case-folded or canonically equivalent file and directory names. A single file has exactly one path equal to its name. Folder paths are relative to the named root.",
+        "additionalProperties": false,
+        "required": ["threadId", "id", "from", "kind", "name", "files"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "from": { "$ref": "#/components/schemas/Address" },
+          "kind": {
+            "type": "string",
+            "enum": ["file", "folder"]
+          },
+          "name": { "$ref": "#/components/schemas/ShareName" },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": { "$ref": "#/components/schemas/FileInfo" }
+          }
+        }
+      },
+      "ShareList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 8,
+            "items": { "$ref": "#/components/schemas/ShareManifest" }
+          }
+        }
+      },
+      "FetchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "id", "path"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "path": { "$ref": "#/components/schemas/SharePath" }
+        }
+      },
+      "FileContent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "id", "path", "data", "sha256"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "path": { "$ref": "#/components/schemas/SharePath" },
+          "data": { "$ref": "#/components/schemas/FileData" },
+          "sha256": { "$ref": "#/components/schemas/Digest" }
         }
       },
       "Sent": {

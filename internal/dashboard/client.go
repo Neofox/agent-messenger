@@ -13,6 +13,7 @@ import (
 	"agent-messenger/internal/clientid"
 	"agent-messenger/internal/identity"
 	"agent-messenger/internal/inbox"
+	"agent-messenger/internal/sharing"
 )
 
 func clientHeaders(r *http.Request) bool {
@@ -48,7 +49,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch route {
-	case "claim", "identity", "start", "threads", "inbox", "read", "ack", "send":
+	case "claim", "identity", "start", "threads", "inbox", "read", "ack", "send", "share", "shares", "fetch", "unshare":
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -80,7 +81,11 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	data, status := readJSON(w, r, 4<<10)
+	limit := int64(4 << 10)
+	if route == "share" {
+		limit = sharing.MaxWire
+	}
+	data, status := readJSON(w, r, limit)
 	var cmd clientCommand
 	if status != 0 || len(r.Trailer) != 0 || !cmd.decode(route, data) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -116,6 +121,15 @@ type clientCommand struct {
 	read struct {
 		ThreadID string `json:"threadId"`
 		ID       string `json:"id"`
+	}
+	upload sharing.Upload
+	shares struct {
+		ThreadID string `json:"threadId"`
+	}
+	fetch struct {
+		ThreadID string `json:"threadId"`
+		ID       string `json:"id"`
+		Path     string `json:"path"`
 	}
 	start struct {
 		Peer string `json:"peer"`
@@ -157,6 +171,14 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 	case "threads":
 		var empty *struct{}
 		return decode(&empty) && empty != nil
+	case "share":
+		return json.Unmarshal(data, &c.upload, json.RejectUnknownMembers(true)) == nil && sharing.ValidUpload(c.upload)
+	case "shares":
+		return decode(&c.shares) && canonicalBase64(c.shares.ThreadID, 16)
+	case "fetch":
+		return decode(&c.fetch) && canonicalBase64(c.fetch.ThreadID, 16) && canonicalBase64(c.fetch.ID, 16) && sharing.ValidPath(c.fetch.Path)
+	case "unshare":
+		return decode(&c.read) && canonicalBase64(c.read.ThreadID, 16) && canonicalBase64(c.read.ID, 16)
 	case "read", "ack":
 		return decode(&c.read) && c.read.ThreadID != "" && c.read.ID != ""
 	case "start":
@@ -178,19 +200,20 @@ func (c *clientCommand) digests() clientid.Digests {
 // The metadata type has no body field, even when a future registry call
 // supplies one. Only a successful single-message read can include text.
 type clientMetadata struct {
-	Origin   string    `json:"origin"`
-	Kind     string    `json:"kind"`
-	ThreadID string    `json:"threadId"`
-	ID       string    `json:"id"`
-	From     string    `json:"from"`
-	At       time.Time `json:"at"`
-	ReplyTo  string    `json:"replyTo"`
+	Attachment string    `json:"attachment,omitempty"`
+	Origin     string    `json:"origin"`
+	Kind       string    `json:"kind"`
+	ThreadID   string    `json:"threadId"`
+	ID         string    `json:"id"`
+	From       string    `json:"from"`
+	At         time.Time `json:"at"`
+	ReplyTo    string    `json:"replyTo"`
 }
 
 func metadata(m identity.ClientMessage) clientMetadata {
 	return clientMetadata{
 		Origin: m.Origin, Kind: m.Kind, ThreadID: m.ThreadID, ID: m.ID,
-		From: m.From, At: m.At, ReplyTo: m.ReplyTo,
+		From: m.From, At: m.At, ReplyTo: m.ReplyTo, Attachment: m.Attachment,
 	}
 }
 
@@ -250,7 +273,7 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 	switch c.route {
 	case "identity":
 		scope = c.identity.Scope
-	case "send", "start":
+	case "send", "start", "share", "unshare":
 		scope = "send"
 	}
 	agent, err := s.registry.Authenticate(ctx, token, scope)
@@ -281,6 +304,25 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 		return map[string][]clientLink{"items": items}, nil
 	case "inbox":
 		return s.clientInbox(ctx, token, c.inbox.View, c.inbox.After)
+	case "share":
+		id, err := s.registry.Share(ctx, token, c.upload)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": id}, nil
+	case "shares":
+		items, err := s.registry.Shares(ctx, token, c.shares.ThreadID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string][]sharing.Manifest{"items": items}, nil
+	case "fetch":
+		return s.registry.Fetch(ctx, token, c.fetch.ThreadID, c.fetch.ID, c.fetch.Path)
+	case "unshare":
+		if err := s.registry.Unshare(ctx, token, c.read.ThreadID, c.read.ID); err != nil {
+			return nil, err
+		}
+		return c.read, nil
 	case "ack":
 		if err := s.registry.ClientAck(ctx, token, c.read.ThreadID, c.read.ID); err != nil {
 			return nil, err

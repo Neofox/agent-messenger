@@ -124,7 +124,7 @@ func profilePath(dir string) (string, error) {
 	return path, nil
 }
 
-const profileVersion = "owner-dashboard-v2\x00"
+const profileVersion = "owner-dashboard-v3\x00"
 
 // Inspect known files before SQLite can create, replay or remove a journal.
 // A crash can leave an empty WAL or an existing WAL and its shared index.

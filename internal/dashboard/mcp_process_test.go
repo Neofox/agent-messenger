@@ -112,7 +112,7 @@ func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mc
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"ack", "identity", "inbox", "read", "send", "start", "threads"}) {
+	if !slices.Equal(names, []string{"ack", "fetch", "identity", "inbox", "read", "send", "share", "shares", "start", "threads", "unshare"}) {
 		t.Fatal("unexpected tool set")
 	}
 	h := mcpHost{t, ctx, session, stop}
