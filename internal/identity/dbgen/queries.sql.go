@@ -2709,23 +2709,39 @@ func (q *Queries) RebindOwner(ctx context.Context, arg RebindOwnerParams) (int64
 }
 
 const recentSpeakers = `-- name: RecentSpeakers :many
-SELECT sender_id, at_ns FROM automation_posts
-WHERE scope = ? AND room = ? AND at_ns > ? ORDER BY position
+SELECT p.sender_id, CAST(CASE WHEN p.at_ns > ?1 THEN coalesce(p.sender_id <>
+    CASE WHEN p.scope = 'thread' THEN (
+        SELECT d.sender_id FROM direct_messages d WHERE d.thread_id = p.room AND d.sequence < p.position
+        ORDER BY d.sequence DESC LIMIT 1
+    ) ELSE (
+        SELECT g.sender_id FROM group_messages g WHERE g.group_id = p.room AND g.position = p.position - 1
+    ) END, 0) ELSE 0 END AS INTEGER) AS changed
+FROM automation_posts p
+WHERE p.scope = ?2 AND p.room = ?3 AND p.at_ns > ?4
+ORDER BY p.position
 `
 
 type RecentSpeakersParams struct {
-	Scope string
-	Room  string
-	AtNs  int64
+	BurstCutoff int64
+	Scope       string
+	Room        string
+	HourCutoff  int64
 }
 
 type RecentSpeakersRow struct {
 	SenderID string
-	AtNs     int64
+	Changed  int64
 }
 
+// A change belongs to the newer post. Its immediate predecessor can be
+// outside the hourly window, so look it up by room and committed position.
 func (q *Queries) RecentSpeakers(ctx context.Context, arg RecentSpeakersParams) ([]RecentSpeakersRow, error) {
-	rows, err := q.db.QueryContext(ctx, recentSpeakers, arg.Scope, arg.Room, arg.AtNs)
+	rows, err := q.db.QueryContext(ctx, recentSpeakers,
+		arg.BurstCutoff,
+		arg.Scope,
+		arg.Room,
+		arg.HourCutoff,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -2733,7 +2749,7 @@ func (q *Queries) RecentSpeakers(ctx context.Context, arg RecentSpeakersParams) 
 	var items []RecentSpeakersRow
 	for rows.Next() {
 		var i RecentSpeakersRow
-		if err := rows.Scan(&i.SenderID, &i.AtNs); err != nil {
+		if err := rows.Scan(&i.SenderID, &i.Changed); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

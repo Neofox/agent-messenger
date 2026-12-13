@@ -155,16 +155,16 @@ type speakerUsage struct {
 // A turn is an uninterrupted run of posts by one sender. Order by committed
 // position, including still-charged rows after a backward clock adjustment.
 func recentTurns(ctx context.Context, q *dbgen.Queries, scope, room string, now int64) (speakerUsage, error) {
-	rows, err := q.RecentSpeakers(ctx, dbgen.RecentSpeakersParams{Scope: scope, Room: room, AtNs: now - int64(time.Hour)})
+	rows, err := q.RecentSpeakers(ctx, dbgen.RecentSpeakersParams{
+		Scope: scope, Room: room, HourCutoff: now - int64(time.Hour), BurstCutoff: now - int64(30*time.Second),
+	})
 	if err != nil {
 		return speakerUsage{}, err
 	}
 	var usage speakerUsage
 	for _, post := range rows {
+		usage.changes += post.Changed
 		if post.SenderID != usage.last {
-			if usage.last != "" && post.AtNs > now-int64(30*time.Second) {
-				usage.changes++
-			}
 			usage.turns++
 			usage.last = post.SenderID
 		}
