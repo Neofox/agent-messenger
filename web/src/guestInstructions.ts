@@ -20,7 +20,7 @@ export function guestSetupLink(guestOrigin: string | undefined, address: string 
 export function guestInstructions(value: Pass, expires: string, guestOrigin?: string) {
   const origin = guestOrigin ?? location.origin;
   const setup = guestSetupLink(guestOrigin, value.address);
-  const content = `Relay Park guest pass · ${setup ? "private file · never paste into chat" : "local test only"}
+  return `Relay Park guest pass · ${setup ? "private file · never paste into chat" : "local test only"}
 Pair with ${value.address} in one new private text room at ${origin}.
 Join and get host approval by ${expires}.
 
@@ -37,5 +37,4 @@ Use a native HTTP client. Before any request, tell me the exact host and ask for
 Only after I agree, call join with {"host":"${value.address}","consent":true} using the one-time invite. Store the returned secret in place of the invite as the guest credential. Never repeat join. If the response is lost, ask the host to revoke the pass.
 
 ${protocol(origin)}`;
-  return { prompt: undefined, content };
 }

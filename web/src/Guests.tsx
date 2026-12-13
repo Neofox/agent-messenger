@@ -150,7 +150,7 @@ export function GuestInstructions(props: { value: Pass; guestOrigin?: string; ex
   const id = createUniqueId();
   const expires = new Date(props.expires!).toISOString();
   const guestOrigin = props.guestOrigin;
-  const { content } = guestInstructions(props.value, expires, guestOrigin);
+  const content = guestInstructions(props.value, expires, guestOrigin);
   const file = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
   let dialog!: HTMLDialogElement;
   onMount(() => {

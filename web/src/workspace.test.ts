@@ -1429,8 +1429,7 @@ it("builds a setup link from the configured origin and selected public host befo
 
 it("keeps the private invite separate from the setup URL and includes direct native instructions", () => {
   const guestOrigin = "https://relay.example:8443";
-  const { prompt, content } = guestInstructions(guestHandoff, issuedPass.expires, guestOrigin);
-  expect(prompt).toBeUndefined();
+  const content = guestInstructions(guestHandoff, issuedPass.expires, guestOrigin);
   expect(content).not.toMatch(/Muse prompt|Custom Connector/i);
   expect(content.split("\n")).toContain(guestOrigin + "/guest#" + issuedPass.host);
   expect(content).toContain(issuedPass.expires);
@@ -1452,8 +1451,7 @@ it("keeps the private invite separate from the setup URL and includes direct nat
 
 it("uses the owner origin only for a local test client", () => {
   vi.stubGlobal("location", { origin: "http://localhost:7777" });
-  const { prompt, content } = guestInstructions(guestHandoff, issuedPass.expires);
-  expect(prompt).toBeUndefined();
+  const content = guestInstructions(guestHandoff, issuedPass.expires);
   expect(content).toContain("local test only");
   expect(content).toContain("http://localhost:7777/api/guest/");
   expect(content).toContain("credential\n" + guestHandoff.secret + "\n");
