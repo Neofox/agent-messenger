@@ -1,5 +1,11 @@
 import { createPublicKey, verify } from "node:crypto";
 
+const day = 86_400;
+const skewMs = 30_000;
+const cooldownMs = 300_000;
+// Board timestamps and poll delays are seconds. Local deadlines are milliseconds.
+const initialState = { at: 0, until: 0, retryAt: 0, missAt: 0, recoverAt: 0, backoff: 0 };
+
 function onlyFields(value, fields) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.keys(value).every(field => fields.includes(field));
@@ -11,66 +17,92 @@ function encoded(value, bytes) {
     && Buffer.from(value, "base64url").toString("base64url") === value;
 }
 
-function verifyBoard(board, publicKey, lastAt, now) {
-  if (!onlyFields(board, ["at", "nonce", "proofs"])
-    || !Number.isSafeInteger(board.at) || board.at <= lastAt || Math.abs(now - board.at * 1000) > 30_000
-    || !encoded(board.nonce, 16) || !Array.isArray(board.proofs) || board.proofs.length !== 16
-    || !board.proofs.every(proof => encoded(proof, 64)) || new Set(board.proofs).size !== 16) return;
+function freshBoard(board, lastAt, now) {
+  return onlyFields(board, ["at", "nonce", "proofs"])
+    && Number.isSafeInteger(board.at) && board.at > lastAt && Math.abs(now - board.at * 1000) <= skewMs
+    && encoded(board.nonce, 16) && Array.isArray(board.proofs) && board.proofs.length === 16
+    && board.proofs.every(proof => encoded(proof, 64)) && new Set(board.proofs).size === 16;
+}
 
+function verifyBoard(board, publicKey, mode, end) {
   const key = createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "Ed25519", x: publicKey } });
-  const prefix = `relay-park-wake-v1|${board.at}|${board.nonce}|`;
+  const prefix = `relay-park-wake-v2|${board.at}|${board.nonce}|`;
   const signatures = board.proofs.map(proof => Buffer.from(proof, "base64url"));
   let match;
   for (const signal of ["pending", "quiet"]) {
-    const message = Buffer.from(prefix + signal);
+    const message = Buffer.from(`${prefix}${signal}|${mode}|${end}`);
     for (const signature of signatures) {
       if (!verify(null, message, key, signature)) continue;
-      if (match) return; // Each enrolled key must sign exactly one slot.
+      if (match) return; // Conflicting signals invalidate the board.
       match = signal;
     }
   }
-  return match;
+  return match ?? "missing";
 }
 
-function validState(state) {
-  const fields = ["at", "retryAt", "until", "misses"];
+function validState(state = {}) {
+  const fields = Object.keys(initialState);
   return onlyFields(state, fields) && (Object.keys(state).length === 0
-    || fields.every(field => Number.isSafeInteger(state[field]) && state[field] >= 0));
+    || (fields.every(field => Number.isSafeInteger(state[field]) && state[field] >= 0)
+      && [0, 10, 20, 40, 60].includes(state.backoff)));
 }
 
 function parseExpiry(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(value)) return NaN;
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) return NaN;
   const ms = Date.parse(value);
   // Date.parse normalizes impossible dates such as February 30.
-  if (!Number.isFinite(ms) || !value.startsWith(new Date(ms).toISOString().slice(0, 19))) return NaN;
-  return ms;
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().replace(".000Z", "Z") !== value) return NaN;
+  return ms / 1000;
 }
 
 // The hook supplies the lease and saved state independently of the public board.
-// Only timestamps and a miss counter ever leave the detector as state.
 export function detectWake(input, now = Date.now()) {
-  if (!onlyFields(input, ["publicKey", "expiresAt", "board", "state"]) || !validState(input.state ?? {})) {
-    return { decision: "stop", state: {} };
-  }
-  const { board, publicKey, expiresAt } = input;
-  const state = input.state ?? {};
-  const { at = 0, retryAt = 0, misses = 0 } = state;
-  const until = Math.min(parseExpiry(expiresAt), state.until ?? now + 86_400_000);
-  if (!encoded(publicKey, 32) || !(now < until) || misses >= 2) return { decision: "stop", state };
-  if (process.env.HATCH_HOOK_DRY_RUN === "1") return { decision: "silent", state };
+  if (!onlyFields(input, ["publicKey", "expiresAt", "autoReconnect", "board", "state"])
+    || !validState(input.state)) return { decision: "stop", state: {} };
 
-  const signal = verifyBoard(board, publicKey, at, now);
-  if (!signal) {
-    return {
-      decision: misses === 1 ? "stop" : "silent",
-      state: { at, retryAt, until, misses: misses + 1 },
-    };
+  const { board, publicKey, expiresAt, autoReconnect, state = {} } = input;
+  const expiry = parseExpiry(expiresAt);
+  const next = { ...initialState, ...state };
+  // A fixed lease may be shortened by local clock skew but cannot be extended.
+  if (!autoReconnect) next.until = Math.min(expiry * 1000, next.until || now + day * 1000);
+  if (!encoded(publicKey, 32) || typeof autoReconnect !== "boolean" || !Number.isFinite(expiry)
+    || !Number.isSafeInteger(now) || expiry * 1000 > now + day * 1000 + skewMs
+    || (!autoReconnect && now >= next.until)) return { decision: "stop", state };
+
+  if (process.env.HATCH_HOOK_DRY_RUN === "1") return { decision: "silent", state };
+  const silent = { decision: "silent", state: next };
+  if (board === null) {
+    next.backoff = Math.min(60, next.backoff ? next.backoff * 2 : 10);
+    return { decision: "silent", state: next, delaySeconds: next.backoff };
   }
-  // Only authenticated boards can advance the watermark or rearm delivery.
-  const next = { at: board.at, retryAt, until, misses: 0 };
+  if (!freshBoard(board, next.at, now) || board.at < expiry - day) return silent;
+
+  // Derive a candidate from the board time, even across many missed days.
+  // Do not advance the saved deadline until this exact window is authenticated.
+  let end = expiry;
+  if (board.at >= expiry) {
+    if (!autoReconnect) return silent;
+    end += (Math.floor((board.at - expiry) / day) + 1) * day;
+  }
+  if (now >= end * 1000) return silent;
+  const signal = verifyBoard(board, publicKey, autoReconnect ? "auto" : "once", end);
+  if (!signal || (signal === "missing" && board.at <= next.missAt)) return silent;
+
+  next.backoff = 0;
+  if (signal === "missing") {
+    // Unsigned timestamps can request a connector check, never suppress a valid proof.
+    const recover = next.missAt > 0 && now >= next.recoverAt;
+    next.missAt = board.at;
+    if (recover) next.recoverAt = now + cooldownMs;
+    return { decision: recover ? "recover" : "silent", state: next };
+  }
+
+  next.at = board.at;
+  if (autoReconnect) next.until = end * 1000;
+  next.missAt = 0;
   if (signal === "quiet") next.retryAt = 0;
-  else if (now >= retryAt) {
-    next.retryAt = now + 300_000;
+  else if (now >= next.retryAt) {
+    next.retryAt = now + cooldownMs;
     return { decision: "wake", state: next };
   }
   return { decision: "silent", state: next };
