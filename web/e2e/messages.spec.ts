@@ -72,11 +72,15 @@ test("requests and incoming messages need attention until explicitly marked", as
   await expect(page.getByRole("status")).toContainText("refreshed");
   await attention(page, 0, 1);
   const list = page.getByRole("list", { name: "Messages" });
-  await list.evaluate(el => el.scrollTop = 0);
+  const range = await list.evaluate(el => el.scrollHeight - el.clientHeight);
+  expect(range).toBeGreaterThan(1);
+  const middle = Math.floor(range / 2);
+  await list.evaluate((el, offset) => el.scrollTop = offset, middle);
+  await expect(list).toHaveJSProperty("scrollTop", middle);
   await mark.press("Enter");
   await expect(page.getByRole("status")).toContainText(/marked as read/i);
   await expect(page.getByRole("heading", { name: "Conversation", exact: true })).toBeFocused();
-  await expect(list).toHaveJSProperty("scrollTop", 0);
+  await expect(list).toHaveJSProperty("scrollTop", middle);
   await expect(mark).toHaveCount(0);
   await attention(page, 0, 0);
   await expect(editor(page)).toHaveValue("Keep this draft");
@@ -98,6 +102,51 @@ test("requests and incoming messages need attention until explicitly marked", as
   await attention(page, 0, 0);
   await expect(mark).toHaveCount(0);
 });
+
+test("releasing Space after a refresh cannot mark a later arrival", async ({ page, demo }) => {
+  await request(page, "First sketch");
+  await accept(page, "Sam");
+  const peer = await page.context().newPage();
+  await peer.goto(demo);
+  await button(peer, "Messages").click();
+  await editor(peer).fill("Later sketch");
+  const mark = button(page, "Mark as read for me");
+  await mark.focus();
+  await page.keyboard.down("Space");
+  await button(peer, "Send").click();
+  await expect(items(peer)).toHaveCount(2);
+  // Refresh without moving focus to the toolbar during the gesture.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(items(page)).toHaveCount(2);
+  await page.keyboard.up("Space");
+  await expect(button(page, "Refresh")).toBeEnabled();
+  await attention(page, 0, 2);
+  await expect(page.getByRole("heading", { name: "Conversation", exact: true })).toBeFocused();
+  await mark.press("Space");
+  await attention(page, 0, 0);
+});
+
+for (const focused of ["mark", "editor"]) {
+  test(`another tab clears the mark while the ${focused} has focus`, async ({ page, demo }) => {
+    await request(page, "A sketch");
+    await accept(page, "Sam");
+    const other = await page.context().newPage();
+    await other.goto(demo + "/?owner=sam");
+    await button(other, "Messages").click();
+    await button(page, "Reply").press("Enter");
+    await editor(page).fill("Keep this draft");
+    const mark = button(page, "Mark as read for me");
+    if (focused === "mark") await mark.focus();
+    await button(other, "Mark as read for me").press("Space");
+    await attention(other, 0, 0);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(mark).toHaveCount(0);
+    const title = page.getByRole("heading", { name: "Conversation", exact: true });
+    await expect(focused === "mark" ? title : editor(page)).toBeFocused();
+    await expect(editor(page)).toHaveValue("Keep this draft");
+    await expect(button(page, "Cancel reply")).toBeVisible();
+  });
+}
 
 test("the owner can mark a conversation when sending is off", async ({ page }) => {
   await request(page, "A drawing");

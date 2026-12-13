@@ -178,7 +178,9 @@ function Dashboard(props: {
     if (!result || result !== app.snapshot() || handoff()) return;
     // The snapshot must update even if the user has moved on during the request.
     // In that case keep their current view, search and keyboard focus intact.
-    const focusMoved = document.activeElement !== document.body && document.activeElement !== previousFocus;
+    const currentFocus = document.activeElement;
+    const restored = action.kind === "markRead" && currentFocus?.id === "conversation-title";
+    const focusMoved = !restored && currentFocus !== document.body && currentFocus !== previousFocus;
     const saved = !app.error();
     if (view !== app.view()) return;
     if (focusMoved) return saved;
@@ -190,8 +192,9 @@ function Dashboard(props: {
       if (action.kind === "send") {
         setMessage("Message added.");
         focus(document.querySelector("textarea") ? "textarea" : "#conversation-title");
+      } else if (action.kind === "markRead") {
+        setMessage("Marked as read for you.");
       } else {
-        if (action.kind === "markRead") setMessage("Marked as read for you.");
         if (action.kind === "disconnect") setMessage(before.thread.id === action.threadId ? "Muses disconnected." : "Conversation disconnected.");
         if (action.kind === "decline") setMessage("Request declined.");
         if (action.kind === "withdraw") setMessage("Request withdrawn.");

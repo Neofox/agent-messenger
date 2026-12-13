@@ -75,7 +75,7 @@ export function Profile(props: {
   const active = () => status() === "active";
   const pending = () => status() === "pending";
   const granted = () => permissions.filter(([scope]) => props.agent[scope]).length;
-  const listenHint = createUniqueId();
+  const permissionId = createUniqueId();
   return <article class={s.panel} aria-labelledby="profile-name">
     <img class={s.banner} src={scene} width={384} height={88} alt="" />
     <div class={s.profile}>
@@ -122,14 +122,14 @@ export function Profile(props: {
         </header>
         <For each={permissions}>{([scope, Icon, description]) => {
           const on = () => props.agent[scope];
-          const hint = () => scope === "listen" && comparisonCode(props.agent) ? listenHint : undefined;
+          const hint = () => scope !== "send" && comparisonCode(props.agent) ? permissionId + "-" + scope : undefined;
           const rotate = () => props.decide({ kind: "rotate", agentId: props.agent.id, scope });
           return <div class={s.permission}>
             <span class={s.scopeIcon}><Icon size={18} /></span>
             <div><strong>{display(scope)}</strong>
-              <small id={hint()}>{hint()
-                ? "The status command verifies this key. No notifications. Run inbox with the read key to check for messages."
-                : description}</small>
+              <small id={hint()}>{!hint() ? description : scope === "read"
+                ? "Read incoming messages. The client can also dismiss a queued message without fetching it first."
+                : "The status command verifies this key. No notifications. Run inbox with the read key to check for messages."}</small>
             </div>
             <Show when={active()} fallback={<span class={s.blocked}><LockKeyhole size={14} />Blocked</span>}>
               <button class={s.rotate} aria-haspopup="dialog" disabled={props.busy} onClick={rotate}

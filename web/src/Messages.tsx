@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch } from "solid-js";
 import { Check, MailOpen, Plus, Reply, Send, Unlink, X } from "lucide-solid";
 import { clientPattern, comparisonCode, type Agent, type ClientConversation, type ConversationAction, type DirectMessage, type Snapshot, type Thread } from "./api";
 import type { Decision } from "./Decision";
@@ -144,6 +144,7 @@ function Conversation(props: Props & {
   const id = createUniqueId();
   let editor!: HTMLTextAreaElement;
   let list!: HTMLOListElement;
+  let title!: HTMLHeadingElement;
 
   // The server supplies commit order. Keep the latest entry in view without
   // moving the entire page or stealing focus on a manual refresh.
@@ -166,10 +167,22 @@ function Conversation(props: Props & {
     }
   }
 
-  function markRead() {
-    if (props.busy || !active || !thread().ownerUnread) return;
-    const last = messages().findLast(message => message.from !== local);
-    if (last) void props.submit(props.snapshot, { kind: "markRead", threadId: thread().id, messageId: last.id });
+  // Keep a native gesture bound to the snapshot on which it started. A new
+  // target replaces the button, so releasing Space cannot mark a later arrival.
+  function markButton(before: Snapshot) {
+    const threadId = thread().id;
+    const messageId = messages().findLast(message => message.from !== local)?.id;
+    if (!messageId) return;
+    let button!: HTMLButtonElement;
+    onCleanup(() => {
+      if (document.activeElement === button) title.focus({ preventScroll: true });
+    });
+    return <button ref={button} class={m.mark} type="button" aria-disabled={props.busy}
+      onClick={() => {
+        if (!props.busy) void props.submit(before, { kind: "markRead", threadId, messageId });
+      }}>
+      <MailOpen size={16} aria-hidden="true" />Mark as read for me
+    </button>;
   }
 
   function review(kind: "accept" | "decline" | "withdraw") {
@@ -234,14 +247,10 @@ function Conversation(props: Props & {
     </section></Show>
     <section class={s.panel} aria-labelledby="conversation-title">
       <header class={m.heading}>
-        <h2 id="conversation-title" tabIndex={-1}>{props.contact ? "New contact" : titles[state]}</h2>
+        <h2 ref={title} id="conversation-title" tabIndex={-1}>{props.contact ? "New contact" : titles[state]}</h2>
         <Show when={active}>
           <span>{count()} of 50 messages</span>
-          <Show when={thread().ownerUnread}>
-            <button class={m.mark} type="button" aria-disabled={props.busy} onClick={markRead}>
-              <MailOpen size={16} aria-hidden="true" />Mark as read for me
-            </button>
-          </Show>
+          <Show when={thread().ownerUnread > 0 && props.snapshot} keyed>{markButton}</Show>
         </Show>
       </header>
       <Show when={!props.demo}>

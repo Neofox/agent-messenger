@@ -331,6 +331,8 @@ async function clientsFlow(setup: string) {
   });
   const client = { id: "cli_" + "0123456789abcdef".repeat(4), name, address, status: "pending",
     read: false, send: false, listen: false };
+  const dismissal = /dismiss.*without.*fetch/i;
+  await expect(page.getByRole("article").getByText(dismissal)).toHaveCount(0);
   snapshot.agents.push(client);
   snapshot.version++;
   await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));
@@ -358,6 +360,10 @@ async function clientsFlow(setup: string) {
   await expect(profile.getByText(polling)).toBeVisible();
   await expect(profile.getByRole("switch", { name: "Listen key" })).toHaveAccessibleDescription(polling);
   await expect(profile.getByText("Receive notifications")).toHaveCount(0);
+  stage = "terminal read";
+  await expect(profile.getByText(dismissal)).toBeVisible();
+  await expect(profile.getByRole("switch", { name: "Read key" })).toHaveAccessibleDescription(dismissal);
+  await expect(button(page, "Rotate read key")).toHaveAccessibleDescription(dismissal);
   stage = "replacement";
   await page.route("**/api/owners/alex/actions", route => {
     const action = route.request().postDataJSON();
