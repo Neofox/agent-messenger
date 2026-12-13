@@ -32,6 +32,7 @@ type inboxAlerts struct {
 	lifetime context.Context
 
 	mu          sync.Mutex
+	legacy      bool
 	subscribers int
 	cancel      context.CancelFunc
 }
@@ -45,7 +46,10 @@ func (a *inboxAlerts) read(ctx context.Context, _ *mcp.ReadResourceRequest) (*mc
 	if err != nil {
 		return nil, errAlerts
 	}
-	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{Text: string(data)}}}, nil
+	return &mcp.ReadResourceResult{
+		Cacheable: mcp.Cacheable{CacheScope: "private", TTLMs: 0},
+		Contents:  []*mcp.ResourceContents{{Text: string(data)}},
+	}, nil
 }
 
 // The SDK records the subscription only after SubscribeHandler returns.
@@ -68,37 +72,57 @@ func (a *inboxAlerts) send(next mcp.MethodHandler) mcp.MethodHandler {
 
 func (a *inboxAlerts) receive(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		// Successful initialize always negotiates a legacy connection, even
+		// if the requested version was newer. Per-request _meta can override
+		// ProtocolVersion(), so it cannot identify the connection's mode.
+		switch method {
+		case "initialize", "server/discover":
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if a.legacy && method == "server/discover" {
+				return nil, errAlerts
+			}
+			result, err := next(ctx, method, req)
+			if err == nil && method == "initialize" {
+				a.legacy = true
+			}
+			return result, err
+		case "resources/subscribe", "resources/unsubscribe", "subscriptions/listen":
+		default:
+			return next(ctx, method, req)
+		}
+		a.mu.Lock()
+		unlock := sync.OnceFunc(a.mu.Unlock)
+		defer unlock()
 		switch r := req.(type) {
 		case *mcp.SubscribeRequest:
-			if r.ProtocolVersion() >= "2026-07-28" || r.Params.URI != countsURI {
+			if !a.legacy || r.Params.URI != countsURI {
 				return nil, errAlerts
 			}
 		case *mcp.UnsubscribeRequest:
-			if r.ProtocolVersion() >= "2026-07-28" {
+			if !a.legacy {
 				return nil, errAlerts
 			}
-			a.mu.Lock()
-			defer a.mu.Unlock()
 			result, err := next(ctx, method, req)
 			if err == nil {
 				a.stop()
 			}
 			return result, err
 		case *mcp.SubscriptionsListenRequest:
+			version, _ := r.Params.Meta[mcp.MetaKeyProtocolVersion].(string)
+			if a.legacy || version != "2026-07-28" {
+				return nil, errAlerts
+			}
 			if r.Params.Notifications == nil || len(r.Params.Notifications.ResourceSubscriptions) == 0 {
+				unlock()
 				return next(ctx, method, req)
 			}
 			uris := r.Params.Notifications.ResourceSubscriptions
-			if r.Params.Meta[mcp.MetaKeyProtocolVersion] == nil || len(uris) != 1 || uris[0] != countsURI {
+			if len(uris) != 1 || uris[0] != countsURI {
 				return nil, errAlerts
 			}
-		default:
-			return next(ctx, method, req)
 		}
 
-		a.mu.Lock()
-		unlock := sync.OnceFunc(a.mu.Unlock)
-		defer unlock()
 		var baseline agentclient.Signal
 		if a.cancel == nil {
 			var err error

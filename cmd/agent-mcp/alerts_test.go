@@ -19,6 +19,8 @@ import (
 
 const testURI = "agent-messenger://inbox/counts"
 const resourceParams = `{"uri":"` + testURI + `"}`
+const modernMeta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"fixture","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}`
+const listenParams = `{` + modernMeta + `,"notifications":{"resourceSubscriptions":["` + testURI + `"]}}`
 
 func alertFixture(t *testing.T, handle func(http.ResponseWriter, *http.Request, string)) []string {
 	t.Helper()
@@ -43,18 +45,40 @@ func alertFixture(t *testing.T, handle func(http.ResponseWriter, *http.Request, 
 
 func launchAlerts(t *testing.T, args []string) *host {
 	t.Helper()
+	return launchLegacyAlerts(t, args, "2025-11-25")
+}
+
+func launchLegacyAlerts(t *testing.T, args []string, requested string) *host {
+	t.Helper()
 	h := launchHost(t, append(args, "-alerts"))
 	var init struct {
-		Capabilities struct {
+		ProtocolVersion string
+		Capabilities    struct {
 			Resources struct{ Subscribe, ListChanged bool }
 		}
 	}
-	h.request("initialize", `{"protocolVersion":"2025-11-25","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}`, &init)
-	if !init.Capabilities.Resources.Subscribe || init.Capabilities.Resources.ListChanged {
+	h.request("initialize", fmt.Sprintf(`{"protocolVersion":%q,"clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}`, requested), &init)
+	if init.ProtocolVersion != "2025-11-25" || !init.Capabilities.Resources.Subscribe || init.Capabilities.Resources.ListChanged {
 		t.Fatal("expected subscribable resources with a fixed list")
 	}
 	h.write(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	return h
+}
+
+func TestAlertsLegacyMode(t *testing.T) {
+	var calls atomic.Int32
+	args := alertFixture(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
+		calls.Add(1)
+		w.WriteHeader(403)
+	})
+	h := launchAlerts(t, args)
+	for _, v := range []string{`"2025-11-25"`, `true`, `""`, `"2026-07-28"`} {
+		h.request("subscriptions/listen", strings.Replace(listenParams, `"2026-07-28"`, v, 1), nil)
+	}
+	if calls.Load() != 0 {
+		t.Error("listen bypassed the legacy connection mode")
+	}
+	h.request("server/discover", "{"+modernMeta+"}", nil)
 }
 
 func TestAlertsDiscoveryAndRead(t *testing.T) {
@@ -90,9 +114,14 @@ func TestAlertsDiscoveryAndRead(t *testing.T) {
 		t.Fatal("unexpected dashboard request before explicit access")
 	}
 	var read struct {
-		Contents []struct{ URI, MIMEType, Text string }
+		CacheScope string
+		TTLMs      *int
+		Contents   []struct{ URI, MIMEType, Text string }
 	}
 	h.request("resources/read", resourceParams, &read)
+	if read.CacheScope != "private" || read.TTLMs == nil || *read.TTLMs != 0 {
+		t.Fatal("counts must be private and immediately stale")
+	}
 	if len(read.Contents) != 1 || read.Contents[0].URI != testURI || read.Contents[0].MIMEType != "application/json" || read.Contents[0].Text != `{"direct":23,"group":5}` {
 		t.Fatal("expected only counts as JSON text")
 	}
@@ -179,7 +208,7 @@ func TestAlertsLegacySubscription(t *testing.T) {
 }
 
 func TestAlertsCancel(t *testing.T) {
-	for _, how := range []string{"unsubscribe", "disconnect"} {
+	for _, how := range []string{"unsubscribe", "disconnect", "fallback"} {
 		t.Run(how, func(t *testing.T) {
 			started, cancelled := make(chan struct{}), make(chan struct{})
 			var calls atomic.Int32
@@ -199,7 +228,11 @@ func TestAlertsCancel(t *testing.T) {
 					t.Error("duplicate poller")
 				}
 			})
-			h := launchAlerts(t, args)
+			version := "2025-11-25"
+			if how == "fallback" {
+				version = "2026-07-28"
+			}
+			h := launchLegacyAlerts(t, args, version)
 			h.request("resources/subscribe", resourceParams, &struct{}{})
 			select {
 			case <-started:
@@ -222,7 +255,6 @@ func TestAlertsCancel(t *testing.T) {
 }
 
 func TestAlertsModernStreams(t *testing.T) {
-	const meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"fixture","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}`
 	update, waiting, cancelled := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
 	args := alertFixture(t, func(w http.ResponseWriter, r *http.Request, body string) {
@@ -254,18 +286,17 @@ func TestAlertsModernStreams(t *testing.T) {
 		}
 	})
 	h := launchHost(t, append(args, "-alerts"))
-	h.request("server/discover", "{"+meta+"}", &struct{}{})
-	listen := `{` + meta + `,"notifications":{"resourceSubscriptions":["` + testURI + `"]}}`
-	h.request("subscriptions/listen", strings.Replace(listen, testURI, marker, 1), nil)
+	h.request("server/discover", "{"+modernMeta+"}", &struct{}{})
+	h.request("subscriptions/listen", strings.Replace(listenParams, testURI, marker, 1), nil)
 	if calls.Load() != 0 {
 		t.Fatal("discovery or invalid subscription started a watch")
 	}
-	h.request("subscriptions/listen", listen, nil)
+	h.request("subscriptions/listen", listenParams, nil)
 	if calls.Load() != 1 {
 		t.Fatal("expected denied baseline")
 	}
 	for _, id := range []int{4, 5} {
-		h.write(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"subscriptions/listen","params":%s}`, id, listen))
+		h.write(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"subscriptions/listen","params":%s}`, id, listenParams))
 		var ack struct {
 			Method string
 			Params struct {
@@ -276,11 +307,17 @@ func TestAlertsModernStreams(t *testing.T) {
 			t.Fatal("missing subscription acknowledgement")
 		}
 	}
-	// A legacy request without the per-request protocol metadata must
-	// not replace or remove the SDK's two active listen streams.
+	// A legacy request must not replace or remove the SDK's active
+	// streams, even if the request claims an older protocol version.
 	h.id = 5
-	h.request("resources/unsubscribe", resourceParams, nil)
-	h.request("resources/subscribe", resourceParams, nil)
+	h.request("initialize", `{"protocolVersion":"2025-11-25","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}`, nil)
+	for _, params := range []string{resourceParams, `{"uri":"` + testURI + `","_meta":{"io.modelcontextprotocol/protocolVersion":"2025-11-25"}}`} {
+		h.request("resources/unsubscribe", params, nil)
+		h.request("resources/subscribe", params, nil)
+	}
+	for _, v := range []string{`"2025-11-25"`, `true`, `""`} {
+		h.request("subscriptions/listen", strings.Replace(listenParams, `"2026-07-28"`, v, 1), nil)
+	}
 	cancel := func(id int) {
 		t.Helper()
 		h.write(fmt.Sprintf(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%d}}`, id))
@@ -288,7 +325,7 @@ func TestAlertsModernStreams(t *testing.T) {
 	// Cancellation is a notification and the SDK drops the cancelled
 	// stream's response. Round trip another request before changing state.
 	cancel(4)
-	h.request("server/discover", "{"+meta+"}", &struct{}{})
+	h.request("server/discover", "{"+modernMeta+"}", &struct{}{})
 	close(update)
 	expectUpdate(h, 5)
 	select {
