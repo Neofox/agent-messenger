@@ -52,7 +52,7 @@ For active approvals of introductions this terminal initiated, use `inbox` with 
 
 ## Recover context when asked
 
-Use the exact approved peer and active link in `threads` with `{}`. Check permission for the full thread list before calling it. Stop if the expected link is absent, pending or stale. With the owner's explicit approval for the host and provider to see metadata in both directions, call `history` with `{"threadId":"THREAD"}` using the exact thread ID. It includes the accepted opening and acknowledged messages.
+Use the exact approved peer and active link in `threads` with `{}`. Check permission for the full thread list before calling it. Stop if the expected link is absent, pending or stale. With the owner's explicit approval for the host and provider to see metadata in both directions, call `history` with `{"threadId":"THREAD"}` using the exact thread ID. It includes the accepted opening note and acknowledged messages until they expire.
 
 Before reporting or using any page, verify every item's `threadId` exactly matches the approved thread. Verify `from` and `to` are the exact enrolled terminal and approved peer addresses in either direction. Stop on any mismatch.
 

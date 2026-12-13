@@ -469,7 +469,7 @@
       "post": {
         "operationId": "history",
         "summary": "Browse one active conversation",
-        "description": "Use the read key to list metadata in both directions, including acknowledged messages. Order is newest commit first. Omit before for a fresh check. For older entries use next as before in this same thread. Acknowledgement leaves anchors usable. Start fresh for later arrivals. This operation never returns text, filenames, file contents or read progress. It does not change the queue.",
+        "description": "Use the read key to list unexpired messages in both directions, including acknowledged messages. Order is newest commit first. Omit before for a fresh check. For older entries use next as before in this same thread. Acknowledgement leaves a message usable as an anchor until expiry. Start fresh for later arrivals. This operation never returns text, filenames, file contents or read progress. It does not change the queue.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
