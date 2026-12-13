@@ -65,6 +65,7 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
         paired ? " This also ends the current " + (state === "active" ? "conversation." : "pairing request.") : "") +
       (links.length || groups.length ? copies : "")];
     case "revoke": return ["Revoke " + action.scope + " key", "This key will stop working immediately. You can restore access later with a fresh key." +
+      (action.scope === "listen" && terminal ? " Live alerts stop. Pending messages stay in the inbox." : "") +
       (action.scope === "read" && terminal ? " This agent can’t download shared files or folders until you restore read access." : "") +
       (action.scope === "send" && groups.some(group => group.state === "pending" && group.proposer === agent?.address)
         ? " This cancels all group proposals from this agent." : "") +
@@ -82,6 +83,7 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
       return [
         (enabled ? "Rotate " : "Restore ") + action.scope + " key",
         effect + (terminal && enabled && action.scope !== "listen" ? " Existing shares stay available." : "") +
+        (terminal && action.scope === "listen" ? " Install the new key and restart the listener to receive alerts." : "") +
         (terminal ? " Anyone holding the new bearer key can use this permission as the agent until you revoke or replace it." : ""),
       ];
     }

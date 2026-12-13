@@ -53,7 +53,7 @@ func TestClientContract(t *testing.T) {
 		"history": {"read"}, "sent": {"read"},
 		"groups": {"read"}, "group-start": {"send"}, "group-send": {"send"},
 		"group-inbox": {"read"}, "group-history": {"read"}, "group-read": {"read"}, "group-ack": {"read"},
-		"start": {"send"}, "threads": {"read"},
+		"start": {"send"}, "threads": {"read"}, "counts": {"read"}, "wait": {"listen"},
 		"claim": {}, "identity": {"read", "send", "listen"},
 		"inbox": {"read"}, "read": {"read"}, "ack": {"read"}, "send": {"send"},
 	}
@@ -249,7 +249,11 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			if !ok || len(addresses) == 0 || field["type"] != "array" || field["uniqueItems"] != true || !reflect.DeepEqual(address, contractAt(t, doc, "components", "schemas", "Address")) {
 				t.Fatal("expected unique address array")
 			}
-		case name == "remaining" || name == "unread":
+		case name == "pending":
+			if _, ok := value.(bool); !ok || field["type"] != "boolean" {
+				t.Fatal("expected pending indicator")
+			}
+		case name == "remaining" || name == "unread" || name == "direct" || name == "group":
 			n, ok := value.(float64)
 			if !ok || n < 0 || float64(int(n)) != n || field["type"] != "integer" || field["minimum"] != float64(0) {
 				t.Fatal("expected a nonnegative integer count")
@@ -339,6 +343,8 @@ func contractExchange(t *testing.T, h handler) func(*http.Request) contractObjec
 		requestSchema := clientContractSchema(t, doc, contractAt(t, op, "requestBody"))
 		var optionalRequest, optionalResponse []string
 		switch r.URL.Path {
+		case "/api/client/wait":
+			optionalRequest = []string{"cursor"}
 		case "/api/client/group-inbox":
 			optionalRequest, optionalResponse = []string{"after"}, []string{"next"}
 		case "/api/client/history", "/api/client/group-history":

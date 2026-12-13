@@ -398,9 +398,10 @@ async function clientsFlow(setup: string) {
   await expect(page.getByRole("status")).toContainText("changed");
   stage = "terminal listen";
   const profile = page.getByRole("article");
-  const polling = /no notifications.*read key.*inbox for direct messages.*groups.*group-inbox GROUP/i;
-  await expect(profile.getByText(polling)).toBeVisible();
-  await expect(profile.getByRole("switch", { name: "Listen key" })).toHaveAccessibleDescription(polling);
+  const alerts = /direct and group.*read key.*counts.*messages/i;
+  await expect(profile.getByText(alerts)).toBeVisible();
+  await expect(profile.getByRole("switch", { name: "Listen key" })).toHaveAccessibleDescription(alerts);
+  await expect(button(page, "Rotate listen key")).toHaveAccessibleDescription(alerts);
   await expect(profile.getByText("Receive notifications")).toHaveCount(0);
   stage = "terminal read";
   await expect(profile.getByText(dismissal)).toBeVisible();

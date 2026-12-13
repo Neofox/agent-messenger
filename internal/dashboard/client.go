@@ -49,7 +49,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch route {
-	case "claim", "identity", "start", "threads", "inbox", "history", "sent", "read", "ack", "send", "share", "shares", "fetch", "unshare",
+	case "claim", "identity", "counts", "wait", "start", "threads", "inbox", "history", "sent", "read", "ack", "send", "share", "shares", "fetch", "unshare",
 		"groups", "group-start", "group-send", "group-inbox", "group-history", "group-read", "group-ack",
 		"group-share", "group-shares", "group-fetch", "group-unshare":
 	default:
@@ -117,6 +117,9 @@ type clientCommand struct {
 	identity struct {
 		Scope string `json:"scope"`
 	}
+	wait *struct {
+		Cursor string `json:"cursor"`
+	}
 	inbox *struct {
 		View  string `json:"view"`
 		After string `json:"after"`
@@ -175,7 +178,9 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 			c.inbox.View = "all"
 		}
 		return inbox.ValidView(c.inbox.View) && (c.inbox.After == "" || canonicalBase64(c.inbox.After, 16))
-	case "threads", "groups":
+	case "wait":
+		return decode(&c.wait) && c.wait != nil && (c.wait.Cursor == "" || canonicalBase64(c.wait.Cursor, 32))
+	case "counts", "threads", "groups":
 		var empty *struct{}
 		return decode(&empty) && empty != nil
 	case "group-share":
@@ -291,8 +296,25 @@ type clientLink struct {
 }
 
 func (s *Service) runClient(ctx context.Context, token string, c clientCommand) (any, error) {
+	if c.route == "wait" {
+		return s.waitInbox(ctx, token, c.wait.Cursor)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	result, err := s.runClientLocked(ctx, token, c)
+	if err == nil {
+		switch c.route {
+		case "send", "share", "ack", "group-send", "group-share", "group-ack":
+			s.notifyInboxLocked()
+		}
+	}
+	return result, err
+}
+
+func (s *Service) runClientLocked(ctx context.Context, token string, c clientCommand) (any, error) {
+	if c.route == "counts" {
+		return s.registry.InboxCounts(ctx, token)
+	}
 	if c.route == "claim" {
 		agent, err := s.registry.ClaimClient(ctx, c.claim.Invitation, c.claim.Address, c.digests())
 		if err != nil {

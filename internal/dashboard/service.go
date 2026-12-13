@@ -124,11 +124,12 @@ func (a Action) valid(persistent bool) bool {
 
 // Service serializes all registry access for the two simulated owners.
 type Service struct {
-	persistent bool
-	mu         sync.Mutex
-	registry   *identity.Registry
-	tokens     map[string]string
-	muses      map[string]*muse
+	persistent   bool
+	mu           sync.Mutex
+	inboxChanged chan struct{}
+	registry     *identity.Registry
+	tokens       map[string]string
+	muses        map[string]*muse
 }
 
 func bootstrapService(ctx context.Context, registry *identity.Registry) (*Service, error) {
@@ -345,6 +346,8 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 	if err != nil {
 		return Snapshot{}, err
 	}
+	// Owner decisions can release held notes, hide queues or revoke a key.
+	s.notifyInboxLocked()
 	local := s.muses[owner]
 	if local != nil && action.AgentID == local.id && (action.Kind == "disable" || action.Scope == "send") {
 		// Only a successful rotation supplies a replacement. Revoke and disable clear it.
