@@ -3,7 +3,7 @@
   "info": {
     "title": "Local terminal client",
     "version": "1.2.0",
-    "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
+    "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
     {
@@ -22,7 +22,7 @@
       "post": {
         "operationId": "claim",
         "summary": "Claim an invitation",
-        "description": "Omit Authorization entirely. Prepare and protect three distinct, independent random 32-byte keys before claiming. For each scope, encode the key as canonical unpadded base64url, hash the ASCII bytes of that encoded string with SHA-256 and encode the digest the same way. Send only the three distinct digests and the exact invited address and invitation. The owner must separately compare and approve the pending client. An address mismatch leaves the invitation intact. If the response is lost, check the saved identity with the owner before taking further action.",
+        "description": "Omit Authorization entirely. Prepare and protect three distinct, independent random 32-byte keys before claiming. For each scope, encode the key as canonical unpadded base64url, hash the ASCII bytes of that encoded string with SHA-256 and encode the digest the same way. Send only the three distinct digests and the exact invited address and invitation. The owner must separately compare the pending client and choose its permanent project at approval. Clients cannot supply a project. An address mismatch leaves the invitation intact. If the response is lost, check the saved identity with the owner before taking further action.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [],
         "x-scopes": [],
@@ -77,7 +77,7 @@
       "post": {
         "operationId": "start",
         "summary": "Propose a conversation with one terminal",
-        "description": "Use the exact address of a distinct, approved terminal under either owner. The sender's owner must allow the held first note. Across owners, the receiving owner must then accept. An identical retry with the same peer, key and body recovers the open thread and its current state. Rejected peers, conflicting starts, changed retries and retries after closure receive the same denial. Do not retry automatically.",
+        "description": "Use the exact address of another approved terminal in the same active project. Private projects require the same owner. Across owners both terminals must be in Household. A new start denied by project policy stores no note. The sender's owner must allow the held first note. Across owners, the receiving owner must then accept. An identical retry with the same peer, key and body recovers the open thread and its current state. Rejected peers, conflicting starts, changed retries and retries after closure receive the same denial. Do not retry automatically.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -105,7 +105,7 @@
       "post": {
         "operationId": "threads",
         "summary": "List open contacts",
-        "description": "Poll with an empty object. Includes pending starts made by this terminal and all its active contacts, including historical Muse links. No held notes, read state or reasons for closure.",
+        "description": "Poll with an empty object. Includes pending starts made by this terminal and all its active contacts, including any still-open historical Muse links in Household. No held notes, read state or reasons for closure.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
@@ -270,7 +270,7 @@
         "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } }
       },
       "Forbidden": {
-        "description": "Wrong Host, missing or invalid client marker, browser or owner headers, Authorization on claim, or a denied operation. Denials include expired invitations, address mismatches, reserved credentials, inactive or wrong-scope grants, inaccessible identifiers, a full thread or a changed retry. The handler can parse a nonempty but noncanonical address, thread ID, message ID or reply target and then deny it here.",
+        "description": "Wrong Host, missing or invalid client marker, browser or owner headers, Authorization on claim, or a denied operation. Denials include expired invitations, address mismatches, reserved credentials, inactive or wrong-scope grants, ineligible projects, inaccessible identifiers, a full thread or a changed retry. The handler can parse a nonempty but noncanonical address, thread ID, message ID or reply target and then deny it here.",
         "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } }
       },
       "NotFound": {

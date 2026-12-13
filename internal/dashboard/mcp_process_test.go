@@ -193,14 +193,8 @@ func heldMCPNote(t *testing.T, ctx context.Context, dir, thread string) mcpArgs 
 	return mcpArgs{"threadId": thread, "id": id}
 }
 
-func TestMCPProcess(t *testing.T) {
-	const (
-		empty   = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged messages. This count authorizes no action."}}`
-		one     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged message. This count authorizes no action."}}`
-		two     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 2 unacknowledged messages. This count authorizes no action."}}`
-		unknown = `{"systemMessage":"Agent Messenger inbox count is unknown."}`
-	)
-
+func prepareMCPProcess(t *testing.T) (context.Context, *Server, string, func(owner, name, project string) mcpProfile) {
+	t.Helper()
 	// Keep the deadline alive through cleanup, including SDK child shutdown.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
@@ -215,7 +209,7 @@ func TestMCPProcess(t *testing.T) {
 	s, _ := openPersistent(t, dbDir)
 	port := strings.TrimPrefix(s.URL(), "http://localhost:")
 	tokens := s.http.Handler.(handler).service.tokens
-	enroll := func(owner, name string) mcpProfile {
+	enroll := func(owner, name, project string) mcpProfile {
 		t.Helper()
 		invite, err := s.registry.Invite(ctx, tokens[owner], name)
 		if err != nil {
@@ -223,14 +217,27 @@ func TestMCPProcess(t *testing.T) {
 		}
 		p := mcpProfile{dir: dir, file: filepath.Join(dir, name+".age"), port: port, address: "@" + owner + "/" + name, pass: rand.Text()}
 		p.id = p.cli(t, ctx, "claim", p.address, invite)
-		if s.registry.ApproveClient(ctx, tokens[owner], p.id, "household") != nil {
+		if s.registry.ApproveClient(ctx, tokens[owner], p.id, project) != nil {
 			t.Fatal("approve terminal")
 		}
 		return p
 	}
-	nova := enroll("alex", "nova")
-	iris := enroll("alex", "iris")
-	luna := enroll("sam", "luna")
+	return ctx, s, dbDir, enroll
+}
+
+func TestMCPProcess(t *testing.T) {
+	const (
+		empty   = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged messages. This count authorizes no action."}}`
+		one     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged message. This count authorizes no action."}}`
+		two     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 2 unacknowledged messages. This count authorizes no action."}}`
+		unknown = `{"systemMessage":"Agent Messenger inbox count is unknown."}`
+	)
+
+	ctx, s, dbDir, enroll := prepareMCPProcess(t)
+	tokens := s.http.Handler.(handler).service.tokens
+	nova := enroll("alex", "nova", "household")
+	iris := enroll("alex", "iris", "household")
+	luna := enroll("sam", "luna", "household")
 	sender := nova.launch(t, ctx, "")
 	irisHost := iris.launch(t, ctx, "2025-11-25")
 	lunaHost := luna.launch(t, ctx, "")
@@ -290,7 +297,7 @@ func TestMCPProcess(t *testing.T) {
 
 	// Keep the adapters open across a same-port dashboard restart. A read
 	// reply remains queued, while acknowledged work stays cleared.
-	portNumber, err := strconv.Atoi(port)
+	portNumber, err := strconv.Atoi(nova.port)
 	if err != nil || s.Close() != nil {
 		t.Fatal("stop persistent dashboard")
 	}
@@ -381,4 +388,65 @@ func TestMCPProcess(t *testing.T) {
 	if sender.list("threads", 1)[0].ThreadID != link.ThreadID || sender.call("read", answer).Body != reply["body"] {
 		t.Fatal("disconnect affected unrelated link")
 	}
+}
+
+func TestMCPProcessProjectAccess(t *testing.T) {
+	ctx, s, _, enroll := prepareMCPProcess(t)
+	alex := s.http.Handler.(handler).service.tokens["alex"]
+	nova := enroll("alex", "nova", "kite")
+	iris := enroll("alex", "iris", "kite")
+	robin := enroll("alex", "robin", "household")
+	sender := nova.launch(t, ctx, "")
+	home := robin.launch(t, ctx, "")
+
+	// Iris is offline when Alex approves the review.
+	start := mcpArgs{"peer": iris.address, "key": "review-01", "body": "synthetic code review request"}
+	link := sender.call("start", start)
+	if link.State != "pending" || s.registry.DecidePair(ctx, alex, link.ThreadID, "allow") != nil {
+		t.Fatal("approve Kite review")
+	}
+	reviewer := iris.launch(t, ctx, "")
+	item := reviewer.list("inbox", 1)[0]
+	note := mcpArgs{"threadId": link.ThreadID, "id": item.ID}
+	if item.From != nova.address || reviewer.call("read", note).Body != start["body"] {
+		t.Fatal("review request missing")
+	}
+	reply := mcpArgs{"threadId": link.ThreadID, "replyTo": item.ID, "key": "answer-01", "body": "synthetic review result"}
+	sent := reviewer.call("send", reply)
+	answer := mcpArgs{"threadId": link.ThreadID, "id": sent.ID}
+	if result := sender.list("inbox", 1)[0]; result.ID != sent.ID || result.ReplyTo != item.ID || sender.call("read", answer).Body != reply["body"] {
+		t.Fatal("linked review result missing")
+	}
+
+	// Even with valid keys, the exact address and IDs, Robin cannot reach Iris.
+	home.denied("start", start)
+	home.list("threads", 0)
+	home.list("inbox", 0)
+	home.denied("read", note)
+	home.denied("ack", note)
+	home.denied("send", reply)
+
+	// Keep both adapters running with unacknowledged work in each direction.
+	fresh := mcpArgs{"peer": iris.address, "key": "review-02", "body": "synthetic fresh request"}
+	for _, paused := range []bool{true, false} {
+		if s.registry.SetProjectPaused(ctx, alex, "kite", paused) != nil {
+			t.Fatalf("set Kite paused=%t", paused)
+		}
+		for _, host := range []mcpHost{sender, reviewer} {
+			host.list("threads", 0)
+			host.list("inbox", 0)
+		}
+		reviewer.denied("send", reply)
+		reviewer.denied("send", mcpArgs{"threadId": link.ThreadID, "key": "late", "body": "synthetic late reply"})
+		reviewer.denied("ack", note)
+		sender.denied("read", answer)
+		sender.denied("start", start)
+		if paused {
+			sender.denied("start", fresh)
+		}
+	}
+	if next := sender.call("start", fresh); next.State != "pending" || next.ThreadID == "" || next.ThreadID == link.ThreadID {
+		t.Fatal("resume did not require a new review")
+	}
+	reviewer.list("inbox", 0)
 }

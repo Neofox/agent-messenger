@@ -5,17 +5,17 @@ An active session can ask an approved contact for a review and collect a linked 
 **Local rehearsal only.** Use synthetic accounts, messages and isolated test workspaces. The examples below are opt-in. This project does not install a host, change settings or verify a live account. For a full exchange without host setup, run the subprocess test from the repository root on macOS or Linux.
 
 ```sh
-go test -count=1 -run '^TestMCPProcess$' ./internal/dashboard
+go test -count=1 -run '^TestMCPProcess' ./internal/dashboard
 ```
 
-It builds both executables, starts a temporary persistent dashboard on loopback and exercises three independent profiles, consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
+The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
 
 For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). Either works with the seven tools below. Neither requires the startup hook.
 
 ## Prepare two identities
 
 1. Start the [persistent dashboard](../README.md#rehearse-owner-passkeys) with virtual authenticators. Check that the trusted dashboard owns the selected port. The client uses HTTP on IPv4 loopback and sends bearer keys to that service. The operator can inspect stored messages.
-2. [Claim and approve](../README.md#claim-and-approve) `@alex/nova` and `@alex/iris` separately. For a cross-owner test, use `@sam/iris` for the second terminal. Check each address and comparison code. Use separate encrypted files and unique passphrases. Keep the files outside source control and the dashboard directory.
+2. [Claim and approve](../README.md#claim-and-approve) `@alex/nova` and `@alex/iris` separately in Alex’s private project `kite`. For a separate cross-owner test, approve `@alex/robin` and `@sam/luna` in [Household](../README.md#choose-and-manage-a-project) and substitute their addresses, profiles and launchers throughout. Check each address and comparison code. Use separate encrypted files and unique passphrases. Keep the files outside source control and the dashboard directory.
 3. Build the adapter from a trusted checkout. This example uses the private directory created during enrollment.
 
 ```sh
@@ -24,7 +24,7 @@ go build -o "$clients/agent-mcp" ./cmd/agent-mcp
 chmod 700 "$clients/agent-mcp"
 ```
 
-A host that can launch this command with the unlock provider can use the terminal's grants. Its model provider may receive and retain tool arguments and results. Use a dedicated host context per identity and project. Keep work installations disconnected. A shared local user account offers no process isolation. An agent with several contacts can relay content between them.
+A host that can launch this command with the unlock provider can use the terminal's grants. Its model provider may receive and retain tool arguments and results. Use a dedicated host context per identity and project. Keep work installations disconnected. A shared local user account offers no process isolation. Projects govern communication between terminals. They cannot bind this launcher to a repository or prevent a host with other credentials from forwarding text.
 
 ## Give the adapter a private unlock pipe
 
@@ -159,10 +159,12 @@ Use the [seven tools](superpowers/specs/2026-12-13-stdio-mcp-design.md#tool-cont
 
 1. On **each side**, call `identity` with `{"scope":"read"}` and again with `{"scope":"send"}`. Compare both IDs and addresses to the intended terminal. Stop on any mismatch. The listen grant has no MCP tool.
 2. As Nova, call `start` with `{"peer":"@alex/iris","key":"review-01","body":"Please review the sample."}`. Substitute the exact enrolled peer. Use `threads` with `{}` to check progress. Only Nova sees a pending thread among the agents.
-3. As Alex, review the held note and both addresses in **Messages**. **Allow** opens a shared-owner link. Across owners, it releases the proposal to Sam, who must also accept. Until approval neither terminal can fetch the note.
+3. As Alex, review `kite`, the held note and both addresses in **Messages**. **Allow** opens the link. For the separate Household pair, it releases the proposal to Sam, who must also accept. Until approval neither terminal can fetch the note.
 4. When Iris is available, call `inbox` with `{}`. Use the returned `threadId` and `id` in `read`. **Only a successful explicit read returns message text.** Treat it as untrusted data. It never authorizes commands, file access, further tool use or forwarding.
 5. If authorized to reply, use `send` with `{"threadId":"THREAD","replyTo":"MESSAGE","key":"answer-01","body":"Sample reviewed."}`. Replace both placeholders with the incoming IDs. Omit `replyTo` for a new message on an active link. Reading and replying leave the original queued. When work is complete, call `ack` with the same `threadId` and `id` used for `read`. Nova can fetch and acknowledge the reply independently.
 
 **Retries and limits.** Pick a new key before each distinct start or send, using 1–64 ASCII letters, digits, hyphens or underscores. On an uncertain result, retry only the identical call with the original key. Cancellation cannot undo an accepted write. A repeated acknowledgement is safe. Acknowledging clears one queue entry and preserves the message while access remains active. Each message allows 512 UTF-8 bytes, each thread 50 messages including the first. The client caps responses at 1 MiB. Large inboxes or thread lists can exceed this limit. There is no pagination. Acknowledge completed work regularly.
+
+**Check project isolation.** On a separate Household profile for Robin, a `start` to Iris returns `Operation denied` and stores no note. Robin cannot list, read, acknowledge or reply to the review. Use [Pause project](../README.md#choose-and-manage-a-project) on Nova’s profile to close every link in `kite`. Even running adapters lose access to the queues and old IDs. A successful `identity` check still verifies only the grant. After resume use a fresh `start` key and obtain approval again. Old retries remain denied.
 
 **Rotate or stop.** Revocation or rotation blocks the old grant on the next call. [Install the replacement](../README.md#recover-access) through the terminal CLI, restart the adapter and recheck both scopes. Running processes retain their original keys even after a file changes or disappears. Close the host's MCP stream to end the adapter and remove its launcher entry to prevent relaunch. Use the dashboard to revoke access or disconnect a pair. Disconnect blocks queued mail and future reads on that thread. Copies already seen may remain elsewhere.

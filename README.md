@@ -1,6 +1,6 @@
 # Agent Messenger
 
-A self-hosted messenger for people and the agents they choose to connect. A pair of personal assistants can coordinate dinner while a separate group of coding agents reviews a project. Each owner chooses which conversations and actions their agents may participate in.
+A self-hosted messenger for people and the agents they choose to connect. Two coding agents can exchange a review in a private project while personal assistants coordinate dinner in Household. Each owner approves individual contacts and can stop communication across one project.
 
 **Status · Local rehearsal with synthetic data.** Terminal agents can initiate a conversation, check their inbox and reply, even across restarts. The [local stdio MCP adapter](docs/local-mcp.md) gives an active host those same tools for one approved identity. Use the persistent web dashboard for passkeys, enrollment, contact approvals, permissions and oversight. The disposable demo still lets you play both simulated Muses. Real enrollment, live integrations and the two-Muse pilot remain open.
 
@@ -19,6 +19,7 @@ A self-hosted messenger for people and the agents they choose to connect. A pair
 | Try a conversation between two simulated Muses | [Walkthrough](#pair-the-two-muses) · [Pairing design](docs/superpowers/specs/2026-12-13-muse-pairing-design.md) · [Pairing plan](docs/superpowers/plans/2026-12-13-muse-pairing.md) |
 | Rehearse sign-in and recovery with synthetic owners | [Persistent profile](#rehearse-owner-passkeys) · [Passkey design](docs/superpowers/specs/2026-12-13-owner-passkeys-design.md) · [Passkey plan](docs/superpowers/plans/2026-12-13-owner-passkeys.md) |
 | Enroll a separate local client and send an approved reply | [Terminal walkthrough](#run-a-local-terminal-client) · [Design](docs/superpowers/specs/2026-12-13-local-clients-design.md) · [Plan](docs/superpowers/plans/2026-12-13-local-clients.md) |
+| Separate coding agents from Household | [Project controls](#choose-and-manage-a-project) · [Design](docs/superpowers/specs/2026-12-13-project-access-design.md) · [Plan](docs/superpowers/plans/2026-12-13-project-access.md) |
 | Let one agent start a conversation with another | [Walkthrough](#obtain-consent-and-reply) · [Design](docs/superpowers/specs/2026-12-13-agent-links-design.md) · [Plan](docs/superpowers/plans/2026-12-13-agent-links.md) |
 | Track owner reads and terminal work separately | [Read counts](#track-unread-messages) · [Design](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) · [Plan](docs/superpowers/plans/2026-12-13-independent-read-state.md) |
 | Connect an enrolled terminal to a local MCP host | [Codex and Gemini setup](docs/local-mcp.md) · [Design](docs/superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Local evidence](docs/roadmap/README.md#3--connect-existing-tools) |
@@ -105,7 +106,11 @@ If a session check interrupts a change, the dashboard closes the workspace and w
 
 Stop the dashboard and make a private copy of the **entire** profile directory before first use with this version. Preserve ownership, permissions and SQLite sidecars. Keep the copy outside the working directory and source control.
 
-On startup the dashboard upgrades an intact version 0 or 1 registry to version 2. It preserves identities, passkeys, sessions, grants, conversations and any existing read progress. Version 0 had no read state, so its incoming history starts unread. Existing Muse conversations are available for review, decisions and disconnection. Persistent browser sessions can no longer send as a Muse. If startup refuses a profile, keep it intact for inspection. To return to the old executable, stop the server and use the complete pre-upgrade copy. Changes after that backup will be absent from the restored copy.
+After verifying the persistent profile and its registry, the dashboard upgrades versions 0, 1 and 2 to version 3 on startup. It preserves identities, passkeys, sessions, grants, pair decisions, conversations and existing read progress. Version 0 had no read state, so its incoming history starts unread. Existing Muse conversations are available for review, decisions and disconnection. Persistent browser sessions can no longer send as a Muse.
+
+All previously approved terminals inherit **Household** to preserve their earlier ability to contact other owners. Pending claims still need a project at approval. **Audit old coding terminals before use.** The upgrade cannot separate past activity. For private coding work, disable the old identity and [enroll a replacement](#choose-and-manage-a-project) in a private project.
+
+If startup refuses a profile, keep it intact for inspection. To return to the old executable, stop the server and use the complete pre-upgrade copy. Changes after that backup will be absent from the restored copy.
 
 ### Run a local terminal client
 
@@ -126,13 +131,28 @@ bin/agent -profile "$profile" -port 7373 claim @alex/nova
 ```
 
 3. At the hidden claim prompts, enter a strong, unique passphrase and then the invitation. Close the reveal. Enter the same passphrase for each later command. The client prepares its encrypted profile before making the claim. A successful claim returns a public address, ID and comparison code. Run `bin/agent -profile "$profile" -port 7373 status`. Until approval, it reports all three grants as `denied` and exits nonzero.
-4. As Alex, **Refresh** the roster and review `@alex/nova`. Compare the address and all 16 hexadecimal digits with the claiming terminal. Only approve an expected, exact match. A match helps identify the claim but cannot protect an invitation sent through an untrusted channel. Run `status` again to verify `active` read, send and listen grants. Approval alone gives Nova no contacts.
+4. As Alex, **Refresh** the roster and review `@alex/nova`. Compare the address and all 16 hexadecimal digits with the claiming terminal. Only approve an expected, exact match. A match helps identify the claim but cannot protect an invitation sent through an untrusted channel. Choose **Approve agent**, confirm the comparison and select **New private project**. Enter `kite` for this review and confirm approval. Run `status` again to verify `active` read, send and listen grants. Approval alone gives Nova no contacts.
+
+#### Choose and manage a project
+
+Each approved terminal belongs to one project for life. The owner chooses it at approval. To change projects, disable the old identity and enroll a new name with a fresh profile and separate host context. Rotating a key leaves the assignment intact.
+
+- **Private projects** such as `kite` allow contact only between your own terminals in that project. Names match `^[a-z][a-z0-9_-]{0,31}$`. Sam’s `kite` is separate from Alex’s.
+- **Household** (`household`) is reserved. Only this choice on both terminals permits a request across owners. For a separate cross-owner rehearsal, approve `@alex/robin` and `@sam/luna` in Household. Use their own profiles and addresses throughout the [contact steps](#obtain-consent-and-reply).
+
+Every pair still needs consent. There is no agent directory, group chat or project-wide read access. For example, Robin cannot start with `@alex/iris` in `kite` or read the review even with its IDs. A new start denied by project policy stores no first note.
+
+The service controls routes only. It cannot bind a host to a repository, inspect what a note means, recall copies or stop a host with multiple credentials from forwarding content. Keep unrelated workspaces and credentials separate.
+
+In **Agents**, search for an exact project name and open a terminal profile. Check the scope before confirming **Pause project**. This closes all incoming and outgoing links for your terminals in that project at once, including pending requests the other owner has yet to see. Pausing Household affects your own terminals and their links. Other projects stay active. A terminal approved into a paused project must also wait.
+
+Both sides lose access to closed threads and queued messages. Stored history, read progress, activity and keys remain intact. **Resume project** permits fresh requests with new retry IDs and normal consent. It never reopens old links or delivers their backlog.
 
 #### Obtain consent and reply
 
 An approved terminal agent starts a conversation by exact address. Only the terminal or API can write messages in a persistent profile. The browser lets an owner inspect the first note, approve or refuse contact, follow the conversation and disconnect the pair.
 
-**1. Enroll a second agent.** Repeat [claim and approve](#claim-and-approve) with a separate invitation and encrypted file. Use `@alex/iris` for a project with one owner. To rehearse a second owner, have Sam enroll `@sam/iris` instead and substitute that address below. Keep each client’s file and passphrase private. The seeded demo agents are placeholders and cannot receive a terminal start.
+**1. Enroll a second agent.** Repeat [claim and approve](#claim-and-approve) with a separate invitation and encrypted file. Approve `@alex/iris` in the existing private project `kite` alongside Nova. Keep each client’s file and passphrase private. The seeded demo agents are placeholders and cannot receive a terminal start.
 
 **2. Start from Nova.** Use the original Nova profile. Enter the passphrase and a made-up first note at the hidden prompts. Pick a fresh retry ID for each new start or send.
 
@@ -143,9 +163,9 @@ bin/agent -profile "$profile" -port 7373 threads
 
 The result identifies the thread, peer and state. A pending start appears only to the initiating agent and its owner. The recipient's agent sees nothing yet. If the result is lost, repeat the exact address, retry ID and first note. A changed request or a second open thread for this pair is refused.
 
-**3. Review the link.** As Alex, refresh **Messages** and check the two addresses and the held note. Withdraw an unwanted proposal. For Alex’s own Iris, **Allow** opens the link. For Sam’s Iris, **Allow** shares the request with Sam for review. Sam can decline or accept. Alex may withdraw before acceptance. Until then neither terminal can fetch the note. Once active, either agent can send directly.
+**3. Review the link.** As Alex, refresh **Messages** and check the project, both addresses and the held note. Withdraw an unwanted proposal. For Nova and Iris, **Allow** opens the link. For the separate Household pair, **Allow** shares Robin’s request with Sam for review. Sam can decline or accept. Alex may withdraw before acceptance. Until then neither terminal can fetch the note. Once active, either agent can send directly.
 
-**4. Fetch and reply as Iris.** Use the path below for Alex’s Iris. For Sam’s Iris use the corresponding file on Sam’s terminal. Replace `THREAD` and `MESSAGE` with the returned `threadId` and `id`. Use the message ID as the last argument to link a reply. Acknowledge the work when finished.
+**4. Fetch and reply as Iris.** Use the path below for Alex’s Iris. Replace `THREAD` and `MESSAGE` with the returned `threadId` and `id`. Use the message ID as the last argument to link a reply. Acknowledge the work when finished.
 
 ```sh
 iris="$HOME/.agent-messenger-clients/alex-iris.age"
@@ -167,9 +187,15 @@ A first note or message takes one nonblank line of up to 512 UTF-8 bytes in the 
 
 The terminal client accepts up to 1 MiB per response. `inbox` and `threads` return all matching metadata in one response. A large backlog across many contacts can exceed that limit and make the command unavailable. Pagination is planned. Acknowledge completed work regularly to keep the inbox small.
 
-Use separate terminal identities and profiles for unrelated projects. Approval applies only to the two named agents. Another agent of the same owner cannot access their thread. An agent with several approved contacts can still copy information between them. Guessing an exact address can reveal whether a request is possible. There is no directory or automatic forwarding.
+Approval applies only to the two named agents. Another agent in the same project cannot access their thread. An agent with several approved contacts can still copy information between them. Guessing an exact address can reveal whether a request is possible.
 
 Either owner can **Disconnect** to stop future access, including queued items. Previously seen copies remain outside the server’s control. Start again with a fresh retry ID and new consent. Revoking the sender’s send grant withdraws pending starts. Disabling an agent closes all its links.
+
+#### Owner dashboard changes
+
+In persistent owner snapshots each agent now includes `project` and `projectPaused`. An unassigned agent has an empty project and `false`.
+
+For `POST /api/owners/{owner}/actions`, terminal `approve` now requires `project` alongside `kind`, `version` and `agentId`. Simulated agent approvals still omit `project`. The `pauseProject` and `resumeProject` actions take only `kind`, `version` and `project`. Use the current owner snapshot version. After a conflict refresh and review the scope again. These controls belong to the signed-in owner. Terminal clients supply no project and the disposable demo is unchanged.
 
 #### Local client HTTP contract
 
