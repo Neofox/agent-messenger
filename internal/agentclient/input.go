@@ -27,6 +27,11 @@ type command struct {
 	args   []string
 }
 
+// ValidPort reports whether the local client accepts this dashboard port.
+func ValidPort(port int) bool {
+	return port >= 1 && port <= 65535 && port != 80
+}
+
 func parse(args []string) (command, error) {
 	var cmd command
 	flags := flag.NewFlagSet("agent", flag.ContinueOnError)
@@ -40,7 +45,7 @@ func parse(args []string) (command, error) {
 	})
 	flags.Func("port", "port", func(s string) error {
 		n, err := strconv.ParseUint(s, 10, 16)
-		if err != nil || n == 0 || n == 80 || cmd.port != 0 {
+		if err != nil || !ValidPort(int(n)) || cmd.port != 0 {
 			return errInput
 		}
 		cmd.port = int(n)

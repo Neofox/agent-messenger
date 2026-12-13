@@ -56,7 +56,7 @@ func parseStartup(args []string) *startup {
 		port = "7373"
 	}
 	n, err := strconv.ParseUint(port, 10, 16)
-	if err != nil || n == 0 || n == 80 {
+	if err != nil || !agentclient.ValidPort(int(n)) {
 		return nil
 	}
 

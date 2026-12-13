@@ -7,6 +7,20 @@ import (
 	"testing"
 )
 
+func TestValidPort(t *testing.T) {
+	for _, tc := range []struct {
+		port int
+		want bool
+	}{
+		{-1, false}, {0, false}, {1, true}, {79, true},
+		{80, false}, {81, true}, {65535, true}, {65536, false},
+	} {
+		if got := ValidPort(tc.port); got != tc.want {
+			t.Errorf("ValidPort(%d) = %t, want %t", tc.port, got, tc.want)
+		}
+	}
+}
+
 func TestArgumentsAndPipe(t *testing.T) {
 	for _, args := range [][]string{
 		{"status"},
