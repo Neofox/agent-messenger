@@ -155,6 +155,7 @@ type LiveShare struct {
 type OpenTask struct {
 	ID          string
 	DeadlineNs  int64
+	Decision    string
 	ThreadID    string
 	SenderID    string
 	RecipientID string
@@ -224,6 +225,32 @@ type ProjectGroup struct {
 	OwnerRead  int64
 }
 
+type ReservationTask struct {
+	ID           string
+	DeadlineNs   int64
+	State        string
+	AcceptedID   sql.NullString
+	FinalID      sql.NullString
+	Decision     string
+	ActionDigest []byte
+	Approval     string
+	Sequence     int64
+	ThreadID     string
+	SenderID     string
+	RequestKey   string
+	Body         string
+	OwnerID      string
+	Handle       string
+	Project      string
+	Requester    string
+	ExecutorID   string
+	Executor     string
+	ReviewKey    string
+	ResultKey    string
+	Result       string
+	Evidence     string
+}
+
 type SenderRequest struct {
 	SenderID   string
 	RequestKey string
@@ -248,11 +275,13 @@ type ShareFile struct {
 }
 
 type Task struct {
-	ID         string
-	DeadlineNs int64
-	State      string
-	AcceptedID sql.NullString
-	FinalID    sql.NullString
+	ID           string
+	DeadlineNs   int64
+	State        string
+	AcceptedID   sql.NullString
+	FinalID      sql.NullString
+	Decision     string
+	ActionDigest []byte
 }
 
 type TaskContact struct {
@@ -262,11 +291,23 @@ type TaskContact struct {
 	RecipientID string
 	Initiator   string
 	Recipient   string
+	BothSend    int64
 	Enabled     int64
 }
 
 type TaskPermission struct {
 	ThreadID string
+}
+
+type TaskStatus struct {
+	ID           string
+	DeadlineNs   int64
+	State        string
+	AcceptedID   sql.NullString
+	FinalID      sql.NullString
+	Decision     string
+	ActionDigest []byte
+	Approval     string
 }
 
 type TerminalProject struct {

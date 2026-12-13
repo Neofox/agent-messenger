@@ -94,7 +94,7 @@ func (r *Registry) ClientConversations(ctx context.Context, ownerToken string) (
 					return err
 				}
 				if err == nil {
-					list, err := taskList(ctx, q, contact)
+					list, err := taskList(ctx, q, contact, false)
 					if err != nil {
 						return err
 					}

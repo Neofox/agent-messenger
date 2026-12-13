@@ -29,6 +29,7 @@ type Task struct {
 	Deadline string `json:"deadline"`
 	State    string `json:"state"`
 	Latest   string `json:"latest"`
+	Approval string `json:"approval,omitempty"`
 }
 
 // SetDelegation changes the owner's permission for both directions of a link.
@@ -68,7 +69,20 @@ func stopDelegation(ctx context.Context, q *dbgen.Queries, threadID string) erro
 	if err := q.DisableDelegation(ctx, threadID); err != nil {
 		return err
 	}
-	return q.StopTasks(ctx, threadID)
+	return stopTasks(ctx, q, dbgen.StopTasksParams{ThreadID: threadID})
+}
+
+func stopTasks(ctx context.Context, q *dbgen.Queries, params dbgen.StopTasksParams) error {
+	rows, err := q.StopTasks(ctx, params)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if err := bindClosedAction(ctx, q, row.ID, row.Decision); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ClientTasks leaves the inbox unchanged, even for tasks that have ended.
@@ -79,7 +93,7 @@ func (r *Registry) ClientTasks(ctx context.Context, readKey, threadID string) (T
 		if err != nil {
 			return err
 		}
-		list, err = taskList(ctx, q, contact)
+		list, err = taskList(ctx, q, contact, true)
 		return err
 	})
 	if err != nil {
@@ -103,7 +117,7 @@ func taskClient(ctx context.Context, q *dbgen.Queries, token, scope, threadID st
 	return agent, contact, nil
 }
 
-func taskList(ctx context.Context, q *dbgen.Queries, contact dbgen.TaskContact) (TaskList, error) {
+func taskList(ctx context.Context, q *dbgen.Queries, contact dbgen.TaskContact, agentView bool) (TaskList, error) {
 	rows, err := q.TaskList(ctx, contact.ID)
 	if err != nil {
 		return TaskList{}, err
@@ -113,6 +127,9 @@ func taskList(ctx context.Context, q *dbgen.Queries, contact dbgen.TaskContact) 
 		list.Items[i] = Task{
 			ID: row.ID, From: address(row.Handle, row.Name), State: row.State, Latest: row.Latest,
 			Deadline: time.Unix(0, row.DeadlineNs).UTC().Format(time.RFC3339),
+		}
+		if agentView {
+			list.Items[i].Approval = row.Approval
 		}
 	}
 	return list, nil
@@ -152,6 +169,7 @@ func (r *Registry) UpdateTask(ctx context.Context, sendKey, threadID, taskID, ke
 
 type taskPost struct {
 	taskID, state, body string
+	proposal            string // Canonical request required by approval-request and approval-execute only.
 	deadline            time.Time
 }
 
@@ -167,7 +185,7 @@ func (r *Registry) postTask(ctx context.Context, sendKey, threadID, key string, 
 		if err != nil {
 			return err
 		}
-		if contact.Enabled == 0 {
+		if contact.Enabled == 0 || (post.proposal != "" && contact.BothSend == 0) {
 			return ErrDenied
 		}
 		id, err = senderRetry(ctx, q, agent.ID, key, "task")
@@ -175,20 +193,26 @@ func (r *Registry) postTask(ctx context.Context, sendKey, threadID, key string, 
 			return err
 		}
 		now := r.retentionTime(ctx)
-		if id != "" {
-			return post.retry(ctx, q, threadID, id, now)
-		}
 		var task dbgen.ThreadTaskRow
-		if post.taskID == "" {
+		if post.taskID == "" && id == "" {
 			if err := post.checkRequest(ctx, q, threadID, agent.ID, now); err != nil {
 				return err
 			}
 		} else {
-			task, err = q.ThreadTask(ctx, dbgen.ThreadTaskParams{ThreadID: threadID, ID: post.taskID})
+			task, err = q.ThreadTask(ctx, dbgen.ThreadTaskParams{ThreadID: threadID, ID: cmp.Or(post.taskID, id)})
 			if err != nil {
 				return requiredRow(err)
 			}
-			if now.UnixNano() >= task.DeadlineNs || !post.allowed(task.State, agent.ID == task.SenderID) {
+			if now.UnixNano() >= task.DeadlineNs || task.State == "stopped" || task.State == "expired" {
+				return ErrDenied
+			}
+			if err := post.checkApproval(ctx, q, contact, task); err != nil {
+				return err
+			}
+			if id != "" {
+				return post.retry(ctx, q, threadID, id, task)
+			}
+			if !post.allowed(task.State, agent.ID == task.SenderID) {
 				return ErrDenied
 			}
 		}
@@ -200,7 +224,11 @@ func (r *Registry) postTask(ctx context.Context, sendKey, threadID, key string, 
 			return err
 		}
 		if post.taskID == "" {
-			err = q.CreateTask(ctx, dbgen.CreateTaskParams{ID: id, DeadlineNs: post.deadline.UnixNano()})
+			create := dbgen.CreateTaskParams{ID: id, DeadlineNs: post.deadline.UnixNano()}
+			if post.proposal != "" {
+				create.Decision = "undecided"
+			}
+			err = q.CreateTask(ctx, create)
 		} else {
 			change := dbgen.UpdateTaskParams{ID: task.ID, State: post.state, AcceptedID: task.AcceptedID}
 			if post.state == "accepted" {
@@ -212,6 +240,11 @@ func (r *Registry) postTask(ctx context.Context, sendKey, threadID, key string, 
 		}
 		if err != nil {
 			return err
+		}
+		if post.proposal != "" || task.Decision != "" {
+			if err := bindAction(ctx, q, cmp.Or(post.taskID, id)); err != nil {
+				return err
+			}
 		}
 		return r.appendEvent(ctx, q, agent.OwnerID, Event{Kind: "message_sent", AgentID: agent.ID, Name: agent.Name})
 	})
@@ -259,19 +292,40 @@ func (p taskPost) allowed(current string, requester bool) bool {
 	return false
 }
 
-func (p taskPost) retry(ctx context.Context, q *dbgen.Queries, threadID, id string, now time.Time) error {
+// Apply the same operation and target checks to new posts and retries.
+// Only acceptance, decline and cancellation are shared with ordinary tasks.
+func (p taskPost) checkApproval(ctx context.Context, q *dbgen.Queries, contact dbgen.TaskContact, task dbgen.ThreadTaskRow) error {
+	if task.Decision == "" {
+		if p.proposal != "" {
+			return ErrDenied
+		}
+		return nil
+	}
+	row, err := liveApproval(ctx, q, contact, task.ID)
+	if err != nil {
+		return err
+	}
+	switch p.state {
+	case "requested":
+		if p.proposal != row.Body {
+			return ErrDenied
+		}
+	case "completed":
+		if p.proposal != row.Body || row.Decision != "approved" {
+			return ErrDenied
+		}
+	case "failed":
+		return ErrDenied
+	}
+	return nil
+}
+
+func (p taskPost) retry(ctx context.Context, q *dbgen.Queries, threadID, id string, task dbgen.ThreadTaskRow) error {
 	previous, err := q.DirectByID(ctx, id)
 	if err != nil {
 		return requiredRow(err)
 	}
 	if previous.ThreadID != threadID || previous.Body != p.body || previous.ReplyTo != p.taskID {
-		return ErrDenied
-	}
-	task, err := q.ThreadTask(ctx, dbgen.ThreadTaskParams{ThreadID: threadID, ID: cmp.Or(p.taskID, id)})
-	if err != nil {
-		return requiredRow(err)
-	}
-	if task.State == "stopped" || task.State == "expired" || now.UnixNano() >= task.DeadlineNs {
 		return ErrDenied
 	}
 	if p.state == "requested" && id == task.ID && p.deadline.Equal(time.Unix(0, task.DeadlineNs)) ||

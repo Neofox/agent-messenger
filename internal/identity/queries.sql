@@ -168,11 +168,14 @@ INSERT INTO task_permissions (thread_id) VALUES (?);
 -- name: DisableDelegation :exec
 DELETE FROM task_permissions WHERE thread_id = ?;
 
--- name: StopTasks :exec
-UPDATE tasks SET state = 'stopped' WHERE id IN (SELECT id FROM open_tasks WHERE thread_id = ?);
+-- name: StopTasks :many
+UPDATE tasks SET state = 'stopped'
+WHERE id IN (SELECT id FROM open_tasks WHERE thread_id = sqlc.arg(thread_id))
+    AND (CAST(sqlc.arg(approvals_only) AS INTEGER) = 0 OR decision <> '')
+RETURNING id, decision;
 
 -- name: DueTasks :many
-SELECT t.id, a.owner_id, t.sender_id, a.name, b.name AS recipient
+SELECT t.id, t.decision, a.owner_id, t.sender_id, a.name, b.name AS recipient
 FROM open_tasks t
 JOIN agents a ON a.id = t.sender_id
 JOIN agents b ON b.id = t.recipient_id
@@ -182,9 +185,9 @@ WHERE t.deadline_ns <= sqlc.arg(now_ns) ORDER BY t.deadline_ns, t.id;
 UPDATE tasks SET state = 'expired' WHERE id = ? AND state IN ('requested','accepted');
 
 -- name: TaskList :many
-SELECT t.id, o.handle, a.name, t.deadline_ns, t.state,
+SELECT t.id, o.handle, a.name, t.deadline_ns, t.state, t.approval,
        CAST(coalesce(t.final_id, t.accepted_id, t.id) AS TEXT) AS latest
-FROM direct_messages d JOIN tasks t ON t.id = d.id
+FROM direct_messages d JOIN task_status t ON t.id = d.id
 JOIN agents a ON a.id = d.sender_id JOIN owners o ON o.id = a.owner_id
 WHERE d.thread_id = ? AND d.body <> '' ORDER BY d.sequence;
 
@@ -192,15 +195,15 @@ WHERE d.thread_id = ? AND d.body <> '' ORDER BY d.sequence;
 -- A retained request can anchor a page even after the task ends. Apply the
 -- same live contact and delegation checks to both anchors and open work.
 WITH candidates AS (
-    SELECT x.id, x.deadline_ns, x.state, x.accepted_id FROM tasks x
+    SELECT x.id, x.deadline_ns, x.state, x.accepted_id, x.approval FROM task_status x
     WHERE x.id = sqlc.arg(task_id) AND sqlc.arg(task_id) <> ''
     UNION ALL
-    SELECT x.id, x.deadline_ns, x.state, x.accepted_id FROM tasks x
+    SELECT x.id, x.deadline_ns, x.state, x.accepted_id, x.approval FROM task_status x
     WHERE sqlc.arg(task_id) = '' AND x.state IN ('requested','accepted')
         AND (x.deadline_ns > sqlc.arg(after_deadline)
             OR (x.deadline_ns = sqlc.arg(after_deadline) AND x.id > sqlc.arg(after_id)))
 )
-SELECT d.thread_id, t.id, t.deadline_ns, t.state, CAST(coalesce(t.accepted_id, t.id) AS TEXT) AS latest,
+SELECT d.thread_id, t.id, t.deadline_ns, t.state, t.approval, CAST(coalesce(t.accepted_id, t.id) AS TEXT) AS latest,
        c.initiator, c.recipient, c.initiator_id, d.sender_id, COUNT(*) OVER () AS total
 FROM candidates t
 JOIN direct_messages d ON d.id = t.id AND d.body <> ''
@@ -214,7 +217,7 @@ LIMIT 25;
 SELECT CAST(EXISTS(SELECT 1 FROM open_tasks WHERE recipient_id = ?) AS INTEGER) AS blocked;
 
 -- name: CreateTask :exec
-INSERT INTO tasks (id, deadline_ns) VALUES (?, ?);
+INSERT INTO tasks (id, deadline_ns, decision) VALUES (?, ?, ?);
 
 -- name: ThreadTask :one
 SELECT t.*, d.sender_id FROM tasks t JOIN direct_messages d ON d.id = t.id
@@ -222,6 +225,25 @@ WHERE d.thread_id = ? AND t.id = ? AND d.body <> '';
 
 -- name: UpdateTask :exec
 UPDATE tasks SET state = ?, accepted_id = ?, final_id = ? WHERE id = ?;
+
+-- name: ReservationTaskByID :one
+SELECT * FROM reservation_tasks WHERE id = ?;
+
+-- name: OwnerApprovals :many
+SELECT * FROM reservation_tasks
+WHERE owner_id = ? AND accepted_id IS NOT NULL AND body <> '' ORDER BY sequence;
+
+-- name: StoredApprovals :many
+SELECT * FROM reservation_tasks;
+
+-- name: SetActionDigest :exec
+UPDATE tasks SET action_digest = ? WHERE id = ?;
+
+-- name: DecideApproval :exec
+UPDATE tasks SET decision = ?, state = ? WHERE id = ?;
+
+-- name: ClearActionDigest :exec
+UPDATE tasks SET action_digest = NULL WHERE id = ? AND decision <> '';
 
 -- name: InvalidTasks :one
 -- Closed contacts retain their history but never their permission. A reply
@@ -257,6 +279,17 @@ SELECT CAST(EXISTS (
                 OR (t.state = 'declined' AND f.body <> sqlc.arg(declined))
                 OR (t.state = 'cancelled' AND f.body <> sqlc.arg(cancelled))))
         ))
+) OR EXISTS (
+    SELECT 1 FROM tasks t
+    JOIN direct_messages d ON d.id = t.id
+    WHERE t.decision <> '' AND t.state IN ('requested','accepted') AND NOT EXISTS (
+        SELECT 1 FROM task_contacts c WHERE c.id = d.thread_id AND c.both_send
+    )
+) OR EXISTS (
+    SELECT 1 FROM audit_events e LEFT JOIN tasks t ON t.id = e.scope
+    WHERE e.kind IN ('action_approved','action_refused','action_withdrawn')
+        AND (t.id IS NULL OR (e.kind <> 'action_' || t.decision
+            AND NOT (e.kind = 'action_approved' AND t.decision = 'withdrawn')))
 ) OR EXISTS (
     SELECT 1 FROM open_tasks t GROUP BY t.thread_id
     HAVING sum(t.reserved) + (SELECT count(*) FROM direct_messages d WHERE d.thread_id = t.thread_id) > 50

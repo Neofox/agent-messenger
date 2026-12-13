@@ -15,6 +15,8 @@ CREATE TABLE audit_events (
 );
 
 CREATE INDEX audit_owner_sequence ON audit_events(owner_id, sequence);
+CREATE UNIQUE INDEX action_decision ON audit_events(scope, kind)
+    WHERE kind IN ('action_approved', 'action_refused', 'action_withdrawn');
 CREATE INDEX terminal_approval ON audit_events(agent_id, owner_id, scope) WHERE kind = 'approved';
 
 CREATE TABLE invitations (
@@ -284,6 +286,13 @@ CREATE TABLE tasks (
         CHECK (state IN ('requested','accepted','cancelled','declined','completed','failed','stopped','expired')),
     accepted_id TEXT UNIQUE REFERENCES direct_messages(id),
     final_id TEXT UNIQUE REFERENCES direct_messages(id),
+    -- Ordinary tasks have no decision. Keep the owner's decision even
+    -- after cancellation or expiry, independently of the current status.
+    decision TEXT NOT NULL DEFAULT '' CHECK (decision IN ('', 'undecided', 'approved', 'refused', 'withdrawn')),
+    action_digest BLOB CHECK (action_digest IS NULL OR (decision <> '' AND length(action_digest) = 32)),
+    CHECK (decision = '' OR (state <> 'failed' AND (state <> 'completed' OR decision = 'approved'))),
+    CHECK (decision IN ('','undecided') OR accepted_id IS NOT NULL),
+    CHECK (decision NOT IN ('refused','withdrawn') OR state = 'stopped'),
     CHECK ((state IN ('cancelled','declined','completed','failed')) = (final_id IS NOT NULL)),
     CHECK ((state NOT IN ('requested','declined') OR accepted_id IS NULL)
        AND (state NOT IN ('accepted','completed','failed') OR accepted_id IS NOT NULL))
@@ -291,8 +300,43 @@ CREATE TABLE tasks (
 
 CREATE INDEX task_deadlines ON tasks(deadline_ns) WHERE state IN ('requested','accepted');
 
+CREATE VIEW task_status AS
+SELECT t.*, CAST(CASE
+    WHEN decision = '' THEN ''
+    WHEN state = 'requested' THEN 'review'
+    WHEN state = 'accepted' AND decision = 'undecided' THEN 'pending'
+    WHEN state = 'accepted' THEN 'approved'
+    WHEN state = 'completed' THEN 'used'
+    WHEN decision IN ('refused','withdrawn') THEN decision
+    ELSE 'closed' END AS TEXT) AS approval
+FROM tasks t;
+
+-- Reconstruct the scope even after a link has closed. Only the original
+-- post holds the venue and slot. An audit event identifies its task by ID.
+CREATE VIEW reservation_tasks AS
+SELECT t.*, d.sequence, d.thread_id, d.sender_id, d.request_key, d.body,
+       a.owner_id, o.handle, x.project, a.name AS requester, b.id AS executor_id, b.name AS executor,
+       CAST(coalesce(r.request_key,'') AS TEXT) AS review_key,
+       CAST(coalesce(f.request_key,'') AS TEXT) AS result_key,
+       CAST(coalesce(f.body,'') AS TEXT) AS result,
+       CAST(coalesce((SELECT group_concat(kind) FROM (SELECT e.kind FROM audit_events e
+           WHERE e.scope = t.id AND e.owner_id = a.owner_id AND e.agent_id = b.id AND e.name = b.name
+             AND e.kind IN ('action_approved','action_refused','action_withdrawn') AND e.at_ns < t.deadline_ns
+           ORDER BY e.sequence
+       )), '') AS TEXT) AS evidence
+FROM task_status t
+JOIN direct_messages d ON d.id = t.id
+JOIN pairs p ON p.id = d.thread_id
+JOIN agents a ON a.id = d.sender_id
+JOIN agents b ON b.id = CASE WHEN p.initiator_id = a.id THEN p.recipient_id ELSE p.initiator_id END
+JOIN owners o ON o.id = a.owner_id
+JOIN terminal_projects x ON x.agent_id = a.id
+LEFT JOIN direct_messages r ON r.id = t.accepted_id
+LEFT JOIN direct_messages f ON f.id = t.final_id
+WHERE t.decision <> '';
+
 CREATE VIEW open_tasks AS
-SELECT t.id, t.deadline_ns, d.thread_id, d.sender_id,
+SELECT t.id, t.deadline_ns, t.decision, d.thread_id, d.sender_id,
        CAST(CASE WHEN p.initiator_id = d.sender_id THEN p.recipient_id ELSE p.initiator_id END AS TEXT) AS recipient_id,
        CAST(CASE t.state WHEN 'requested' THEN 2 ELSE 1 END AS INTEGER) AS reserved
 FROM tasks t JOIN direct_messages d ON d.id = t.id
@@ -322,6 +366,8 @@ WHERE a.terminal AND a.status = 'active' AND NOT p.paused AND p.name <> 'househo
 -- Reuse the private project and approval checks for both endpoints.
 CREATE VIEW task_contacts AS
 SELECT p.id, a.owner_id, p.initiator_id, p.recipient_id, a.name AS initiator, b.name AS recipient,
+       CAST((SELECT count(*) FROM credentials WHERE scope = 'send'
+             AND agent_id IN (p.initiator_id, p.recipient_id)) = 2 AS INTEGER) AS both_send,
        CAST(EXISTS(SELECT 1 FROM task_permissions t WHERE t.thread_id = p.id) AS INTEGER) AS enabled
 FROM live_pairs p
 JOIN group_terminals a ON a.id = p.initiator_id
@@ -405,4 +451,4 @@ JOIN group_members m ON m.group_id = d.group_id AND m.agent_id = d.sender_id
 JOIN credentials c ON c.agent_id = d.sender_id AND c.scope = 'send'
 WHERE m.present AND d.position > m.joined_after AND d.attachment IN ('file', 'folder');
 
-PRAGMA user_version = 9;
+PRAGMA user_version = 10;

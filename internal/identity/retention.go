@@ -116,6 +116,9 @@ func expireContent(ctx context.Context, q *dbgen.Queries, now time.Time) (bool, 
 		if err := q.ExpireTask(ctx, task.ID); err != nil {
 			return false, err
 		}
+		if err := bindClosedAction(ctx, q, task.ID, task.Decision); err != nil {
+			return false, err
+		}
 		if err := q.AppendEvent(ctx, dbgen.AppendEventParams{
 			OwnerID: task.OwnerID, AtNs: now.UnixNano(), Kind: "task_expired",
 			AgentID: task.SenderID, Name: task.Name, Scope: task.Recipient,
@@ -186,6 +189,9 @@ func expirePost(ctx context.Context, q *dbgen.Queries, post dbgen.DueContentRow,
 		return q.ExpireGroup(ctx, post.ID)
 	}
 	if err := q.ExpireTask(ctx, post.ID); err != nil {
+		return err
+	}
+	if err := q.ClearActionDigest(ctx, post.ID); err != nil {
 		return err
 	}
 	return q.ExpireDirect(ctx, post.ID)

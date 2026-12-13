@@ -25,6 +25,7 @@ type TaskInboxItem struct {
 	State      string `json:"state"`
 	Deadline   string `json:"deadline"`
 	Latest     string `json:"latest"`
+	Approval   string `json:"approval,omitempty"`
 }
 
 // ClientTaskInbox checks the grant, cursor and live contacts in one expiry
@@ -71,13 +72,18 @@ func taskInboxItem(handle string, row dbgen.ClientTaskInboxRow) TaskInboxItem {
 	if row.SenderID != row.InitiatorID {
 		from, actor = actor, from
 	}
-	action := "decide"
-	if row.State == "accepted" {
+	next, action := address(handle, actor), "decide"
+	switch {
+	case row.Approval == "pending":
+		next, action = "@"+handle, "approve"
+	case row.Approval == "approved":
+		action = "execute"
+	case row.State == "accepted":
 		action = "report"
 	}
 	return TaskInboxItem{
-		ThreadID: row.ThreadID, ID: row.ID, From: address(handle, from), NextActor: address(handle, actor),
+		ThreadID: row.ThreadID, ID: row.ID, From: address(handle, from), NextActor: next,
 		NextAction: action, State: row.State, Deadline: time.Unix(0, row.DeadlineNs).UTC().Format(time.RFC3339),
-		Latest: row.Latest,
+		Latest: row.Latest, Approval: row.Approval,
 	}
 }

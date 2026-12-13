@@ -235,6 +235,9 @@ func (r *Registry) closeAgentPairs(ctx context.Context, q *dbgen.Queries, agentI
 			if p.to.ID == agentID {
 				p.from, p.to = p.to, p.from
 			}
+			if err := stopTasks(ctx, q, dbgen.StopTasksParams{ThreadID: pair.ID, ApprovalsOnly: 1}); err != nil {
+				return err
+			}
 			if err := r.removeShares(ctx, q, p, pair.ID, ""); err != nil {
 				return err
 			}

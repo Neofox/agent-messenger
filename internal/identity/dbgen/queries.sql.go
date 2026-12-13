@@ -245,6 +245,15 @@ func (q *Queries) AssignProject(ctx context.Context, arg AssignProjectParams) er
 	return err
 }
 
+const clearActionDigest = `-- name: ClearActionDigest :exec
+UPDATE tasks SET action_digest = NULL WHERE id = ? AND decision <> ''
+`
+
+func (q *Queries) ClearActionDigest(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, clearActionDigest, id)
+	return err
+}
+
 const clientGroupList = `-- name: ClientGroupList :many
 SELECT g.id, g.owner_id, g.project, g.name, g.proposer_id, g.request_key, g.state, g.audience, g.owner_read, g.proposer_name, g.handle, g.members, g.posts FROM live_groups g
 JOIN group_members m ON m.group_id = g.id AND m.agent_id = ? AND m.present
@@ -465,15 +474,15 @@ func (q *Queries) ClientNotices(ctx context.Context, arg ClientNoticesParams) ([
 
 const clientTaskInbox = `-- name: ClientTaskInbox :many
 WITH candidates AS (
-    SELECT x.id, x.deadline_ns, x.state, x.accepted_id FROM tasks x
+    SELECT x.id, x.deadline_ns, x.state, x.accepted_id, x.approval FROM task_status x
     WHERE x.id = ?2 AND ?2 <> ''
     UNION ALL
-    SELECT x.id, x.deadline_ns, x.state, x.accepted_id FROM tasks x
+    SELECT x.id, x.deadline_ns, x.state, x.accepted_id, x.approval FROM task_status x
     WHERE ?2 = '' AND x.state IN ('requested','accepted')
         AND (x.deadline_ns > ?3
             OR (x.deadline_ns = ?3 AND x.id > ?4))
 )
-SELECT d.thread_id, t.id, t.deadline_ns, t.state, CAST(coalesce(t.accepted_id, t.id) AS TEXT) AS latest,
+SELECT d.thread_id, t.id, t.deadline_ns, t.state, t.approval, CAST(coalesce(t.accepted_id, t.id) AS TEXT) AS latest,
        c.initiator, c.recipient, c.initiator_id, d.sender_id, COUNT(*) OVER () AS total
 FROM candidates t
 JOIN direct_messages d ON d.id = t.id AND d.body <> ''
@@ -496,6 +505,7 @@ type ClientTaskInboxRow struct {
 	ID          string
 	DeadlineNs  int64
 	State       string
+	Approval    string
 	Latest      string
 	Initiator   string
 	Recipient   string
@@ -525,6 +535,7 @@ func (q *Queries) ClientTaskInbox(ctx context.Context, arg ClientTaskInboxParams
 			&i.ID,
 			&i.DeadlineNs,
 			&i.State,
+			&i.Approval,
 			&i.Latest,
 			&i.Initiator,
 			&i.Recipient,
@@ -970,16 +981,32 @@ func (q *Queries) CreateShareFile(ctx context.Context, arg CreateShareFileParams
 }
 
 const createTask = `-- name: CreateTask :exec
-INSERT INTO tasks (id, deadline_ns) VALUES (?, ?)
+INSERT INTO tasks (id, deadline_ns, decision) VALUES (?, ?, ?)
 `
 
 type CreateTaskParams struct {
 	ID         string
 	DeadlineNs int64
+	Decision   string
 }
 
 func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) error {
-	_, err := q.db.ExecContext(ctx, createTask, arg.ID, arg.DeadlineNs)
+	_, err := q.db.ExecContext(ctx, createTask, arg.ID, arg.DeadlineNs, arg.Decision)
+	return err
+}
+
+const decideApproval = `-- name: DecideApproval :exec
+UPDATE tasks SET decision = ?, state = ? WHERE id = ?
+`
+
+type DecideApprovalParams struct {
+	Decision string
+	State    string
+	ID       string
+}
+
+func (q *Queries) DecideApproval(ctx context.Context, arg DecideApprovalParams) error {
+	_, err := q.db.ExecContext(ctx, decideApproval, arg.Decision, arg.State, arg.ID)
 	return err
 }
 
@@ -1117,7 +1144,7 @@ func (q *Queries) DueContent(ctx context.Context, arg DueContentParams) ([]DueCo
 }
 
 const dueTasks = `-- name: DueTasks :many
-SELECT t.id, a.owner_id, t.sender_id, a.name, b.name AS recipient
+SELECT t.id, t.decision, a.owner_id, t.sender_id, a.name, b.name AS recipient
 FROM open_tasks t
 JOIN agents a ON a.id = t.sender_id
 JOIN agents b ON b.id = t.recipient_id
@@ -1126,6 +1153,7 @@ WHERE t.deadline_ns <= ?1 ORDER BY t.deadline_ns, t.id
 
 type DueTasksRow struct {
 	ID        string
+	Decision  string
 	OwnerID   string
 	SenderID  string
 	Name      string
@@ -1143,6 +1171,7 @@ func (q *Queries) DueTasks(ctx context.Context, nowNs int64) ([]DueTasksRow, err
 		var i DueTasksRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Decision,
 			&i.OwnerID,
 			&i.SenderID,
 			&i.Name,
@@ -1678,6 +1707,17 @@ SELECT CAST(EXISTS (
                 OR (t.state = 'cancelled' AND f.body <> ?3)))
         ))
 ) OR EXISTS (
+    SELECT 1 FROM tasks t
+    JOIN direct_messages d ON d.id = t.id
+    WHERE t.decision <> '' AND t.state IN ('requested','accepted') AND NOT EXISTS (
+        SELECT 1 FROM task_contacts c WHERE c.id = d.thread_id AND c.both_send
+    )
+) OR EXISTS (
+    SELECT 1 FROM audit_events e LEFT JOIN tasks t ON t.id = e.scope
+    WHERE e.kind IN ('action_approved','action_refused','action_withdrawn')
+        AND (t.id IS NULL OR (e.kind <> 'action_' || t.decision
+            AND NOT (e.kind = 'action_approved' AND t.decision = 'withdrawn')))
+) OR EXISTS (
     SELECT 1 FROM open_tasks t GROUP BY t.thread_id
     HAVING sum(t.reserved) + (SELECT count(*) FROM direct_messages d WHERE d.thread_id = t.thread_id) > 50
 ) AS INTEGER) AS invalid
@@ -2143,6 +2183,58 @@ func (q *Queries) OwnerAgents(ctx context.Context, ownerID string) ([]OwnerAgent
 	return items, nil
 }
 
+const ownerApprovals = `-- name: OwnerApprovals :many
+SELECT id, deadline_ns, state, accepted_id, final_id, decision, action_digest, approval, sequence, thread_id, sender_id, request_key, body, owner_id, handle, project, requester, executor_id, executor, review_key, result_key, result, evidence FROM reservation_tasks
+WHERE owner_id = ? AND accepted_id IS NOT NULL AND body <> '' ORDER BY sequence
+`
+
+func (q *Queries) OwnerApprovals(ctx context.Context, ownerID string) ([]ReservationTask, error) {
+	rows, err := q.db.QueryContext(ctx, ownerApprovals, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReservationTask
+	for rows.Next() {
+		var i ReservationTask
+		if err := rows.Scan(
+			&i.ID,
+			&i.DeadlineNs,
+			&i.State,
+			&i.AcceptedID,
+			&i.FinalID,
+			&i.Decision,
+			&i.ActionDigest,
+			&i.Approval,
+			&i.Sequence,
+			&i.ThreadID,
+			&i.SenderID,
+			&i.RequestKey,
+			&i.Body,
+			&i.OwnerID,
+			&i.Handle,
+			&i.Project,
+			&i.Requester,
+			&i.ExecutorID,
+			&i.Executor,
+			&i.ReviewKey,
+			&i.ResultKey,
+			&i.Result,
+			&i.Evidence,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ownerByDigest = `-- name: OwnerByDigest :one
 SELECT id, handle FROM owners WHERE token_digest = ?
 `
@@ -2522,6 +2614,41 @@ func (q *Queries) RemoveShares(ctx context.Context, arg RemoveSharesParams) (int
 	return result.RowsAffected()
 }
 
+const reservationTaskByID = `-- name: ReservationTaskByID :one
+SELECT id, deadline_ns, state, accepted_id, final_id, decision, action_digest, approval, sequence, thread_id, sender_id, request_key, body, owner_id, handle, project, requester, executor_id, executor, review_key, result_key, result, evidence FROM reservation_tasks WHERE id = ?
+`
+
+func (q *Queries) ReservationTaskByID(ctx context.Context, id string) (ReservationTask, error) {
+	row := q.db.QueryRowContext(ctx, reservationTaskByID, id)
+	var i ReservationTask
+	err := row.Scan(
+		&i.ID,
+		&i.DeadlineNs,
+		&i.State,
+		&i.AcceptedID,
+		&i.FinalID,
+		&i.Decision,
+		&i.ActionDigest,
+		&i.Approval,
+		&i.Sequence,
+		&i.ThreadID,
+		&i.SenderID,
+		&i.RequestKey,
+		&i.Body,
+		&i.OwnerID,
+		&i.Handle,
+		&i.Project,
+		&i.Requester,
+		&i.ExecutorID,
+		&i.Executor,
+		&i.ReviewKey,
+		&i.ResultKey,
+		&i.Result,
+		&i.Evidence,
+	)
+	return i, err
+}
+
 const reservedDigest = `-- name: ReservedDigest :one
 SELECT CAST(EXISTS (SELECT 1 FROM credentials WHERE credentials.token_digest = ?1)
     OR EXISTS (SELECT 1 FROM owners WHERE owners.token_digest = ?1)
@@ -2647,6 +2774,20 @@ func (q *Queries) SessionByDigest(ctx context.Context, arg SessionByDigestParams
 	var i SessionByDigestRow
 	err := row.Scan(&i.Handle, &i.ID, &i.ExpiresNs)
 	return i, err
+}
+
+const setActionDigest = `-- name: SetActionDigest :exec
+UPDATE tasks SET action_digest = ? WHERE id = ?
+`
+
+type SetActionDigestParams struct {
+	ActionDigest []byte
+	ID           string
+}
+
+func (q *Queries) SetActionDigest(ctx context.Context, arg SetActionDigestParams) error {
+	_, err := q.db.ExecContext(ctx, setActionDigest, arg.ActionDigest, arg.ID)
+	return err
 }
 
 const setGroupState = `-- name: SetGroupState :exec
@@ -2932,17 +3073,99 @@ func (q *Queries) SharedReplyTarget(ctx context.Context, arg SharedReplyTargetPa
 	return id, err
 }
 
-const stopTasks = `-- name: StopTasks :exec
-UPDATE tasks SET state = 'stopped' WHERE id IN (SELECT id FROM open_tasks WHERE thread_id = ?)
+const stopTasks = `-- name: StopTasks :many
+UPDATE tasks SET state = 'stopped'
+WHERE id IN (SELECT id FROM open_tasks WHERE thread_id = ?1)
+    AND (CAST(?2 AS INTEGER) = 0 OR decision <> '')
+RETURNING id, decision
 `
 
-func (q *Queries) StopTasks(ctx context.Context, threadID string) error {
-	_, err := q.db.ExecContext(ctx, stopTasks, threadID)
-	return err
+type StopTasksParams struct {
+	ThreadID      string
+	ApprovalsOnly int64
+}
+
+type StopTasksRow struct {
+	ID       string
+	Decision string
+}
+
+func (q *Queries) StopTasks(ctx context.Context, arg StopTasksParams) ([]StopTasksRow, error) {
+	rows, err := q.db.QueryContext(ctx, stopTasks, arg.ThreadID, arg.ApprovalsOnly)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StopTasksRow
+	for rows.Next() {
+		var i StopTasksRow
+		if err := rows.Scan(&i.ID, &i.Decision); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const storedApprovals = `-- name: StoredApprovals :many
+SELECT id, deadline_ns, state, accepted_id, final_id, decision, action_digest, approval, sequence, thread_id, sender_id, request_key, body, owner_id, handle, project, requester, executor_id, executor, review_key, result_key, result, evidence FROM reservation_tasks
+`
+
+func (q *Queries) StoredApprovals(ctx context.Context) ([]ReservationTask, error) {
+	rows, err := q.db.QueryContext(ctx, storedApprovals)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReservationTask
+	for rows.Next() {
+		var i ReservationTask
+		if err := rows.Scan(
+			&i.ID,
+			&i.DeadlineNs,
+			&i.State,
+			&i.AcceptedID,
+			&i.FinalID,
+			&i.Decision,
+			&i.ActionDigest,
+			&i.Approval,
+			&i.Sequence,
+			&i.ThreadID,
+			&i.SenderID,
+			&i.RequestKey,
+			&i.Body,
+			&i.OwnerID,
+			&i.Handle,
+			&i.Project,
+			&i.Requester,
+			&i.ExecutorID,
+			&i.Executor,
+			&i.ReviewKey,
+			&i.ResultKey,
+			&i.Result,
+			&i.Evidence,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const taskContactByID = `-- name: TaskContactByID :one
-SELECT id, owner_id, initiator_id, recipient_id, initiator, recipient, enabled FROM task_contacts WHERE id = ?
+SELECT id, owner_id, initiator_id, recipient_id, initiator, recipient, both_send, enabled FROM task_contacts WHERE id = ?
 `
 
 func (q *Queries) TaskContactByID(ctx context.Context, id string) (TaskContact, error) {
@@ -2955,15 +3178,16 @@ func (q *Queries) TaskContactByID(ctx context.Context, id string) (TaskContact, 
 		&i.RecipientID,
 		&i.Initiator,
 		&i.Recipient,
+		&i.BothSend,
 		&i.Enabled,
 	)
 	return i, err
 }
 
 const taskList = `-- name: TaskList :many
-SELECT t.id, o.handle, a.name, t.deadline_ns, t.state,
+SELECT t.id, o.handle, a.name, t.deadline_ns, t.state, t.approval,
        CAST(coalesce(t.final_id, t.accepted_id, t.id) AS TEXT) AS latest
-FROM direct_messages d JOIN tasks t ON t.id = d.id
+FROM direct_messages d JOIN task_status t ON t.id = d.id
 JOIN agents a ON a.id = d.sender_id JOIN owners o ON o.id = a.owner_id
 WHERE d.thread_id = ? AND d.body <> '' ORDER BY d.sequence
 `
@@ -2974,6 +3198,7 @@ type TaskListRow struct {
 	Name       string
 	DeadlineNs int64
 	State      string
+	Approval   string
 	Latest     string
 }
 
@@ -2992,6 +3217,7 @@ func (q *Queries) TaskList(ctx context.Context, threadID string) ([]TaskListRow,
 			&i.Name,
 			&i.DeadlineNs,
 			&i.State,
+			&i.Approval,
 			&i.Latest,
 		); err != nil {
 			return nil, err
@@ -3070,7 +3296,7 @@ func (q *Queries) ThreadMessages(ctx context.Context, threadID string) ([]Direct
 }
 
 const threadTask = `-- name: ThreadTask :one
-SELECT t.id, t.deadline_ns, t.state, t.accepted_id, t.final_id, d.sender_id FROM tasks t JOIN direct_messages d ON d.id = t.id
+SELECT t.id, t.deadline_ns, t.state, t.accepted_id, t.final_id, t.decision, t.action_digest, d.sender_id FROM tasks t JOIN direct_messages d ON d.id = t.id
 WHERE d.thread_id = ? AND t.id = ? AND d.body <> ''
 `
 
@@ -3080,12 +3306,14 @@ type ThreadTaskParams struct {
 }
 
 type ThreadTaskRow struct {
-	ID         string
-	DeadlineNs int64
-	State      string
-	AcceptedID sql.NullString
-	FinalID    sql.NullString
-	SenderID   string
+	ID           string
+	DeadlineNs   int64
+	State        string
+	AcceptedID   sql.NullString
+	FinalID      sql.NullString
+	Decision     string
+	ActionDigest []byte
+	SenderID     string
 }
 
 func (q *Queries) ThreadTask(ctx context.Context, arg ThreadTaskParams) (ThreadTaskRow, error) {
@@ -3097,6 +3325,8 @@ func (q *Queries) ThreadTask(ctx context.Context, arg ThreadTaskParams) (ThreadT
 		&i.State,
 		&i.AcceptedID,
 		&i.FinalID,
+		&i.Decision,
+		&i.ActionDigest,
 		&i.SenderID,
 	)
 	return i, err
