@@ -6,7 +6,7 @@ package clientapi
 // identity checks the caller's requested scope. Neither has a default grant.
 func Scope(route string) string {
 	switch route {
-	case "threads", "inbox", "history", "sent", "read", "ack", "counts", "shares", "fetch", "tasks",
+	case "threads", "inbox", "history", "sent", "read", "ack", "counts", "shares", "fetch", "tasks", "task-inbox",
 		"groups", "group-inbox", "group-history", "group-read", "group-ack", "group-shares", "group-fetch":
 		return "read"
 	case "start", "send", "share", "unshare", "task-request", "task-update",

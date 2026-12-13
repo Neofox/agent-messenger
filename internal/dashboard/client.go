@@ -112,6 +112,9 @@ type clientCommand struct {
 		View  string `json:"view"`
 		After string `json:"after"`
 	}
+	taskInbox *struct {
+		After string `json:"after"`
+	}
 	history struct {
 		ThreadID string `json:"threadId"`
 		Before   string `json:"before"`
@@ -173,6 +176,8 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 		return json.Unmarshal(data, &c.group.upload, json.RejectUnknownMembers(true)) == nil && sharing.ValidGroupUpload(c.group.upload)
 	case "share":
 		return json.Unmarshal(data, &c.upload, json.RejectUnknownMembers(true)) == nil && sharing.ValidUpload(c.upload)
+	case "task-inbox":
+		return decode(&c.taskInbox) && c.taskInbox != nil && (c.taskInbox.After == "" || clientapi.ValidID(c.taskInbox.After))
 	case "task-request", "task-update":
 		return c.task.decode(route, decode)
 	case "tasks", "shares":
@@ -320,6 +325,8 @@ func (s *Service) runClientLocked(ctx context.Context, token string, c clientCom
 	switch c.route {
 	case "tasks":
 		return s.registry.ClientTasks(ctx, token, c.thread.ThreadID)
+	case "task-inbox":
+		return s.registry.ClientTaskInbox(ctx, token, c.taskInbox.After)
 	case "task-request":
 		task := c.task.request
 		id, err := s.registry.RequestTask(ctx, token, task.ThreadID, task.Key, task.Deadline, task.Body)

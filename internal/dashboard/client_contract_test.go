@@ -49,7 +49,7 @@ func TestClientContract(t *testing.T) {
 	doc := loadClientContract(t)
 	paths := contractAt(t, doc, "paths")
 	scopes := map[string][]any{
-		"tasks": {"read"}, "task-request": {"send"}, "task-update": {"send"},
+		"tasks": {"read"}, "task-inbox": {"read"}, "task-request": {"send"}, "task-update": {"send"},
 		"group-share": {"send"}, "group-shares": {"read"}, "group-fetch": {"read"}, "group-unshare": {"send"},
 		"share": {"send"}, "shares": {"read"}, "fetch": {"read"}, "unshare": {"send"},
 		"history": {"read"}, "sent": {"read"},
@@ -293,10 +293,12 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			}
 			var record contractObject
 			var optionalFields []string
-			if itemSchema, ok := field["items"].(contractObject); ok && (itemSchema["$ref"] == "#/components/schemas/HistoryItem" || itemSchema["$ref"] == "#/components/schemas/GroupItem") {
+			if itemSchema, ok := field["items"].(contractObject); ok {
 				record = contractRef(t, doc, itemSchema, "schemas")
-				optionalFields = []string{"attachment"}
-			} else if slices.Contains(optional, "next") {
+				if itemSchema["$ref"] == "#/components/schemas/HistoryItem" || itemSchema["$ref"] == "#/components/schemas/GroupItem" {
+					optionalFields = []string{"attachment"}
+				}
+			} else {
 				choices := []any{
 					contractObject{"items": contractObject{"$ref": "#/components/schemas/Metadata"}},
 					contractObject{"items": contractObject{"$ref": "#/components/schemas/ContactReceipt"}},
@@ -311,8 +313,6 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 					optionalFields = []string{"attachment"}
 				}
 				record = contractAt(t, doc, "components", "schemas", name)
-			} else {
-				record = contractRef(t, doc, contractAt(t, field, "items"), "schemas")
 			}
 			for _, item := range items {
 				entry, _ := item.(contractObject)
@@ -372,7 +372,7 @@ func contractExchange(t *testing.T, h handler) func(*http.Request) contractObjec
 			optionalRequest = []string{"result"}
 		case "/api/client/wait":
 			optionalRequest = []string{"cursor"}
-		case "/api/client/group-inbox":
+		case "/api/client/group-inbox", "/api/client/task-inbox":
 			optionalRequest, optionalResponse = []string{"after"}, []string{"next"}
 		case "/api/client/history", "/api/client/group-history":
 			optionalRequest, optionalResponse = []string{"before"}, []string{"next"}

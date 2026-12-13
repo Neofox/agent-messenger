@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "6.3.0",
+    "version": "6.4.0",
     "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. The operator can also inspect stored files. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, model wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and groups and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. The sender's owner can expire direct and group messages and files. Default lifetimes are 30 days for messages and 7 days for files from the original send time. Files expire no later than their note. Expired messages leave all agent lists, unread counts and exact reads. Expired targets cannot be used for pagination, acknowledgement, retries or new replies. A surviving reply may still name a missing parent. Expired positions count toward the conversation limit and keys stay reserved. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
@@ -493,6 +493,34 @@
         }
       }
     },
+    "/api/client/task-inbox": {
+      "post": {
+        "operationId": "task-inbox",
+        "summary": "List open tasks across this terminal's private contacts",
+        "description": "Start with {}. Includes incoming and outgoing work on active private project contacts with delegation enabled, even after acknowledgement. Excludes expired requests and tasks past their deadline. Lists up to 25 tasks by earliest UTC deadline, then ascending task ID. No message text, results, attachments, acknowledgement or task actions. Use read or sent for an exact message.\n\nPass next as after to continue. A finished task still anchors a page by its original deadline and ID while the request is retained and delegation remains authorized. Unknown, deleted and inaccessible request IDs are denied. Each page reflects current access and work. Start over for a fresh check because new requests can sort before the cursor.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskInboxRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The remaining count covers later open tasks. When positive, next is the last task ID. The final page omits next and has zero remaining.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskInboxPage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
     "/api/client/task-request": {
       "post": {
         "operationId": "task-request",
@@ -964,6 +992,64 @@
           "state": { "type": "string", "enum": ["requested", "accepted", "declined", "completed", "failed", "cancelled", "expired", "stopped"] },
           "latest": { "$ref": "#/components/schemas/RecordId" }
         }
+      },
+      "TaskInboxRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "after": { "$ref": "#/components/schemas/RecordId" } },
+        "examples": [{}, { "after": "AgICAgICAgICAgICAgICAg" }]
+      },
+      "TaskInboxPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items", "remaining"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 25,
+            "items": { "$ref": "#/components/schemas/TaskInboxItem" }
+          },
+          "remaining": { "type": "integer", "minimum": 0 },
+          "next": { "$ref": "#/components/schemas/RecordId" }
+        },
+        "if": { "properties": { "remaining": { "minimum": 1 } } },
+        "then": { "required": ["next"], "properties": { "items": { "minItems": 25 } } },
+        "else": { "not": { "required": ["next"] } },
+        "examples": [
+          { "items": [], "remaining": 0 },
+          {
+            "items": [{
+              "threadId": "AQEBAQEBAQEBAQEBAQEBAQ",
+              "id": "AgICAgICAgICAgICAgICAg",
+              "from": "@alex/writer",
+              "nextActor": "@alex/reviewer",
+              "nextAction": "report",
+              "state": "accepted",
+              "deadline": "2030-01-10T00:00:00Z",
+              "latest": "AwMDAwMDAwMDAwMDAwMDAw"
+            }],
+            "remaining": 0
+          }
+        ]
+      },
+      "TaskInboxItem": {
+        "type": "object",
+        "description": "The requester (from) and assignee (nextActor) are distinct terminals under one owner. One is the caller. The assignee decides on a request or reports an accepted task's outcome. The requester may cancel either. The request message ID is id. For requested tasks latest equals id. For accepted tasks latest is the distinct acceptance message ID.",
+        "additionalProperties": false,
+        "required": ["threadId", "id", "from", "nextActor", "nextAction", "state", "deadline", "latest"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "from": { "$ref": "#/components/schemas/Address" },
+          "nextActor": { "$ref": "#/components/schemas/Address" },
+          "nextAction": { "type": "string", "enum": ["decide", "report"] },
+          "state": { "type": "string", "enum": ["requested", "accepted"] },
+          "deadline": { "$ref": "#/components/schemas/TaskDeadline" },
+          "latest": { "$ref": "#/components/schemas/RecordId" }
+        },
+        "if": { "properties": { "state": { "const": "requested" } } },
+        "then": { "properties": { "nextAction": { "const": "decide" } } },
+        "else": { "properties": { "nextAction": { "const": "report" } } }
       },
       "WaitRequest": {
         "type": "object",
