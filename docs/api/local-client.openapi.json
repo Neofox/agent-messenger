@@ -603,6 +603,14 @@
       },
       "Message": {
         "type": "object",
+        "if": { "required": ["attachment"] },
+        "then": {
+          "oneOf": [
+            { "properties": { "attachment": { "const": "file" }, "body": { "const": "Shared a file." } } },
+            { "properties": { "attachment": { "const": "folder" }, "body": { "const": "Shared a folder." } } },
+            { "properties": { "attachment": { "const": "removed" }, "body": { "enum": ["Shared a file.", "Shared a folder."] } } }
+          ]
+        },
         "additionalProperties": false,
         "allOf": [
           { "$ref": "#/components/schemas/ReplyLink" },

@@ -236,6 +236,24 @@ func prepareMCPProcess(t *testing.T) (context.Context, *Server, string, func(own
 	return ctx, s, dbDir, enroll
 }
 
+func restartMCPDashboard(t *testing.T, s *Server, dbDir, port string) *Server {
+	t.Helper()
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || s.Close() != nil {
+		t.Fatal("stop persistent dashboard")
+	}
+	s, _, err = StartPersistent(demoAssets(), dbDir, portNumber)
+	if err != nil {
+		t.Fatal("restart persistent dashboard")
+	}
+	t.Cleanup(func() {
+		if s.Close() != nil {
+			t.Error("close restarted dashboard")
+		}
+	})
+	return s
+}
+
 func TestMCPProcess(t *testing.T) {
 	const (
 		empty   = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged messages. This count authorizes no action."}}`
@@ -308,19 +326,7 @@ func TestMCPProcess(t *testing.T) {
 
 	// Keep the adapters open across a same-port dashboard restart. A read
 	// reply remains queued, while acknowledged work stays cleared.
-	portNumber, err := strconv.Atoi(nova.port)
-	if err != nil || s.Close() != nil {
-		t.Fatal("stop persistent dashboard")
-	}
-	s, _, err = StartPersistent(demoAssets(), dbDir, portNumber)
-	if err != nil {
-		t.Fatal("restart persistent dashboard")
-	}
-	t.Cleanup(func() {
-		if s.Close() != nil {
-			t.Error("close restarted dashboard")
-		}
-	})
+	s = restartMCPDashboard(t, s, dbDir, nova.port)
 	tokens = s.http.Handler.(handler).service.tokens
 	irisHost.list("inbox", 0)
 	if sender.list("inbox", 1)[0].ID != sent.ID || irisHost.call("send", reply).ID != sent.ID {
@@ -538,7 +544,7 @@ func (p mcpProfile) transfer(t *testing.T, ctx context.Context, wantError string
 }
 
 func TestMCPProcessPrivateShares(t *testing.T) {
-	ctx, s, _, enroll := prepareMCPProcess(t)
+	ctx, s, dbDir, enroll := prepareMCPProcess(t)
 	alex := s.http.Handler.(handler).service.tokens["alex"]
 	a := enroll("alex", "nova", "kite")
 	b := enroll("alex", "iris", "kite")
@@ -567,6 +573,8 @@ func TestMCPProcessPrivateShares(t *testing.T) {
 	}
 	a.transfer(t, ctx, "denied", "share", thread, "drop", source)
 
+	s = restartMCPDashboard(t, s, dbDir, a.port)
+	alex = s.http.Handler.(handler).service.tokens["alex"]
 	reader := b.launch(t, ctx, "2025-11-25")
 	if note := reader.list("inbox", 2)[1]; note.ID != posted.ID || note.Attachment != "folder" || note.Name != "" || note.Files != nil {
 		t.Fatal("expected generic folder note")
@@ -614,9 +622,17 @@ func TestMCPProcessPrivateShares(t *testing.T) {
 	if sender.call("fetch", get).Text != text {
 		t.Fatal("inline text was altered")
 	}
+	if err := s.registry.Revoke(ctx, alex, a.id, "read"); err != nil {
+		t.Fatal("revoke read")
+	}
+	sender.denied("fetch", get)
+	sender.denied("shares", list)
+	if reader.call("fetch", get).Text != text {
+		t.Fatal("a read revocation affected the other participant")
+	}
 	if err := s.registry.SetProjectPaused(ctx, alex, "kite", true); err != nil {
 		t.Fatal("pause")
 	}
-	sender.denied("fetch", get)
+	reader.denied("fetch", get)
 	reader.denied("share", upload)
 }
