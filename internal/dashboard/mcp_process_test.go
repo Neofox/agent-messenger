@@ -1,0 +1,332 @@
+//go:build (linux && !android) || (darwin && !ios)
+
+package dashboard
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type mcpProfile struct {
+	dir, file, address, port, pass, id string
+}
+
+// The real CLI creates the encrypted profile and installs replacement keys.
+// Keep both inputs on a private stdin pipe and all command output out of logs.
+func (p mcpProfile) cli(t *testing.T, ctx context.Context, action, arg, secret string) string {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, filepath.Join(p.dir, "agent"), "-profile", p.file, "-port", p.port, action, arg)
+	cmd.Stdin = strings.NewReader(p.pass + "\n" + secret + "\n")
+	data, err := cmd.Output()
+	var got struct{ ID, Address string }
+	if err != nil || json.Unmarshal(data, &got) != nil || got.Address != p.address || got.ID == "" {
+		t.Fatalf("terminal %s failed", action)
+	}
+	return got.ID
+}
+
+type mcpHost struct {
+	t       *testing.T
+	ctx     context.Context
+	session *mcp.ClientSession
+	close   func()
+}
+
+func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mcpHost {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal("create unlock pipe")
+	}
+	defer r.Close()
+	_, err = w.WriteString(p.pass + "\n")
+	if w.Close() != nil || err != nil {
+		t.Fatal("supply unlock input")
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(p.dir, "agent-mcp"), "-profile", p.file, "-port", p.port, "-address", p.address)
+	cmd.ExtraFiles = []*os.File{r}
+	client := mcp.NewClient(&mcp.Implementation{Name: "rehearsal", Version: "1"}, &mcp.ClientOptions{Logger: slog.New(slog.DiscardHandler)})
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd, TerminateDuration: 2 * time.Second}, &mcp.ClientSessionOptions{ProtocolVersion: version})
+	if err != nil {
+		t.Fatal("MCP connection failed")
+	}
+	stop := sync.OnceFunc(func() {
+		if session.Close() != nil {
+			t.Error("MCP process failed to exit cleanly")
+		}
+	})
+	t.Cleanup(stop)
+	if version == "" {
+		version = "2026-07-28"
+	}
+	if session.InitializeResult().ProtocolVersion != version {
+		t.Fatal("unexpected protocol negotiation")
+	}
+	list, err := session.ListTools(ctx, nil)
+	if err != nil || list.NextCursor != "" {
+		t.Fatal("tool discovery failed")
+	}
+	var names []string
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"ack", "identity", "inbox", "read", "send", "start", "threads"}) {
+		t.Fatal("unexpected tool set")
+	}
+	h := mcpHost{t, ctx, session, stop}
+	for _, scope := range []string{"read", "send"} {
+		who := h.call("identity", mcpArgs{"scope": scope})
+		if who.Address != p.address || who.ID != p.id {
+			t.Fatal("adapter used another identity")
+		}
+	}
+	return h
+}
+
+type mcpArgs map[string]string
+type mcpResult struct {
+	ID, Address, ThreadID, Peer, State, Body, ReplyTo, From string
+	Items                                                   []mcpResult
+}
+
+func (h mcpHost) invoke(name string, args mcpArgs) *mcp.CallToolResult {
+	h.t.Helper()
+	p := &mcp.CallToolParams{Name: name}
+	if args != nil {
+		p.Arguments = args
+	}
+	r, err := h.session.CallTool(h.ctx, p)
+	if err != nil || len(r.Content) != 1 {
+		h.t.Fatalf("%s protocol failure", name)
+	}
+	return r
+}
+
+func (h mcpHost) denied(name string, args mcpArgs) {
+	h.t.Helper()
+	r := h.invoke(name, args)
+	text, ok := r.Content[0].(*mcp.TextContent)
+	if !r.IsError || r.StructuredContent != nil || !ok || text.Text != "Operation denied" {
+		h.t.Fatalf("expected %s denial", name)
+	}
+}
+
+func (h mcpHost) call(name string, args mcpArgs) mcpResult {
+	h.t.Helper()
+	r := h.invoke(name, args)
+	text, ok := r.Content[0].(*mcp.TextContent)
+	var value any
+	var result mcpResult
+	if r.IsError || !ok || json.Unmarshal([]byte(text.Text), &value) != nil || !reflect.DeepEqual(value, r.StructuredContent) ||
+		json.Unmarshal([]byte(text.Text), &result) != nil {
+		h.t.Fatalf("invalid %s result", name)
+	}
+	if name != "read" && strings.Contains(text.Text, "synthetic ") {
+		h.t.Fatalf("%s leaked message content", name)
+	}
+	return result
+}
+
+func (h mcpHost) list(name string, count int) []mcpResult {
+	h.t.Helper()
+	items := h.call(name, nil).Items
+	if items == nil || len(items) != count {
+		h.t.Fatalf("unexpected %s count, want %d", name, count)
+	}
+	return items
+}
+
+// Neither API returns the pending message ID. Test denial even if it is known.
+func heldMCPNote(t *testing.T, ctx context.Context, dir, thread string) mcpArgs {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "registry.db"))
+	if err != nil {
+		t.Fatal("open held note fixture")
+	}
+	defer db.Close()
+	var id string
+	if db.QueryRowContext(ctx, "SELECT id FROM direct_messages WHERE thread_id = ?", thread).Scan(&id) != nil {
+		t.Fatal("missing held note")
+	}
+	return mcpArgs{"threadId": thread, "id": id}
+}
+
+func TestMCPProcess(t *testing.T) {
+	// Keep the deadline alive through cleanup, including SDK child shutdown.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	t.Cleanup(cancel)
+	dir := t.TempDir()
+	if os.Chmod(dir, 0700) != nil {
+		t.Fatal("set private profile directory permissions")
+	}
+	if exec.CommandContext(ctx, "go", "build", "-o", dir, "../../cmd/agent", "../../cmd/agent-mcp").Run() != nil {
+		t.Fatal("build terminal and MCP binaries")
+	}
+	dbDir := filepath.Join(t.TempDir(), "profile")
+	s, _ := openPersistent(t, dbDir)
+	port := strings.TrimPrefix(s.URL(), "http://localhost:")
+	tokens := s.http.Handler.(handler).service.tokens
+	enroll := func(owner, name string) mcpProfile {
+		t.Helper()
+		invite, err := s.registry.Invite(ctx, tokens[owner], name)
+		if err != nil {
+			t.Fatal("invite terminal")
+		}
+		p := mcpProfile{dir: dir, file: filepath.Join(dir, name+".age"), port: port, address: "@" + owner + "/" + name, pass: rand.Text()}
+		p.id = p.cli(t, ctx, "claim", p.address, invite)
+		if s.registry.Approve(ctx, tokens[owner], p.id) != nil {
+			t.Fatal("approve terminal")
+		}
+		return p
+	}
+	nova := enroll("alex", "nova")
+	iris := enroll("alex", "iris")
+	luna := enroll("sam", "luna")
+	sender := nova.launch(t, ctx, "")
+	irisHost := iris.launch(t, ctx, "2025-11-25")
+	lunaHost := luna.launch(t, ctx, "")
+
+	decide := func(owner, thread, action string) {
+		t.Helper()
+		if s.registry.DecidePair(ctx, tokens[owner], thread, action) != nil {
+			t.Fatalf("owner %s failed", action)
+		}
+	}
+	hidden := func(recipient mcpHost, note mcpArgs) {
+		t.Helper()
+		recipient.list("threads", 0)
+		recipient.list("inbox", 0)
+		recipient.denied("read", note)
+		recipient.denied("ack", note)
+		sender.denied("read", note)
+		sender.denied("send", mcpArgs{"threadId": note["threadId"], "key": "early", "body": "synthetic early"})
+	}
+
+	// One shared owner. Repeat an uncertain start without creating another note.
+	start := mcpArgs{"peer": iris.address, "key": "review", "body": "synthetic review"}
+	link := sender.call("start", start)
+	if link.State != "pending" || link.Peer != iris.address || link.ThreadID == "" || !reflect.DeepEqual(sender.call("start", start), link) ||
+		!reflect.DeepEqual(sender.list("threads", 1)[0], link) {
+		t.Fatal("pending start or retry mismatch")
+	}
+	first := heldMCPNote(t, ctx, dbDir, link.ThreadID)
+	hidden(irisHost, first)
+	irisHost.close()
+	decide("alex", link.ThreadID, "allow")
+	irisHost = iris.launch(t, ctx, "2025-11-25")
+	if irisHost.list("threads", 1)[0].State != "active" || irisHost.list("inbox", 1)[0].ID != first["id"] || irisHost.call("read", first).Body != start["body"] {
+		t.Fatal("offline note delivery failed")
+	}
+	lunaHost.denied("read", first)
+	lunaHost.denied("ack", first)
+	reply := mcpArgs{"threadId": link.ThreadID, "key": "answer", "body": "synthetic answer", "replyTo": first["id"]}
+	lunaHost.denied("send", reply)
+	sent := irisHost.call("send", reply)
+	if sent.ID == "" || irisHost.call("send", reply).ID != sent.ID || irisHost.list("inbox", 1)[0].ID != first["id"] {
+		t.Fatal("reply retry or implicit acknowledgement")
+	}
+	if irisHost.call("ack", first).ID != first["id"] {
+		t.Fatal("wrong acknowledgement")
+	}
+	irisHost.list("inbox", 0)
+	answer := mcpArgs{"threadId": link.ThreadID, "id": sent.ID}
+	if item := sender.list("inbox", 1)[0]; item.ID != sent.ID || item.ReplyTo != first["id"] || item.From != iris.address || sender.call("read", answer).Body != reply["body"] {
+		t.Fatal("linked reply missing")
+	}
+
+	// Keep the adapters open across a same-port dashboard restart. A read
+	// reply remains queued, while acknowledged work stays cleared.
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || s.Close() != nil {
+		t.Fatal("stop persistent dashboard")
+	}
+	s, _, err = StartPersistent(demoAssets(), dbDir, portNumber)
+	if err != nil {
+		t.Fatal("restart persistent dashboard")
+	}
+	t.Cleanup(func() {
+		if s.Close() != nil {
+			t.Error("close restarted dashboard")
+		}
+	})
+	tokens = s.http.Handler.(handler).service.tokens
+	irisHost.list("inbox", 0)
+	if sender.list("inbox", 1)[0].ID != sent.ID || irisHost.call("send", reply).ID != sent.ID {
+		t.Fatal("pending reply or retry changed after restart")
+	}
+
+	// Across owners, even the second owner must wait for release.
+	cross := sender.call("start", mcpArgs{"peer": luna.address, "key": "second", "body": "synthetic second"})
+	second := heldMCPNote(t, ctx, dbDir, cross.ThreadID)
+	hidden(lunaHost, second)
+	view, err := s.registry.Conversation(ctx, tokens["sam"], luna.id, nova.id)
+	if err != nil || view.State != "idle" || view.Note != "" || view.ID != "" {
+		t.Fatal("proposal visible before release")
+	}
+	decide("alex", cross.ThreadID, "allow")
+	hidden(lunaHost, second)
+	view, err = s.registry.Conversation(ctx, tokens["sam"], luna.id, nova.id)
+	if err != nil || view.State != "incoming" || view.Note != "synthetic second" || view.ID != cross.ThreadID {
+		t.Fatal("released proposal unavailable to owner")
+	}
+	decide("sam", cross.ThreadID, "accept")
+	if lunaHost.list("inbox", 1)[0].ID != second["id"] || lunaHost.call("read", second).Body != "synthetic second" {
+		t.Fatal("accepted proposal missing")
+	}
+	irisHost.denied("read", second)
+
+	// Replacing keys on disk cannot refresh an already-running process.
+	install := func(scope string) {
+		t.Helper()
+		key, err := s.registry.Rotate(ctx, tokens["alex"], nova.id, scope)
+		if err != nil || nova.cli(t, ctx, "install", scope, key) != nova.id {
+			t.Fatal("replace key while adapter is running")
+		}
+	}
+	if s.registry.Revoke(ctx, tokens["alex"], nova.id, "read") != nil {
+		t.Fatal("revoke read")
+	}
+	sender.denied("read", answer)
+	sender.call("identity", mcpArgs{"scope": "send"})
+	install("read")
+	sender.denied("ack", answer)
+	install("send")
+	follow := mcpArgs{"threadId": cross.ThreadID, "key": "follow", "body": "synthetic follow"}
+	sender.denied("send", follow)
+	sender.close()
+	sender = nova.launch(t, ctx, "")
+	if sender.call("read", answer).Body != reply["body"] {
+		t.Fatal("replacement read grant failed")
+	}
+	sender.call("ack", answer)
+	sender.list("inbox", 0)
+	followID := sender.call("send", follow).ID
+	lunaHost.call("ack", second)
+	if item := lunaHost.list("inbox", 1)[0]; item.ID != followID || followID == "" {
+		t.Fatal("replacement send or selective acknowledgement failed")
+	}
+	decide("sam", cross.ThreadID, "disconnect")
+	lunaHost.list("inbox", 0)
+	lunaHost.list("threads", 0)
+	lunaHost.denied("read", mcpArgs{"threadId": cross.ThreadID, "id": followID})
+	sender.denied("send", follow)
+	if sender.list("threads", 1)[0].ThreadID != link.ThreadID || sender.call("read", answer).Body != reply["body"] {
+		t.Fatal("disconnect affected unrelated link")
+	}
+}
