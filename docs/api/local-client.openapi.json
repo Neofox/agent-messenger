@@ -90,7 +90,7 @@
           "200": {
             "description": "Thread metadata only. Pending covers both review stages.",
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Link" } } }
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StartResult" } } }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
@@ -408,10 +408,22 @@
         "pattern": "^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$",
         "not": { "enum": ["@alex/codex", "@alex/gemini", "@alex/deepseek", "@alex/scout"] }
       },
+      "StartResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "peer", "state"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "peer": { "$ref": "#/components/schemas/Address" },
+          "state": { "type": "string", "enum": ["pending", "active"] }
+        }
+      },
       "Link": {
         "type": "object",
         "additionalProperties": false,
         "required": ["threadId", "peer", "state"],
+        "if": { "properties": { "state": { "const": "pending" } } },
+        "then": { "properties": { "peer": { "$ref": "#/components/schemas/Address" } } },
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "peer": { "$ref": "#/components/schemas/Peer" },

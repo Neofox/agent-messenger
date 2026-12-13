@@ -111,6 +111,44 @@ func clientContractSchema(t *testing.T, doc, message contractObject) contractObj
 	return contractRef(t, doc, contractAt(t, content, "application/json", "schema"), "schemas")
 }
 
+func TestClientContractLinkPeers(t *testing.T) {
+	doc := loadClientContract(t)
+	response := func(route string) contractObject {
+		return clientContractSchema(t, doc, contractAt(t, doc, "paths", "/api/client/"+route, "post", "responses", "200"))
+	}
+	start := response("start")
+	listed := contractRef(t, doc, contractAt(t, response("threads"), "properties", "items", "items"), "schemas")
+	// Evaluate the address pattern, reserved names and any state-specific restriction.
+	accepts := func(schema contractObject, state, peer string) bool {
+		rules := []contractObject{schema}
+		if cond, ok := schema["if"].(contractObject); ok && contractAt(t, cond, "properties", "state")["const"] == state {
+			rules = append(rules, contractAt(t, schema, "then"))
+		}
+		for _, rule := range rules {
+			address := contractRef(t, doc, contractAt(t, rule, "properties", "peer"), "schemas")
+			pattern, _ := address["pattern"].(string)
+			reserved, _ := contractAt(t, address, "not")["enum"].([]any)
+			if match, err := regexp.MatchString(pattern, peer); err != nil || !match || slices.Contains(reserved, any(peer)) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, state := range []string{"pending", "active"} {
+		for _, owner := range []string{"@alex/", "@sam/"} {
+			if !accepts(start, state, owner+"reviewer") || !accepts(listed, state, owner+"reviewer") {
+				t.Errorf("terminal missing from %s responses", state)
+			}
+			if accepts(start, state, owner+"muse") {
+				t.Errorf("%s start allows a Muse", state)
+			}
+			if accepts(listed, state, owner+"muse") != (state == "active") {
+				t.Errorf("wrong Muse eligibility for %s thread", state)
+			}
+		}
+	}
+}
+
 func TestClientContractHTTP(t *testing.T) {
 	doc := loadClientContract(t)
 	checkContractRefs(t, doc, doc)
@@ -325,6 +363,9 @@ func TestClientContractExchange(t *testing.T) {
 	thread, err := s.registry.RequestPair(ctx, s.tokens["sam"], s.muses["sam"].sendKey, id, noteKey, "fixture")
 	if err != nil || len(inbox()) != 0 || s.registry.DecidePair(ctx, s.tokens["alex"], thread, "accept") != nil {
 		t.Fatal("unexpected consent state")
+	}
+	if !reflect.DeepEqual(list(c.read), []any{contractObject{"threadId": thread, "peer": "@sam/muse", "state": "active"}}) {
+		t.Fatal("historical contact missing")
 	}
 	items := inbox()
 	if len(items) != 1 {
