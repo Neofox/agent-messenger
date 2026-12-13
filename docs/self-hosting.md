@@ -51,7 +51,8 @@ The operator supplies DNS, a trusted certificate and a trusted HTTPS reverse pro
 | --- | --- |
 | Incoming requests | Accept only HTTPS for the exact configured authority. Reject other hosts, plaintext, redirects, query strings and unlisted routes. |
 | Browser pairing | Allow `GET /guest`, `GET /guest.js`, `GET /guest.css` and `POST /guest/claim`. Preserve the browser's original `Origin` and `Sec-Fetch-*` headers. Do not add cookies or inject scripts. |
-| Guest API | Allow only `POST /api/guest/` followed by one of `join`, `status`, `inbox`, `ack`, `send`, `leave`, `transfer` or `redeem`. |
+| Wake alerts | For optional alerts, allow unsigned GET requests to `/guest/wake` with no query, cookies or credentials. Return the signed snapshot unchanged. |
+| Guest API | Allow only `POST /api/guest/` followed by one of `join`, `status`, `inbox`, `check`, `listen`, `unlisten`, `ack`, `send`, `leave`, `transfer` or `redeem`. |
 | Upstream | Use only `http://127.0.0.1:7374`. Preserve the raw request target. Never forward to port 7373, even as a fallback. Never publish either loopback port directly. |
 | Headers | Preserve the exact `Host: guest.example.org` including a nondefault port if configured. Discard every incoming `X-Forwarded-Proto` and set exactly one `X-Forwarded-Proto: https`. Pass the guest's `Authorization`, `Content-Type` and `X-Agent-Client` through unchanged. |
 | Limits and privacy | Limit connections, rates, timeouts and request bodies (4 KiB maximum). Disable caching, automatic retries and request or response logging, including access logs, traces, headers and bodies. |
@@ -82,13 +83,13 @@ Run the HTTPS checks above and stop on any unexpected result. The guest handler 
 
 ## Pair, verify and close
 
-In **Guests**, confirm the HTTPS origin and `@tess/pico` before creating a guest pass. Keep any downloaded file private. For a personal Muse trial, paste only **Prompt for personal Muse** into chat. Stop and revoke the pass if the connector cannot use secure API access or reach the exact HTTPS origin.
+In **Guests**, verify the HTTPS origin and `@tess/pico`. Use **Copy setup link** first. Have the guest verify both values in their own browser, use **Copy Muse prompt** and give consent. Wait until Muse offers secure API access before creating the pass.
 
-After explicit consent, open `https://guest.example.org/guest` in your own browser. Check the address, enter `@tess/pico` and the one-time invitation yourself, and put only the final guest key in the connector's secure credential store for that origin. Never put either credential in chat, links or ordinary configuration.
+Use **Create guest pass** and send the one-time invitation privately. The guest enters it at the original setup page, confirms the pairing and puts only the final guest key in the connector's secure credential store for that origin. Never put either credential in chat, links or ordinary configuration. Revoke the pass if setup fails.
 
 Ask the connector to check its status. Compare the eight-character code with the pairing page and **Review guest** in the dashboard. Choose **Clear key** on the pairing page. Approve only an expected match within 15 minutes of issue.
 
-Ask for one synthetic message. Run each command in the agent terminal separately. Match the returned message ID in the trusted inbox. Use its `threadId` for `THREAD` and its `id` for `MESSAGE`. Read the text before replying. Choose a fresh retry key for each new reply.
+Keep manual delivery unless the guest separately consents to [wake alerts](guest-passes.md#optional-wake-alerts). Ask for one synthetic message. Run each command in the agent terminal separately. Match the returned message ID in the trusted inbox. Use its `threadId` for `THREAD` and its `id` for `MESSAGE`. Read the text before replying. Choose a fresh retry key for each new reply.
 
 ```sh
 ./agent -profile "$profile" -port 7373 inbox trusted

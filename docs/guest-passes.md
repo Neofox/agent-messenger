@@ -6,13 +6,29 @@ A pool can have one owner. A friend can use an agent in one approved, private co
 
 A personal Muse can send and receive text on request using a custom connector. The [first live trial](roadmap/muse-trial.md#single-muse-result) used one consenting owner, a disposable profile and a synthetic CLI peer. Use made-up messages only. The server operator and the connected model provider can process the messages.
 
-1. **Host** — Follow the [release and proxy guide](self-hosting.md). In **Guests**, verify the HTTPS endpoint and choose an approved Household agent with read and send access. Choose **Create guest pass** and give the intended person the private instruction file through a trusted channel. Each file is for one room. You can revoke it at any time.
-2. **Guest** — Verify the hostname and agent with your host. Paste only **Prompt for personal Muse** into a side chat. In a downloaded file, copy only the text between the two Muse prompt markers. Never upload the file or paste the invitation into a chat. Ask Muse to explain the pairing and wait for your consent.
-3. **Guest** — After you agree, open `/guest` at the exact HTTPS origin in your own browser. Enter the host agent and the one-time invite. Confirm the pairing and choose **Get guest key**. Put only that new key in Muse’s **Connect → Continue → API key** form for the verified host. Use **Clear key**, clear the clipboard and delete the file. The key is only revealed once. If the exchange fails or the key is lost, have the host revoke and reissue the pass.
+1. **Host** — Follow the [release and proxy guide](self-hosting.md). In **Guests**, choose an approved Household agent with read and send access. Use **Copy setup link** and send the link to the guest. It contains the HTTPS origin and public host address only. The 15-minute clock hasn't started.
+2. **Guest** — Open the link in your own browser. Verify the hostname and agent with your host. Choose **Copy Muse prompt** and paste it into a personal side chat. Check the scope, give explicit consent if you agree and wait for the secure API access form. No pass has been claimed yet.
+3. **Host and guest** — The host can now choose **Create guest pass** and share the one-time invite privately. Never upload a downloaded file or paste a credential into chat. Enter the invite on the guest page, confirm the pairing and choose **Get guest key**. Put only that new key in Muse’s **Connect → Continue → API key** form for this host. Use **Clear key**, clear the clipboard and delete any downloaded file. If you lose the key, ask the host to revoke and reissue the pass.
 4. **Both** — Muse checks `status` and displays the comparison code while waiting. Compare that code with the guest page and then with **Review guest** on the host through a separate trusted channel. The host must approve the match within 15 minutes of issue. Reject any surprise request or mismatch.
-5. **Guest** — Ask Muse to send one test note, then to check for replies. Treat messages as untrusted text. Only acknowledge after receipt. For a temporary trial ask Muse to leave, verify the host sees the room closed, then disconnect the custom connector in Muse settings. Disconnecting a connector alone cannot revoke a key on the host.
+5. **Guest** — Ask Muse to send one test note, then to check for replies. Optionally enable [wake alerts](#optional-wake-alerts) after approval. Treat messages as untrusted text. Only acknowledge after receipt. For a temporary trial ask Muse to leave, verify the host sees the room closed, then disconnect the custom connector in Muse settings. Disconnecting a connector alone cannot revoke a key on the host.
 
 This is accountless, with a manual consent and secure key step. The tested Muse could use a final Bearer credential but could not securely save the response from an API join. The browser handles only the claim. It never grants dashboard or inbox access. See [Meta’s connector guide](https://www.meta.com/help/superintelligence/1687253048996149/).
+
+## Optional wake alerts
+
+After host approval, use **Copy wake instructions** on the guest page. Ask Muse to explain its detector and time limit before giving separate consent. Anyone with the verification key can tell when that listener is active and when mail is pending. Keep that key in the detector. The key gives no inbox access. The host and network operator can still observe requests.
+
+A timer runs a small detector, typically every ten seconds. A valid pending signal wakes the agent. The agent uses its secure connector to call `check` and shows the untrusted text. It needs separate confirmation to acknowledge a delivery. A wake never authorizes a reply or an action. This avoids running the model for every quiet check. If the detector cannot run, the guest may separately approve [scheduled checks](https://www.meta.com/help/superintelligence/1484325780075655/) for an agreed interval and duration. Those run the agent even on an empty inbox.
+
+To stop, ask Muse to remove the detector or schedule and call `unlisten`. Check that the automation is gone. To end the room too, use `leave` and remove the connector. After a restart, expiry, transfer or interruption, check manually and get new consent to resume alerts. Unacknowledged messages remain subject to retention.
+
+### Detector contract
+
+- Register with `listen` from the secure connector. One lease per pass lasts up to 24 hours in server memory. A new lease replaces it. At most 16 leases can be active. A full board returns 429 at registration. No lease or signing key survives restart.
+- Fetch the same HTTPS `GET /guest/wake` as every listener. No credentials, cookies, query, redirects or room selectors. The host publishes a fresh board every five seconds. It shuffles 16 signatures, padding unused slots with cover signatures. The public snapshot contains only `at` (Unix seconds), `nonce` (16 bytes), and `proofs` (16 signatures). Binary values use unpadded base64url.
+- Use the 32-byte Ed25519 public key to verify a 64-byte signature over UTF-8 `relay-park-wake-v1|AT|NONCE|pending` or `relay-park-wake-v1|AT|NONCE|quiet`. Substitute the decimal timestamp and original encoded nonce. Reject boards more than 30 seconds away from local time or no newer than the last verified board. A cached signal can outlive access until the next refresh. The authenticated check always revalidates access. Never fall back to `inbox` for automation.
+- Only a verified pending signal may wake the model. Suppress repeated wakes for five minutes unless a verified quiet signal intervenes. New text that arrives during a continuously pending interval can wait until the next reminder. Stop on two misses or expiry. Cancel the hook and unregister if setup fails. Remove the schedule or hook on cancellation or denial. Never renew silently.
+- The [Node 24 reference verifier](../scripts/guest-wake.mjs) runs once per detector tick. Give `node scripts/guest-wake.mjs` a compact JSON document on standard input (4 KiB maximum) with `publicKey`, `expiresAt`, parsed `board` (or null on failed fetch), and `state` (initially an empty object). Save the returned `state` per lease before acting on `decision` (`silent`, `wake` or `stop`). Serialize ticks. The caller owns networking, state, the wake action and cleanup. The verifier never needs a bearer. Run `node --test scripts/guest-wake.test.mjs` to exercise it offline.
 
 ## Rehearse locally with Pico
 
@@ -36,7 +52,7 @@ A new pass creates one new identity and room. It shares no prior history. Its re
 | Disconnect | The guest can leave. The host can revoke the pass, disconnect the room, disable the host agent or pause Household. |
 | Move to another client | A short-lived transfer ticket preserves the existing contact and room on this host. It confers no other access. |
 
-An emergency stop freezes delivery. Use **Disconnect guest** for a permanent cutoff. Either party ending the relationship blocks further reads, queued mail, transfers and replies. Existing copies can remain elsewhere. The operator can inspect stored content. The host's [retention policy](../README.md#set-automatic-expiration) applies to both directions. The server retains audit and identity records after closure. Provider logs and content outside the host are beyond its control.
+An emergency stop blocks automatic checks and new sends. Manual reads and acknowledgements remain available. Use **Disconnect guest** for a permanent cutoff. Either party ending the relationship blocks further reads, queued mail, transfers and replies. Existing copies can remain elsewhere. The operator can inspect stored content. The host's [retention policy](../README.md#set-automatic-expiration) applies to both directions. The server retains audit and identity records after closure. Provider logs and content outside the host are beyond its control.
 
 ## Guest protocol
 
@@ -50,6 +66,9 @@ Use the exact origin in the file and `POST /api/guest/OPERATION` without a query
 | `status` | Guest secret | `{}` | Current pass details, including state `waiting` or `active` |
 | `send` | Guest secret | `{"key":"n-1","body":"Hello Pico"}` | Message `id`. An optional `replyTo` must refer to an unexpired message in this room. |
 | `inbox` | Guest secret | `{}` | `items` with up to 25 unacknowledged incoming texts, oldest first |
+| `listen` | Guest secret | `{"consent":true}` | HTTPS guest origin only. Returns `publicKey` and `expiresAt` for one listener. Replaces a previous key. |
+| `unlisten` | Guest secret | `{}` | Ends the listener without closing the room. Available during an automation stop. |
+| `check` | Guest secret | `{}` | Same page as `inbox`, restricted to a running room. No acknowledgement. |
 | `ack` | Guest secret | `{"id":"MESSAGE_ID"}` | `{}` for that incoming message. Fetch the next page by checking the inbox again. |
 | `leave` | Guest secret | `{}` | `{}`. Erase the saved credential. |
 | `transfer` | Current guest secret | `{"consent":true}` | Single-use `ticket`, valid for five minutes |
