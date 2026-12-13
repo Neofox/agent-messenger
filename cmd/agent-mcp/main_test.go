@@ -148,6 +148,66 @@ func TestOversizedFrame(t *testing.T) {
 	}
 }
 
+func TestEOFWithBlockedOutput(t *testing.T) {
+	for _, failure := range []bool{false, true} {
+		name := "EOF"
+		if failure {
+			name = "bad frame"
+		}
+		t.Run(name, func(t *testing.T) { blockedOutput(t, failure) })
+	}
+}
+
+func blockedOutput(t *testing.T, failure bool) {
+	cmd := adapter(t, fixture(t, 7373), passphrase)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal("opening stdin")
+	}
+	out, err := cmd.StdoutPipe()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if failure {
+		// A launcher can connect both output streams to the same full pipe.
+		cmd.Stderr = cmd.Stdout
+	}
+	if err != nil || cmd.Start() != nil {
+		t.Fatal("launching adapter")
+	}
+	defer cmd.Process.Kill()
+	h := &host{t, in, bufio.NewScanner(out), 0}
+	h.request("initialize", `{"protocolVersion":"2025-03-26","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}`, &struct{}{})
+	h.write(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+
+	// A single legacy batch produces a reply far larger than a pipe buffer.
+	// Wait for the first byte to prove the SDK has already started writing.
+	batch := make([]string, 512)
+	for i := range batch {
+		batch[i] = fmt.Sprintf(`{"jsonrpc":"2.0","method":"tools/list","id":%d}`, i+2)
+	}
+	h.write("[" + strings.Join(batch, ",") + "]")
+	var first [1]byte
+	if _, err := io.ReadFull(out, first[:]); err != nil || first[0] != '[' {
+		t.Fatal("missing batch response")
+	}
+	if failure {
+		h.write("!")
+	}
+	in.Close()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if failure && cmd.ProcessState.ExitCode() != 1 || !failure && (err != nil || stderr.Len() != 0) {
+			t.Fatal("unexpected exit with blocked stdout")
+		}
+	case <-time.After(3 * time.Second):
+		cmd.Process.Kill()
+		<-done
+		t.Fatal("adapter stayed alive after input ended with blocked stdout")
+	}
+}
+
 type host struct {
 	t   *testing.T
 	in  io.WriteCloser

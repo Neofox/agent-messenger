@@ -18,15 +18,27 @@ type strictInput struct {
 	io.Closer
 	lines   *bufio.Scanner
 	pending []byte
+	ended   chan error
 }
 
 func input(r io.ReadCloser) *strictInput {
 	lines := bufio.NewScanner(r)
 	lines.Buffer(nil, frameLimit)
-	return &strictInput{Closer: r, lines: lines}
+	return &strictInput{Closer: r, lines: lines, ended: make(chan error, 1)}
 }
 
 func (r *strictInput) Read(p []byte) (int, error) {
+	n, err := r.read(p)
+	if err != nil {
+		select {
+		case r.ended <- err:
+		default:
+		}
+	}
+	return n, err
+}
+
+func (r *strictInput) read(p []byte) (int, error) {
 	if len(r.pending) == 0 {
 		if !r.lines.Scan() {
 			if err := r.lines.Err(); err != nil {

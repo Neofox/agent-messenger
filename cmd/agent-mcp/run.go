@@ -74,9 +74,28 @@ func run() bool {
 		if s == nil {
 			return false
 		}
-		transport := &mcp.IOTransport{Reader: input(os.Stdin), Writer: publicOutput{os.Stdout}, MaxLineLength: frameLimit}
-		return server(s).Run(context.Background(), transport) == nil
+		return serve(s)
 	case <-time.After(5 * time.Second):
 		return false
+	}
+}
+
+func serve(s *agentclient.Session) bool {
+	reader := input(os.Stdin)
+	transport := &mcp.IOTransport{Reader: reader, Writer: publicOutput{os.Stdout}, MaxLineLength: frameLimit}
+	finished := make(chan error, 1)
+	go func() { finished <- server(s).Run(context.Background(), transport) }()
+	select {
+	case err := <-finished:
+		return err == nil
+	case terminal := <-reader.ended:
+		// The SDK cancels requests when input ends, but it waits for writes
+		// already in progress. A host can keep its read end open indefinitely.
+		select {
+		case err := <-finished:
+			return err == nil
+		case <-time.After(time.Second):
+			return terminal == io.EOF
+		}
 	}
 }
