@@ -204,6 +204,7 @@ button:disabled, button[aria-disabled=true] { opacity: .58; cursor: default; }
 .workspace { display: grid; grid-template-columns: 31% minmax(0, 1fr); gap: 24px; align-items: start; }
 .panel { min-width: 0; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); box-shadow: var(--shadow); }
 aside.panel { padding: 18px 12px 14px; }
+.searchHint { margin: 0 6px 6px; }
 .search { display: block; position: relative; margin: 0 6px; }
 .search input::-webkit-search-cancel-button { appearance: none; }
 .search input { width: 100%; padding: 9px 35px 9px 37px; font-size: .84375rem; }

@@ -689,9 +689,15 @@ async function projectsFlow(setup: string) {
   const profile = page.getByRole("article");
   const select = (name: string) => page.getByRole("button").filter({ hasText: "@alex/" + name }).press("Enter");
   const search = page.getByRole("searchbox", { name: "Search agents" });
-  await expect(search).toHaveAccessibleDescription(/exact project name/i);
+  const hint = /#.*exact project name/i;
+  await expect(page.getByText(hint)).toBeVisible();
+  await expect(search).toHaveAccessibleDescription(hint);
+  const members = page.getByRole("complementary").getByRole("listitem");
   await search.fill(project);
-  await expect(page.getByRole("complementary").getByRole("listitem")).toHaveCount(2);
+  await expect(members).toHaveCount(2);
+  await search.fill("#" + project);
+  await expect(members).toHaveCount(2);
+  await accessibleLayout(page);
   await select("author");
   await expect(profile).toContainText(project);
   await accessibleLayout(page);

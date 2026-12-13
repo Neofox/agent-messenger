@@ -48,6 +48,23 @@ it("finds terminals by exact project without matching similarly named projects",
   expect(roster([{ ...other, project: "household" }], "Household")).toHaveLength(1);
 });
 
+it("limits # searches to exact projects even when owner and agent names collide", () => {
+  const reviewer = { ...agent("reviewer", "active"), project: "alex" };
+  const author = { ...agent("author", "active"), project: "alex" };
+  const helper = { ...agent("helper", "active"), project: "author" };
+  const other = { ...agent("other", "active"), project: "alex-team" };
+  const agents = [reviewer, author, helper, other];
+  expect(roster(agents, " #Alex ")).toEqual([reviewer, author]);
+  expect(roster(agents, "#author")).toEqual([helper]);
+  expect(roster(agents, "alex")).toEqual(agents);
+  expect(roster(agents, "author")).toEqual([author, helper]);
+  expect(roster(agents, "@alex/author")).toEqual([author]);
+});
+
+it("does not treat pending terminals as members of an empty project", () => {
+  expect(roster([{ ...deepseek, project: "" }], "#")).toEqual([]);
+});
+
 it("includes pre-claim invitations in per-agent history, newest first", () => {
   expect(activity(alex.events, muse)).toEqual([alex.events[1], alex.events[0]]);
   expect(activity(alex.events)).toEqual([alex.events[2], alex.events[1], alex.events[0]]);

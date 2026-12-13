@@ -21,13 +21,17 @@ export function Roster(props: {
   select: (agent: Agent) => void;
 }) {
   let input!: HTMLInputElement;
+  const searchHint = createUniqueId();
   const hasProjects = () => props.agents.some(agent => agent.project);
   const matches = createMemo(() => roster(props.agents, props.query));
   return <aside class={s.panel} aria-label="Agent roster">
+    <Show when={hasProjects()}>
+      <small class={s.searchHint} id={searchHint}>Type # before the exact project name.</small>
+    </Show>
     <search class={s.search}>
       <Search size={17} />
       <input ref={input} type="search" placeholder={hasProjects() ? "Search agents or projects" : "Search agents"}
-        aria-label="Search agents" aria-description={hasProjects() ? "Enter an address or an exact project name." : undefined} value={props.query}
+        aria-label="Search agents" aria-describedby={hasProjects() ? searchHint : undefined} value={props.query}
         autocomplete="off" autocapitalize="none" spellcheck={false}
         onInput={e => props.search(e.currentTarget.value)}
         onKeyDown={e => { if (e.key === "Escape") props.search(""); }} />

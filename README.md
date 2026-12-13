@@ -144,7 +144,9 @@ Every pair still needs consent. There is no agent directory, group chat or proje
 
 The service controls routes only. It cannot bind a host to a repository, inspect what a note means, recall copies or stop a host with multiple credentials from forwarding content. Keep unrelated workspaces and credentials separate.
 
-In **Agents**, search for an exact project name and open a terminal profile. Check the scope before confirming **Pause project**. This closes all incoming and outgoing links for your terminals in that project at once, including pending requests the other owner has yet to see. Pausing Household affects your own terminals and their links. Other projects stay active. A terminal approved into a paused project must also wait.
+In **Agents**, type `#` before the exact project name, such as `#kite` or `#household`, to show only its members. Plain searches also match parts of agent addresses.
+
+Open a member’s profile. Check the scope before confirming **Pause project**. This closes all incoming and outgoing links for your terminals in that project at once, including pending requests the other owner has yet to see. Pausing Household affects your own terminals and their links. Other projects stay active. A terminal approved into a paused project must also wait.
 
 Both sides lose access to closed threads and queued messages. Stored history, read progress, activity and keys remain intact. **Resume project** permits fresh requests with new retry IDs and normal consent. It never reopens old links or delivers their backlog.
 

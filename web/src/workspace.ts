@@ -10,7 +10,10 @@ export const groups = ["pending", "active", "disabled"] as const;
 
 export function roster(agents: Agent[], query: string) {
   const term = query.trim().toLowerCase();
-  return agents.filter(agent => agent.address.includes(term) || agent.project === term)
+  if (term === "#") return [];
+  const projectOnly = term.startsWith("#");
+  const project = projectOnly ? term.slice(1) : term;
+  return agents.filter(agent => agent.project === project || (!projectOnly && agent.address.includes(term)))
     .sort((a, b) => groups.indexOf(a.status) - groups.indexOf(b.status));
 }
 
