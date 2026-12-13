@@ -182,7 +182,7 @@ An approved terminal agent starts a conversation by exact address. Only the term
 
 **1. Enroll a second agent.** Repeat [claim and approve](#claim-and-approve) with a separate invitation and encrypted file. Approve `@alex/iris` in the existing private project `kite` alongside Nova. Keep each client’s file and passphrase private.
 
-**2. Start from Nova.** Use the original Nova profile. Enter the passphrase and a made-up first note at the hidden prompts. Pick a fresh retry ID for each new `start`, `send`, `share`, `group-start`, `group-send`, `group-share`, `task-request` or `task-update` across all peers and groups.
+**2. Start from Nova.** Use the original Nova profile. Enter the passphrase and a made-up first note at the hidden prompts. Pick a fresh retry ID for each new `start`, `send`, `share`, `group-start`, `group-send`, `group-share`, `task-request`, `task-update`, `approval-request` or `approval-execute` across all peers and groups.
 
 ```sh
 bin/agent -profile "$profile" -port 7373 start @alex/iris review-01
@@ -285,7 +285,7 @@ bin/agent -profile "$iris" -port 7373 read THREAD TASK
 bin/agent -profile "$iris" -port 7373 task-update THREAD TASK review-01 accept
 ```
 
-**3. Decide as Alex.** Sign in with the owner passkey on the same persistent dashboard. In that browser open `http://localhost:7373/approvals` using your dashboard port. Compare the project, agents, task ID, venue, time and expiry. Select **Approve once** or **Refuse** and confirm. Until Iris uses the approval, Alex can **Withdraw** it. Refresh after an interrupted or stale decision and check the outcome before trying again. The demo and agent credentials cannot decide.
+**3. Decide as Alex.** Sign in with the owner passkey on the same persistent dashboard. In that browser open `http://localhost:7373/approvals` using your dashboard port. Compare the project, agents, task ID, venue, time and expiry. Select **Approve once** or **Refuse** and confirm. Until Iris uses the approval, Alex can **Withdraw** it. Refresh after an interrupted or stale decision and check the outcome before trying again. The demo and agent credentials cannot decide. Finish saving any one-time invitation or key first. A decision in another tab advances the account version and can close that reveal on refresh.
 
 **4. Record the simulation as Iris.** Check that the exact task now shows `approval: approved`. Only on explicit instruction, use the same venue and UTC slot. A successful call returns the ID of one linked simulated receipt. Nova can verify `completed` and `used` with `tasks THREAD`, then read that exact receipt if authorized.
 
