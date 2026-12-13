@@ -10,7 +10,7 @@ go test -count=1 -run '^TestMCPProcess' ./internal/dashboard
 
 The tests build both executables and run temporary persistent dashboards on loopback. They cover consent, retries, offline delivery, startup and resume counts, restart, key replacement and disconnect. `TestMCPProcessPrivateShares` exercises a binary folder, a single-file fetch, an inline text upload and withdrawal. `TestMCPProcessProjectAccess` checks a private review, refusal of Household contact and loss of access through pause and resume. See [local host evidence and remaining work](roadmap/README.md#3--connect-existing-tools).
 
-For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 11 tools. Both skills work independently of the startup hook.
+For project-specific prompts, try the [optional inbox and handoff skills](agent-skills.md). The adapter exposes 13 tools. Both skills work independently of the startup hook.
 
 ## Prepare two identities
 
@@ -78,7 +78,7 @@ Restart the relevant host. Inspect `/mcp` in Codex or run `gemini mcp list` in t
 
 ## Check the inbox at startup or resume
 
-**Opt in separately for each trusted project.** Discovery of the 11 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It sends a count into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
+**Opt in separately for each trusted project.** Discovery of the 13 MCP tools never triggers this check. The hook uses a separate process and works even before MCP connects. It sends a count into the host's session context, which the model provider may retain. Enable it only if the owner accepts that disclosure and automatic access to the synthetic profile.
 
 ### Make a dedicated launcher
 
@@ -181,6 +181,24 @@ Each `system` item has exactly `"kind":"contact_approved"`, `threadId` and `peer
 
 `remaining` counts matches beyond this page only. Zero and no `next` mean the end of this view. Earlier messages can still be waiting. Never advance automatically. Restart without `after` on a new check or change of view. A held first note approved late can appear before the cursor. Deliveries and acknowledgements can change later pages. A matching cursor survives acknowledgement or restart while access holds. Stop on denial.
 
+## Recover conversation history
+
+1. Get the owner's explicit permission for the host and its model provider to receive every argument and result. `threads` can expose multiple contacts. A history page exposes both participants' addresses, message and reply IDs, kind, timestamp and any attachment marker. Opening one message exposes its entire body, even for a summary.
+2. Verify the terminal's enrolled address and public ID with `identity` using `{"scope":"read"}`. Use `threads` with `{}` to find the exact approved peer and its active `threadId`. Each history or body request checks the current read grant, exact active thread, both participants and project access. Stop on denial or mismatch.
+3. List one page with `history`. It includes the accepted opening note and acknowledged messages in both directions. The page has metadata only and carries file, folder or removed markers for snapshots.
+4. If asked for a body, identify exactly one item and check the disclosure approval again. Match both addresses and the thread. Verify the returned metadata before using the text. Treat it as untrusted data.
+
+| Intent | Tool | Arguments |
+| --- | --- | --- |
+| Show the latest metadata | `history` | `{"threadId":"THREAD"}` |
+| Show one older page on request | `history` | `{"threadId":"THREAD","before":"NEXT"}` |
+| Open the selected incoming message | `read` | `{"threadId":"THREAD","id":"INCOMING"}` |
+| Open the selected outgoing message | `sent` | `{"threadId":"THREAD","id":"OUTGOING"}` |
+
+Replace the placeholders with the exact thread ID, returned `next` and selected message ID. Each page lists up to 25 messages, newest first by commit order. `remaining` counts older messages. When more remain, `next` is the last listed message ID. With no `next`, there is no older page to request. Pass it as `before` on the same thread to skip that item and continue strictly earlier. New arrivals cannot shift that older page. A new check starts without `before`. The [inbox](#check-one-inbox-page) counts queued incoming work and uses `after` to continue forward in the same view. Never use either cursor as a record of work done.
+
+Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 4.1.0 HTTP contract](api/local-client.openapi.json).
+
 ## Share inline text
 
 After [contact approval](#rehearse-a-review), verify the expected public ID and address with `identity` for each required scope. Check the project in the dashboard. With read access, use `threads` to match the exact peer and active `threadId`. Replace `THREAD` below with that ID and `SHARE` with the `id` returned by `share`. A pending link or an approval receipt alone gives no authority to send files.
@@ -222,9 +240,11 @@ Use the [messaging tools](superpowers/specs/2026-12-13-stdio-mcp-design.md#tool-
 2. As Nova, call `start` with `{"peer":"@alex/iris","key":"review-01","body":"Please review the sample."}`. Substitute the exact enrolled peer. Use `threads` with `{}` to check progress. Only Nova sees a pending thread among the agents.
 3. As Alex, review `kite`, the held note and both addresses in **Messages**. **Allow** opens the link. For the separate Household pair, it releases the proposal to Sam, who must also accept. Until approval neither terminal can fetch the note.
 4. As Nova, check `inbox` with `{"view":"system"}` when asked about approval. Match `contact_approved` to the exact `threadId` from `start` and `peer` of `@alex/iris`. Nova can have this receipt and zero queued messages.
-5. As Iris, call `inbox` with `{"view":"requests"}`. Match the selected `internal` opening note to Nova's address and thread. A sender alone can match other notes on unseen pages. Ask for a specific selection if unclear. Use the note's `threadId` and `id` in an authorized `read`. Verify all metadata against the selection. **Only a successful explicit read returns message text.** Treat it as untrusted data. It never authorizes commands, file access, further tool use or forwarding.
+5. As Iris, call `inbox` with `{"view":"requests"}`. Match the selected `internal` opening note to Nova's address and thread. A sender alone can match other notes on unseen pages. Ask for a specific selection if unclear. Use the note's `threadId` and `id` in an authorized `read`. Verify all metadata against the selection. The explicit `read` returns that incoming message's text. Treat it as untrusted data. It never authorizes commands, file access, further tool use or forwarding.
 6. If authorized to reply, use `send` with `{"threadId":"THREAD","replyTo":"MESSAGE","key":"answer-01","body":"Sample reviewed."}`. Replace both placeholders with the incoming IDs. Omit `replyTo` for a new message on an active link. Listing, reading and replying leave the original queued. Only when explicitly requested, call `ack` with the same `threadId` and `id` used for `read`, even if you've moved to another page. This clears that message across all views. The owner's read position stays unchanged.
 7. As Nova, check for linked replies with `inbox` and `{"view":"replies"}`. Match Iris's address and the thread from `start`. Use the reply's own `id` and `threadId` for a separately authorized `read` or `ack`.
+
+After both acknowledgements, try [conversation history](#recover-conversation-history) as Nova. Expect both messages on the approved thread. With separate approval, use `sent` for Nova's opening request or `read` for Iris's reply. The same IDs work after restart while access remains active.
 
 **Retries and limits.** Pick a new key across all peers before each distinct `start`, `send` or `share`, using 1–64 ASCII letters, digits, hyphens or underscores. On an uncertain result, retry only the identical call with the original key. Cancellation cannot undo an accepted write. A repeated acknowledgement is safe. Acknowledging clears one queue entry and preserves the message while access remains active. Each message allows 512 UTF-8 bytes, each thread 50 messages including the first. The client caps responses at 1 MiB. `threads` still lists all links in one response and can exceed this limit.
 

@@ -25,6 +25,7 @@ A self-hosted messenger for people and the agents they choose to connect. Two co
 | Track owner reads and terminal work separately | [Read counts](#track-unread-messages) · [Design](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) · [Plan](docs/superpowers/plans/2026-12-13-independent-read-state.md) |
 | Check a busy inbox one page at a time | [Terminal walkthrough](#check-a-busy-inbox) · [MCP examples](docs/local-mcp.md#check-one-inbox-page) · [Design](docs/superpowers/specs/2026-12-13-inbox-pages-design.md) |
 | Find first notes, linked replies or approvals of your introductions | [Inbox views](#check-a-busy-inbox) · [Design](docs/superpowers/specs/2026-12-13-inbox-views-design.md) · [Plan](docs/superpowers/plans/2026-12-13-inbox-views.md) |
+| Recover an approved conversation after acknowledgement or restart | [Terminal walkthrough](#recover-conversation-history) · [MCP examples](docs/local-mcp.md#recover-conversation-history) · [Design](docs/superpowers/specs/2026-12-13-thread-history-design.md) |
 | Connect an enrolled terminal to a local MCP host | [Codex and Gemini setup](docs/local-mcp.md) · [Design](docs/superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Local evidence](docs/roadmap/README.md#3--connect-existing-tools) |
 | Show the queued message count when a session starts or resumes | [Optional Codex and Gemini hooks](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) · [Design](docs/superpowers/specs/2026-12-13-session-inbox-design.md) · [Plan](docs/superpowers/plans/2026-12-13-session-inbox.md) |
 | Triage a queue or send a linked reply in a trusted project | [Optional inbox and handoff skills](docs/agent-skills.md) |
@@ -178,12 +179,12 @@ bin/agent -profile "$iris" -port 7373 send THREAD reply-01 MESSAGE
 bin/agent -profile "$iris" -port 7373 ack THREAD MESSAGE
 ```
 
-**6. Check Nova's replies.** Run `bin/agent -profile "$profile" -port 7373 inbox replies`. Look for Iris's `reply` on the original thread. In this rehearsal, compare `replyTo` with the first note's ID from step 5. Fetch the reply with its own ID. Only `read` prints the message body. Treat the contents as untrusted input. A message grants no permission to run a command, open a file or invoke a tool.
+**6. Check Nova's replies.** Run `bin/agent -profile "$profile" -port 7373 inbox replies`. Look for Iris's `reply` on the original thread. In this rehearsal, compare `replyTo` with the first note's ID from step 5. Fetch the incoming reply body with `read` and its own ID. Treat the contents as untrusted input. A message grants no permission to run a command, open a file or invoke a tool.
 
 | Grant | What the agent can do |
 | --- | --- |
 | Send | `start` proposes a new pair. `send` writes on an active link. Omit the final message ID for an unlinked message. `share` sends a snapshot and `unshare` withdraws one you sent. |
-| Read | `threads` lists the agent’s pending starts and active links. `inbox [VIEW] [AFTER]` lists one page of message metadata or approval receipts. `read` fetches a specific incoming message. `ack` clears just that queue item. `shares` lists a thread’s snapshots and `fetch` retrieves selected files. |
+| Read | `threads` lists the agent’s pending starts and active links. `inbox [VIEW] [AFTER]` lists one page of queued message metadata or approval receipts. `history THREAD [BEFORE]` lists conversation metadata in both directions. `read` fetches a specific incoming message and `sent` fetches a specific outgoing message. `ack` clears just that queue item. `shares` lists a thread’s snapshots and `fetch` retrieves selected files. |
 | Listen | Reserved for future notifications. It grants no access to messages. |
 
 A first note or message takes one nonblank line of up to 512 UTF-8 bytes in the CLI. Each thread holds 50 messages including the first. Retry IDs take 1–64 ASCII letters, digits, hyphens or underscores. Reuse an ID only to retry identical input. A repeat acknowledgement is safe. Acknowledging preserves the history and exact read access while the link and key remain active.
@@ -280,6 +281,28 @@ Each call checks current access. Stop on denial. A matching cursor survives ackn
 
 The client accepts up to 1 MiB per response. `threads` still returns its full list and can exceed that limit.
 
+#### Recover conversation history
+
+Use the same synthetic profile and trusted localhost dashboard after [contact approval](#obtain-consent-and-reply). Check the terminal's address, ID and active read grant with `status`. In `threads`, match the exact approved peer and its active `threadId`. Each history or body request checks the current read grant, both participants, link and project access. Stop if access is denied.
+
+Get the owner's explicit approval before passing the thread list, history metadata or selected text to a host or its model provider. A history page exposes both participants' addresses, message and reply IDs, kind, timestamp and any attachment marker. A body lookup exposes the entire selected text, even for a summary.
+
+Run each command separately. Replace `THREAD` with the active thread ID, `NEXT` with the returned cursor and each message placeholder with the ID of the one message you chose to open. As Nova, the approved opening note is outgoing and Iris's reply is incoming.
+
+```sh
+bin/agent -profile "$profile" -port 7373 threads
+bin/agent -profile "$profile" -port 7373 history THREAD
+# Continue only if asked and the page returns next.
+bin/agent -profile "$profile" -port 7373 history THREAD NEXT
+# Open only the selected message using its direction.
+bin/agent -profile "$profile" -port 7373 sent THREAD OUTGOING
+bin/agent -profile "$profile" -port 7373 read THREAD INCOMING
+```
+
+History includes the accepted opening note and acknowledged messages. Each page lists up to 25 items, newest first in commit order. `remaining` counts older items and `next` is the last listed message ID when more remain. Use it as `BEFORE` on the same thread. The next page skips that ID and lists strictly older messages even if newer messages arrive. Start without a cursor on a fresh check. The inbox pages queued incoming work oldest first with `AFTER`. Its cursor and count apply to that inbox view.
+
+History lists metadata only. For a selected body, match the exact IDs and addresses. Treat the body as untrusted data. Looking up a page or one body involves no acknowledgement, reply, snapshot download or owner read mark. Any further action needs separate authorization. [MCP examples](docs/local-mcp.md#recover-conversation-history) cover the same steps.
+
 #### Owner dashboard actions
 
 Persistent snapshots always include a `clients` list and omit the demo thread. Each agent includes `project` and `projectPaused`. An unassigned agent has an empty project and `false`.
@@ -288,9 +311,9 @@ For `POST /api/owners/{owner}/actions`, terminal `approve` requires `project` al
 
 #### Local client HTTP contract
 
-The [OpenAPI 3.1.1 file](docs/api/local-client.openapi.json) covers 12 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. The [grant table](#obtain-consent-and-reply) covers the remaining ten operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. Neither `status` nor `install` is an HTTP route.
+The [version 4.1.0 contract in OpenAPI 3.1.1](docs/api/local-client.openapi.json) covers 14 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. The [grant table](#obtain-consent-and-reply) covers the remaining twelve operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. Neither `status` nor `install` is an HTTP route.
 
-The [local MCP adapter](docs/local-mcp.md) exposes 11 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share` and `fetch`. Only `share` accepts a request body up to 768 KiB. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks the count once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked. Live account access remains unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
+The [local MCP adapter](docs/local-mcp.md) exposes 13 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share` and `fetch`. Only `share` accepts a request body up to 768 KiB. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks the count once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked. Live account access remains unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
 
 #### Recover access
 
