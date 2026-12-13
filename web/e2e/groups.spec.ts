@@ -139,6 +139,7 @@ test("review, membership and owner reading work on a narrow screen without a com
 });
 
 test("a new proposal does not replace a selected group or extend a pending read gesture", async ({ page, demo }) => {
+  await page.setViewportSize({ width: 320, height: 480 });
   const { group, snapshot, writes } = await dashboard(page, demo);
   group.state = "active";
   group.messages = [post];
@@ -147,6 +148,7 @@ test("a new proposal does not replace a selected group or extend a pending read 
   await button(page, "Refresh").press("Enter");
   const mark = button(page, "Mark as read for me");
   await mark.focus();
+  await mark.evaluate(el => el.scrollIntoView({ block: "start" }));
   await page.keyboard.down("Space");
   const proposal = {
     ...group, name: "design", groupId: "D".repeat(21) + "Q", state: "pending" as const, messages: [], ownerUnread: 0,
@@ -159,7 +161,9 @@ test("a new proposal does not replace a selected group or extend a pending read 
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByText("Second message")).toBeVisible();
   await page.keyboard.up("Space");
-  await expect(page.getByRole("heading", { name: group.name, exact: true })).toBeFocused();
+  const title = page.getByRole("heading", { name: group.name, exact: true });
+  await expect(title).toBeFocused();
+  await expect(title).toBeInViewport();
   expect(writes).toEqual([]);
   await page.getByRole("button", { name: /In reply to/ }).press("Enter");
   await expect(page.getByRole("list", { name: "Group messages" }).getByRole("listitem").first()).toBeFocused();

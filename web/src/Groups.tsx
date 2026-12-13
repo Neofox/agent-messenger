@@ -100,7 +100,7 @@ function GroupDetails(props: Props & { group: OwnerGroup }) {
 
   function focusOnRemoval(control: HTMLElement) {
     onCleanup(() => {
-      if (document.activeElement === control) title.focus({ preventScroll: true });
+      if (document.activeElement === control) title.focus();
     });
   }
 

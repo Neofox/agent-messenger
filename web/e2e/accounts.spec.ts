@@ -45,6 +45,10 @@ test("private projects isolate terminals and require fresh approval after a paus
   await rehearse(binary, "projects", buildAgent(binary));
 });
 
+test("project groups bind three terminals to an owner-approved roster", async ({ binary }) => {
+  await rehearse(binary, "groups", buildAgent(binary));
+});
+
 function buildAgent(binary: string) {
   const agent = join(dirname(binary), "agent");
   execFileSync("go", ["build", "-o", agent, "../cmd/agent"]);

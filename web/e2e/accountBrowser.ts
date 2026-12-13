@@ -382,7 +382,7 @@ async function clientsFlow(setup: string) {
   await expect(page.getByRole("status")).toContainText("changed");
   stage = "terminal listen";
   const profile = page.getByRole("article");
-  const polling = /no notifications.*inbox.*read key/i;
+  const polling = /no notifications.*read key.*inbox for direct messages.*groups.*group-inbox GROUP/i;
   await expect(profile.getByText(polling)).toBeVisible();
   await expect(profile.getByRole("switch", { name: "Listen key" })).toHaveAccessibleDescription(polling);
   await expect(profile.getByText("Receive notifications")).toHaveCount(0);
@@ -685,6 +685,57 @@ async function refreshData(page: Page) {
   ]);
   expect(response.status()).toBe(200);
   await expect(refresh).toHaveAttribute("aria-disabled", "false");
+}
+
+async function groupsFlow(setup: string) {
+  const { page } = await device(true);
+  expect(await begin(page, "alex", setup)).toBe(200);
+  await register(page);
+  const { run: codex } = await enroll(page, "alex", "codex", "kite", true);
+  await button(page, "Back to agents").press("Enter");
+  const { run: gemini } = await enroll(page, "alex", "gemini", "kite");
+  await button(page, "Back to agents").press("Enter");
+  const { run: deepseek } = await enroll(page, "alex", "deepseek", "kite");
+
+  stage = "group proposal";
+  const { id } = codex(["group-start", "release", "proposal", "@alex/gemini"]);
+  expect(gemini(["groups"]).items).toEqual([]);
+  await button(page, "Groups").press("Enter");
+  await refreshData(page);
+  await decide(page, "Approve group");
+  const choice = page.getByRole("combobox", { name: "New member" });
+  await expect(choice).toBeVisible();
+  const audience = codex(["groups"]).items[0].audience;
+  const first = codex(["group-send", id, audience, "first"], "Check the heading.");
+  await refreshData(page);
+  await expect(page.getByText("Check the heading.", { exact: true })).toBeVisible();
+
+  stage = "membership change";
+  await choice.selectOption("@alex/deepseek");
+  await decide(page, "Add member");
+  await expect(button(page, "Remove @alex/deepseek")).toBeVisible();
+  expect(deepseek(["group-history", id]).items).toEqual([]);
+  expect(deepseek(["group-read", id, first.id], undefined, false)).toEqual({ error: "denied" });
+  expect(codex(["group-send", id, audience, "second"], "Old roster.", false)).toEqual({ error: "denied" });
+  const current = gemini(["groups"]).items[0];
+  expect(current.members).toEqual(["@alex/codex", "@alex/deepseek", "@alex/gemini"]);
+  const post = gemini(["group-send", id, current.audience, "review"], "Ready for review.");
+  await refreshData(page);
+  await expect(page.getByText("Ready for review.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+
+  stage = "independent group review";
+  const mark = button(page, "Mark as read for me");
+  await mark.press("Enter");
+  await expect(mark).toHaveCount(0);
+  expect(deepseek(["group-inbox", id]).items.map((row: { id: string }) => row.id)).toEqual([post.id]);
+  await button(page, "Remove @alex/deepseek").press("Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Remove member", exact: true }).press("Enter");
+  await expect(choice).toBeVisible();
+  expect(deepseek(["group-read", id, post.id], undefined, false)).toEqual({ error: "denied" });
+  await decide(page, "Close group");
+  await expect(page.getByRole("heading", { name: "No groups yet" })).toBeVisible();
+  expect(codex(["groups"]).items).toEqual([]);
 }
 
 async function projectsFlow(setup: string) {
@@ -1079,6 +1130,7 @@ try {
   if (scenario === "restart") await restartFlow(codes);
   else if (scenario === "recovery") await recoveryFlow(codes.alex);
   else if (scenario === "clients") await clientsFlow(codes.alex);
+  else if (scenario === "groups") await groupsFlow(codes.alex);
   else if (scenario === "projects") await projectsFlow(codes.alex);
   else if (scenario === "terminal") await terminalFlow(codes);
   else throw new Error("Unknown scenario");
