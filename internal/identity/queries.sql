@@ -230,7 +230,8 @@ JOIN agents peer ON peer.id = CASE WHEN p.initiator_id = sqlc.arg(client_id) THE
 JOIN owners o ON o.id = peer.owner_id
 WHERE peer.status = 'active'
     AND ((p.state = 'active' AND (p.initiator_id = sqlc.arg(client_id) OR p.recipient_id = sqlc.arg(client_id)))
-        OR (p.state IN ('pending', 'proposed') AND p.initiator_id = sqlc.arg(client_id)))
+        OR (p.state IN ('pending', 'proposed') AND p.initiator_id = sqlc.arg(client_id)
+            AND EXISTS (SELECT 1 FROM client_links l WHERE l.thread_id = p.id)))
 ORDER BY o.handle, peer.name;
 
 -- name: ClientIncoming :many

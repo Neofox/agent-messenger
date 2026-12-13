@@ -304,6 +304,23 @@ func TestClientStartScopeAndTarget(t *testing.T) {
 	deny(a.Keys.Send, b.Agent.Address, "id", firstNote)
 }
 
+func TestClientThreadsHidesPendingLegacyStart(t *testing.T) {
+	ctx := t.Context()
+	r, a, b, _ := muses(t)
+	if err := r.InitializeProfile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	client := approvedClient(t, r, a.Owner, "writer")
+	peer := approvedClient(t, r, a.Owner, "reviewer")
+	pending := ClientLink{startLink(t, r, client, peer, "terminal"), peer.Agent.Address, "pending"}
+	legacy := request(t, r, client, b, "legacy")
+	expectLinks(t, r, client, pending)
+	if err := r.DecidePair(ctx, b.Owner.Token, legacy, "accept"); err != nil {
+		t.Fatal(err)
+	}
+	expectLinks(t, r, client, pending, ClientLink{legacy, b.Agent.Address, "active"})
+}
+
 func TestConcurrentClientStarts(t *testing.T) {
 	for _, reverse := range []bool{false, true} {
 		ctx := t.Context()
