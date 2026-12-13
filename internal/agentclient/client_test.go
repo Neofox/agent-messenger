@@ -184,13 +184,17 @@ func TestIncomingPeerAddresses(t *testing.T) {
 	const thread, message = "-AAAAAAAAAAAAAAAAAAAAA", "--AAAAAAAAAAAAAAAAAAAA"
 	for peer, valid := range map[string]bool{
 		"@sam/reviewer": true, "@alex/nova": true, "@sam/muse": true,
-		"@alex/muse": true, "@alex/scout": true,
+		"@alex/muse": true, "@alex/scout": true, "@sam/system": true,
 		"@alex/local": false, "@other/agent": false, "@sam/Nova": false,
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
-			fields := `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":""`
+			origin := "trusted"
+			if strings.HasPrefix(peer, "@alex/") {
+				origin = "internal"
+			}
+			fields := `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"` + origin + `","kind":"note"`
 			if r.URL.Path == "/api/client/read" {
 				io.WriteString(w, `{`+fields+`,"body":"fixture"}`)
 				return
@@ -198,7 +202,7 @@ func TestIncomingPeerAddresses(t *testing.T) {
 			io.WriteString(w, `{"items":[{`+fields+`}],"remaining":0}`)
 		}))
 		c := client{port: server.Listener.Addr().(*net.TCPAddr).Port, local: "@alex/local"}
-		_, inboxErr := c.inbox(t.Context(), "key", "")
+		_, inboxErr := c.inbox(t.Context(), "key", nil)
 		_, readErr := c.read(t.Context(), "key", thread, message)
 		server.Close()
 		if (inboxErr == nil) != valid || (readErr == nil) != valid {

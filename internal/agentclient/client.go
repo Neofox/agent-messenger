@@ -92,6 +92,8 @@ type metadata struct {
 	From     string    `json:"from"`
 	At       time.Time `json:"at"`
 	ReplyTo  *string   `json:"replyTo"`
+	Origin   string    `json:"origin"`
+	Kind     string    `json:"kind"`
 }
 
 func (c client) validPeer(peer string) bool {
@@ -99,8 +101,39 @@ func (c client) validPeer(peer string) bool {
 }
 
 func (c client) validMetadata(m metadata) bool {
-	return encoded(m.ThreadID, 16) && encoded(m.ID, 16) && c.validPeer(m.From) &&
-		!m.At.IsZero() && m.At.Location() == time.UTC && m.ReplyTo != nil && (*m.ReplyTo == "" || encoded(*m.ReplyTo, 16))
+	if !encoded(m.ThreadID, 16) || !encoded(m.ID, 16) || !c.validPeer(m.From) ||
+		m.At.IsZero() || m.At.Location() != time.UTC || m.ReplyTo == nil {
+		return false
+	}
+	owner, _, _ := strings.Cut(c.local, "/")
+	sender, _, _ := strings.Cut(m.From, "/")
+	origin := "trusted"
+	if sender == owner {
+		origin = "internal"
+	}
+	if m.Origin != origin {
+		return false
+	}
+	if *m.ReplyTo == "" {
+		return m.Kind == "request" || m.Kind == "note"
+	}
+	return m.Kind == "reply" && *m.ReplyTo != m.ID && encoded(*m.ReplyTo, 16)
+}
+
+func (m metadata) matches(view string) bool {
+	switch view {
+	case "", "all":
+		return true
+	case "internal", "trusted":
+		return view == m.Origin
+	case "requests":
+		return m.Kind == "request"
+	case "replies":
+		return m.Kind == "reply"
+	case "notes":
+		return m.Kind == "note"
+	}
+	return false
 }
 
 func validText(s string) bool {
@@ -149,20 +182,41 @@ func (c client) threads(ctx context.Context, key string) (any, error) {
 	return out, nil
 }
 
-type inboxResult struct {
-	Items     []metadata `json:"items"`
-	Next      string     `json:"next,omitzero"`
-	Remaining int        `json:"remaining"`
+type contactNotice struct {
+	Kind     string `json:"kind"`
+	ThreadID string `json:"threadId"`
+	Peer     string `json:"peer"`
 }
 
-func (c client) inbox(ctx context.Context, key, after string) (any, error) {
-	const pageSize = 25
-	in := map[string]string{}
-	if after != "" {
-		in["after"] = after
+type inboxResult[T any] struct {
+	Items     []T    `json:"items"`
+	Next      string `json:"next,omitzero"`
+	Remaining int    `json:"remaining"`
+}
+
+func (c client) inbox(ctx context.Context, key string, in map[string]string) (any, error) {
+	view := in["view"]
+	if view == "system" {
+		// At most one live pair can exist with any given peer.
+		peers := map[string]bool{}
+		return fetchInbox(ctx, c, key, in, func(n contactNotice) (string, bool) {
+			if n.Kind != "contact_approved" || !encoded(n.ThreadID, 16) || !c.validPeer(n.Peer) || peers[n.Peer] {
+				return "", false
+			}
+			peers[n.Peer] = true
+			return n.ThreadID, true
+		})
 	}
+	return fetchInbox(ctx, c, key, in, func(m metadata) (string, bool) {
+		return m.ID, c.validMetadata(m) && m.matches(view)
+	})
+}
+
+// Decode each view into its own closed shape, with the same pagination rules.
+func fetchInbox[T any](ctx context.Context, c client, key string, in map[string]string, cursor func(T) (string, bool)) (any, error) {
+	const pageSize = 25
 	var page struct {
-		Items     []metadata     `json:"items"`
+		Items     []T            `json:"items"`
 		Next      jsontext.Value `json:"next"` // Distinguish omission from explicit null.
 		Remaining *int           `json:"remaining"`
 	}
@@ -173,16 +227,19 @@ func (c client) inbox(ctx context.Context, key, after string) (any, error) {
 	if page.Items == nil || n > pageSize || page.Remaining == nil || *page.Remaining < 0 || *page.Remaining > math.MaxInt-n {
 		return nil, errUnavailable
 	}
-	seen := map[string]bool{after: true}
-	for _, m := range page.Items {
-		if !c.validMetadata(m) || seen[m.ID] {
+	seen := map[string]bool{in["after"]: true}
+	var last string
+	for _, item := range page.Items {
+		id, valid := cursor(item)
+		if !valid || seen[id] {
 			return nil, errUnavailable
 		}
-		seen[m.ID] = true
+		seen[id] = true
+		last = id
 	}
-	out := inboxResult{Items: page.Items, Remaining: *page.Remaining}
+	out := inboxResult[T]{Items: page.Items, Remaining: *page.Remaining}
 	if out.Remaining > 0 {
-		if n != pageSize || json.Unmarshal(page.Next, &out.Next) != nil || out.Next != page.Items[n-1].ID {
+		if n != pageSize || json.Unmarshal(page.Next, &out.Next) != nil || out.Next != last {
 			return nil, errUnavailable
 		}
 	} else if page.Next != nil {

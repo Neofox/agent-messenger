@@ -72,7 +72,16 @@ func TestInboxArguments(t *testing.T) {
 	if parseInbox() != nil || parseInbox(after) != nil {
 		t.Fatal("refused inbox query or leading dash in cursor")
 	}
-	for _, bad := range [][]string{{""}, {"1"}, {after + "="}, {after[:21] + "B"}, {after, after}} {
+	for _, view := range []string{"all", "internal", "trusted", "requests", "replies", "notes", "system"} {
+		if parseInbox(view) != nil || parseInbox(view, after) != nil {
+			t.Errorf("refused inbox view or continuation for %q", view)
+		}
+	}
+	for _, bad := range [][]string{
+		{""}, {"1"}, {after + "="}, {after[:21] + "B"}, {after, after},
+		{"All"}, {"trusted "}, {"reply"}, {"notes", ""}, {"system", after[:21] + "B"},
+		{"", after}, {"unknown", after}, {after, "notes"}, {"notes", "notes"}, {"system", after, after},
+	} {
 		if parseInbox(bad...) == nil {
 			t.Fatal("accepted invalid inbox arguments")
 		}

@@ -222,6 +222,11 @@ func TestSessionRejectsArgumentsBeforeContact(t *testing.T) {
 		{"identity", `{"scope":"send","scope":"read"}`}, {"identity", `{"scope":"read","\u0073cope":"read"}`},
 		{"threads", "null"}, {"inbox", "[]"}, {"inbox", " "}, {"threads", `{"key":null}`}, {"inbox", "{}{}"}, {"Inbox", "{}"},
 		{"inbox", `{"after":null}`}, {"inbox", `{"after":""}`}, {"inbox", `{"after":1}`},
+		{"inbox", `{"view":null}`}, {"inbox", `{"view":""}`}, {"inbox", `{"view":1}`},
+		{"inbox", `{"view":"All"}`}, {"inbox", `{"view":"reply"}`}, {"inbox", `{"view":"system "}`},
+		{"inbox", `{"view":"all","view":"notes"}`}, {"inbox", `{"View":"all"}`},
+		{"inbox", `{"view":"notes","after":""}`}, {"inbox", `{"view":"notes","after":null}`},
+		{"inbox", `{"view":"notes","limit":"1"}`}, {"inbox", `{"view":"system","after":"` + messageID + `","id":"` + threadID + `"}`},
 		{"inbox", `{"after":"` + messageID[:21] + `B"}`}, {"inbox", `{"after":"` + messageID + `="}`},
 		{"inbox", `{"After":"` + messageID + `"}`}, {"inbox", `{"offset":"0"}`},
 		{"inbox", `{"after":"` + messageID + `","limit":"1"}`}, {"inbox", `{"after":"` + messageID + `","after":"` + threadID + `"}`},
@@ -246,7 +251,7 @@ func TestSessionRejectsArgumentsBeforeContact(t *testing.T) {
 
 func TestSessionOperations(t *testing.T) {
 	const linkJSON = `{"threadId":"` + threadID + `","peer":"@sam/muse","state":"pending"}`
-	const fields = `"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":""`
+	const fields = `"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"`
 	const sendResult = `{"id":"` + messageID + `"}`
 	for _, tc := range []struct{ name, scope, args, result string }{
 		{"identity", "read", `{"scope":"read"}`, ""},
@@ -255,6 +260,9 @@ func TestSessionOperations(t *testing.T) {
 		{"threads", "read", "", `{"items":[` + linkJSON + `]}`},
 		{"inbox", "read", "{}", `{"items":[{` + fields + `}],"remaining":0}`},
 		{"inbox", "read", `{"after":"` + messageID + `"}`, `{"items":[],"remaining":0}`},
+		{"inbox", "read", `{"view":"all"}`, `{"items":[{` + fields + `}],"remaining":0}`},
+		{"inbox", "read", `{"view":"trusted","after":"AAAAAAAAAAAAAAAAAAAAAA"}`, `{"items":[{` + fields + `}],"remaining":0}`},
+		{"inbox", "read", `{"view":"system","after":"AAAAAAAAAAAAAAAAAAAAAA"}`, `{"items":[{"kind":"contact_approved","threadId":"` + threadID + `","peer":"@alex/system"}],"remaining":0}`},
 		{"read", "read", targetJSON, `{` + fields + `,"body":"private fixture"}`},
 		{"ack", "read", targetJSON, targetJSON},
 		{"send", "send", sendJSON, sendResult},
@@ -297,9 +305,132 @@ func TestSessionOperations(t *testing.T) {
 	}
 }
 
+const (
+	messageFields = `"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/system","at":"2026-12-13T00:00:00Z"`
+	trustedNote   = `{` + messageFields + `,"replyTo":"","origin":"trusted","kind":"note"}`
+)
+
+func TestCategoriesRequiredOnInboxAndRead(t *testing.T) {
+	for name, fields := range map[string]string{
+		"missing both":     `"replyTo":""`,
+		"missing origin":   `"replyTo":"","kind":"note"`,
+		"missing kind":     `"replyTo":"","origin":"trusted"`,
+		"null kind":        `"replyTo":"","origin":"trusted","kind":null`,
+		"wrong origin":     `"replyTo":"","origin":"internal","kind":"note"`,
+		"unknown origin":   `"replyTo":"","origin":"external","kind":"note"`,
+		"unknown kind":     `"replyTo":"","origin":"trusted","kind":"message"`,
+		"system kind":      `"replyTo":"","origin":"trusted","kind":"contact_approved"`,
+		"missing link":     `"origin":"trusted","kind":"note"`,
+		"empty reply link": `"replyTo":"","origin":"trusted","kind":"reply"`,
+		"linked request":   `"replyTo":"AAAAAAAAAAAAAAAAAAAAAA","origin":"trusted","kind":"request"`,
+		"linked note":      `"replyTo":"AAAAAAAAAAAAAAAAAAAAAA","origin":"trusted","kind":"note"`,
+		"self reply":       `"replyTo":"` + messageID + `","origin":"trusted","kind":"reply"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openTestSession(t, func(w http.ResponseWriter, r *http.Request, p profile) {
+				switch r.URL.Path {
+				case "/api/client/identity":
+					json.MarshalWrite(w, p.identity)
+				case "/api/client/read":
+					io.WriteString(w, `{`+messageFields+`,`+fields+`,"body":"private"}`)
+				case "/api/client/inbox":
+					io.WriteString(w, `{"items":[{`+messageFields+`,`+fields+`}],"remaining":0}`)
+				}
+			})
+			for op, args := range map[string]string{"inbox": "{}", "read": targetJSON} {
+				if got, err := s.Call(t.Context(), op, []byte(args)); got != nil || err != errUnavailable {
+					t.Errorf("%s returned invalid metadata or uncontrolled error", op)
+				}
+			}
+		})
+	}
+}
+
+func TestInboxViewMembership(t *testing.T) {
+	internal := strings.NewReplacer("@sam/system", "@alex/system", "trusted", "internal").Replace(trustedNote)
+	request := strings.Replace(trustedNote, `"note"`, `"request"`, 1)
+	reply := strings.NewReplacer(`"replyTo":""`, `"replyTo":"AAAAAAAAAAAAAAAAAAAAAA"`, `"note"`, `"reply"`).Replace(trustedNote)
+	const notice = `{"kind":"contact_approved","threadId":"` + threadID + `","peer":"@sam/system"}`
+	for _, tc := range []struct{ view, match, mismatch string }{
+		{"all", trustedNote, notice},
+		{"trusted", request, internal},
+		{"internal", internal, trustedNote},
+		{"requests", request, trustedNote},
+		{"replies", reply, request},
+		{"notes", trustedNote, reply},
+		{"system", notice, trustedNote},
+	} {
+		t.Run(tc.view, func(t *testing.T) {
+			for _, item := range []string{tc.match, tc.mismatch} {
+				s := openTestSession(t, func(w http.ResponseWriter, r *http.Request, p profile) {
+					if r.URL.Path == "/api/client/identity" {
+						json.MarshalWrite(w, p.identity)
+						return
+					}
+					io.WriteString(w, `{"items":[`+item+`],"remaining":0}`)
+				})
+				got, err := s.Call(t.Context(), "inbox", []byte(`{"view":"`+tc.view+`"}`))
+				if item == tc.match && (err != nil || got == nil) || item != tc.match && (err != errUnavailable || got != nil) {
+					t.Errorf("incorrect view membership (match %t, error %v)", item == tc.match, err)
+				}
+			}
+		})
+	}
+}
+
+func TestInboxNotices(t *testing.T) {
+	items := make([]string, 25)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"kind":"contact_approved","threadId":"%021dA","peer":"@sam/peer%d"}`, i, i)
+	}
+	full := strings.Join(items, ",")
+	const more = `,"remaining":1,"next":"000000000000000000024A"`
+	const last = `,"remaining":0`
+	for _, tc := range []struct{ name, items, tail string }{
+		{"more", full, more},
+		{"wrong cursor", full, strings.Replace(more, "24A", "23A", 1)},
+		{"short", items[24], more},
+		{"negative", items[0], `,"remaining":-1`},
+		{"null next", items[0], last + `,"next":null`},
+		{"echo", items[0], last},
+		{"duplicate", items[0] + "," + items[0], last},
+		{"duplicate peer", items[0] + "," + strings.Replace(items[1], "peer1", "peer0", 1), last},
+		{"invalid thread", strings.Replace(items[0], "0A", "0B", 1), last},
+		{"invalid kind", strings.Replace(items[0], "contact_approved", "request", 1), last},
+		{"self", strings.Replace(items[0], "@sam/peer0", "@alex/nova", 1), last},
+		{"invalid peer", strings.Replace(items[0], "@sam/peer0", "@sam/Peer", 1), last},
+		{"extra ID", strings.TrimSuffix(items[0], "}") + `,"id":"` + messageID + `"}`, last},
+		{"extra body", strings.TrimSuffix(items[0], "}") + `,"body":null}`, last},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"items":[` + tc.items + `]` + tc.tail + `}`
+			s := openTestSession(t, func(w http.ResponseWriter, r *http.Request, p profile) {
+				if r.URL.Path == "/api/client/identity" {
+					json.MarshalWrite(w, p.identity)
+					return
+				}
+				io.WriteString(w, body)
+			})
+			args := `{"view":"system"}`
+			if tc.name == "echo" {
+				args = `{"view":"system","after":"000000000000000000000A"}`
+			}
+			got, err := s.Call(t.Context(), "inbox", []byte(args))
+			if tc.name == "more" {
+				data, e := json.Marshal(got)
+				if err != nil || e != nil || !sameJSON(data, jsontext.Value(body)) {
+					t.Fatal("lost valid page or thread cursor")
+				}
+			} else if err != errUnavailable || got != nil {
+				t.Errorf("accepted malformed notice page or uncontrolled error %v", err)
+			}
+		})
+	}
+}
+
 func TestInboxCount(t *testing.T) {
-	const first = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":""}`
-	const reply = `{"threadId":"` + threadID + `","id":"AAAAAAAAAAAAAAAAAAAAAA","from":"@sam/nova","at":"2026-12-13T00:01:00Z","replyTo":"` + messageID + `"}`
+	const first = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"}`
+	const reply = `{"threadId":"` + threadID + `","id":"AAAAAAAAAAAAAAAAAAAAAA","from":"@sam/nova","at":"2026-12-13T00:01:00Z","origin":"trusted","kind":"reply","replyTo":"` + messageID + `"}`
 	items := make([]string, 25)
 	for i := range items {
 		items[i] = strings.Replace(first, messageID, fmt.Sprintf("%021dA", i), 1)
@@ -371,7 +502,7 @@ func TestInboxCount(t *testing.T) {
 }
 
 func TestInboxRejectsEchoedAnchor(t *testing.T) {
-	const item = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":""}`
+	const item = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"}`
 	s := openTestSession(t, func(w http.ResponseWriter, r *http.Request, p profile) {
 		if r.URL.Path == "/api/client/identity" {
 			json.MarshalWrite(w, p.identity)

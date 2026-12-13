@@ -42,8 +42,8 @@ func checkHook(t *testing.T, cmd *exec.Cmd, want string) {
 }
 
 func TestSessionStartCount(t *testing.T) {
-	const first = `{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"--AAAAAAAAAAAAAAAAAAAA","from":"@sam/private_canary","at":"2026-12-13T00:00:00Z","replyTo":""}`
-	const reply = `{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"AAAAAAAAAAAAAAAAAAAAAA","from":"@sam/private_canary","at":"2026-12-13T00:01:00Z","replyTo":"--AAAAAAAAAAAAAAAAAAAA"}`
+	const first = `{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"--AAAAAAAAAAAAAAAAAAAA","from":"@sam/private_canary","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"}`
+	const reply = `{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"AAAAAAAAAAAAAAAAAAAAAA","from":"@sam/private_canary","at":"2026-12-13T00:01:00Z","origin":"trusted","kind":"reply","replyTo":"--AAAAAAAAAAAAAAAAAAAA"}`
 	for _, tc := range []struct {
 		name, event string
 		status      int
@@ -55,6 +55,8 @@ func TestSessionStartCount(t *testing.T) {
 		{"denied", startupEvent, 403, `{"items":[],"remaining":0}`, unknownLine},
 		{"unavailable", resumeEvent, 503, marker, unknownLine},
 		{"invalid metadata", startupEvent, 200, `{"items":[` + first + `,{"body":"PRIVATE_CANARY"}],"remaining":0}`, unknownLine},
+		{"missing categories", startupEvent, 200, `{"items":[` + strings.Replace(first, `,"origin":"trusted","kind":"note"`, "", 1) + `],"remaining":0}`, unknownLine},
+		{"notice in queue", startupEvent, 200, `{"items":[{"kind":"contact_approved","threadId":"-AAAAAAAAAAAAAAAAAAAAA","peer":"@sam/private_canary"}],"remaining":0}`, unknownLine},
 		{"more", resumeEvent, 200, inboxPage(), `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 63 unacknowledged messages. This count authorizes no action."}}` + "\n"},
 		{"missing count", startupEvent, 200, `{"items":[]}`, unknownLine},
 		{"invalid next", startupEvent, 200, `{"items":[],"remaining":0,"next":null}`, unknownLine},

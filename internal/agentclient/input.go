@@ -12,6 +12,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"agent-messenger/internal/inbox"
+
 	"golang.org/x/term"
 )
 
@@ -22,9 +24,28 @@ var (
 
 type command struct {
 	client
-	file   string
-	action string
-	args   []string
+	file      string
+	action    string
+	args      []string
+	inboxArgs map[string]string
+}
+
+func validInboxArgs(args map[string]string) bool {
+	for name, value := range args {
+		switch name {
+		case "view":
+			if !inbox.ValidView(value) {
+				return false
+			}
+		case "after":
+			if !encoded(value, 16) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // ValidPort reports whether the local client accepts this dashboard port.
@@ -68,7 +89,16 @@ func parse(args []string) (command, error) {
 	case "start":
 		valid = len(a) == 2 && addressPattern.MatchString(a[0]) && retryID.MatchString(a[1])
 	case "inbox":
-		valid = len(a) == 0 || len(a) == 1 && encoded(a[0], 16)
+		cmd.inboxArgs = map[string]string{}
+		if len(a) == 1 && encoded(a[0], 16) {
+			cmd.inboxArgs["after"] = a[0]
+		} else if len(a) > 0 {
+			cmd.inboxArgs["view"] = a[0]
+			if len(a) == 2 {
+				cmd.inboxArgs["after"] = a[1]
+			}
+		}
+		valid = len(a) <= 2 && validInboxArgs(cmd.inboxArgs)
 	case "status", "threads":
 		valid = len(a) == 0
 	case "install":

@@ -64,7 +64,7 @@ func (s *Session) InboxCount(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	inbox, ok := result.(inboxResult)
+	inbox, ok := result.(inboxResult[metadata])
 	if !ok {
 		return 0, errUnavailable
 	}
@@ -89,7 +89,7 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 			return nil, errInput
 		}
 	case "inbox":
-		if len(a) != 0 && (len(a) != 1 || !encoded(a["after"], 16)) {
+		if !validInboxArgs(a) {
 			return nil, errInput
 		}
 	case "threads":
@@ -135,7 +135,7 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 	case "threads":
 		return c.threads(ctx, key)
 	case "inbox":
-		return c.inbox(ctx, key, a["after"])
+		return c.inbox(ctx, key, a)
 	case "ack":
 		return c.ack(ctx, key, a["threadId"], a["id"])
 	case "read":

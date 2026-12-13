@@ -406,9 +406,12 @@ func TestDiscovery(t *testing.T) {
 			names = append(names, "replyTo")
 		}
 		if tool.Name == "inbox" {
-			names = append(names, "after")
+			names = append(names, "after", "view")
 			if p := s.Properties["after"]; p.MaxLength != 22 || p.Pattern != "^[A-Za-z0-9_-]{21}[AQgw]$" {
 				t.Fatal("missing canonical inbox cursor constraint")
+			}
+			if !slices.Equal(s.Properties["view"].Enum, []string{"all", "internal", "trusted", "requests", "replies", "notes", "system"}) {
+				t.Fatal("missing or incorrect inbox view choices")
 			}
 		}
 		if len(names) != len(s.Properties) {
@@ -416,7 +419,8 @@ func TestDiscovery(t *testing.T) {
 		}
 		for _, name := range names {
 			p := s.Properties[name]
-			if p.Type != "string" || name == "scope" && !slices.Equal(p.Enum, []string{"read", "send"}) || name == "body" && p.MaxLength != 512 || name != "scope" && name != "body" && p.Pattern == "" {
+			needsPattern := name != "scope" && name != "body" && name != "view"
+			if p.Type != "string" || name == "scope" && !slices.Equal(p.Enum, []string{"read", "send"}) || name == "body" && p.MaxLength != 512 || needsPattern && p.Pattern == "" {
 				t.Fatal("missing property constraint")
 			}
 		}
@@ -470,6 +474,10 @@ func TestCalls(t *testing.T) {
 		`{"name":"inbox","arguments":null}`,
 		`{"name":"inbox","arguments":{"after":"PRIVATE_CANARY"}}`,
 		`{"name":"inbox","arguments":{"after":null}}`,
+		`{"name":"inbox","arguments":{"view":null}}`,
+		`{"name":"inbox","arguments":{"view":"PRIVATE_CANARY"}}`,
+		`{"name":"inbox","arguments":{"view":"system","view":"all"}}`,
+		`{"name":"inbox","arguments":{"view":"internal","after":null}}`,
 		`{"name":"inbox","arguments":{"after":"--AAAAAAAAAAAAAAAAAAAB"}}`,
 		`{"name":"inbox","arguments":{"after":"--AAAAAAAAAAAAAAAAAAAA","limit":1}}`,
 		`{"name":"inbox","arguments":["PRIVATE_CANARY"]}`,
@@ -521,7 +529,7 @@ func TestCalls(t *testing.T) {
 func inboxPage() string {
 	items := make([]string, 25)
 	for i := range items {
-		items[i] = fmt.Sprintf(`{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"%021dA","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":""}`, i)
+		items[i] = fmt.Sprintf(`{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"%021dA","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"}`, i)
 	}
 	return `{"items":[` + strings.Join(items, ",") + `],"next":"000000000000000000024A","remaining":38}`
 }
@@ -529,6 +537,7 @@ func inboxPage() string {
 func TestInboxPages(t *testing.T) {
 	const after = `{"after":"000000000000000000024A"}`
 	const last = `{"items":[],"remaining":0}`
+	const system = `{"items":[{"kind":"contact_approved","threadId":"-AAAAAAAAAAAAAAAAAAAAA","peer":"@sam/system"}],"remaining":0}`
 	first := inboxPage()
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -554,7 +563,9 @@ func TestInboxPages(t *testing.T) {
 			io.WriteString(w, first)
 		case n == 4 && string(body) == after:
 			io.WriteString(w, last)
-		case n == 6 && string(body) == "{}":
+		case n == 6 && string(body) == `{"view":"system"}`:
+			io.WriteString(w, system)
+		case n == 8 && string(body) == "{}":
 			io.WriteString(w, `{"items":[],"remaining":0,"next":"PRIVATE_CANARY"}`)
 		default:
 			t.Error("unexpected inbox request")
@@ -566,6 +577,7 @@ func TestInboxPages(t *testing.T) {
 	for i, tc := range []struct{ params, page string }{
 		{`{"name":"inbox"}`, first},
 		{`{"name":"inbox","arguments":` + after + `}`, last},
+		{`{"name":"inbox","arguments":{"view":"system"}}`, system},
 	} {
 		var got struct {
 			Content           []struct{ Type, Text string }
@@ -579,7 +591,7 @@ func TestInboxPages(t *testing.T) {
 			t.Fatal("unexpected request count or inconsistent page")
 		}
 	}
-	if h.request("tools/call", `{"name":"inbox","arguments":{}}`, nil) != "Operation unavailable" || requests.Load() != 6 {
+	if h.request("tools/call", `{"name":"inbox","arguments":{}}`, nil) != "Operation unavailable" || requests.Load() != 8 {
 		t.Fatal("expected controlled error for invalid page")
 	}
 }

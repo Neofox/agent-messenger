@@ -41,7 +41,7 @@ func TestAgentProcess(t *testing.T) {
 	const message = "--AAAAAAAAAAAAAAAAAAAA"
 	const sent = "BBBBBBBBBBBBBBBBBBBBBA"
 	const peer = "@alex/muse"
-	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":""`
+	const metadata = `"threadId":"` + thread + `","id":"` + message + `","from":"` + peer + `","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"internal","kind":"note"`
 	page := make([]string, 25)
 	for i := range page {
 		page[i] = "{" + strings.Replace(metadata, message, fmt.Sprintf("%021dA", i), 1) + "}"
@@ -160,13 +160,17 @@ func TestAgentProcess(t *testing.T) {
 				t.Error("wrong inbox grant")
 				return
 			}
-			switch string(data) {
-			case "{}":
+			switch {
+			case string(data) == "{}":
 				io.WriteString(w, `{"items":[`+strings.Join(page, ",")+`],"remaining":1,"next":"`+message+`"}`)
-			case `{"after":"` + message + `"}`:
+			case string(data) == `{"after":"`+message+`"}`:
 				io.WriteString(w, `{"items":[{`+strings.Replace(metadata, message, sent, 1)+`}],"remaining":0}`)
-			case `{"after":"` + sent + `"}`:
+			case string(data) == `{"after":"`+sent+`"}`:
 				io.WriteString(w, `{"items":[],"remaining":0,"next":"`+invitation+`"}`)
+			case string(data) == `{"view":"notes"}`:
+				io.WriteString(w, `{"items":[{`+metadata+`}],"remaining":0}`)
+			case len(q) == 2 && q["view"] == "system" && q["after"] == sent:
+				io.WriteString(w, `{"items":[{"kind":"contact_approved","threadId":"`+thread+`","peer":"`+peer+`"}],"remaining":0}`)
 			default:
 				t.Error("bad inbox request")
 			}
@@ -268,13 +272,22 @@ func TestAgentProcess(t *testing.T) {
 		t.Fatal("wrong final page or unexpected request count")
 	}
 	entry, _ := items[0].(map[string]any)
-	if len(entry) != 5 || entry["from"] != peer || entry["id"] != sent {
+	if len(entry) != 7 || entry["from"] != peer || entry["id"] != sent || entry["kind"] != "note" || entry["origin"] != "internal" {
 		t.Fatal("unexpected metadata")
+	}
+	notes, _ := run(true, pass, "inbox", "notes")["items"].([]any)
+	notices, _ := run(true, pass, "inbox", "system", sent)["items"].([]any)
+	if len(notes) != 1 || len(notices) != 1 || requests.Load() != prior+8 {
+		t.Fatal("unexpected filtered page or request count")
+	}
+	notice, _ := notices[0].(map[string]any)
+	if len(notice) != 3 || notice["kind"] != "contact_approved" || notice["threadId"] != thread || notice["peer"] != peer {
+		t.Fatal("unexpected system notice")
 	}
 	if got := run(false, pass, "inbox", sent); len(got) != 1 || got["error"] != "unavailable" {
 		t.Fatal("unexpected output for invalid page")
 	}
-	if got := run(true, pass, "read", thread, message); got["from"] != peer || got["body"] != "\x1b[0m\u009b\x7f\u202e" {
+	if got := run(true, pass, "read", thread, message); got["from"] != peer || got["kind"] != "note" || got["origin"] != "internal" || got["body"] != "\x1b[0m\u009b\x7f\u202e" {
 		t.Fatal("read lost text")
 	}
 	saved, err := os.ReadFile(file)
