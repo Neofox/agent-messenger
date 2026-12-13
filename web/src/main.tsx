@@ -2,7 +2,7 @@ import { batch, createEffect, createMemo, createSignal, For, Match, onCleanup, o
 import { render } from "solid-js/web";
 import { ArrowLeft, Bot, Check, ChevronDown, History, LogOut, MessageCircle, Plus, RefreshCw, Users } from "lucide-solid";
 import { Account, SessionCheck } from "./Account";
-import { attention, createSession, createStatus, createWorkspace, groupAttention, initialOwner, watchSession, type SessionBinding } from "./workspace";
+import { attention, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, initialOwner, watchSession, type SessionBinding } from "./workspace";
 import type { Action, Agent, Handoff, Owner, Snapshot } from "./api";
 import { Disclosure, display } from "./Identity";
 import { Enrollment, Profile, Roster } from "./Agents";
@@ -149,14 +149,17 @@ function Dashboard(props: {
     if (app.busy() || document.hidden) return;
     const visit = app.visit();
     const before = app.snapshot();
-    const groupFocus = page() === "Groups" ? document.activeElement : null;
+    const origin = page();
+    const control = origin === "Groups" || origin === "Messages" ? document.activeElement : null;
     const result = await app.refresh(mode === "poll");
     if (visit !== app.visit() || (!result && mode === "poll")) return;
-    // A different tab can close the group while one of its controls has focus.
-    if (result && page() === "Groups" && groupFocus && !groupFocus.isConnected && document.activeElement === document.body) {
+    // Expiration or a decision in another tab can remove the focused control.
+    // A concealed tab already captured the control's original focus fallback.
+    if (result && !concealed() && page() === origin && control && !control.isConnected && document.activeElement === document.body) {
       focus("h1");
     }
-    if (handoff() && before !== app.snapshot()) {
+    const shown = handoff();
+    if (shown && before !== result && !currentHandoff(shown, before, result)) {
       closeHandoff();
       setMessage("Account changed. Review the latest details.");
       return;

@@ -23,6 +23,23 @@ export function activity(events: AuditEvent[], agent?: Agent) {
     (event.agentId ? event.agentId === agent.id : event.name === agent.name)).reverse();
 }
 
+// Audit events are append-only. A new invitation or rotation can invalidate
+// the displayed secret without changing the roster or the enabled scopes.
+export function currentHandoff(value: Handoff, before?: Snapshot, next?: Snapshot) {
+  if (!before || !next || before.owner !== next.owner || next.version < before.version ||
+      next.events.length - before.events.length !== next.version - before.version) return false;
+  const changes = next.events.slice(before.events.length);
+  const agent = next.agents.find(a => a.address === value.address);
+  if (value.kind === "invite") {
+    return !agent && !changes.some(event => (event.kind === "invited" || event.kind === "claimed") &&
+      "@" + next.owner + "/" + event.name === value.address);
+  }
+  return agent?.status === "active" && agent[value.scope] &&
+    before.agents.some(a => a.address === value.address && a.id === agent.id) &&
+    !changes.some(event => event.agentId === agent.id && (event.kind === "disabled" ||
+      (event.scope === value.scope && (event.kind === "rotated" || event.kind === "revoked"))));
+}
+
 export const nameHint = "Use 1–32 lowercase letters, numbers, hyphens or underscores. Start with a letter.";
 
 export function inviteError(name: string, agents: Agent[]) {

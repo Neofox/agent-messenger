@@ -196,7 +196,8 @@ function Conversation(props: Props & { link: ClientConversation }) {
   const canWrite = () => props.demo && muse(props.snapshot).send && !full();
   const [draft, setDraft] = createSignal("");
   const [reply, setReply] = createSignal("");
-  const find = (id: string) => messages().find(message => message.id === id);
+  const byId = createMemo(() => new Map(messages().map(message => [message.id, message])));
+  const find = (id: string) => byId().get(id);
   const measure = createMemo(() => measureMessage(draft()));
   const [composing, setComposing] = createSignal(false);
   const [blurred, setBlurred] = createSignal(false);
@@ -211,7 +212,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
   const count = createMemo(() => messages().length);
   createEffect(() => {
     count();
-    if (active) list.scrollTop = list.scrollHeight;
+    if (active && !list.contains(document.activeElement)) list.scrollTop = list.scrollHeight;
   });
 
   async function write() {
@@ -356,25 +357,26 @@ function Conversation(props: Props & { link: ClientConversation }) {
         </Match>
         <Match when={active}>
           <ol ref={list} class={m.thread} aria-label="Messages" tabIndex={0}>
-            <For each={messages()}>{(message, index) =>
-              <li id={id + "-" + message.id} tabIndex={-1} data-mine={message.from === local}>
+            <For each={[...byId().keys()]}>{(key, index) => {
+              const message = () => find(key)!;
+              return <li id={id + "-" + key} tabIndex={-1} data-mine={message().from === local}>
                 <div class={m.meta}>
-                  <strong>{message.from}</strong>
-                  <Timestamp at={message.at} />
+                  <strong>{message().from}</strong>
+                  <Timestamp at={message().at} />
                 </div>
                 <div class={m.bubble}>
-                  <MessageText message={message} original={find(message.replyTo)} prefix={id} />
-                  <ShareNotice message={message} position={index() + 1} canStop={canUnshare(props.link, message)}
+                  <MessageText message={message()} original={find(message().replyTo)} prefix={id} />
+                  <ShareNotice message={message()} position={index() + 1} canStop={canUnshare(props.link, message())}
                     busy={props.busy} fallback="conversation-title"
-                    review={button => review({ kind: "unshare", threadId, messageId: message.id }, button)} />
+                    review={button => review({ kind: "unshare", threadId, messageId: key }, button)} />
                 </div>
                 <Show when={canWrite()}>
-                  <button class={m.reply} type="button" disabled={props.saving} onClick={() => selectReply(message)}>
+                  <button class={m.reply} type="button" disabled={props.saving} onClick={() => selectReply(message())}>
                     <Reply size={15} />Reply
                   </button>
                 </Show>
-              </li>
-            }</For>
+              </li>;
+            }}</For>
           </ol>
         </Match>
       </Switch>

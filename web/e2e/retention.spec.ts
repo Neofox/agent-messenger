@@ -166,6 +166,7 @@ for (const pageName of ["Messages", "Groups"]) {
     await button(page, pageName).click();
     await expect(page.getByText("Initial text", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /Stop sharing/ })).toBeVisible();
+    await page.getByRole("button", { name: /In reply to .*Initial text/ }).focus();
     posts[0] = { ...first, body: "", expired: true };
     posts[2] = { ...last, body: "", expired: true, attachment: undefined };
     publish(1);
@@ -174,7 +175,8 @@ for (const pageName of ["Messages", "Groups"]) {
     await expect(page.locator("body")).not.toContainText("Initial text");
     await expect(page.getByRole("button", { name: /Stop sharing/ })).toHaveCount(0);
     await expect(page.getByText("Still here")).toBeVisible();
-    await page.getByRole("button", { name: /In reply to .*expired/i }).press("Enter");
+    await expect(page.getByRole("button", { name: /In reply to .*expired/i })).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(page.getByRole("list", { name: /messages/i }).getByRole("listitem").first()).toBeFocused();
     await button(page, "Mark as read for me").click();
     await expect(button(page, "Mark as read for me")).toHaveCount(0);
@@ -208,3 +210,59 @@ test("returning to a tab waits for fresh content as well as the session", async 
   await expect(page.getByRole("heading", { name: "No conversations yet" })).toBeVisible();
   await expect(page.locator("body")).not.toContainText("Held note");
 });
+
+test("a visible poll restores focus to Messages when a held request expires", async ({ page, demo }) => {
+  await page.clock.install();
+  const snapshot = await open(page, demo);
+  const [local, peer] = snapshot.agents.map(a => a.address);
+  snapshot.clients = [{ local, peer, thread: { id: "pair", note: "Held note", state: "proposed", messages: [], ownerUnread: 0, agentUnread: 0 } }];
+  await button(page, "Refresh").click();
+  await button(page, "Messages").click();
+  await button(page, "Allow").focus();
+  snapshot.clients = [];
+  snapshot.version++;
+  await page.clock.fastForward(30000);
+  await expect(page.getByRole("heading", { name: "No conversations yet" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Messages", exact: true })).toBeFocused();
+});
+
+for (const kind of ["rotate", "invite"] as const) {
+  test("a visible poll preserves a current " + kind + " handoff until it is superseded", async ({ page, demo }) => {
+    await page.clock.install();
+    const snapshot = await open(page, demo);
+    const [local, peer] = snapshot.agents.map(a => a.address);
+    snapshot.clients = [{ local, peer, thread: { id: "pair", note: "Held note", state: "proposed", messages: [], ownerUnread: 0, agentUnread: 0 } }];
+    await button(page, "Refresh").click();
+    const inbox = page.locator("nav button").filter({ hasText: "Messages" });
+    await expect(inbox).toHaveAttribute("aria-description", "Needs you, 1");
+    const rotate = kind === "rotate";
+    const name = rotate ? snapshot.agents[0].name : "nova";
+    const scope = rotate ? "send" : "";
+    const issue = () => snapshot.events.push({
+      sequence: ++snapshot.version, at: new Date().toISOString(), agentId: rotate ? snapshot.agents[0].id : "",
+      name, kind: rotate ? "rotated" : "invited", scope,
+    });
+    await page.route("**/api/owners/alex/actions", route => {
+      issue();
+      return route.fulfill({ json: {
+        ...snapshot, handoff: { kind, address: "@alex/" + name, scope, secret: "x".repeat(43) },
+      } });
+    });
+    const action = rotate ? "Rotate send key" : "Invite agent";
+    await button(page, action).click();
+    if (!rotate) await page.getByLabel("Agent name").fill(name);
+    await page.getByRole("dialog").getByRole("button", { name: action }).click();
+    const field = page.getByLabel(rotate ? "Replacement send key" : "Invitation code");
+    await field.focus();
+    snapshot.clients = [];
+    snapshot.events.push({ ...snapshot.events[0], sequence: ++snapshot.version, kind: "content_expired" });
+    await page.clock.fastForward(30000);
+    await expect(inbox).not.toHaveAttribute("aria-description");
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("x".repeat(43));
+    issue();
+    await page.clock.fastForward(30000);
+    await expect(page.locator("dialog, textarea")).toHaveCount(0);
+    await expect(page.getByRole("status")).toContainText(/changed/i);
+  });
+}
