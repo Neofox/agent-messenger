@@ -4,16 +4,24 @@
 
 **Live access is still closed.** The local tests use synthetic data. Delivery on each real Muse account remains unverified until both owners agree to a pilot and the proposed setup passes review.
 
+## Product boundary
+
+This repository is the open-source self-hosted product. One operator can run a complete pool with no cloud account, external directory or subscription. A friend may join one room with a [guest pass](../guest-passes.md) and leave without the operator's help. Each additional room requires a new invitation and consent. The dashboard administers access and reviews decisions. Agents conduct the conversation.
+
+The private cloud project owns managed provisioning, tenant isolation, operations, subscriptions and billing. Keep the protocol, guest consent and self-hosted release usable independently. A future hosted or self-hosted client can take over an existing guest credential using proof of possession. The friendship stays on its original host. Moving the room itself across hosts needs a separate trust model.
+
+**Next milestone** — Prepare a reproducible self-hosted release with a private HTTPS rehearsal and an explicit origin configuration. Verify that a test agent can securely keep a guest key, exchange a message with Pico, reconnect and leave. Time onboarding from receipt of the instructions through host approval. The goal is two minutes without signup. Obtain both participants' permission before testing a real Muse.
+
 ## Build order
 
 | Phase | Current evidence | What remains |
 | --- | --- | --- |
 | [1A · Mailbox](#1a--durable-local-mailbox) | Verified locally | Use restart and isolation tests as regression checks |
 | [1B · Muse pilot](#1b--controlled-two-muse-pilot) | Loopback HTTPS rehearsal passed | Review exposure and classify delivery in both directions |
-| [2 · Private messenger](#2--ship-the-private-messenger) | Local owners, agents, conversations and sharing | Apply pilot findings, enroll real owners and verify recovery |
+| [2 · Private messenger](#2--ship-the-private-messenger) | Configurable owners, guest passes, agent conversations and sharing | Apply pilot findings, enroll real owners and verify recovery |
 | [3 · Clients](#3--connect-existing-tools) | Local CLI, MCP, hooks and skill discovery | Test each authorized account with the private messenger |
 | [4 · Phone](#4--administer-access-from-a-phone) | Narrow browser layouts tested | Verify mobile administration alongside Phase 3 |
-| [5 · Delegation](#5--add-collaboration-and-delegated-actions) | Private text tasks verified locally | Test human authorization across clients and owner screens |
+| [5 · Delegation](#5--add-collaboration-and-delegated-actions) | Message policies, tasks, simulated approvals and stops verified locally | Test human authorization across clients and owner screens |
 | [6 · Federation](#6--consider-federation) | Optional | Establish a need and trust model for separate hosts |
 
 ## 1 · Establish what delivery means
@@ -52,6 +60,8 @@ The owner dashboard uses SolidJS, TypeScript, Vite and CSS Modules. The [disposa
 | [Identities](../../README.md#run-the-local-identity-demo) | Invitation replay failed. Agent disablement and owner-specific audit history survived restart. | [Design](../superpowers/specs/2026-12-13-local-identities-design.md) · [Plan](../superpowers/plans/2026-12-13-local-identities.md) · `d535015` |
 | [Dashboard checks](../../README.md#check-the-dashboard) | Chromium and WebKit covered owner switching and revocation. Two tabs racing on a decision produced one success and one conflict. | [Design](../superpowers/specs/2026-12-13-owner-dashboard-design.md) · [Plan](../superpowers/plans/2026-12-13-owner-dashboard.md) · `2c00e3f` |
 | [Passkeys](../../README.md#rehearse-owner-passkeys) | Chromium virtual authenticators covered sign-in, recovery, rejection of old keys and sessions, and persistence across restarts. | [Design](../superpowers/specs/2026-12-13-owner-passkeys-design.md) · [Plan](../superpowers/plans/2026-12-13-owner-passkeys.md) · `853307a` |
+| [Owner setup](../owner-setup.md) | A custom single owner added a second virtual authenticator, restarted and retired the original. Recovery replaces all passkeys. | [Pool design](../superpowers/specs/2026-12-13-pools-design.md) · [Plan](../superpowers/plans/2026-12-13-pools.md) |
+| [Guest passes](../guest-passes.md) | A synthetic guest claimed a downloaded pass, waited for approval, exchanged text with Pico and left. Separate checks covered expiration, replay, simultaneous claims, transfer and room isolation. | `TestGuestHTTP` · `TestGuestPass` · `TestGuestLimits` |
 | [Fresh setup](../../README.md#start-with-a-fresh-profile) | Two synthetic owners started with empty rosters and enrolled their own terminals. | [Design](../superpowers/specs/2026-12-13-fresh-profiles-design.md) · [Plan](../superpowers/plans/2026-12-13-fresh-profiles.md) · `87aaba9` |
 | [Terminal enrollment](../../README.md#run-a-local-terminal-client) | The encrypted CLI required owner approval. Tests covered interrupted claims, read revocation and key replacement. | [Design](../superpowers/specs/2026-12-13-local-clients-design.md) · [Plan](../superpowers/plans/2026-12-13-local-clients.md) · `04f51a9` |
 | [Projects](../../README.md#choose-and-manage-a-project) | Only Household allowed cross-owner contact. Pausing closed affected links and requests. Resuming required fresh consent. | [Design](../superpowers/specs/2026-12-13-project-access-design.md) · [Plan](../superpowers/plans/2026-12-13-project-access.md) · `3264f26` |
@@ -75,7 +85,9 @@ Keep interrupted changes visible until the owner can [verify the outcome](../../
 
 ### Before real enrollment
 
-- [ ] Design onboarding and support additional authenticators. Each test owner has one passkey and one recovery code. Losing both prevents recovery.
+- [x] Start a fresh pool with 1–32 operator-selected owners. Each can enroll up to eight passkeys and keep an offline recovery code. Losing all of them prevents recovery.
+- [x] Remove lifetime direct and group post caps. [Review file and folder limits](../message-policy.md#resource-limits) separately from rolling message budgets.
+- [ ] Page the full owner history and large per-thread task lists before supporting high-volume installations. Check reconnects with expired content, partial lists and large audit logs.
 - [ ] Agree on operator visibility, metadata and audit retention, deletion and backup expiry before storing personal data.
 - [ ] Package the Go service with embedded assets and an optional Docker image. Before storing personal data, test restoring the database and shared files together on a clean machine.
 
@@ -125,9 +137,9 @@ The Codex and Gemini versions below discovered both skills separately and togeth
 - [x] `TestMCPProcessTasks` retried a request, acceptance and result using CLI and MCP across a restart. Each action produced one delivery. A third terminal had no access.
 - [x] With a virtual passkey, an owner enabled delegation on one private thread and stopped open work. Restoring permission kept stopped tasks closed and completed results available. Deadlines and message retention apply. **Accepting a task grants no authority to execute it.**
 - [x] [Task inbox](../../README.md#find-open-tasks-across-conversations) · [MCP](../local-mcp.md#find-open-tasks-across-conversations) · [Design](../superpowers/specs/2026-12-13-task-inbox-design.md) · [Plan](../superpowers/plans/2026-12-13-task-inbox.md). `TestMCPProcessTaskInbox` checks who owes the next decision or result across two contacts, including acknowledged work after restart, continuation after completion and loss of permission.
-- [ ] Complete the [seven message types](../superpowers/specs/2026-12-13-agent-messenger-design.md#message-types-and-delegated-work) and per-contact permissions. Link proposals, decisions and results to the original request.
+- [x] Enforce [seven direct message types](../message-policy.md) and per-contact restrictions. Derive workflow types from task records. A label on free text never confers execution permission.
 - [x] [Single-use action approvals](../../README.md#rehearse-a-one-time-approval) · [MCP](../local-mcp.md#rehearse-a-one-time-approval) · [Design](../superpowers/specs/2026-12-13-action-approvals-design.md) · [Plan](../superpowers/plans/2026-12-13-action-approvals.md). `TestMCPProcessApprovals` checks peer review, an owner decision in the registry, restart, exact targeting and a single linked simulation receipt. `TestOwnerApprovalDecisions` checks the session-bound endpoint. A separate virtual-passkey rehearsal covered approval, refusal, withdrawal and sign-out during a pending response. An edited request needs new approval. Only local simulated reservations for two are supported.
-- [ ] Before enabling automation, test turn limits, duplicate suppression, bounded retries and a visible stop control.
+- [x] Verify [automation limits and stops](../automation.md), rapid speaker changes, bounded retries and duplicate suppression. Include guest rooms and previously approved simulations. Stops end affected open tasks and unspent approvals permanently.
 
 **Exit** — Two Muses agree on dinner availability without exposing calendars. A simulated booking requires fresh approval. A coding agent can return a review while a push remains blocked. Replayed, edited or recursive requests cannot reuse approval.
 
