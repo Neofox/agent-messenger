@@ -140,19 +140,27 @@ func validRoot(kind, name, path string, n int) bool {
 }
 
 func ValidUpload(u Upload) bool {
-	return recordID.MatchString(u.ThreadID) && retryKey.MatchString(u.Key) &&
-		ValidFiles(u.Files) && validRoot(u.Kind, u.Name, u.Files[0].Path, len(u.Files))
+	return validUpload(u.ThreadID, u.Key, u.Kind, u.Name, u.Files)
+}
+
+func validUpload(conversation, key, kind, name string, files []File) bool {
+	return recordID.MatchString(conversation) && retryKey.MatchString(key) &&
+		ValidFiles(files) && validRoot(kind, name, files[0].Path, len(files))
 }
 
 func ValidManifest(m Manifest) bool {
-	return recordID.MatchString(m.ID) && recordID.MatchString(m.ThreadID) && address.MatchString(m.From) &&
-		validTree(len(m.Files), func(i int) (string, int) {
-			f := m.Files[i]
+	return validManifest(m.ThreadID, m.ID, m.From, m.Kind, m.Name, m.Files)
+}
+
+func validManifest(conversation, id, from, kind, name string, files []FileInfo) bool {
+	return recordID.MatchString(id) && recordID.MatchString(conversation) && address.MatchString(from) &&
+		validTree(len(files), func(i int) (string, int) {
+			f := files[i]
 			if !digest.MatchString(f.SHA256) {
 				return "", -1
 			}
 			return f.Path, f.Size
-		}) && validRoot(m.Kind, m.Name, m.Files[0].Path, len(m.Files))
+		}) && validRoot(kind, name, files[0].Path, len(files))
 }
 
 func Digest(data []byte) string {
