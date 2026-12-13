@@ -130,6 +130,12 @@ for (const focused of ["mark", "editor"]) {
   test(`another tab clears the mark while the ${focused} has focus`, async ({ page, demo }) => {
     await request(page, "A sketch");
     await accept(page, "Sam");
+    // Exercise the private dashboard's concealment during a delayed session
+    // check. Only the session is simulated; both tabs share the demo registry.
+    const session = { mode: "accounts", owner: "sam", sessionId: "first" };
+    await page.route("**/api/session", route => route.fulfill({ json: session }));
+    await page.reload();
+    await button(page, "Messages").click();
     const other = await page.context().newPage();
     await other.goto(demo + "/?owner=sam");
     await button(other, "Messages").click();
@@ -139,7 +145,21 @@ for (const focused of ["mark", "editor"]) {
     if (focused === "mark") await mark.focus();
     await button(other, "Mark as read for me").press("Space");
     await attention(other, 0, 0);
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const delayed = Promise.withResolvers<void>();
+    await page.route("**/api/session", async route => {
+      await delayed.promise;
+      await route.fulfill({ json: session });
+    });
+    try {
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await expect(page.locator("main")).toBeHidden();
+      await expect(page.locator("body")).toBeFocused();
+      // A second resume event must keep the focus captured before concealment.
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    } finally {
+      delayed.resolve();
+    }
+    await expect(page.locator("main")).toBeVisible();
     await expect(mark).toHaveCount(0);
     const title = page.getByRole("heading", { name: "Conversation", exact: true });
     await expect(focused === "mark" ? title : editor(page)).toBeFocused();

@@ -181,13 +181,24 @@ export function watchSession(check?: () => Promise<void>, refresh?: () => void) 
   const [concealed, setConcealed] = createSignal(false);
   onMount(() => {
     let attempt = 0;
+    let priorFocus: HTMLElement | undefined;
     async function resume() {
       const current = ++attempt;
-      if (check) setConcealed(true);
+      // Hiding the workspace can blur its controls. Capture once, even when
+      // visibilitychange and focus trigger overlapping verification requests.
+      if (check && !concealed()) {
+        const active = document.activeElement;
+        priorFocus = active instanceof HTMLElement && active !== document.body ? active : undefined;
+        setConcealed(true);
+      }
       if (document.hidden) return;
       if (check) await check();
       if (current !== attempt) return;
       setConcealed(false);
+      if (priorFocus?.isConnected && document.activeElement === document.body) {
+        priorFocus.focus({ preventScroll: true });
+      }
+      priorFocus = undefined;
       refresh?.();
     }
     const restore = (event: PageTransitionEvent) => { if (event.persisted) void resume(); };
@@ -197,6 +208,7 @@ export function watchSession(check?: () => Promise<void>, refresh?: () => void) 
     window.addEventListener("pageshow", restore);
     onCleanup(() => {
       attempt++;
+      priorFocus = undefined;
       clearInterval(timer);
       window.removeEventListener("pageshow", restore);
       document.removeEventListener("visibilitychange", resume);
