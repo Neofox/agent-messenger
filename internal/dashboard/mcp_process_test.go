@@ -112,7 +112,7 @@ func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mc
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"ack", "fetch", "identity", "inbox", "read", "send", "share", "shares", "start", "threads", "unshare"}) {
+	if !slices.Equal(names, []string{"ack", "fetch", "history", "identity", "inbox", "read", "send", "sent", "share", "shares", "start", "threads", "unshare"}) {
 		t.Fatal("unexpected tool set")
 	}
 	h := mcpHost{t, ctx, session, stop}
@@ -127,13 +127,13 @@ func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mc
 
 type mcpArgs map[string]string
 type mcpResult struct {
-	Kind, Origin                                            string
-	Next                                                    string
-	Remaining                                               int
-	ID, Address, ThreadID, Peer, State, Body, ReplyTo, From string
-	Items, Files                                            []mcpResult
-	Attachment, Path, Name, Data, Text, SHA256              string
-	Size                                                    int
+	Kind, Origin                                                string
+	Next                                                        string
+	Remaining                                                   int
+	ID, Address, ThreadID, Peer, State, Body, ReplyTo, From, To string
+	Items, Files                                                []mcpResult
+	Attachment, Path, Name, Data, Text, SHA256                  string
+	Size                                                        int
 }
 
 func (h mcpHost) invoke(name string, args any) *mcp.CallToolResult {
@@ -174,7 +174,7 @@ func (h mcpHost) call(name string, args any) mcpResult {
 		json.Unmarshal([]byte(text.Text), &result) != nil {
 		h.t.Fatalf("inconsistent %s content", name)
 	}
-	if name != "read" && strings.Contains(text.Text, "synthetic ") {
+	if name != "read" && name != "sent" && strings.Contains(text.Text, "synthetic ") {
 		h.t.Fatalf("%s leaked message content", name)
 	}
 	return result
@@ -469,7 +469,7 @@ func TestMCPProcessProjectAccess(t *testing.T) {
 }
 
 func TestMCPProcessInboxPages(t *testing.T) {
-	ctx, s, _, enroll := prepareMCPProcess(t)
+	ctx, s, dbDir, enroll := prepareMCPProcess(t)
 	alex := s.http.Handler.(handler).service.tokens["alex"]
 	nova := enroll("alex", "nova", "kite")
 	iris := enroll("alex", "iris", "kite")
@@ -521,9 +521,37 @@ func TestMCPProcessInboxPages(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &cli) != nil || !reflect.DeepEqual(tail, cli) {
 		t.Fatal("CLI and MCP continued to different pages")
 	}
+	// The same 26 messages have a different order and a separate cursor
+	// in history. Acknowledging the anchor must not hide it after restart.
+	history := sender.call("history", mcpArgs{"threadId": link.ThreadID})
+	if len(history.Items) != 25 || history.Items[0].ID != last || history.Items[0].From != nova.address || history.Items[0].To != iris.address || history.Next != page.Items[1].ID || history.Remaining != 1 {
+		t.Fatal("expected newest history page")
+	}
+	target := mcpArgs{"threadId": link.ThreadID, "id": history.Next}
+	reader.call("ack", target)
+	s = restartMCPDashboard(t, s, dbDir, nova.port)
+	alex = s.http.Handler.(handler).service.tokens["alex"]
+	older := reader.call("history", mcpArgs{"threadId": link.ThreadID, "before": history.Next})
+	if len(older.Items) != 1 || older.Items[0].Kind != "request" || older.Next != "" || older.Remaining != 0 {
+		t.Fatal("lost history after restart")
+	}
+	var cliHistory, cliSent mcpResult
+	if json.Unmarshal(iris.transfer(t, ctx, "", "history", link.ThreadID, history.Next), &cliHistory) != nil || !reflect.DeepEqual(older, cliHistory) {
+		t.Fatal("history continuation differs between adapters")
+	}
+	sent := sender.call("sent", target)
+	if sent.Body != "synthetic follow-up" || sent.ID != history.Next || json.Unmarshal(nova.transfer(t, ctx, "", "sent", link.ThreadID, history.Next), &cliSent) != nil || !reflect.DeepEqual(sent, cliSent) {
+		t.Fatal("sent message differs between adapters")
+	}
+	sender.denied("ack", target)
+	sender.denied("read", target)
+	reader.denied("sent", target)
+	reader.list("inbox", 24)
 	if err := s.registry.SetProjectPaused(ctx, alex, "kite", true); err != nil {
 		t.Fatal(err)
 	}
+	reader.denied("history", mcpArgs{"threadId": link.ThreadID, "before": history.Next})
+	sender.denied("sent", target)
 	reader.denied("inbox", after)
 	sender.denied("inbox", mcpArgs{"view": "system", "after": link.ThreadID})
 	reader.list("inbox", 0)

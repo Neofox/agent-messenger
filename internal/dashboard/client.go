@@ -49,7 +49,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch route {
-	case "claim", "identity", "start", "threads", "inbox", "read", "ack", "send", "share", "shares", "fetch", "unshare":
+	case "claim", "identity", "start", "threads", "inbox", "history", "sent", "read", "ack", "send", "share", "shares", "fetch", "unshare":
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -118,6 +118,10 @@ type clientCommand struct {
 		View  string `json:"view"`
 		After string `json:"after"`
 	}
+	history struct {
+		ThreadID string `json:"threadId"`
+		Before   string `json:"before"`
+	}
 	read struct {
 		ThreadID string `json:"threadId"`
 		ID       string `json:"id"`
@@ -177,7 +181,10 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 		return decode(&c.shares) && canonicalBase64(c.shares.ThreadID, 16)
 	case "fetch":
 		return decode(&c.fetch) && canonicalBase64(c.fetch.ThreadID, 16) && canonicalBase64(c.fetch.ID, 16) && sharing.ValidPath(c.fetch.Path)
-	case "unshare":
+	case "history":
+		return decode(&c.history) && canonicalBase64(c.history.ThreadID, 16) &&
+			(c.history.Before == "" || canonicalBase64(c.history.Before, 16))
+	case "unshare", "sent":
 		return decode(&c.read) && canonicalBase64(c.read.ThreadID, 16) && canonicalBase64(c.read.ID, 16)
 	case "read", "ack":
 		return decode(&c.read) && c.read.ThreadID != "" && c.read.ID != ""
@@ -214,6 +221,25 @@ func metadata(m identity.ClientMessage) clientMetadata {
 	return clientMetadata{
 		Origin: m.Origin, Kind: m.Kind, ThreadID: m.ThreadID, ID: m.ID,
 		From: m.From, At: m.At, ReplyTo: m.ReplyTo, Attachment: m.Attachment,
+	}
+}
+
+// History names both endpoints. It has no inbox classification or read state.
+type historyEntry struct {
+	ThreadID   string    `json:"threadId"`
+	ID         string    `json:"id"`
+	From       string    `json:"from"`
+	To         string    `json:"to"`
+	Kind       string    `json:"kind"`
+	At         time.Time `json:"at"`
+	ReplyTo    string    `json:"replyTo"`
+	Attachment string    `json:"attachment,omitempty"`
+}
+
+func historyMetadata(m identity.HistoryItem) historyEntry {
+	return historyEntry{
+		ThreadID: m.ThreadID, ID: m.ID, From: m.From, To: m.To,
+		Kind: m.Kind, At: m.At, ReplyTo: m.ReplyTo, Attachment: m.Attachment,
 	}
 }
 
@@ -304,6 +330,25 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 		return map[string][]clientLink{"items": items}, nil
 	case "inbox":
 		return s.clientInbox(ctx, token, c.inbox.View, c.inbox.After)
+	case "history":
+		page, err := s.registry.ClientHistory(ctx, token, c.history.ThreadID, c.history.Before)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]historyEntry, len(page.Items))
+		for i, m := range page.Items {
+			items[i] = historyMetadata(m)
+		}
+		return clientPage[historyEntry]{items, page.Remaining, page.Next}, nil
+	case "sent":
+		m, err := s.registry.ClientSent(ctx, token, c.read.ThreadID, c.read.ID)
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			historyEntry
+			Body string `json:"body"`
+		}{historyMetadata(m.HistoryItem), m.Body}, nil
 	case "share":
 		id, err := s.registry.Share(ctx, token, c.upload)
 		if err != nil {

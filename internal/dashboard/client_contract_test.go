@@ -49,6 +49,7 @@ func TestClientContract(t *testing.T) {
 	paths := contractAt(t, doc, "paths")
 	scopes := map[string][]any{
 		"share": {"send"}, "shares": {"read"}, "fetch": {"read"}, "unshare": {"send"},
+		"history": {"read"}, "sent": {"read"},
 		"start": {"send"}, "threads": {"read"},
 		"claim": {}, "identity": {"read", "send", "listen"},
 		"inbox": {"read"}, "read": {"read"}, "ack": {"read"}, "send": {"send"},
@@ -254,7 +255,10 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			}
 			var record contractObject
 			var optionalFields []string
-			if slices.Contains(optional, "next") {
+			if itemSchema, ok := field["items"].(contractObject); ok && itemSchema["$ref"] == "#/components/schemas/HistoryItem" {
+				record = contractRef(t, doc, itemSchema, "schemas")
+				optionalFields = []string{"attachment"}
+			} else if slices.Contains(optional, "next") {
 				choices := []any{
 					contractObject{"items": contractObject{"$ref": "#/components/schemas/Metadata"}},
 					contractObject{"items": contractObject{"$ref": "#/components/schemas/ContactReceipt"}},
@@ -326,7 +330,9 @@ func contractExchange(t *testing.T, h handler) func(*http.Request) contractObjec
 		requestSchema := clientContractSchema(t, doc, contractAt(t, op, "requestBody"))
 		var optionalRequest, optionalResponse []string
 		switch r.URL.Path {
-		case "/api/client/read":
+		case "/api/client/history":
+			optionalRequest, optionalResponse = []string{"before"}, []string{"next"}
+		case "/api/client/read", "/api/client/sent":
 			optionalResponse = []string{"attachment"}
 		case "/api/client/send":
 			optionalRequest = []string{"replyTo"}

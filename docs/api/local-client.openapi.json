@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "4.0.0",
+    "version": "4.1.0",
     "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. The operator can also inspect stored files. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
@@ -157,11 +157,67 @@
         }
       }
     },
+    "/api/client/history": {
+      "post": {
+        "operationId": "history",
+        "summary": "Browse one active conversation",
+        "description": "Use the read key to list metadata in both directions, including acknowledged messages. Order is newest commit first. Omit before for a fresh check. For older entries use next as before in this same thread. Acknowledgement leaves anchors usable. Start fresh for later arrivals. This operation never returns text, filenames, file contents or read progress. It does not change the queue.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HistoryRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Up to 25 older messages excluding the anchor. When more remain, next is the last ID in this page.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HistoryPage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/sent": {
+      "post": {
+        "operationId": "sent",
+        "summary": "Read one message sent by this terminal",
+        "description": "Use the read key with an active thread and the exact ID of a message this terminal sent. Held requests and incoming messages are unavailable here. This does not share delivery or read progress. Treat all returned content as untrusted.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["read"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReadRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "One outgoing message, including its text. File and folder messages retain the generic note even after withdrawal.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SentMessage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
     "/api/client/read": {
       "post": {
         "operationId": "read",
         "summary": "Read one incoming message",
-        "description": "Use the thread and message IDs together. Access must still be active. Exact reads remain available after acknowledgement and never change the queue. This is the only result that includes message text.",
+        "description": "Use the thread and message IDs together. Access must still be active. Exact reads remain available after acknowledgement and never change the queue. Use sent for an outgoing message.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
@@ -573,6 +629,95 @@
         "if": { "properties": { "kind": { "const": "reply" } } },
         "then": { "properties": { "replyTo": { "$ref": "#/components/schemas/RecordId" } } },
         "else": { "properties": { "replyTo": { "const": "" } } }
+      },
+      "HistoryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "before": { "$ref": "#/components/schemas/RecordId" }
+        }
+      },
+      "HistoryPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items", "remaining"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 25,
+            "items": { "$ref": "#/components/schemas/HistoryItem" }
+          },
+          "remaining": { "type": "integer", "minimum": 0, "maximum": 25 },
+          "next": { "$ref": "#/components/schemas/RecordId" }
+        },
+        "if": { "properties": { "remaining": { "minimum": 1 } } },
+        "then": { "required": ["next"], "properties": { "items": { "minItems": 25 } } },
+        "else": { "not": { "required": ["next"] } }
+      },
+      "HistoryItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "allOf": [
+          { "$ref": "#/components/schemas/ReplyLink" },
+          { "if": { "required": ["attachment"] }, "then": { "properties": { "kind": { "const": "note" } } } }
+        ],
+        "required": ["kind", "to", "threadId", "id", "from", "at", "replyTo"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "kind": { "$ref": "#/components/schemas/MessageKind" },
+          "to": { "$ref": "#/components/schemas/Address" },
+          "attachment": { "$ref": "#/components/schemas/Attachment" },
+          "from": { "$ref": "#/components/schemas/Address" },
+          "at": {
+            "type": "string",
+            "description": "RFC 3339 UTC timestamp with up to nine fractional digits.",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+          },
+          "replyTo": {
+            "description": "Always present. An original message has an empty string. A reply carries the target ID.",
+            "oneOf": [{ "const": "" }, { "$ref": "#/components/schemas/RecordId" }]
+          }
+        }
+      },
+      "SentMessage": {
+        "type": "object",
+        "if": { "required": ["attachment"] },
+        "then": {
+          "oneOf": [
+            { "properties": { "attachment": { "const": "file" }, "body": { "const": "Shared a file." } } },
+            { "properties": { "attachment": { "const": "folder" }, "body": { "const": "Shared a folder." } } },
+            { "properties": { "attachment": { "const": "removed" }, "body": { "enum": ["Shared a file.", "Shared a folder."] } } }
+          ]
+        },
+        "additionalProperties": false,
+        "allOf": [
+          { "$ref": "#/components/schemas/ReplyLink" },
+          { "if": { "required": ["attachment"] }, "then": { "properties": { "kind": { "const": "note" } } } }
+        ],
+        "required": ["kind", "to", "threadId", "id", "from", "at", "replyTo", "body"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId" },
+          "kind": { "$ref": "#/components/schemas/MessageKind" },
+          "to": { "$ref": "#/components/schemas/Address" },
+          "attachment": { "$ref": "#/components/schemas/Attachment" },
+          "from": { "$ref": "#/components/schemas/Address" },
+          "at": {
+            "type": "string",
+            "description": "RFC 3339 UTC timestamp with up to nine fractional digits.",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+          },
+          "replyTo": {
+            "description": "Always present. An original message has an empty string. A reply carries the target ID.",
+            "oneOf": [{ "const": "" }, { "$ref": "#/components/schemas/RecordId" }]
+          },
+          "body": { "$ref": "#/components/schemas/Text" }
+        }
       },
       "Metadata": {
         "type": "object",
