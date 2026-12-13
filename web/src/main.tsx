@@ -1,19 +1,20 @@
 import { batch, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { render } from "solid-js/web";
-import { ArrowLeft, Bot, Check, ChevronDown, History, LogOut, MessageCircle, Plus, RefreshCw } from "lucide-solid";
+import { ArrowLeft, Bot, Check, ChevronDown, History, LogOut, MessageCircle, Plus, RefreshCw, Users } from "lucide-solid";
 import { Account, SessionCheck } from "./Account";
-import { attention, createSession, createStatus, createWorkspace, initialOwner, watchSession, type SessionBinding } from "./workspace";
+import { attention, createSession, createStatus, createWorkspace, groupAttention, initialOwner, watchSession, type SessionBinding } from "./workspace";
 import type { Action, Agent, Handoff, Owner, Snapshot } from "./api";
 import { Disclosure, display } from "./Identity";
 import { Enrollment, Profile, Roster } from "./Agents";
 import { HandoffDialog } from "./HandoffDialog";
 import { MessageSummary, Messages } from "./Messages";
+import { Groups } from "./Groups";
 import { Activity } from "./Activity";
 import { DecisionDialog, type Decision } from "./Decision";
 import logo from "./art/messenger.svg";
 import s from "./App.module.css";
 
-type Page = "Agents" | "Messages" | "Activity";
+type Page = "Agents" | "Messages" | "Groups" | "Activity";
 
 function App() {
   const auth = createSession();
@@ -66,6 +67,11 @@ function Dashboard(props: {
     return snapshot && attention(snapshot);
   });
   const needsYou = () => counts()?.needsYou ?? 0;
+  const groupCounts = createMemo(() => {
+    const snapshot = app.snapshot();
+    return snapshot && groupAttention(snapshot);
+  });
+  const groupsNeedYou = () => groupCounts()?.needsYou ?? 0;
   const agent = createMemo(() => {
     const agents = app.snapshot()?.agents ?? [];
     return agents.find(agent => agent.id === selected()) ??
@@ -128,8 +134,13 @@ function Dashboard(props: {
     if (app.busy() || document.hidden) return;
     const visit = app.visit();
     const before = app.snapshot();
+    const groupFocus = page() === "Groups" ? document.activeElement : null;
     const result = await app.refresh();
     if (visit !== app.visit()) return;
+    // A different tab can close the group while one of its controls has focus.
+    if (result && page() === "Groups" && groupFocus && !groupFocus.isConnected && document.activeElement === document.body) {
+      focus("h1");
+    }
     if (handoff() && before !== app.snapshot()) {
       closeHandoff();
       setMessage("Account changed. Review the latest details.");
@@ -140,7 +151,7 @@ function Dashboard(props: {
       setDialog(undefined);
       if (result) {
         setMessage("Account changed. Review the latest details.");
-        focus(pending.decision.kind === "invite" || page() === "Messages" ? "h1" : "#profile-name");
+        focus(pending.decision.kind === "invite" || page() !== "Agents" ? "h1" : "#profile-name");
       }
     } else if (result && manual) {
       setMessage("Data refreshed.");
@@ -183,14 +194,23 @@ function Dashboard(props: {
     if (saved && page() === "Agents" && "agentId" in action) setSelected(action.agentId);
     if (handoff()) return;
     const currentFocus = document.activeElement;
-    const restored = (action.kind === "markRead" || action.kind === "unshare") && currentFocus?.id === "conversation-title";
+    const restored = ((action.kind === "markRead" || action.kind === "unshare") && currentFocus?.id === "conversation-title") ||
+      ("groupId" in action && currentFocus?.id === "group-title");
     const focusMoved = !restored && currentFocus !== document.body && currentFocus !== previousFocus;
     if (focusMoved) return saved;
     if (app.error()) {
       focus('[role="alert"]');
       return;
     }
-    if (page() === "Messages") {
+    if ("groupId" in action) {
+      const closed = !result.groups?.some(group => group.groupId === action.groupId);
+      setMessage({
+        approveGroup: "Group approved.", declineGroup: "Group declined.", closeGroup: "Group closed.",
+        addMember: "Member added.", removeMember: closed ? "Member removed and group closed." : "Member removed.",
+        markGroupRead: "Marked as read for you.",
+      }[action.kind]);
+      focus("#group-title");
+    } else if (page() === "Messages") {
       if (action.kind === "send") {
         setMessage("Message added.");
         focus(document.querySelector("textarea") ? "textarea" : "#conversation-title");
@@ -230,7 +250,7 @@ function Dashboard(props: {
     <header class={s.top}>
       <div class={s.container}>
         <div class={s.brand}><img src={logo} alt="" width={35} height={35} />Agent Messenger</div>
-        <nav aria-label="Workspace">
+        <nav aria-label="Workspace" classList={{ [s.persistent]: !!account }}>
           <button aria-current={page() === "Agents" ? "page" : undefined} onClick={() => navigate("Agents")}>
             <Bot size={18} />Agents
           </button>
@@ -240,6 +260,14 @@ function Dashboard(props: {
             <MessageCircle size={17} />Messages
             <Show when={needsYou()}><span class={s.unread} aria-hidden="true">{needsYou()}</span></Show>
           </button>
+          <Show when={account}>
+            <button aria-current={page() === "Groups" ? "page" : undefined}
+              aria-description={groupsNeedYou() ? "Needs you, " + groupsNeedYou() : undefined}
+              onClick={() => page() === "Groups" ? focus("h1") : navigate("Groups")}>
+              <Users size={17} aria-hidden="true" />Groups
+              <Show when={groupsNeedYou()}><span class={s.unread} aria-hidden="true">{groupsNeedYou()}</span></Show>
+            </button>
+          </Show>
           <button aria-current={page() === "Activity" ? "page" : undefined} onClick={() => navigate("Activity")}>
             <History size={17} />Activity
           </button>
@@ -278,6 +306,9 @@ function Dashboard(props: {
         <Show when={page() === "Messages" && counts()}>
           {summary => <MessageSummary counts={summary()} snapshot={app.snapshot()!} />}
         </Show>
+        <Show when={page() === "Groups" && groupCounts()}>
+          {summary => <MessageSummary groups counts={summary()} snapshot={app.snapshot()!} />}
+        </Show>
         <button class={s.iconButton} aria-label="Refresh" title="Refresh" aria-disabled={app.busy()}
           onClick={() => void refresh(true)}><RefreshCw size={17} /></button>
         <Show when={page() === "Agents" && (!account || app.snapshot()?.agents.length)}>
@@ -302,6 +333,10 @@ function Dashboard(props: {
           <Match when={page() === "Messages"}>
             <Messages demo={!account} snapshot={snapshot()} busy={app.busy()} saving={app.saving()} submit={submit}
               decide={decide} leaveView={leaveView} showAgents={() => navigate("Agents")} />
+          </Match>
+          <Match when={account && page() === "Groups"}>
+            <Groups snapshot={snapshot()} busy={app.busy()} submit={submit} decide={decide}
+              leaveView={leaveView} showAgents={() => navigate("Agents")} />
           </Match>
           <Match when={page() === "Activity"}>
             <Activity snapshot={snapshot()} filter={filter()} setFilter={setFilter} select={select} />

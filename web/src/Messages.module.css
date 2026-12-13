@@ -53,7 +53,7 @@
   font-weight: 620;
 }
 .mark:hover { background: var(--subtle); }
-.heading span, .label span { font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.heading > span:not([data-status]), .label span { font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .intro { line-height: 1.65; color: var(--muted); margin: 0 var(--pad) var(--pad); max-width: 63ch; }
 .held, .blocked { margin: var(--pad); padding: 20px; background: var(--soft); border-radius: 13px; }
 .held strong { display: block; font-size: .8125rem; color: var(--violet); margin-bottom: 5px; }

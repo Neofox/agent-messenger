@@ -1,6 +1,6 @@
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
-import { canUnshare, validName, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot, type Thread } from "./api";
+import { canUnshare, validName, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -66,6 +66,41 @@ export function attention(snapshot: Snapshot) {
   return { requests, messages, needsYou: requests + messages, agents };
 }
 
+export function groupAttention(snapshot: Snapshot) {
+  let requests = 0, messages = 0, agents = 0;
+  for (const group of snapshot.groups ?? []) {
+    if (group.state === "pending") requests++;
+    messages += group.ownerUnread;
+    agents += group.agentUnread;
+  }
+  return { requests, messages, needsYou: requests + messages, agents };
+}
+
+export function eligibleMembers(agents: Agent[], group: OwnerGroup) {
+  if (group.state !== "active" || group.members.length >= 8) return [];
+  return agents.filter(a => a.status === "active" && !a.projectPaused && a.project === group.project &&
+    !group.members.includes(a.address)).map(a => a.address).sort();
+}
+
+function applicable(snapshot: Snapshot, action: GroupAction) {
+  const group = snapshot.groups?.find(item => item.groupId === action.groupId);
+  if (!group) return false;
+  if (group.state === "pending") return action.kind === "approveGroup" || action.kind === "declineGroup";
+  switch (action.kind) {
+    case "addMember": return eligibleMembers(snapshot.agents, group).includes(action.member);
+    case "removeMember": return group.members.includes(action.member);
+    case "markGroupRead": return group.ownerUnread > 0 && group.messages.at(-1)?.id === action.messageId;
+    case "closeGroup": return true;
+    default: return false;
+  }
+}
+
+function sameGroup(a: OwnerGroup, b?: OwnerGroup) {
+  return a.groupId === b?.groupId && a.name === b.name && a.project === b.project && a.state === b.state &&
+    a.proposer === b.proposer && a.members.length === b.members.length && a.members.every((m, i) => m === b.members[i]) &&
+    a.messages.length === b.messages.length && a.messages.every((m, i) => m.id === b.messages[i].id);
+}
+
 function sameThread(a: Thread, b?: Thread) {
   return a.id === b?.id && a.state === b.state && a.note === b.note && a.messages.length === b.messages.length &&
     a.messages.every((message, index) => {
@@ -74,7 +109,7 @@ function sameThread(a: Thread, b?: Thread) {
     });
 }
 
-function unread({ ownerUnread, agentUnread }: Thread) {
+function unread({ ownerUnread, agentUnread }: Thread | OwnerGroup) {
   return { ownerUnread, agentUnread };
 }
 
@@ -120,8 +155,11 @@ export function createSession() {
   function rememberChange(pending?: Action["kind"], sessionChanged = true) {
     interrupted ||= !!pending;
     if (!interrupted) return "";
-    let where = "Messages or Activity";
-    if (pending && !sessionChanged) where = checkMessages(pending) ? "Messages" : "Activity";
+    let where = "Groups, Messages or Activity";
+    if (pending && !sessionChanged) {
+      where = ["approveGroup", "declineGroup", "closeGroup", "addMember", "removeMember", "markGroupRead"].includes(pending)
+        ? "Groups" : checkMessages(pending) ? "Messages" : "Activity";
+    }
     return ` Your change may have been saved. Check ${where} in the original account before trying again.`;
   }
 
@@ -313,8 +351,10 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
       }
       // A restarted demo may have the same event count but different identities.
       const current = snapshot();
-      if ((action && action.kind !== "markRead") || next.version !== current?.version ||
+      if ((action && action.kind !== "markRead" && action.kind !== "markGroupRead") || next.version !== current?.version ||
           (next.thread && !sameThread(next.thread, current.thread)) ||
+          next.groups?.length !== current.groups?.length ||
+          next.groups?.some((group, i) => !sameGroup(group, current.groups?.[i])) ||
           next.clients?.length !== current.clients?.length ||
           next.clients?.some((link, i) => {
             const old = current.clients?.[i];
@@ -328,6 +368,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
         // that binds pending decisions and handoffs, and the focused message.
         batch(() => {
           if (next.thread) setData("snapshot", "thread", unread(next.thread));
+          next.groups?.forEach((group, i) => setData("snapshot", "groups", i, unread(group)));
           next.clients?.forEach(({ thread }, i) => setData("snapshot", "clients", i, "thread", unread(thread)));
         });
       }
@@ -358,6 +399,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     // Bind the decision to the exact snapshot shown at confirmation time.
     if (!before || before !== snapshot()) return;
     if (binding && (action.kind === "request" || action.kind === "send")) return;
+    if ("groupId" in action && (!binding || !applicable(before, action))) return;
     if (action.kind === "unshare") {
       const link = before.clients?.find(pair => pair.thread.id === action.threadId);
       const message = link?.thread.messages.find(item => item.id === action.messageId);

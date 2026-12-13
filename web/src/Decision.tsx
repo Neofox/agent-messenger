@@ -1,11 +1,11 @@
 import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { X } from "lucide-solid";
-import { comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type LinkDecision, type Snapshot, type Unshare } from "./api";
+import { comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type GroupAction, type GroupDecision, type LinkDecision, type Snapshot, type Unshare } from "./api";
 import { contactProject, inviteError, nameHint, projectError, projectLabel } from "./workspace";
 import s from "./App.module.css";
 
-type Change = Exclude<Action, ConversationAction | { kind: "invite" }>;
-export type Decision = { kind: "invite" } | Change | LinkDecision | Unshare;
+type Change = Exclude<Action, ConversationAction | GroupAction | { kind: "invite" }>;
+export type Decision = { kind: "invite" } | Change | LinkDecision | Unshare | GroupDecision;
 
 const copies = " Previously downloaded copies are unaffected.";
 const exchange = " Both agents can exchange messages and share files and folders without further approval.";
@@ -14,6 +14,7 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
   const state = snapshot.thread?.state;
   const paired = !!snapshot.thread?.id && agent?.name === "muse";
   const links = snapshot.clients?.filter(link => link.local === agent?.address || link.peer === agent?.address) ?? [];
+  const groups = snapshot.groups?.filter(group => agent && group.members.includes(agent.address)) ?? [];
   const terminal = agent && comparisonCode(agent);
   switch (action.kind) {
     case "invite": return ["Invite agent", persistent
@@ -22,7 +23,9 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     case "approve": return ["Approve agent", "Activate the read, send and listen keys for this identity. Approval grants no contacts, conversation access or permission to run tools."];
     case "pauseProject": {
       const count = snapshot.agents.filter(a => a.project === action.project && a.status === "active").length;
-      return ["Pause project", `You have ${count} enabled ${count === 1 ? "terminal" : "terminals"} in this project. Pausing stops all incoming and outgoing communication for your terminals here. You and your terminals lose access to previous conversations, pending requests and queued messages. Sharing stops permanently for those conversations.${copies} Keys and audit activity stay intact. Resuming requires fresh requests and approval.`];
+      const closes = snapshot.groups?.some(group => group.project === action.project)
+        ? " This permanently closes every group and cancels all group proposals in this project." : "";
+      return ["Pause project", `You have ${count} enabled ${count === 1 ? "terminal" : "terminals"} in this project. Pausing stops all incoming and outgoing communication for your terminals here. You and your terminals lose access to previous conversations, pending requests and queued messages.${closes} Sharing stops permanently for those conversations.${copies} Keys and audit activity stay intact. Resuming requires fresh requests and approval.`];
     }
     case "resumeProject": return ["Resume project", "All your enabled terminals in this project can make and receive fresh requests. Each pair needs approval again. Old conversations, pending requests and queued messages stay closed."];
     case "allow": return ["Allow", pair && sharedOwner(pair)
@@ -31,6 +34,13 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     case "accept": return ["Accept request", "This opens the conversation and releases the first note." +
       (persistent ? exchange : " The agents can exchange messages without further approval.")];
     case "withdraw": return ["Withdraw request", "This closes the request without delivering the note. You can’t undo this."];
+    case "approveGroup": return ["Approve group", "Only these members can exchange group messages. Each agent’s read and send keys still apply. Direct conversations stay separate."];
+    case "declineGroup": return ["Decline group", "This permanently cancels the proposal. Starting again requires a new proposal."];
+    case "closeGroup": return ["Close group", "You and all members will lose access to this group and its history. You can’t reopen it or recall copies already read."];
+    case "addMember": return ["Add member", "This agent can access only future messages, even if it was a member before. Members must check the new roster before sending."];
+    case "removeMember": return ["Remove member", snapshot.groups?.find(g => g.groupId === action.groupId)?.members.length === 2
+      ? "This leaves fewer than two members and permanently closes the group. You and both agents lose access to its history. Copies already read can’t be recalled."
+      : "This agent immediately loses access to the group and its history. Copies already read can’t be recalled. Rejoining only grants access to future messages."];
     case "decline": return ["Decline request", "This closes the request without delivering the note. You can’t undo this."];
     case "unshare": {
       const messages = pair!.thread.messages;
@@ -41,9 +51,12 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     case "disconnect": return ["Disconnect", "This ends access for both agents and hides the conversation in the dashboard." +
       (persistent ? " All sharing in this conversation stops." + copies : " Copies already shown can’t be recalled.") + " Starting over requires new approval."];
     case "disable": return ["Disable agent", "Permanently block every key and reserve this address. You can’t undo this or invite the same name again." +
+      (groups.length ? " This cancels proposals that include the agent and removes it from all groups. Groups with fewer than two members close permanently." : "") +
       (links.length ? " This also closes all requests and conversations for this agent and stops sharing in them." + copies :
         paired ? " This also ends the current " + (state === "active" ? "conversation." : "pairing request.") : "")];
     case "revoke": return ["Revoke " + action.scope + " key", "This key will stop working immediately. You can restore access later with a fresh key." +
+      (action.scope === "send" && groups.some(group => group.state === "pending" && group.proposer === agent?.address)
+        ? " This cancels all group proposals from this agent." : "") +
       (action.scope === "send" && links.some(link => link.local === agent?.address && ["proposed", "outgoing"].includes(link.thread.state))
         ? " This also withdraws this agent’s proposed and outgoing requests."
         : paired && action.scope === "send" && state === "outgoing"
@@ -94,12 +107,13 @@ export function DecisionDialog(props: {
   const creating = () => choice() === "+new";
   const [compared, setCompared] = createSignal(false);
   const pair = conversation ? props.snapshot.clients?.find(link => link.thread.id === decision.threadId) : undefined;
+  const group = "groupId" in decision ? props.snapshot.groups?.find(g => g.groupId === decision.groupId) : undefined;
   const [title, description] = explanation(decision, agent, props.snapshot, props.persistent, pair);
-  const project = pair ? contactProject(props.snapshot.agents, pair.local) : undefined;
+  const project = pair ? contactProject(props.snapshot.agents, pair.local) : group?.project;
   const target = decision.kind === "pauseProject" || decision.kind === "resumeProject"
     ? projectLabel(decision.project)
-    : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
-  const danger = ["pauseProject", "disconnect", "unshare", "decline", "withdraw", "disable", "revoke"].includes(decision.kind);
+    : group ? group.name : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
+  const danger = ["pauseProject", "disconnect", "unshare", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
 
   function validate() {
     const message = invite ? inviteError(input.value, props.snapshot.agents) : projectError(input.value, projects);
@@ -140,6 +154,10 @@ export function DecisionDialog(props: {
         <strong id={id + "-target"} class={s.address}>
           {target}
           <Show when={project}>{name => <small>Project · {projectLabel(name())}</small>}</Show>
+          <Show when={group}>{current => <>
+            <small>{current().state === "pending" ? "Proposed members" : "Current members"} · {current().members.join(", ")}</small>
+            {"member" in decision && <span>{decision.kind === "addMember" ? "Add" : "Remove"} {decision.member}</span>}
+          </>}</Show>
         </strong>
       </Show>
       <p id={id + "-effect"}>{description}</p>
@@ -174,7 +192,7 @@ export function DecisionDialog(props: {
             <Show when={choice() && !creating()}><strong>{projectLabel(choice())} · </strong></Show>
             {choice() === "household" ? "Allows contact with other owners in Household."
               : "Private projects limit contact to your own terminals in the same project."}
-            {" "}This choice is permanent. Each pair still needs approval.
+            {" "}This choice is permanent. Each pair{choice() !== "household" && " or group"} still needs approval.
             <Show when={projects.get(choice())}>
               <div class={s.paused}>Paused. This terminal can’t communicate until you resume the project.</div>
             </Show>

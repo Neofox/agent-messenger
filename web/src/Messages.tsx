@@ -33,15 +33,16 @@ const states = { active: "Paired", proposed: "Needs your approval", incoming: "R
   outgoing: "Waiting for approval", idle: "Start a conversation", unavailable: "Unavailable" };
 const priority = { proposed: 0, incoming: 0, outgoing: 1, active: 2, idle: 3, unavailable: 3 };
 
-export function MessageSummary(props: { counts: ReturnType<typeof attention>; snapshot: Snapshot }) {
+export function MessageSummary(props: { counts: ReturnType<typeof attention>; snapshot: Snapshot; groups?: boolean }) {
   return <dl class={m.summary}>
     <div>
       <dt>Needs you <strong>{props.counts.needsYou}</strong></dt>
-      <dd>{props.counts.requests} {props.counts.requests === 1 ? "request" : "requests"} · {props.counts.messages} unread {props.counts.messages === 1 ? "message" : "messages"}</dd>
+      <dd>{props.counts.requests} {props.groups ? "proposal" : "request"}{props.counts.requests !== 1 && "s"} · {props.counts.messages} unread {props.counts.messages === 1 ? "message" : "messages"}</dd>
     </div>
     <div>
       <dt>Unread by agents <strong>{props.counts.agents}</strong></dt>
-      <dd>{props.snapshot.thread ? "No terminal clients active. Simulated Muses don’t count." : "Your terminal clients only"}</dd>
+      <dd>{props.snapshot.thread ? "No terminal clients active. Simulated Muses don’t count." :
+        props.groups ? "One delivery per recipient" : "Your terminal clients only"}</dd>
     </div>
   </dl>;
 }
@@ -129,6 +130,18 @@ function EmptyConversations(props: Pick<Props, "snapshot" | "showAgents">) {
       </Show>
     </div>
   </section>;
+}
+
+export function MessageText(props: { message: DirectMessage; original?: DirectMessage; prefix: string }) {
+  return <>
+    <Show when={props.original}>{original =>
+      <button class={m.quote} type="button" onClick={() =>
+        document.getElementById(props.prefix + "-" + props.message.replyTo)?.focus()}>
+        <Reply size={15} aria-hidden="true" /><span>In reply to {original().from} · {original().body}</span>
+      </button>
+    }</Show>
+    <p class={m.body} dir="auto">{props.message.body}</p>
+  </>;
 }
 
 function Conversation(props: Props & { link: ClientConversation }) {
@@ -313,13 +326,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
                   <Timestamp at={message.at} />
                 </div>
                 <div class={m.bubble}>
-                  <Show when={find(message.replyTo)}>{original =>
-                    <button class={m.quote} type="button" onClick={() =>
-                      document.getElementById(id + "-" + message.replyTo)?.focus()}>
-                      <Reply size={15} /><span>In reply to {original().from} · {original().body}</span>
-                    </button>
-                  }</Show>
-                  <p class={m.body} dir="auto">{message.body}</p>
+                  <MessageText message={message} original={find(message.replyTo)} prefix={id} />
                   <Show when={message.attachment}>
                     <div class={m.share}>
                       <span><Paperclip size={16} aria-hidden="true" />

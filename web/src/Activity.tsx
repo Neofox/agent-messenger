@@ -28,10 +28,19 @@ const events = {
   share_sent: ["Share sent", Paperclip],
   share_received: ["Share received", Paperclip],
   share_removed: ["Sharing stopped", Link2Off],
+  group_proposed: ["Group proposed", MailPlus],
+  group_approved: ["Group approved", BadgeCheck],
+  group_declined: ["Group declined", Link2Off],
+  group_closed: ["Group closed", Link2Off],
+  group_joined: ["Member added", UserPlus],
+  group_removed: ["Member removed", Link2Off],
+  group_message: ["Group message", MessageCircle],
+  group_read: ["Owner marked group as read", MessageCircle],
 } as const;
 
 function describe(event: AuditEvent) {
   const title = events[event.kind][0];
+  if (event.kind.startsWith("group_")) return title + " · " + event.scope;
   if (event.scope && ["approved", "project_paused", "project_resumed"].includes(event.kind)) {
     return title + " · " + projectLabel(event.scope);
   }

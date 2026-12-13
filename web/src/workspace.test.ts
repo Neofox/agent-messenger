@@ -1,9 +1,9 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
-  activity, attention, compose, createSession, createStatus, createWorkspace, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
+  activity, attention, compose, createSession, createStatus, createWorkspace, groupAttention, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
 } from "./workspace";
-import { comparisonCode, type Agent, type Snapshot, type Thread } from "./api";
+import { comparisonCode, type Agent, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
 function agent(name: string, status: Agent["status"], owner = "alex"): Agent {
   const active = status === "active";
@@ -387,7 +387,7 @@ it("clears on logout before the server responds and ignores a late session check
 });
 
 const emptyAccount: Snapshot = {
-  owner: "alex", version: 1, agents: [], clients: [],
+  owner: "alex", version: 1, agents: [], clients: [], groups: [],
   events: [{ sequence: 1, at: "2026-12-13T00:00:00Z", agentId: "", name: "", kind: "owner_created", scope: "" }],
 };
 function terminal(name: string, hex: string, project = "household") {
@@ -616,8 +616,8 @@ it("counts each incoming decision once and separates terminal backlog from owner
       { local: "@alex/muse", peer: "@sam/muse", thread: pair },
       client,
       { ...client, local: "@alex/orbit", thread: { ...pair, id: "orbit", ownerUnread: 0, agentUnread: 1 } },
-      { ...client, local: "@alex/star", thread: { ...idle, state: "incoming", id: "in", note: "Hello" } },
-      { local: "@alex/muse", peer: "@sam/star", thread: { ...idle, state: "outgoing", id: "out", note: "Hello" } },
+      { ...client, local: "@alex/star", thread: { ...idle, state: "incoming" as const, id: "in", note: "Hello" } },
+      { local: "@alex/muse", peer: "@sam/star", thread: { ...idle, state: "outgoing" as const, id: "out", note: "Hello" } },
     ],
   })).toEqual({ requests: 1, messages: 2, needsYou: 3, agents: 2 });
 });
@@ -840,7 +840,7 @@ it("counts proposals before release and both directions after shared approval", 
     { ...link, thread: { ...pair, ownerUnread: 2, agentUnread: 2, messages: [
       { ...received, from: link.local }, { ...received, id: "other", from: link.peer },
     ] } },
-    { ...link, peer: "@sam/nova", thread: { ...proposal, state: "outgoing" } },
+    { ...link, peer: "@sam/nova", thread: { ...proposal, state: "outgoing" as const } },
   ] })).toEqual({ requests: 0, messages: 2, needsYou: 2, agents: 2 });
 });
 
@@ -948,4 +948,117 @@ it("blocks contacts outside an active terminal’s exact project", async () => {
     await app.refresh();
     expect(app.snapshot()).toBeUndefined();
   }
+});
+
+const team = ["codex", "deepseek", "gemini"].map((name, i) => terminal(name, String(i + 2), "kite"));
+const [codex, deepseekTeam, gemini] = team.map(a => a.address);
+const groupId = "A".repeat(22);
+const pending: OwnerGroup = {
+  groupId, name: "launch", project: "kite", state: "pending", proposer: codex,
+  members: [codex, deepseekTeam], messages: [], ownerUnread: 0, agentUnread: 0,
+};
+const post = { ...received, groupId, id: "B".repeat(21) + "Q", from: codex };
+const activeGroup: OwnerGroup = {
+  ...pending, state: "active", members: [...pending.members, gemini],
+  messages: [post], ownerUnread: 1, agentUnread: 2,
+};
+const teamAccount = { ...account, agents: [...team, registeredMuse], groups: [pending] };
+
+it("rejects groups in the demo and never submits group decisions there", async () => {
+  const requests = transport().mockResolvedValueOnce(Response.json({ ...alex, groups: [] }));
+  const app = createWorkspace("alex");
+  await app.refresh();
+  await app.submit(app.snapshot()!, { kind: "approveGroup", groupId });
+  expect(requests).toHaveBeenCalledTimes(1);
+  await app.refresh();
+  expect(app.snapshot()).toBeUndefined();
+});
+
+it("requires a closed, unambiguous private group roster and valid message history", async () => {
+  for (const groups of [
+    undefined, null, [pending, pending], [pending, { ...pending, groupId: post.id }],
+    ...[
+      { groupId: "bad" }, { name: "A" }, { state: "closed" }, { project: "household" },
+      { proposer: gemini }, { members: [codex] }, { members: [codex, codex] },
+      { members: [codex, registeredMuse.address] }, { members: [codex, "@sam/deepseek"] },
+      { messages: [post] }, { body: "first note" },
+    ].map(change => [{ ...pending, ...change }]),
+    ...[
+      { ownerUnread: 2 }, { agentUnread: 3 }, { agentUnread: -1 }, { agentUnread: 0.5 },
+      { messages: [post, post] }, { messages: [{ ...post, replyTo: post.id }] },
+      { messages: [{ ...post, from: "@sam/codex" }] }, { messages: [{ ...post, from: registeredMuse.address }] },
+      { messages: [{ ...post, groupId: post.id }] }, { messages: [{ ...post, attachment: "file" }] },
+    ].map(change => [{ ...activeGroup, ...change }]),
+  ]) {
+    ownerTransport({ ...teamAccount, groups });
+    const { app } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+  }
+});
+
+it("only sends applicable, versioned group decisions and reconciles a conflict without replay", async () => {
+  const live = { ...teamAccount, groups: [activeGroup], version: 4 };
+  const requests = ownerTransport(teamAccount)
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json(live)).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  const before = app.snapshot()!;
+  await app.submit(before, { kind: "removeMember", groupId, member: codex });
+  await app.submit(before, { kind: "closeGroup", groupId });
+  await app.submit(before, { kind: "approveGroup", groupId });
+  expect(app.error()).toMatch(/changed/);
+  expect(app.snapshot()).toEqual(live);
+  await app.submit(before, { kind: "declineGroup", groupId });
+  await app.submit(app.snapshot()!, { kind: "approveGroup", groupId });
+  await app.submit(app.snapshot()!, { kind: "addMember", groupId, member: registeredMuse.address });
+  await app.submit(app.snapshot()!, { kind: "addMember", groupId, member: gemini });
+  await app.submit(app.snapshot()!, { kind: "markGroupRead", groupId, messageId: groupId });
+  expect(requests).toHaveBeenCalledTimes(5);
+  expect(JSON.parse(String(requests.mock.calls[2][1]?.body))).toEqual({ version: 3, kind: "approveGroup", groupId });
+});
+
+it("keeps departed authors, owner review, agent deliveries and direct attention independent", async () => {
+  const group = { ...activeGroup, members: [deepseekTeam, gemini] };
+  const review = { ...pending, name: "design", groupId: "C".repeat(21) + "A" };
+  const live = { ...teamAccount, groups: [group, review] };
+  const ack = { ...group, agentUnread: 1 };
+  const requests = ownerTransport(live)
+    .mockResolvedValueOnce(Response.json({ ...live, groups: [ack, review] })).mockResolvedValueOnce(Response.json(signedIn))
+    .mockResolvedValueOnce(Response.json({ ...live, groups: [{ ...ack, ownerUnread: 0 }, review] })).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  const before = app.snapshot()!;
+  expect(before).toEqual(live);
+  expect(attention(before).needsYou).toBe(0);
+  expect(groupAttention(before)).toEqual({ requests: 1, messages: 1, needsYou: 2, agents: 2 });
+  await app.refresh();
+  expect(app.snapshot()).toBe(before);
+  expect(groupAttention(before).agents).toBe(1);
+  await app.submit(before, { kind: "markGroupRead", groupId, messageId: post.id });
+  expect(groupAttention(app.snapshot()!)).toEqual({ requests: 1, messages: 0, needsYou: 1, agents: 1 });
+  expect(JSON.parse(String(requests.mock.calls[4][1]?.body))).toEqual({ version: 3, kind: "markGroupRead", groupId, messageId: post.id });
+});
+
+it("invalidates a group confirmation when membership changes even at the same version", async () => {
+  const live = { ...teamAccount, groups: [activeGroup] };
+  const requests = ownerTransport(live)
+    .mockResolvedValueOnce(Response.json({ ...live, groups: [{ ...activeGroup, members: [deepseekTeam, gemini] }] }))
+    .mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  const before = app.snapshot()!;
+  await app.refresh();
+  expect(app.snapshot()).not.toBe(before);
+  await app.submit(before, { kind: "removeMember", groupId, member: gemini });
+  expect(requests).toHaveBeenCalledTimes(4);
+});
+
+it("directs owners to Groups when a roster change might have committed", async () => {
+  ownerTransport(teamAccount).mockRejectedValueOnce(new Error("lost response"));
+  const { app, auth } = bound();
+  await app.refresh();
+  await app.submit(app.snapshot()!, { kind: "declineGroup", groupId });
+  expect(auth.error()).toMatch(/check Groups .*before/i);
 });

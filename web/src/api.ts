@@ -16,10 +16,12 @@ export interface AuditEvent {
     | "project_paused" | "project_resumed"
     | "pair_proposed" | "pair_allowed" | "pair_requested" | "pair_received" | "pair_withdrawn" | "pair_declined" | "pair_accepted"
     | "pair_disconnected" | "message_sent" | "message_received"
-    | "share_sent" | "share_received" | "share_removed";
+    | "share_sent" | "share_received" | "share_removed"
+    | "group_proposed" | "group_approved" | "group_declined" | "group_closed"
+    | "group_joined" | "group_removed" | "group_message" | "group_read";
   agentId: string;
   name: string;
-  scope: string; // A key permission, a project name, or empty.
+  scope: string; // A key permission, project name, group name, or empty.
 }
 
 export interface DirectMessage {
@@ -46,6 +48,20 @@ export interface ClientConversation {
   thread: Thread;
 }
 
+export type GroupMessage = Omit<DirectMessage, "attachment"> & { groupId: string };
+
+export interface OwnerGroup {
+  groupId: string;
+  name: string;
+  project: string;
+  state: "pending" | "active";
+  proposer: string;
+  members: string[];
+  messages: GroupMessage[];
+  ownerUnread: number;
+  agentUnread: number;
+}
+
 export type Handoff = { address: string; secret: string } & (
   | { kind: "invite"; scope: "" }
   | { kind: "rotate"; scope: Scope }
@@ -66,8 +82,8 @@ export type Snapshot = {
   agents: Agent[];
   events: AuditEvent[];
 } & (
-  | { clients: ClientConversation[]; thread?: never }
-  | { thread: Thread; clients?: never }
+  | { clients: ClientConversation[]; groups: OwnerGroup[]; thread?: never }
+  | { thread: Thread; clients?: never; groups?: never }
 );
 
 export type LinkDecision = { kind: "allow" | "accept" | "decline" | "withdraw" | "disconnect"; threadId: string };
@@ -80,7 +96,14 @@ export type ConversationAction =
   | { kind: "markRead"; threadId: string; messageId: string }
   | { kind: "send"; threadId: string; key: string; body: string; replyTo?: string };
 
+export type GroupDecision =
+  | { kind: "approveGroup" | "declineGroup" | "closeGroup"; groupId: string }
+  | { kind: "addMember" | "removeMember"; groupId: string; member: string };
+
+export type GroupAction = GroupDecision | { kind: "markGroupRead"; groupId: string; messageId: string };
+
 export type Action =
+  | GroupAction
   | ConversationAction
   | { kind: "invite"; name: string }
   | { kind: "approve"; agentId: string; project?: string }
@@ -158,16 +181,55 @@ export function canUnshare(link: ClientConversation, message: DirectMessage) {
     (message.from === link.local || sharedOwner(link));
 }
 
+const recordId = /^[A-Za-z0-9_-]{21}[AQgw]$/;
+const encoder = new TextEncoder();
+
+function validGroups(groups: OwnerGroup[], agents: Agent[], projects: Map<string, string | undefined>) {
+  if (!Array.isArray(groups)) return false;
+  const ids = new Set<string>();
+  const names = new Map<string, Set<string>>();
+  // A disabled or removed member can still be the original proposer or author.
+  const history = new Map(agents.filter(a => a.status !== "pending").map(a => [a.address, a.project]));
+  return groups.every(group => {
+    const { groupId, name, project, state, proposer, members, messages, ownerUnread, agentUnread } = group;
+    const used = names.get(project) ?? new Set<string>();
+    if (Object.keys(group).length !== 9 || typeof groupId !== "string" || !recordId.test(groupId) || ids.has(groupId) ||
+        typeof name !== "string" || !validName.test(name) || used.has(name) || used.size >= 8 ||
+        typeof project !== "string" || !validName.test(project) || project === "household" || history.get(proposer) !== project ||
+        !Array.isArray(members) || members.length < 2 || members.length > 8 ||
+        members.some((address, i) => projects.get(address) !== project || (i > 0 && address <= members[i - 1])) ||
+        !Array.isArray(messages) || messages.length > 50 ||
+        !Number.isInteger(ownerUnread) || ownerUnread < 0 || ownerUnread > messages.length ||
+        !Number.isInteger(agentUnread) || agentUnread < 0) return false;
+    ids.add(groupId);
+    names.set(project, used.add(name));
+    if (state === "pending") return members.includes(proposer) && messages.length === 0 && agentUnread === 0;
+    if (state !== "active") return false;
+    const seen = new Set<string>();
+    let deliveries = 0;
+    for (const message of messages) {
+      const { id, from, body, at, replyTo } = message;
+      if (Object.keys(message).length !== 6 || message.groupId !== groupId || typeof id !== "string" ||
+          !recordId.test(id) || seen.has(id) || history.get(from) !== project ||
+          typeof at !== "string" || !Number.isFinite(Date.parse(at)) || (replyTo !== "" && !seen.has(replyTo)) ||
+          typeof body !== "string" || !body.isWellFormed() || !/\P{White_Space}/u.test(body) || encoder.encode(body).length > 512) return false;
+      seen.add(id);
+      deliveries += Math.min(7, members.length - Number(members.includes(from)));
+    }
+    return agentUnread <= deliveries;
+  });
+}
+
 function validConversations(snapshot: Snapshot, persistent: boolean) {
   const { owner, thread, clients, agents } = snapshot;
   if (!persistent) {
     const local = "@" + owner + "/muse";
     const peer = owner === "alex" ? "@sam/muse" : "@alex/muse";
-    return clients === undefined && !!thread && thread.state !== "proposed" &&
+    return snapshot.groups === undefined && clients === undefined && !!thread && thread.state !== "proposed" &&
       agents.some(agent => agent.name === "muse" && agent.address === local) && validThread(thread, local, peer, persistent);
   }
 
-  if (thread !== undefined || !Array.isArray(clients)) return false;
+  if (thread !== undefined || !Array.isArray(clients) || !Array.isArray(snapshot.groups)) return false;
   const projects = new Map<string, string | undefined>();
   const agentIds = new Set<string>();
   for (const agent of agents) {
@@ -180,7 +242,7 @@ function validConversations(snapshot: Snapshot, persistent: boolean) {
     projects.set(agent.address, active && !agent.projectPaused ? agent.project : undefined);
   }
   const threadIds = new Set<string>();
-  return clients.every(link => {
+  return validGroups(snapshot.groups, agents, projects) && clients.every(link => {
     const { local, peer, thread } = link;
     const project = projects.get(local);
     if (!project || !agentAddress.test(peer) || local === peer ||
