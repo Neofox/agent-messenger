@@ -87,8 +87,16 @@ func projectThread(view identity.Thread, firstID, firstAddress, secondID, second
 }
 
 func (s *Service) applyConversation(ctx context.Context, owner string, action Action) error {
-	local, peer := s.muses[owner], s.peer(owner)
 	token := s.tokens[owner]
+	if s.persistent {
+		// Registry decisions and read markers require the authenticated
+		// owner to participate in the exact, currently eligible link.
+		if action.Kind == "markRead" {
+			return s.registry.MarkOwnerRead(ctx, token, action.ThreadID, action.MessageID)
+		}
+		return s.registry.DecidePair(ctx, token, action.ThreadID, action.Kind)
+	}
+	local, peer := s.muses[owner], s.peer(owner)
 	if action.Kind == "request" {
 		if action.AgentID != local.id {
 			return identity.ErrDenied
@@ -102,20 +110,7 @@ func (s *Service) applyConversation(ctx context.Context, owner string, action Ac
 	if err != nil {
 		return err
 	}
-	allowed := view.ID == action.ThreadID
-	if !allowed && s.persistent {
-		clients, err := s.registry.ClientConversations(ctx, token)
-		if err != nil {
-			return err
-		}
-		for _, client := range clients {
-			if client.Thread.ID == action.ThreadID {
-				allowed = true
-				break
-			}
-		}
-	}
-	if !allowed {
+	if view.ID != action.ThreadID {
 		return identity.ErrDenied
 	}
 	if action.Kind == "markRead" {

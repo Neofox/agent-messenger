@@ -118,32 +118,18 @@ func TestClientContractLinkPeers(t *testing.T) {
 	}
 	start := response("start")
 	listed := contractRef(t, doc, contractAt(t, response("threads"), "properties", "items", "items"), "schemas")
-	// Evaluate the address pattern, reserved names and any state-specific restriction.
-	accepts := func(schema contractObject, state, peer string) bool {
-		rules := []contractObject{schema}
-		if cond, ok := schema["if"].(contractObject); ok && contractAt(t, cond, "properties", "state")["const"] == state {
-			rules = append(rules, contractAt(t, schema, "then"))
-		}
-		for _, rule := range rules {
-			address := contractRef(t, doc, contractAt(t, rule, "properties", "peer"), "schemas")
-			pattern, _ := address["pattern"].(string)
-			reserved, _ := contractAt(t, address, "not")["enum"].([]any)
-			if match, err := regexp.MatchString(pattern, peer); err != nil || !match || slices.Contains(reserved, any(peer)) {
-				return false
-			}
-		}
-		return true
+	if !reflect.DeepEqual(start, listed) {
+		t.Fatal("start and threads disagree on link shape")
 	}
-	for _, state := range []string{"pending", "active"} {
-		for _, owner := range []string{"@alex/", "@sam/"} {
-			if !accepts(start, state, owner+"reviewer") || !accepts(listed, state, owner+"reviewer") {
-				t.Errorf("terminal missing from %s responses", state)
-			}
-			if accepts(start, state, owner+"muse") {
-				t.Errorf("%s start allows a Muse", state)
-			}
-			if accepts(listed, state, owner+"muse") != (state == "active") {
-				t.Errorf("wrong Muse eligibility for %s thread", state)
+	address := contractRef(t, doc, contractAt(t, start, "properties", "peer"), "schemas")
+	if !reflect.DeepEqual(address, contractAt(t, doc, "components", "schemas", "Address")) || address["not"] != nil {
+		t.Fatal("every enrolled terminal should be an eligible address")
+	}
+	pattern, _ := address["pattern"].(string)
+	for _, owner := range []string{"@alex/", "@sam/"} {
+		for _, name := range []string{"muse", "codex", "gemini", "deepseek", "scout", "reviewer"} {
+			if ok, err := regexp.MatchString(pattern, owner+name); err != nil || !ok {
+				t.Errorf("valid address excluded: %s%s", owner, name)
 			}
 		}
 	}
@@ -360,12 +346,14 @@ func TestClientContractExchange(t *testing.T) {
 	if s.registry.DecidePair(ctx, s.tokens["alex"], pair, "disconnect") != nil || len(list(peer.read)) != 0 {
 		t.Fatal("disconnect failed")
 	}
-	thread, err := s.registry.RequestPair(ctx, s.tokens["sam"], s.muses["sam"].sendKey, id, noteKey, "fixture")
-	if err != nil || len(inbox()) != 0 || s.registry.DecidePair(ctx, s.tokens["alex"], thread, "accept") != nil {
+	muse := approvedClient(t, h, "sam", "muse")
+	request := post(clientRequest("start", muse.send, `{"peer":"@alex/nova","key":"ask","body":"fixture"}`))
+	thread := request["threadId"].(string)
+	if s.registry.DecidePair(ctx, s.tokens["sam"], thread, "allow") != nil || len(inbox()) != 0 || s.registry.DecidePair(ctx, s.tokens["alex"], thread, "accept") != nil {
 		t.Fatal("unexpected consent state")
 	}
 	if !reflect.DeepEqual(list(c.read), []any{contractObject{"threadId": thread, "peer": "@sam/muse", "state": "active"}}) {
-		t.Fatal("historical contact missing")
+		t.Fatal("approved cross-owner contact missing")
 	}
 	items := inbox()
 	if len(items) != 1 {
@@ -405,7 +393,7 @@ func TestClientContractExchange(t *testing.T) {
 	}
 	checkResponse(t, h, send("changed", 0), 403)
 	target := linked["id"].(string)
-	replyID, err := s.registry.SendDirect(ctx, s.muses["sam"].sendKey, thread, "reply", "fixture", target)
+	replyID, err := s.registry.SendDirect(ctx, muse.send, thread, "reply", "fixture", target)
 	if err != nil {
 		t.Fatal("incoming reply failed")
 	}
@@ -441,8 +429,9 @@ func TestClientContractExchange(t *testing.T) {
 
 func TestClientContractMedia(t *testing.T) {
 	h, _ := accountHandler(t)
+	key := clientFixture().send
 	request := func() *http.Request {
-		return clientRequest("identity", h.service.muses["sam"].sendKey, `{"scope":"send"}`)
+		return clientRequest("identity", key, `{"scope":"send"}`)
 	}
 	for _, media := range []string{"text/plain", "application/json; charset=utf-16", "application/json; charset=utf-8; extra=1"} {
 		r := request()

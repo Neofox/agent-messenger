@@ -15,7 +15,7 @@ import (
 	"agent-messenger/internal/identity"
 )
 
-func demoService(t *testing.T) (*Service, string) {
+func testRegistry(t *testing.T) (*identity.Registry, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "registry.db")
 	r, err := identity.Open(path)
@@ -27,7 +27,13 @@ func demoService(t *testing.T) (*Service, string) {
 			t.Error(err)
 		}
 	})
-	s, err := NewService(t.Context(), r)
+	return r, path
+}
+
+func demoService(t *testing.T) (*Service, string) {
+	t.Helper()
+	r, path := testRegistry(t)
+	s, err := newDemoService(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}

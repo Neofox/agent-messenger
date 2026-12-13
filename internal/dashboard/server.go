@@ -48,7 +48,7 @@ func start(assets fs.FS, listen func(string, string) (net.Listener, error)) (*Se
 	if err != nil {
 		return nil, errors.Join(errors.New("dashboard storage unavailable"), s.Close())
 	}
-	service, err := NewService(context.Background(), s.registry)
+	service, err := newDemoService(context.Background(), s.registry)
 	if err != nil {
 		return nil, errors.Join(errors.New("dashboard setup failed"), s.Close())
 	}

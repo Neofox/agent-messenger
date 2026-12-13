@@ -40,20 +40,22 @@ func TestDemoSession(t *testing.T) {
 
 func accountHandler(t *testing.T) (handler, map[string]string) {
 	t.Helper()
-	s, _ := demoService(t)
-	return accountHandlerForService(t, s)
+	h, codes, _ := accountFixture(t)
+	return h, codes
 }
 
-func accountHandlerForService(t *testing.T, s *Service) (handler, map[string]string) {
+func accountFixture(t *testing.T) (handler, map[string]string, string) {
 	t.Helper()
-	if err := s.initializeProfile(t.Context()); err != nil {
+	registry, path := testRegistry(t)
+	s, err := newProfileService(t.Context(), registry)
+	if err != nil {
 		t.Fatal(err)
 	}
 	a, codes, err := newAccounts(s.registry, authHost)
 	if err != nil || len(codes) != 2 || codes["alex"] == codes["sam"] {
 		t.Fatal("account setup failed")
 	}
-	return handler{host: authHost, service: s, accounts: a}, codes
+	return handler{host: authHost, service: s, accounts: a}, codes, path
 }
 
 type browser struct {

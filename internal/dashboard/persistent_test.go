@@ -47,25 +47,33 @@ func rejectPersistent(t *testing.T, dir string, port int) {
 	}
 }
 
+func TestFreshOwnerProfile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "profile")
+	for range 2 {
+		s, _ := openPersistent(t, dir)
+		h := s.http.Handler.(handler)
+		for _, owner := range []string{"alex", "sam"} {
+			v := readOwner(t, h.service, owner)
+			if v.Agents == nil || len(v.Agents) != 0 || v.Clients == nil || len(v.Clients) != 0 || len(v.Events) != 1 || v.Events[0].Kind != "owner_created" || h.service.muses != nil {
+				t.Fatal("a persistent profile must not contain demo agents, conversations or keys")
+			}
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestPersistentServiceCannotAuthor(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "profile")
 	for range 2 {
 		server, _ := openPersistent(t, dir)
 		service := server.http.Handler.(handler).service
-		applyOwner(t, service, "alex", Action{Kind: "request", AgentID: service.muses["alex"].id, Key: noteKey, Body: "fixture"}, ErrInvalidAction)
+		applyOwner(t, service, "alex", Action{Kind: "request", AgentID: "fake", Key: noteKey, Body: "fixture"}, ErrInvalidAction)
 		if server.Close() != nil {
 			t.Fatal("close profile")
 		}
 	}
-}
-
-func seedMuseThread(t *testing.T, s *Service) string {
-	t.Helper()
-	thread, err := s.registry.RequestPair(t.Context(), s.tokens["alex"], s.muses["alex"].sendKey, s.muses["sam"].id, noteKey, "synthetic")
-	if err != nil {
-		t.Fatal("legacy Muse fixture failed")
-	}
-	return thread
 }
 
 func TestPersistentRestart(t *testing.T) {
@@ -89,10 +97,13 @@ func TestPersistentRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := s.http.Handler.(handler).service
+	h := s.http.Handler.(handler)
+	service := h.service
+	writer := approvedClient(t, h, "alex", "muse")
+	reader := approvedClient(t, h, "sam", "muse")
 	alex := findAgent(t, readOwner(t, service, "alex"), "muse").ID
 	sam := findAgent(t, readOwner(t, service, "sam"), "muse").ID
-	thread := seedMuseThread(t, service)
+	thread := startContact(t, h, "alex", writer, "@sam/muse", noteKey)
 	restart := func() {
 		t.Helper()
 		before := []Snapshot{readOwner(t, service, "alex"), readOwner(t, service, "sam")}
@@ -113,39 +124,42 @@ func TestPersistentRestart(t *testing.T) {
 		r := request(t, s, "GET", alexPath, "")
 		r.AddCookie(&http.Cookie{Name: "__Host-session-" + r.URL.Port(), Value: session.Token})
 		r.Header.Set("X-Owner-Session", session.ID)
-		// The client list must remain present and empty in this seeded profile.
 		var got Snapshot
-		dec := json.NewDecoder(bytes.NewReader(exchange(t, r, 200)))
+		data := exchange(t, r, 200)
+		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&got) != nil || got.Clients == nil || len(got.Clients) != 0 {
+		if dec.Decode(&got) != nil || got.Clients == nil {
 			t.Fatal("invalid persistent snapshot")
 		}
 		if !reflect.DeepEqual(before[0], got) {
 			t.Fatal("session lost or changed on restart")
 		}
-		got.Clients = nil // Check the remaining demo fields and credential boundary.
-		checkSnapshotJSON(t, service, got)
+		for _, key := range []string{service.tokens["alex"], service.tokens["sam"], writer.read, writer.send, reader.read, reader.send} {
+			if bytes.Contains(data, []byte(key)) {
+				t.Fatal("snapshot leaked a key")
+			}
+		}
 	}
 	restart()
 	applyOwner(t, service, "sam", Action{Kind: "accept", ThreadID: thread}, nil)
 	send := Action{Kind: "send", ThreadID: thread, Key: replyKey, Body: "reply"}
 	applyOwner(t, service, "sam", send, ErrInvalidAction)
-	if _, err := s.registry.SendDirect(t.Context(), service.muses["sam"].sendKey, thread, send.Key, send.Body, ""); err != nil {
-		t.Fatal("legacy Muse reply failed")
+	if _, err := s.registry.SendDirect(t.Context(), reader.send, thread, send.Key, send.Body, ""); err != nil {
+		t.Fatal("terminal reply failed")
 	}
 	applyOwner(t, service, "alex", Action{Kind: "revoke", AgentID: alex, Scope: "send"}, nil)
 	restart()
 	send.Key = "aad1030f-cb0c-4720-8c47-a2f8ad4bfbed"
-	if _, err := s.registry.SendDirect(t.Context(), service.muses["alex"].sendKey, thread, send.Key, send.Body, ""); err != identity.ErrDenied {
+	if _, err := s.registry.SendDirect(t.Context(), writer.send, thread, send.Key, send.Body, ""); err != identity.ErrDenied {
 		t.Fatal("revoked Muse retained access")
 	}
 	applyOwner(t, service, "sam", send, ErrInvalidAction)
-	if _, err := s.registry.SendDirect(t.Context(), service.muses["sam"].sendKey, thread, send.Key, send.Body, ""); err != nil {
-		t.Fatal("legacy Muse reply failed")
+	if _, err := s.registry.SendDirect(t.Context(), reader.send, thread, send.Key, send.Body, ""); err != nil {
+		t.Fatal("terminal reply failed")
 	}
 	applyOwner(t, service, "sam", Action{Kind: "disable", AgentID: sam}, nil)
 	restart()
-	if service.muses["alex"].sendKey != "" || service.muses["sam"].sendKey != "" {
+	if _, err := s.registry.Authenticate(t.Context(), reader.send, "send"); err != identity.ErrDenied {
 		t.Fatal("restart restored send access")
 	}
 }
@@ -235,7 +249,7 @@ func TestPersistentRejectsUnsafePaths(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"unrelated", "public", "directory-link", "parent-link", "database-link", "database-hardlink", "public-database", "wal-link", "missing-db", "missing-marker", "damaged-marker", "damaged-db", "different-db", "different-muse", "garbage-wal", "garbage-shm"} {
+	for _, name := range []string{"unrelated", "public", "directory-link", "parent-link", "database-link", "database-hardlink", "public-database", "wal-link", "missing-db", "missing-marker", "damaged-marker", "damaged-db", "different-db", "different-owner", "garbage-wal", "garbage-shm"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			dir := filepath.Join(root, "profile")
@@ -280,12 +294,12 @@ func TestPersistentRejectsUnsafePaths(t *testing.T) {
 			case "garbage-wal", "garbage-shm":
 				target = db + "-" + strings.TrimPrefix(name, "garbage-")
 				must(t, os.WriteFile(target, []byte("untouched"), 0600))
-			case "different-muse":
+			case "different-owner":
 				conn, err := sql.Open("sqlite", db)
 				must(t, err)
-				_, err = conn.Exec(`UPDATE agents SET name='former' WHERE id=(SELECT muse_id FROM owner_accounts WHERE handle='alex');
-					UPDATE agents SET name='muse' WHERE name='codex';
-					UPDATE owner_accounts SET muse_id=(SELECT id FROM agents WHERE name='muse' AND owner_id=owner_accounts.owner_id) WHERE handle='alex';`)
+				_, err = conn.Exec(`UPDATE owners SET id='replacement' WHERE handle='alex';
+                     UPDATE owner_accounts SET owner_id='replacement' WHERE handle='alex';
+                     UPDATE audit_events SET owner_id='replacement' WHERE name='' AND owner_id NOT IN (SELECT id FROM owners)`)
 				must(t, err)
 				must(t, conn.Close())
 			case "different-db":
@@ -314,6 +328,7 @@ func TestPersistentAfterInterruption(t *testing.T) {
 			t.Fatal(err)
 		}
 		service := s.http.Handler.(handler).service
+		approvedClient(t, s.http.Handler.(handler), "alex", "muse")
 		if os.Getenv("DASHBOARD_TEST_WAL_RESET") == "yes" {
 			// Force an actual checkpoint and leave old frames beyond the
 			// next shorter transaction, exactly as SQLite does on WAL reuse.
@@ -327,7 +342,7 @@ func TestPersistentAfterInterruption(t *testing.T) {
 				t.Fatal("checkpoint failed")
 			}
 		}
-		applyOwner(t, service, "alex", Action{Kind: "revoke", AgentID: service.muses["alex"].id, Scope: "send"}, nil)
+		applyOwner(t, service, "alex", Action{Kind: "revoke", AgentID: findAgent(t, readOwner(t, service, "alex"), "muse").ID, Scope: "send"}, nil)
 		return
 	}
 	dir := interruptedRevocation(t, false, false)
@@ -361,7 +376,7 @@ func checkRevocation(t *testing.T, dir string) {
 	t.Helper()
 	s, _ := openPersistent(t, dir)
 	service := s.http.Handler.(handler).service
-	if findAgent(t, readOwner(t, service, "alex"), "muse").Send || service.muses["alex"].sendKey != "" {
+	if findAgent(t, readOwner(t, service, "alex"), "muse").Send {
 		t.Fatal("interrupted shutdown lost revocation")
 	}
 }
@@ -417,11 +432,6 @@ func TestPersistentDamagedWAL(t *testing.T) {
 	}
 }
 
-// Keep account and message data, removing only the additions after each version.
-const linkRegistry = "DROP VIEW live_pairs; DROP VIEW live_routes; DROP VIEW approved_terminals; DROP TABLE terminal_projects; DROP TABLE projects; DROP INDEX agent_owner; PRAGMA user_version = 2;"
-const readRegistry = linkRegistry + "DROP VIEW verified_pairs; DROP VIEW pair_endpoints; DROP TABLE client_links; PRAGMA user_version = 1;"
-const legacyRegistry = readRegistry + "DROP TABLE IF EXISTS owner_reads; DROP TABLE IF EXISTS client_acks; PRAGMA user_version = 0;"
-
 func editRegistry(t *testing.T, dir, statements string) int {
 	t.Helper()
 	db, err := sql.Open("sqlite", filepath.Join(dir, "registry.db"))
@@ -441,73 +451,30 @@ func editRegistry(t *testing.T, dir, statements string) int {
 	return version
 }
 
-func TestPersistentUpgrade(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "profile")
-	s, _ := openPersistent(t, dir)
-	service := s.http.Handler.(handler).service
-	thread := seedMuseThread(t, service)
-	applyOwner(t, service, "sam", Action{Kind: "accept", ThreadID: thread}, nil)
-	before := readOwner(t, service, "sam")
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if version := editRegistry(t, dir, ""); version != 3 {
-		t.Errorf("new registry version = %d, want 3", version)
-	}
-	editRegistry(t, dir, legacyRegistry)
-	for i, want := range []int{1, 0, 0} {
-		if i == 1 {
-			editRegistry(t, dir, readRegistry)
-		}
-		s, _ = openPersistent(t, dir)
-		service = s.http.Handler.(handler).service
-		got := readOwner(t, service, "sam")
-		if !reflect.DeepEqual(before.Thread.Messages, got.Thread.Messages) || !reflect.DeepEqual(before.Events, got.Events) {
-			t.Fatal("upgrade changed owner history")
-		}
-		ctx := t.Context()
-		token := service.tokens["sam"]
-		view, err := s.registry.Conversation(ctx, token, service.muses["sam"].id, service.muses["alex"].id)
-		if err != nil || view.OwnerUnread != want || len(view.Messages) != 1 || view.AgentUnread != 0 {
-			t.Fatal("upgrade lost unread state", err)
-		}
-		if err := s.registry.MarkOwnerRead(ctx, token, view.ID, view.Messages[0].ID); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if version := editRegistry(t, dir, ""); version != 3 {
-			t.Fatalf("reopened registry version = %d, want 3", version)
-		}
-	}
-}
-
-func TestPersistentUpgradeRefusesDamage(t *testing.T) {
+func TestPersistentRefusesUnsupportedProfiles(t *testing.T) {
 	for name, statements := range map[string]string{
-		"unknown":                "PRAGMA user_version = 4",
-		"v1 with link table":     "PRAGMA user_version = 1",
-		"v2 missing link table":  linkRegistry + "DROP TABLE client_links",
-		"v2 wrong marker":        linkRegistry,
-		"v3 missing membership":  "DROP TABLE terminal_projects",
-		"v1 partial":             readRegistry + "DROP TABLE owner_reads",
-		"v1 wrong marker":        readRegistry,
-		"v1 invalid read":        readRegistry + "INSERT INTO client_acks VALUES ('missing','missing')",
-		"legacy with new tables": "PRAGMA user_version = 0",
-		"missing read state":     legacyRegistry + "PRAGMA user_version = 1",
-		"partial migration":      "DROP TABLE client_acks; PRAGMA user_version = 0",
-		"altered read table":     "ALTER TABLE owner_reads ADD COLUMN extra TEXT",
-		"incomplete legacy":      legacyRegistry + "DROP TABLE direct_messages",
-		"altered legacy":         legacyRegistry + "ALTER TABLE agents ADD COLUMN extra TEXT",
-		"trigger":                legacyRegistry + "CREATE TRIGGER unexpected BEFORE UPDATE ON owners BEGIN SELECT 1; END",
-		"wrong marker":           legacyRegistry,
-		"extra owner":            legacyRegistry + "INSERT INTO owners VALUES ('extra','extra',randomblob(32))",
+		"future":             "PRAGMA user_version = 5",
+		"unversioned":        "PRAGMA user_version = 0",
+		"previous":           "PRAGMA user_version = 3",
+		"missing link table": "DROP TABLE client_links",
+		"missing membership": "DROP TABLE terminal_projects",
+		"missing read state": "DROP TABLE owner_reads",
+		"invalid read":       "INSERT INTO client_acks VALUES ('missing','missing')",
+		"altered read table": "ALTER TABLE owner_reads ADD COLUMN extra TEXT",
+		"missing messages":   "DROP TABLE direct_messages",
+		"altered agents":     "ALTER TABLE agents ADD COLUMN extra TEXT",
+		"trigger":            "CREATE TRIGGER unexpected BEFORE UPDATE ON owners BEGIN SELECT 1; END",
+		"wrong marker":       "",
+		"extra owner":        "INSERT INTO owners VALUES ('extra','extra',randomblob(32))",
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "profile")
 			s, _ := openPersistent(t, dir)
 			if err := s.Close(); err != nil {
 				t.Fatal(err)
+			}
+			if got := editRegistry(t, dir, ""); got != 4 {
+				t.Fatalf("schema version %d", got)
 			}
 			editRegistry(t, dir, statements)
 			if strings.HasSuffix(name, "wrong marker") {
@@ -523,7 +490,7 @@ func TestPersistentUpgradeRefusesDamage(t *testing.T) {
 			}
 			rejectPersistent(t, dir, 0)
 			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
-				t.Fatal("failed upgrade changed registry")
+				t.Fatal("failed startup changed registry")
 			}
 		})
 	}
