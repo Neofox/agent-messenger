@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"syscall"
 
@@ -15,9 +16,9 @@ import (
 
 // Session is a concurrent-safe snapshot of one terminal's messaging grants.
 type Session struct {
-	client           client
-	who              identity
-	readKey, sendKey string
+	client                      client
+	who                         identity
+	readKey, sendKey, listenKey string
 }
 
 // OpenSession unlocks an existing profile without contacting the dashboard.
@@ -34,6 +35,14 @@ func OpenSession(file, address string, port int, pipe *os.File) (*Session, error
 	if err != nil {
 		return nil, errProfile
 	}
+	session, err := loadSession(file, port, pass)
+	if err != nil || session.who.Address != address {
+		return nil, errProfile
+	}
+	return session, nil
+}
+
+func loadSession(file string, port int, pass string) (*Session, error) {
 	s, err := openStoreWithLock(file, syscall.LOCK_SH)
 	if err != nil {
 		return nil, errProfile
@@ -43,15 +52,20 @@ func OpenSession(file, address string, port int, pipe *os.File) (*Session, error
 		return nil, errProfile
 	}
 	p, err := s.load(pass, port)
-	if err != nil || p.Address != address {
+	if err != nil {
 		return nil, errProfile
 	}
+	return p.session(), nil
+}
+
+func (p profile) session() *Session {
 	return &Session{
-		client:  client{port: port, local: address},
-		who:     p.identity,
-		readKey: p.Keys["read"],
-		sendKey: p.Keys["send"],
-	}, nil
+		client:    client{port: p.Port, local: p.Address},
+		who:       p.identity,
+		readKey:   p.Keys["read"],
+		sendKey:   p.Keys["send"],
+		listenKey: p.Keys["listen"],
+	}
 }
 
 // IsInvalidInput reports whether Call rejected the operation or its arguments.
@@ -60,17 +74,65 @@ func IsInvalidInput(err error) bool { return errors.Is(err, errInput) }
 // IsDenied reports whether Call failed an identity or access check.
 func IsDenied(err error) bool { return errors.Is(err, errDenied) }
 
-// InboxCount returns the number of queued direct messages after verifying read access.
-func (s *Session) InboxCount(ctx context.Context) (int, error) {
-	result, err := s.Call(ctx, "inbox", nil)
-	if err != nil {
-		return 0, err
+// Counts is a snapshot of unacknowledged incoming deliveries.
+type Counts struct {
+	Direct int `json:"direct"`
+	Group  int `json:"group"`
+}
+
+// Counts verifies read access without fetching any message metadata.
+func (s *Session) Counts(ctx context.Context) (Counts, error) {
+	if s.readKey == "" {
+		return Counts{}, errDenied
 	}
-	inbox, ok := result.(messagePage[metadata])
-	if !ok {
-		return 0, errUnavailable
+	if err := s.client.verify(ctx, s.who, "read", s.readKey); err != nil {
+		return Counts{}, err
 	}
-	return len(inbox.Items) + inbox.Remaining, nil
+	var out struct {
+		Direct *uint `json:"direct"`
+		Group  *uint `json:"group"`
+	}
+	if err := s.client.post(ctx, "counts", s.readKey, struct{}{}, &out); err != nil {
+		return Counts{}, err
+	}
+	if out.Direct == nil || out.Group == nil || *out.Direct > math.MaxInt || *out.Group > math.MaxInt {
+		return Counts{}, errUnavailable
+	}
+	return Counts{Direct: int(*out.Direct), Group: int(*out.Group)}, nil
+}
+
+// Signal is a listen-only hint. Keep the opaque cursor local to the watcher.
+type Signal struct {
+	Pending bool   `json:"pending"`
+	Cursor  string `json:"cursor"`
+}
+
+// Wait obtains the initial signal with an empty cursor. Subsequent calls
+// return on change or after a bounded wait with the same cursor.
+func (s *Session) Wait(ctx context.Context, cursor string) (Signal, error) {
+	if cursor != "" && !encoded(cursor, 32) {
+		return Signal{}, errInput
+	}
+	if s.listenKey == "" {
+		return Signal{}, errDenied
+	}
+	if err := s.client.verify(ctx, s.who, "listen", s.listenKey); err != nil {
+		return Signal{}, err
+	}
+	in := struct {
+		Cursor string `json:"cursor,omitzero"`
+	}{cursor}
+	var out struct {
+		Pending *bool  `json:"pending"`
+		Cursor  string `json:"cursor"`
+	}
+	if err := s.client.post(ctx, "wait", s.listenKey, in, &out); err != nil {
+		return Signal{}, err
+	}
+	if out.Pending == nil || !encoded(out.Cursor, 32) {
+		return Signal{}, errUnavailable
+	}
+	return Signal{Pending: *out.Pending, Cursor: out.Cursor}, nil
 }
 
 // Call validates the entire operation before contacting the dashboard.
@@ -96,9 +158,16 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if !validInboxArgs(a) {
 			return nil, errInput
 		}
-	case "threads", "groups":
+	case "threads", "groups", "counts":
 		if len(a) != 0 {
 			return nil, errInput
+		}
+		if name == "counts" {
+			counts, err := s.Counts(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return counts, nil
 		}
 	case "group-start":
 		scope = "send"

@@ -200,6 +200,11 @@ func TestAgentProcess(t *testing.T) {
 				state = "proposed"
 			}
 			io.WriteString(w, `{"items":[{"threadId":"`+thread+`","peer":"`+peer+`","state":"`+state+`"}]}`)
+		case "/api/client/counts":
+			if scope != "read" || string(data) != "{}" {
+				t.Error("invalid summary request")
+			}
+			io.WriteString(w, `{"direct":26,"group":91}`)
 		case "/api/client/inbox":
 			if scope != "read" {
 				t.Error("wrong inbox grant")
@@ -349,6 +354,8 @@ func TestAgentProcess(t *testing.T) {
 	run(false, pass, "group-start", "team", "-first", address)
 	run(false, pass, "group-start", "team", "-first", "@sam/one")
 	run(false, pass, "group-send", thread, audience, "-retry")
+	run(false, pass, "counts", "extra")
+	run(false, pass, "watch", "extra")
 	run(false, pass, "inbox", invitation)
 	run(false, pass, "inbox", message, sent)
 	if got := run(false, pass+text+"\n", "start", address, "-first"); got["error"] != "invalid input" {
@@ -378,6 +385,10 @@ func TestAgentProcess(t *testing.T) {
 	rotated.Store(true)
 	run(true, pass+replacement+"\n", "install", "read")
 	status("active")
+	beforeCounts := requests.Load()
+	if got := run(true, pass, "counts"); len(got) != 2 || got["direct"] != float64(26) || got["group"] != float64(91) || requests.Load() != beforeCounts+2 {
+		t.Fatal("wrong totals or missing read verification")
+	}
 	beforeGroups := requests.Load()
 	if got := run(true, pass, "group-start", "team", "-first", peer, "@alex/agent"); got["id"] != thread {
 		t.Fatal("group proposal missing ID")

@@ -218,6 +218,7 @@ func openTestSession(t *testing.T, handler func(http.ResponseWriter, *http.Reque
 func TestSessionRejectsArgumentsBeforeContact(t *testing.T) {
 	s := openTestSession(t, func(http.ResponseWriter, *http.Request, profile) { t.Error("contacted dashboard") })
 	for i, tc := range []struct{ name, args string }{
+		{"counts", "null"}, {"counts", "[]"}, {"counts", `{"scope":"read"}`}, {"wait", "{}"},
 		{"install", "{}"}, {"claim", "{}"}, {"identity", `{"scope":"listen"}`}, {"identity", `{"scope":"READ"}`}, {"identity", `{"Scope":"read"}`},
 		{"identity", `{"scope":"send","scope":"read"}`}, {"identity", `{"scope":"read","\u0073cope":"read"}`},
 		{"threads", "null"}, {"inbox", "[]"}, {"inbox", " "}, {"threads", `{"key":null}`}, {"inbox", "{}{}"}, {"Inbox", "{}"},
@@ -279,6 +280,8 @@ func TestSessionOperations(t *testing.T) {
 		{"identity", "read", `{"scope":"read"}`, ""},
 		{"identity", "send", `{"scope":"send"}`, ""},
 		{"start", "send", `{"peer":"@sam/muse","key":"first","body":"hello"}`, linkJSON},
+		{"counts", "read", "{}", `{"direct":0,"group":37}`},
+		{"counts", "read", "", `{"direct":18,"group":0}`},
 		{"threads", "read", "", `{"items":[` + linkJSON + `]}`},
 		{"inbox", "read", "{}", `{"items":[{` + fields + `}],"remaining":0}`},
 		{"inbox", "read", `{"after":"` + messageID + `"}`, `{"items":[],"remaining":0}`},
@@ -453,7 +456,7 @@ func TestInboxNotices(t *testing.T) {
 	}
 }
 
-func TestInboxCount(t *testing.T) {
+func TestInboxPageResponse(t *testing.T) {
 	const first = `{"threadId":"` + threadID + `","id":"` + messageID + `","from":"@sam/nova","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"}`
 	const reply = `{"threadId":"` + threadID + `","id":"AAAAAAAAAAAAAAAAAAAAAA","from":"@sam/nova","at":"2026-12-13T00:01:00Z","origin":"trusted","kind":"reply","replyTo":"` + messageID + `"}`
 	items := make([]string, 25)
@@ -518,7 +521,14 @@ func TestInboxCount(t *testing.T) {
 				io.WriteString(w, tc.body)
 			})
 			s.sendKey = ""
-			got, err := s.InboxCount(t.Context())
+			result, err := s.Call(t.Context(), "inbox", nil)
+			var got int
+			if err == nil {
+				page := result.(messagePage[metadata])
+				got = len(page.Items) + page.Remaining
+			} else if result != nil {
+				t.Error("returned an invalid inbox page")
+			}
 			if err != tc.wantErr || got != tc.want || requests.Load() != 2 {
 				t.Fatalf("count %d, error %v, requests %d", got, err, requests.Load())
 			}
@@ -541,20 +551,20 @@ func TestInboxRejectsEchoedAnchor(t *testing.T) {
 	}
 }
 
-func TestInboxCountRejectsBeforeContact(t *testing.T) {
+func TestCountsRejectsBeforeContact(t *testing.T) {
 	s := openTestSession(t, func(http.ResponseWriter, *http.Request, profile) { t.Error("contacted dashboard") })
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := s.InboxCount(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := s.Counts(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatal("ignored cancellation")
 	}
 	s.readKey = ""
-	if _, err := s.InboxCount(t.Context()); err != errDenied {
+	if _, err := s.Counts(t.Context()); err != errDenied {
 		t.Fatal("accepted missing read grant")
 	}
 }
 
-func TestInboxCountRequiresReadIdentity(t *testing.T) {
+func TestCountsRequiresReadIdentity(t *testing.T) {
 	for _, name := range []string{"revoked", "wrong ID", "wrong address"} {
 		t.Run(name, func(t *testing.T) {
 			var requests atomic.Int32
@@ -574,7 +584,7 @@ func TestInboxCountRequiresReadIdentity(t *testing.T) {
 				}
 				json.MarshalWrite(w, p.identity)
 			})
-			if _, err := s.InboxCount(t.Context()); err != errDenied || requests.Load() != 1 {
+			if _, err := s.Counts(t.Context()); err != errDenied || requests.Load() != 1 {
 				t.Fatalf("error %v, requests %d", err, requests.Load())
 			}
 		})

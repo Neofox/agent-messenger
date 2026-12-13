@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"agent-messenger/internal/sharing"
@@ -81,6 +82,8 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	switch c.action {
 	case "status":
 		return c.status(p)
+	case "counts":
+		return p.session().Call(ctx, "counts", nil)
 	case "install":
 		scope := c.args[0]
 		for _, old := range p.Keys {
@@ -250,10 +253,67 @@ func (c command) downloadSelection(field, kind string, wanted []sharing.FileInfo
 	return map[string]any{field: c.args[0], "id": c.args[1], "files": len(files), "bytes": total}, nil
 }
 
-// Run emits a single JSON result. Only controlled errors and validated typed
+// Watch writes only typed counts or a fixed error. Inherited stdout may not
+// support deadlines. On a stalled consumer, return to main for process exit
+// without issuing another request or attempting a second write.
+func writeWatchLine(out io.Writer, result any) bool {
+	data, err := json.Marshal(result)
+	if err != nil {
+		return false
+	}
+	data = append(data, '\n')
+	done := make(chan bool, 1)
+	go func() {
+		n, err := out.Write(data)
+		done <- err == nil && n == len(data)
+	}()
+	select {
+	case ok := <-done:
+		return ok
+	case <-time.After(5 * time.Second):
+		return false
+	}
+}
+
+func (c command) watch(in *os.File, out, prompt io.Writer) int {
+	pass, _, err := readInput(c.action, in, prompt)
+	var session *Session
+	if err == nil {
+		session, err = loadSession(c.file, c.port, pass)
+	}
+
+	ctx := context.Background()
+	var cursor string
+	for err == nil {
+		var signal Signal
+		signal, err = session.Wait(ctx, cursor)
+		if err != nil {
+			break
+		}
+		if signal.Cursor == cursor {
+			continue
+		}
+		cursor = signal.Cursor
+		var counts Counts
+		counts, err = session.Counts(ctx)
+		if err != nil {
+			break
+		}
+		if !writeWatchLine(out, counts) {
+			return 1
+		}
+	}
+	writeWatchLine(out, map[string]string{"error": err.Error()})
+	return 1
+}
+
+// Run emits JSON lines. Only controlled errors and validated typed
 // responses cross the output boundary, including on partial status failure.
 func Run(args []string, in *os.File, out, prompt io.Writer) int {
 	cmd, err := parse(args)
+	if err == nil && cmd.action == "watch" {
+		return cmd.watch(in, out, prompt)
+	}
 	var result any
 	if err == nil {
 		result, err = cmd.execute(in, prompt)

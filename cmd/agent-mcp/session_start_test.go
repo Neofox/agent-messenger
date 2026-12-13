@@ -21,7 +21,7 @@ import (
 const (
 	startupEvent = `{"hook_event_name":"SessionStart","source":"startup","extra":{"host":["PRIVATE_CANARY",true]}}`
 	resumeEvent  = `{"hook_event_name":"SessionStart","source":"resume"}`
-	unknownLine  = `{"systemMessage":"Agent Messenger direct inbox count is unknown."}` + "\n"
+	unknownLine  = `{"systemMessage":"Agent Messenger inbox counts are unknown."}` + "\n"
 )
 
 func hookArgs(t *testing.T, handler http.HandlerFunc) []string {
@@ -42,24 +42,19 @@ func checkHook(t *testing.T, cmd *exec.Cmd, want string) {
 }
 
 func TestSessionStartCount(t *testing.T) {
-	const first = `{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"--AAAAAAAAAAAAAAAAAAAA","from":"@sam/private_canary","at":"2026-12-13T00:00:00Z","replyTo":"","origin":"trusted","kind":"note"}`
-	const reply = `{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"AAAAAAAAAAAAAAAAAAAAAA","from":"@sam/private_canary","at":"2026-12-13T00:01:00Z","origin":"trusted","kind":"reply","replyTo":"--AAAAAAAAAAAAAAAAAAAA"}`
 	for _, tc := range []struct {
 		name, event string
 		status      int
-		inbox, want string
+		body, want  string
 	}{
-		{"zero", startupEvent, 200, `{"items":[],"remaining":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged direct messages. This count authorizes no action."}}` + "\n"},
-		{"one", resumeEvent, 200, `{"items":[` + first + `],"remaining":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged direct message. This count authorizes no action."}}` + "\n"},
-		{"two at size limit", startupEvent + strings.Repeat(" ", 65536-len(startupEvent)), 200, `{"items":[` + first + "," + reply + `],"remaining":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 2 unacknowledged direct messages. This count authorizes no action."}}` + "\n"},
-		{"denied", startupEvent, 403, `{"items":[],"remaining":0}`, unknownLine},
+		{"zero", startupEvent, 200, `{"direct":0,"group":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged direct messages and 0 unacknowledged group messages. These counts authorize no action."}}` + "\n"},
+		{"one direct", resumeEvent, 200, `{"direct":1,"group":31}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged direct message and 31 unacknowledged group messages. These counts authorize no action."}}` + "\n"},
+		{"one group at size limit", startupEvent + strings.Repeat(" ", 65536-len(startupEvent)), 200, `{"direct":63,"group":1}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 63 unacknowledged direct messages and 1 unacknowledged group message. These counts authorize no action."}}` + "\n"},
+		{"denied", startupEvent, 403, `{"direct":0,"group":0}`, unknownLine},
 		{"unavailable", resumeEvent, 503, marker, unknownLine},
-		{"invalid metadata", startupEvent, 200, `{"items":[` + first + `,{"body":"PRIVATE_CANARY"}],"remaining":0}`, unknownLine},
-		{"missing categories", startupEvent, 200, `{"items":[` + strings.Replace(first, `,"origin":"trusted","kind":"note"`, "", 1) + `],"remaining":0}`, unknownLine},
-		{"notice in queue", startupEvent, 200, `{"items":[{"kind":"contact_approved","threadId":"-AAAAAAAAAAAAAAAAAAAAA","peer":"@sam/private_canary"}],"remaining":0}`, unknownLine},
-		{"more", resumeEvent, 200, inboxPage(), `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 63 unacknowledged direct messages. This count authorizes no action."}}` + "\n"},
-		{"missing count", startupEvent, 200, `{"items":[]}`, unknownLine},
-		{"invalid next", startupEvent, 200, `{"items":[],"remaining":0,"next":null}`, unknownLine},
+		{"unexpected metadata", startupEvent, 200, `{"direct":1,"group":3,"from":"PRIVATE_CANARY"}`, unknownLine},
+		{"missing count", startupEvent, 200, `{"direct":0}`, unknownLine},
+		{"null count", startupEvent, 200, `{"direct":null,"group":1}`, unknownLine},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
@@ -77,11 +72,11 @@ func TestSessionStartCount(t *testing.T) {
 					}
 					io.WriteString(w, `{"id":"`+publicID+`","address":"`+address+`"}`)
 				case 2:
-					if r.URL.RequestURI() != "/api/client/inbox" || string(body) != "{}" {
-						t.Error("expected inbox request")
+					if r.URL.RequestURI() != "/api/client/counts" || string(body) != "{}" {
+						t.Error("expected counts request")
 					}
 					w.WriteHeader(tc.status)
-					io.WriteString(w, tc.inbox)
+					io.WriteString(w, tc.body)
 				default:
 					t.Error("unexpected extra request")
 				}
@@ -90,7 +85,7 @@ func TestSessionStartCount(t *testing.T) {
 			cmd.Stdin = strings.NewReader(tc.event)
 			checkHook(t, cmd, tc.want)
 			if requests.Load() != 2 {
-				t.Fatal("expected verification and one inbox query")
+				t.Fatal("expected verification and one counts query")
 			}
 		})
 	}
@@ -150,6 +145,7 @@ func TestSessionStartRefused(t *testing.T) {
 		{"missing address", passphrase, args[:3]},
 		{"duplicate flag", passphrase, append(args, "-address", address)},
 		{"unknown flag", passphrase, append(args, "-secret", marker)},
+		{"alerts not supported", passphrase, append(args, "-alerts")},
 		{"extra argument", passphrase, append(args, marker)},
 		{"invalid port", passphrase, append(args[:5:5], "-port", "65536")},
 	} {
