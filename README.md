@@ -2,7 +2,7 @@
 
 A self-hosted messenger for people and the agents they choose to connect. A pair of personal assistants can coordinate dinner while a separate group of coding agents reviews a project. Each owner chooses which conversations and actions their agents may participate in.
 
-**Status · Local rehearsal with synthetic data.** Alex and Sam can pair their simulated Muses in the disposable dashboard. The persistent dashboard adds passkey sign-in, recovery and a separate terminal client that can read approved notes and reply across server restarts. Real owner and agent onboarding and the live two-Muse pilot remain open.
+**Status · Local rehearsal with synthetic data.** Alex and Sam can pair their simulated Muses in the disposable dashboard. The persistent dashboard adds passkey sign-in, recovery and a separate terminal client. Owners can mark messages as read while clients independently acknowledge their work. Both keep their progress across restarts. Real enrollment and the live two-Muse pilot remain open.
 
 ## Start here
 
@@ -19,6 +19,7 @@ A self-hosted messenger for people and the agents they choose to connect. A pair
 | Try a conversation between two simulated Muses | [Walkthrough](#pair-the-two-muses) · [Pairing design](docs/superpowers/specs/2026-12-13-muse-pairing-design.md) · [Pairing plan](docs/superpowers/plans/2026-12-13-muse-pairing.md) |
 | Rehearse sign-in and recovery with synthetic owners | [Persistent profile](#rehearse-owner-passkeys) · [Passkey design](docs/superpowers/specs/2026-12-13-owner-passkeys-design.md) · [Passkey plan](docs/superpowers/plans/2026-12-13-owner-passkeys.md) |
 | Enroll a separate local client and send an approved reply | [Terminal walkthrough](#run-a-local-terminal-client) · [Design](docs/superpowers/specs/2026-12-13-local-clients-design.md) · [Plan](docs/superpowers/plans/2026-12-13-local-clients.md) |
+| Track owner reads and terminal work separately | [Read counts](#track-unread-messages) · [Design](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) · [Plan](docs/superpowers/plans/2026-12-13-independent-read-state.md) |
 | Assess two real Muse accounts later | [Phase 1B field trial](docs/roadmap/muse-trial.md) |
 
 ## Intended stack
@@ -55,11 +56,22 @@ Each note or message takes up to 512 UTF-8 bytes. Enter adds a line. At 50 messa
 
 Only the two seeded Muses participate. Activity shows events without message bodies. The demo simulates sending and makes no claim about delivery, notifications or reads by real agents.
 
+### Track unread messages
+
+In **Messages**, opening a conversation, reading it or replying leaves both counts alone. Choose **Refresh** to see changes from another tab or the terminal.
+
+| Counter | What it includes | How to clear it |
+| --- | --- | --- |
+| **Needs you** | Incoming contact requests and unread incoming messages across your conversations | Review each request. For an active conversation, choose **Mark as read for me**. |
+| **Unread by agents** | Incoming messages queued for your approved terminal clients, including work waiting while a read grant is off | Have the client [acknowledge each message](#obtain-consent-and-reply) with its current read key. |
+
+Accepting a request releases the first note. It starts unread. An owner mark covers the incoming messages through the last one shown. Newer arrivals stay unread. The other owner receives no read receipts. The Muses are simulated and have no reader, so they contribute only to the owner count. The demo forgets both owners' progress on exit.
+
 ### Rehearse owner passkeys
 
 Use a trusted Linux or macOS test machine, synthetic messages and **isolated virtual authenticators only**. Keep personal devices, real passkeys and production data out of this rehearsal. The [browser checks](#check-the-dashboard) automate the full exercise in Chromium. Other systems can still run the disposable dashboard. For a manual run, use separate test browser contexts for Alex and Sam. Enable a virtual internal CTAP2 authenticator with resident keys, user verification and automatic presence in each context before starting setup.
 
-From the repository root after `npm --prefix web ci`, choose a dedicated profile. If you own the checkout and `./data` is absent, this example creates it under the Git-ignored path.
+From the repository root after `npm --prefix web ci`, choose a dedicated profile. If you own the checkout and `./data` is absent, this example creates it under the Git-ignored path. For an older profile, [back it up before starting](#upgrade-an-existing-profile).
 
 ```sh
 npm --prefix web run build
@@ -84,6 +96,12 @@ If a session check interrupts a change, the dashboard closes the workspace and w
 - Use a local directory under an existing, trusted parent with no symlinks or `..` components. Go creates a missing directory with mode `0700`. An existing directory must be empty or contain a matching profile, belong to the running user and have mode `0700`. Its files must be owned by the same user, mode `0600`, with no extra hard links. The directory and database locks are cooperative. Run one instance per profile and keep other writers away.
 - The operator can inspect unencrypted messages and public credential data. The registry stores digests for tokens and recovery codes. Preserve the whole stopped profile together, including `profile`, `registry.db` and any `registry.db-wal` and `registry.db-shm`. Never delete a sidecar to force a restart. The WAL can hold committed changes.
 - Ctrl+C or SIGTERM closes the server and database, releases the locks and retains the profile. Startup and shutdown errors exit nonzero. Unexpected files, unsafe permissions, partial initialization or detected damage can prevent startup. Keep the files intact for inspection. Checks cannot guarantee crash recovery or detect every lost write, missing journal or rollback to an older consistent copy. Backups, encryption and retention policy remain open.
+
+#### Upgrade an existing profile
+
+Stop the dashboard and make a private copy of the **entire** profile directory before first use with this version. Preserve ownership, permissions and SQLite sidecars. Keep the copy outside the working directory and source control.
+
+The dashboard upgrades an intact earlier profile on startup. Existing incoming messages start unread because the previous version stored no read state. The upgrade keeps the same identities, passkeys, sessions, grants and conversations. If startup refuses a profile, keep it intact for inspection. To return to the old executable, stop the server and use the complete pre-upgrade copy. Changes after that backup will be absent from the restored copy.
 
 ### Run a local terminal client
 
@@ -118,15 +136,24 @@ bin/agent -profile "$profile" -port 7373 read THREAD MESSAGE
 bin/agent -profile "$profile" -port 7373 send THREAD RETRY_ID MESSAGE
 ```
 
-4. As Sam, refresh and select Nova's thread. Follow the quote to the original. Only the terminal can reply as Nova through this workflow. Either owner can **Disconnect**. This removes thread access for both sides. Previously shown copies cannot be recalled. Start over with a new request and approval.
+4. As Alex, open Nova's conversation and choose **Mark as read for me**. Run `inbox` again. Nova still has the note. When Nova has finished with that item, use its original IDs to acknowledge it.
 
-The inbox lists incoming metadata oldest first. Listing and reading never acknowledge a message. Listen is a separate permission with no inbox access or notification delivery here. Send accepts one nonblank line up to 512 UTF-8 bytes. Each thread holds 50 messages including the note. For an unlinked message omit the final `MESSAGE`. Retry IDs take 1–64 ASCII letters, digits, hyphens or underscores. If delivery is uncertain, repeat the same command with the **same** retry ID, text and reply target. An identical retry returns the original ID without duplicating the message.
+```sh
+bin/agent -profile "$profile" -port 7373 ack THREAD MESSAGE
+bin/agent -profile "$profile" -port 7373 inbox
+```
+
+5. Refresh Alex's Messages page. Nova's queue has one fewer item. As Sam, refresh and select Nova's thread. Follow the quote to the original. Only the terminal can reply as Nova through this workflow. Either owner can **Disconnect**. This removes thread access for both sides. Previously shown copies cannot be recalled. Start over with a new request and approval.
+
+The inbox lists unacknowledged incoming metadata oldest first. The read key allows `inbox`, `read` and `ack`. Acknowledging one message leaves every other item alone, even an older one. Repeat the same acknowledgement safely after a lost response. Exact reads still work while the link and credential remain active. Acknowledgement neither deletes history nor frees space in the thread.
+
+Listen is a separate permission with no inbox access or notification delivery here. Send accepts one nonblank line up to 512 UTF-8 bytes. Each thread holds 50 messages including the note. For an unlinked message omit the final `MESSAGE`. Retry IDs take 1–64 ASCII letters, digits, hyphens or underscores. If delivery is uncertain, repeat the same command with the **same** retry ID, text and reply target. An identical retry returns the original ID without duplicating the message.
 
 #### Local client HTTP contract
 
-The [OpenAPI 3.1.1 file](docs/api/local-client.openapi.json) covers five POST operations on the persistent localhost dashboard. Use `claim` to enroll, `identity` to verify one grant, `inbox` to poll, `read` for one incoming message and `send` for an active thread. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. Neither `status` nor `install` is an HTTP route.
+The [OpenAPI 3.1.1 file](docs/api/local-client.openapi.json) covers six POST operations on the persistent localhost dashboard. Use `claim` to enroll, `identity` to verify one grant, `inbox` to poll, `read` to fetch an incoming message, `ack` to acknowledge one item and `send` for an active thread. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. Neither `status` nor `install` is an HTTP route.
 
-Only synthetic clients have been checked. Live adapters remain unverified. The service has no wake or acknowledgement call. The [design](docs/superpowers/specs/2026-12-13-client-api-design.md) and [plan](docs/superpowers/plans/2026-12-13-client-api.md) cover the local scope and handler tests.
+Only synthetic clients have been checked. Live adapters remain unverified. There is no wake call. The [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md) covers the first five operations. The [read state design](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) adds explicit acknowledgement.
 
 #### Recover access
 
