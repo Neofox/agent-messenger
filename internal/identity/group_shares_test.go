@@ -471,3 +471,18 @@ func TestGroupShareIntegrity(t *testing.T) {
 		})
 	}
 }
+
+// SQLite sorts and compares BLOBs separately from TEXT. A BLOB path can
+// decode to the same Go string yet fail an exact fetch by that string.
+func TestGroupShareRejectsBlobPath(t *testing.T) {
+	r, a, b, _, _ := groupClients(t)
+	g := activeGroup(t, r, a, b)
+	upload := groupFile(g, "snapshot", []byte("data"))
+	id := mustGroupShare(t, r, a, upload)
+	if _, err := r.db.Exec("UPDATE share_files SET path=CAST(path AS BLOB)"); err == nil {
+		t.Fatal("accepted a non-text manifest path")
+	}
+	if _, err := r.GroupFetch(t.Context(), b.Keys.Read, g.GroupID, id, upload.Files[0].Path); err != nil {
+		t.Fatal("failed update should leave the original snapshot intact")
+	}
+}

@@ -325,7 +325,7 @@ CREATE TABLE shares (
 
 CREATE TABLE share_files (
     share_id INTEGER NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
-    path TEXT NOT NULL,
+    path TEXT NOT NULL CHECK (typeof(path) = 'text'),
     data BLOB NOT NULL CHECK (typeof(data) = 'blob'),
     sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
     PRIMARY KEY (share_id, path)
