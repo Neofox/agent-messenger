@@ -41,6 +41,10 @@ test("guest pass connects a private text room without an account and permits gue
   await rehearse(binary, "guests", buildAgent(binary));
 });
 
+test("HTTPS guest pass works through secure key entry and an offline restart", async ({ binary }) => {
+  await rehearse(binary, "https", buildAgent(binary));
+});
+
 test("one-time invitation, client review and isolated conversations on a narrow phone", async ({ binary }) => {
   await rehearse(binary, "clients");
 });

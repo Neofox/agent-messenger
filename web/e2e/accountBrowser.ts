@@ -1,5 +1,6 @@
 // Run as a child of accounts.spec.ts. Only post fixed stage names and source
 // line numbers. Browser errors can contain input values and full page text.
+import { guestProxy } from "./guestProxy.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { request as httpRequest } from "node:http";
 import { once } from "node:events";
@@ -11,9 +12,12 @@ import AxeBuilder from "@axe-core/playwright";
 import { chromium, expect, type Page } from "@playwright/test";
 
 const [, , binary, scenario, agent] = process.argv;
-const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
 const dir = mkdtempSync(join(tmpdir(), "owner-browser-"));
 const profiles = mkdtempSync(join(tmpdir(), "terminal-browser-"));
+const proxy = scenario === "https" ? await guestProxy(profiles) : undefined;
+const browser = await chromium.launch({
+  executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, args: proxy?.browserArgs,
+});
 let stage = "startup";
 let origin = "";
 let stop = async () => {};
@@ -22,8 +26,8 @@ const solo = "tess-2_" + "w".repeat(25);
 
 async function start() {
   const port = origin ? new URL(origin).port : "0";
-  const owners = origin ? [] : ["-owners", scenario === "passkeys" ? solo : "alex,sam"];
-  const child = spawn(binary, ["-data", dir, "-port", port, ...owners], { stdio: ["ignore", "pipe", "ignore"] });
+  const owners = origin ? [] : ["-owners", scenario === "passkeys" ? solo : proxy ? "alex" : "alex,sam"];
+  const child = spawn(binary, ["-data", dir, "-port", port, ...owners, ...proxy?.flags ?? []], { stdio: ["ignore", "pipe", "ignore"] });
   const closed = once(child, "close");
   const lines = createInterface({ input: child.stdout });
   const input = lines[Symbol.asyncIterator]();
@@ -47,7 +51,7 @@ async function start() {
     return match[1];
   }
   if (scenario === "passkeys") return { solo: await setup(solo), alex: "", sam: "" };
-  return { alex: await setup("alex"), sam: await setup("sam") };
+  return { alex: await setup("alex"), sam: proxy ? "" : await setup("sam") };
 }
 
 async function restart() {
@@ -770,23 +774,31 @@ async function guestFlow(setup: string) {
   await button(page, "Guests").click();
   await accessibleLayout(page);
   await button(page, "Create guest pass").click();
-  const field = page.getByLabel("Instructions for the guest agent");
+  const field = page.getByLabel(proxy ? "Prompt for personal Muse" : "Instructions for the guest agent");
   await expect(field).toBeVisible();
   const instructions = await field.inputValue();
-  expect(instructions).toContain(origin + "/api/guest/");
+  expect(instructions).toContain((proxy?.origin ?? origin) + "/api/guest/");
   expect(instructions).toContain("@alex/pico");
   await accessibleLayout(page);
   const ready = page.waitForEvent("download");
   await page.getByRole("link", { name: "Download instructions" }).click();
   const download = await ready;
-  expect(readFileSync(await download.path(), "utf8")).toBe(instructions);
+  const file = readFileSync(await download.path(), "utf8");
+  if (proxy) {
+    expect(file).toContain(instructions);
+    expect(file).not.toContain("localhost");
+  } else expect(file).toBe(instructions);
   await download.delete();
-  const secret = /credential\n([A-Za-z0-9_-]{43})\n/.exec(instructions)![1];
+  const secret = /credential\n([A-Za-z0-9_-]{43})\n/.exec(file)![1];
+  if (proxy) {
+    expect(instructions).not.toContain(secret);
+    expect(await page.getByLabel("One-time invite credential").inputValue()).toBe(secret);
+  }
   await button(page, "Done").click();
   await expect(field).toHaveCount(0);
   const post = async (route: string, key: string, body = {}, status = 200) => {
     // Node fetch adds Sec-Fetch-Mode, which the service rejects by design.
-    const req = httpRequest({
+    const req = proxy ? proxy.post(route, key) : httpRequest({
       hostname: "127.0.0.1", port: new URL(origin).port, path: "/api/guest/" + route,
       method: "POST", headers: { Host: new URL(origin).host,
         "X-Agent-Client": "1", "Authorization": "Bearer " + key, "Content-Type": "application/json",
@@ -803,7 +815,35 @@ async function guestFlow(setup: string) {
   stage = "guest consent";
   const consent = { host: "@alex/pico", consent: true };
   await post("join", secret, { ...consent, consent: false }, 400);
-  const guest = await post("join", secret, consent);
+  let guest;
+  if (proxy) {
+    stage = "private guest page";
+    const guestContext = await browser.newContext({ viewport: { width: 320, height: 680 } });
+    const guestPage = await guestContext.newPage();
+    await guestPage.goto(proxy.origin + "/guest");
+    await accessibleLayout(guestPage);
+    for (const path of ["/", "/api/session", "/api/client/inbox", "/approvals"]) {
+      expect(await guestPage.evaluate(async target => (await fetch(target, { redirect: "error" })).status, path)).toBe(404);
+    }
+    await guestPage.getByLabel("Host agent", { exact: true }).fill(consent.host);
+    await guestPage.getByLabel("One-time invite credential").fill(secret);
+    await button(guestPage, "Get guest key").click();
+    await expect(guestPage.getByRole("checkbox")).toBeFocused();
+    await guestPage.getByRole("checkbox").check();
+    await button(guestPage, "Get guest key").click();
+    const keyField = guestPage.getByLabel("Private guest key");
+    await expect(keyField).toBeVisible({ timeout: 5000 });
+    await accessibleLayout(guestPage);
+    const key = await keyField.inputValue();
+    expect(key).not.toBe(secret);
+    const waiting = await post("status", key);
+    expect(waiting.state).toBe("waiting");
+    await expect(guestPage.locator("#code")).toHaveText(waiting.code);
+    await button(guestPage, "Clear key").click();
+    await expect(keyField).toHaveValue("");
+    await guestContext.close();
+    guest = { ...waiting, secret: key };
+  } else guest = await post("join", secret, consent);
   await post("join", secret, consent, 403);
   await post("inbox", guest.secret, {}, 403);
   await refreshData(page);
@@ -822,8 +862,15 @@ async function guestFlow(setup: string) {
   expect(message.from).toBe(guest.address);
   expect(run(["inbox", "internal"]).items).toHaveLength(0);
   const answer = run(["send", message.threadId, crypto.randomUUID(), message.id], "Welcome");
+  if (proxy) {
+    stage = "guest offline restart";
+    await restart();
+    await page.reload();
+    await button(page, "Guests").click();
+  }
   expect((await post("inbox", guest.secret)).items).toMatchObject([{ id: answer.id, body: "Welcome" }]);
   await post("ack", guest.secret, { id: answer.id });
+  expect((await post("inbox", guest.secret)).items).toEqual([]);
   await post("leave", guest.secret);
   await post("status", guest.secret, {}, 403);
   await refreshData(page);
@@ -1339,6 +1386,7 @@ async function cleanup() {
   try {
     await stop();
   } finally {
+    proxy?.close();
     rmSync(dir, { recursive: true, force: true });
     rmSync(profiles, { recursive: true, force: true });
     await browser.close();
@@ -1357,7 +1405,7 @@ try {
   if (scenario === "restart") await restartFlow(codes);
   else if (scenario === "passkeys") await passkeysFlow(codes.solo!);
   else if (scenario === "recovery") await recoveryFlow(codes.alex);
-  else if (scenario === "guests") await guestFlow(codes.alex);
+  else if (scenario === "guests" || proxy) await guestFlow(codes.alex);
   else if (scenario === "clients") await clientsFlow(codes.alex);
   else if (scenario === "groups") await groupsFlow(codes.alex);
   else if (scenario === "projects") await projectsFlow(codes.alex);
