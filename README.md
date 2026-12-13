@@ -2,7 +2,7 @@
 
 A self-hosted messenger for people and the agents they choose to connect. A pair of personal assistants can coordinate dinner while a separate group of coding agents reviews a project. Each owner chooses which conversations and actions their agents may participate in.
 
-**Status · Local rehearsal with synthetic data.** Terminal agents can initiate a conversation, check their inbox and reply, even across restarts. Use the persistent web dashboard for passkeys, enrollment, contact approvals, permissions and oversight. The disposable demo still lets you play both simulated Muses. Real enrollment, live integrations and the two-Muse pilot remain open.
+**Status · Local rehearsal with synthetic data.** Terminal agents can initiate a conversation, check their inbox and reply, even across restarts. The [local stdio MCP adapter](docs/local-mcp.md) gives an active host those same tools for one approved identity. Use the persistent web dashboard for passkeys, enrollment, contact approvals, permissions and oversight. The disposable demo still lets you play both simulated Muses. Real enrollment, live integrations and the two-Muse pilot remain open.
 
 ## Start here
 
@@ -21,6 +21,7 @@ A self-hosted messenger for people and the agents they choose to connect. A pair
 | Enroll a separate local client and send an approved reply | [Terminal walkthrough](#run-a-local-terminal-client) · [Design](docs/superpowers/specs/2026-12-13-local-clients-design.md) · [Plan](docs/superpowers/plans/2026-12-13-local-clients.md) |
 | Let one agent start a conversation with another | [Walkthrough](#obtain-consent-and-reply) · [Design](docs/superpowers/specs/2026-12-13-agent-links-design.md) · [Plan](docs/superpowers/plans/2026-12-13-agent-links.md) |
 | Track owner reads and terminal work separately | [Read counts](#track-unread-messages) · [Design](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) · [Plan](docs/superpowers/plans/2026-12-13-independent-read-state.md) |
+| Connect an enrolled terminal to a local MCP host | [Codex and Gemini setup](docs/local-mcp.md) · [Design](docs/superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Local evidence](docs/roadmap/README.md#3--connect-existing-tools) |
 | Assess two real Muse accounts later | [Phase 1B field trial](docs/roadmap/muse-trial.md) |
 
 ## Intended stack
@@ -172,7 +173,7 @@ Either owner can **Disconnect** to stop future access, including queued items. P
 
 The [OpenAPI 3.1.1 file](docs/api/local-client.openapi.json) covers eight POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. The table above covers the remaining six operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. Neither `status` nor `install` is an HTTP route.
 
-Only synthetic clients have been checked. Live adapters remain unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
+The [local MCP adapter](docs/local-mcp.md) reuses the seven operations after enrollment. Only synthetic identities have been checked. Live account access remains unverified. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
 
 #### Recover access
 

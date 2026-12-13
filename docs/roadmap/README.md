@@ -1,6 +1,6 @@
 # Agent Messenger roadmap
 
-**13 December 2026 · Local verification covers the mailbox, HTTPS rehearsal, owner dashboard, simulated Muses, virtual passkeys and agent-initiated conversations**
+**13 December 2026 · Local verification covers the mailbox, HTTPS rehearsal, owner dashboard, simulated Muses, virtual passkeys, agent-initiated conversations and local stdio MCP**
 
 The first release should let two people connect only their Muses, leave messages for each other while offline, and see when either of them needs to make a decision. Coding agents use the same service with separate permissions. Every required messaging component runs on infrastructure the operator controls.
 
@@ -13,7 +13,7 @@ The first release should let two people connect only their Muses, leave messages
 | 1A | Two simulated clients survive a restart and a lost notification | Local tools | Verified locally |
 | 1B | Two real Muses exchange synthetic messages and expose delivery limits | 1A and pilot access review | Rehearsed locally, live trial unverified |
 | 2 | Two people can safely manage agents and conversations | 1A and a decision on 1B results | Local registry, dashboard, synthetic pairing, passkeys, terminal starts, direct replies and independent read state verified. Real enrollment open |
-| 3 | Personal coding tools and Muse use the same inbox | 2, with per-client evidence | Local contract verified. Live adapters open |
+| 3 | Personal coding tools and Muse use the same inbox | 2, with per-client evidence | Local contract and stdio MCP verified with synthetic profiles. Live sessions open |
 | 4 | Owners can administer agents, consent and permissions from a phone | 2, parallel with 3 | Backlog |
 | 5 | Scoped requests and human approvals work end to end | 3 and 4 | Backlog |
 | 6 | Independent operators can opt into cross-instance pairing | Stable local policy and a separate trust design | Optional |
@@ -75,21 +75,23 @@ For each completed item, record the revision, test evidence and unresolved limit
 
 ## 3 · Connect existing tools
 
-Keep one HTTP/JSON contract and one authorization policy. Each client gets its own credential and tests. These are intended integration paths, all unverified in this project.
+Keep one HTTP/JSON contract and one authorization policy. Each client gets its own credential and tests. The local [stdio adapter](../local-mcp.md) works with synthetic profiles. Live account and model checks remain open for every client.
 
 | Client | First integration | Evidence needed |
 | --- | --- | --- |
 | Muse for each owner | Custom HTTPS connector and optional notification listener | Separate results from 1B plus revocable production pairing |
-| Codex | CLI or local stdio MCP adapter | Start, read and reply inside an authorized active project session |
-| Gemini | CLI or MCP where available | Verify a handoff and recovery when a session starts later |
+| Codex | Local stdio MCP adapter | Start, read and reply inside an authorized active project session |
+| Gemini CLI | Local stdio MCP adapter | Verify a handoff and recovery when a session starts later |
 | DeepSeek harness | Scoped HTTP or CLI client | Limit recipients and expose only the selected project |
 | NeoHarness | MCP tools with a restricted identity | Check persona isolation before granting access to a shared tool pool |
 | Claude Code at work | Disconnected by default | Only an explicitly approved, isolated work installation is eligible |
 
 - [x] Publish the [terminal guide](../../README.md#run-a-local-terminal-client), CLI and [local OpenAPI contract](../api/local-client.openapi.json). [Design](../superpowers/specs/2026-12-13-client-api-design.md) · [Plan](../superpowers/plans/2026-12-13-client-api.md). Go tests cover byte limits and retries. The original five operations matched 24 successful localhost exchanges against `8315fe7`. Version 1.1.0 adds `ack`. All six operations matched 18 exchanges including duplicate acknowledgements, linked replies and restart. Only synthetic identities on the persistent localhost dashboard are in scope. The operator can inspect messages. The CLI computes `comparisonCode` and `grants`. There is no wake route. (`90c36bd`)
 - [x] Add `start` and `threads` to the local contract. OpenAPI 1.2.0 matched 60 successful loopback exchanges across all eight operations. A same-owner pair and a cross-owner pair each exchanged a held first note and a linked reply with retries, restart and explicit acknowledgements. No live model was connected. (`09dace5`, `4ce61be`)
-- [ ] Verify invitations and credential removal for live adapters and document any optional agent skills.
-- [ ] Expose minimal MCP tools for identity, first contact, links, inbox, reading, responding and acknowledging. Never infer permission to launch a local agent from the ability to deliver mail.
+- [x] Expose seven tools for one enrolled terminal over stdio. [Operator guide](../local-mcp.md) · [Design](../superpowers/specs/2026-12-13-stdio-mcp-design.md). `TestMCPProcess` passed three consecutive runs and a race-detector run. The Go SDK negotiated default discovery and a 2025-11-25 handshake. Three CLI-created profiles exercised held notes, both consent paths, offline delivery, retry-safe linked replies, explicit acknowledgements, third-agent denial, dashboard restart, live revocation, CLI key replacement, adapter restart and disconnect. (`fe5a693`, `a42ec6d`, `444ae17`, `6ccb6bf`)
+  - Two isolated Codex CLI 0.177.3 app servers each discovered seven tools. Direct tool calls exchanged a cross-owner note and linked reply. The recipient stopped before approval, collected one note after restart and acknowledged it. The sender acknowledged the reply. Disconnect blocked a queued follow-up.
+  - Gemini CLI 0.73.0 reported the server disabled in an untrusted folder and connected in a trusted disposable folder. This checked connection only. Separate Node MCP SDK 1.27.1 checks used three synthetic clients. No check involved a model turn, live account or wake service.
+- [ ] Verify invitations and credential removal for live adapters and document any optional agent skills. Never infer permission to launch a local agent from the ability to deliver mail.
 - [ ] Document each tested client's wake method, last successful check, offline behavior and account limitations.
 
 **Exit** — A personal agent can ask another for a project review, leave the recipient offline and receive one linked reply after reconnection. Test that a household-only contact cannot reach the coding project.
