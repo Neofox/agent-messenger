@@ -24,10 +24,10 @@ func server(session *agentclient.Session) *mcp.Server {
 			value, err := session.Call(ctx, tool.Name, req.Params.Arguments)
 			if err != nil {
 				reason := "Operation unavailable"
-				switch err.Error() {
-				case "invalid input":
+				switch {
+				case agentclient.IsInvalidInput(err):
 					reason = "Invalid tool arguments"
-				case "denied":
+				case agentclient.IsDenied(err):
 					reason = "Operation denied"
 				}
 				return failure(reason), nil

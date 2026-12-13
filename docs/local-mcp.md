@@ -44,7 +44,9 @@ chmod 700 "$clients/launch-nova" "$clients/launch-iris"
 
 On Linux with zsh and process substitution, adjust the interpreter and paths and replace the command inside `<( … )` with an absolute path to an owner-controlled secret provider. Keep `</dev/null 2>/dev/null`. On either system the provider must write one UTF-8 passphrase line only into that private pipe and exit, or write nothing on failure. Never run the lookup by itself. Never put secrets in arguments, environment variables, settings, scripts, regular input files, logs or MCP calls. Disable tracing. Reserve the launcher's stdin and stdout for MCP.
 
-The adapter accepts a separate pipe or socket on file descriptor 3. It has **five seconds** to receive EOF and unlock. A slow prompt, wrong address, mismatched port, unavailable profile or failed unlock stops startup. Check those inputs privately. Avoid relaxing keychain access to bypass a timeout. The adapter releases its profile lock after loading. Discovery alone does not check dashboard reachability or grants.
+The adapter accepts a separate pipe or socket on file descriptor 3. It has **five seconds** to receive EOF and unlock. A slow prompt, wrong address, mismatched port, unavailable profile or failed unlock stops startup. Check those inputs privately. Avoid relaxing keychain access to bypass a timeout. Discovery alone does not check dashboard reachability or grants.
+
+The adapter and terminal CLI take an exclusive, nonblocking lock on the whole profile directory. An overlapping unlock or CLI command can fail immediately, even for a different file. The adapter releases the lock after loading. Stagger launches and CLI commands or use separate private directories for each profile.
 
 ## Configure one launcher per host
 

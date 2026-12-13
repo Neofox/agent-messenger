@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Re-exec the test binary to exercise main with real descriptors (and, under
@@ -215,7 +216,7 @@ type host struct {
 	id  int
 }
 
-func connect(t *testing.T, args []string, version string) *host {
+func launchHost(t *testing.T, args []string) *host {
 	t.Helper()
 	cmd := adapter(t, args, passphrase)
 	var stderr bytes.Buffer
@@ -238,6 +239,12 @@ func connect(t *testing.T, args []string, version string) *host {
 			t.Error("unclean exit or diagnostic")
 		}
 	})
+	return h
+}
+
+func connect(t *testing.T, args []string, version string) *host {
+	t.Helper()
+	h := launchHost(t, args)
 	var init struct {
 		ProtocolVersion string
 		Capabilities    map[string]json.RawMessage
@@ -257,14 +264,15 @@ func (h *host) write(frame string) {
 	}
 }
 
-func (h *host) request(method, params string, result any) {
+// request returns the public tool error text, if any.
+func (h *host) request(method, params string, result any) string {
 	h.t.Helper()
 	h.id++
 	h.write(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q,"params":%s}`, h.id, method, params))
-	h.response(h.id, result)
+	return h.response(h.id, result)
 }
 
-func (h *host) response(id int, result any) {
+func (h *host) response(id int, result any) string {
 	h.t.Helper()
 	if !h.out.Scan() {
 		h.t.Fatal("missing response")
@@ -292,7 +300,7 @@ func (h *host) response(id int, result any) {
 		if result != nil || reply.Result != nil || reply.Error.Data != nil || reply.Error.Message == "" || len(reply.Error.Message) > 60 {
 			h.t.Fatal("unexpected protocol error")
 		}
-		return
+		return ""
 	}
 	if result == nil {
 		var failure struct {
@@ -303,11 +311,12 @@ func (h *host) response(id int, result any) {
 		if json.Unmarshal(reply.Result, &failure) != nil || !failure.IsError || failure.StructuredContent != nil || len(failure.Content) != 1 || len(failure.Content[0].Text) > 60 || failure.Content[0].Text == "" {
 			h.t.Fatal("expected controlled tool failure")
 		}
-		return
+		return failure.Content[0].Text
 	}
 	if json.Unmarshal(reply.Result, result) != nil {
 		h.t.Fatal("bad result")
 	}
+	return ""
 }
 
 func TestLegacyBatch(t *testing.T) {
@@ -321,6 +330,26 @@ func TestLegacyBatch(t *testing.T) {
 	if !h.out.Scan() || strings.Contains(h.out.Text(), marker) || json.Unmarshal(h.out.Bytes(), &replies) != nil || len(replies) != 2 ||
 		replies[0].ID != 2 || replies[0].Result == nil || replies[1].ID != 3 || replies[1].Error == nil || replies[1].Error.Code != -32602 {
 		t.Fatal("incorrect or unsanitized legacy batch response")
+	}
+}
+
+func TestUnsupportedDiscoveryVersion(t *testing.T) {
+	h := launchHost(t, fixture(t, 7373))
+	h.write(`{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"PRIVATE_CANARY"}}}`)
+	var reply struct {
+		ID    int
+		Error struct {
+			Code    int
+			Message string
+			Data    map[string][]string
+		}
+	}
+	if !h.out.Scan() || strings.Contains(h.out.Text(), marker) || json.Unmarshal(h.out.Bytes(), &reply) != nil ||
+		reply.ID != 1 || reply.Error.Code != -32022 || reply.Error.Message != "Request rejected" {
+		t.Fatal("incorrect or unsanitized discovery error")
+	}
+	if len(reply.Error.Data) != 1 || !slices.Equal(reply.Error.Data["supported"], mcp.SupportedProtocolVersions()) {
+		t.Fatal("expected only supported protocol versions for discovery retry")
 	}
 }
 
@@ -430,13 +459,15 @@ func TestCalls(t *testing.T) {
 		`{"name":"identity","arguments":{"scope":"PRIVATE_CANARY"},"arguments":{"scope":"read"}}`,
 		`{"name":"read","name":"ack","arguments":{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"--AAAAAAAAAAAAAAAAAAAA"}}`,
 		`{"name":"identity","arguments":{"scope":"PRIVATE_CANARY","scope":"send"}}`,
-		`{"name":"identity","arguments":{"scope":"read","key":"PRIVATE_CANARY"}}`,
 		`{"name":"send","arguments":{"body":"PRIVATE_CANARY"}}`,
 		`{"name":"inbox","arguments":null}`,
 		`{"name":"inbox","arguments":["PRIVATE_CANARY"]}`,
 		`{"name":{"PRIVATE_CANARY":1}}`,
 	} {
 		h.request("tools/call", params, nil)
+	}
+	if h.request("tools/call", `{"name":"identity","arguments":{"scope":"read","key":"PRIVATE_CANARY"}}`, nil) != "Invalid tool arguments" {
+		t.Error("expected invalid tool arguments")
 	}
 	if count.Load() != 0 {
 		t.Fatal("unexpected dashboard call on startup, discovery or invalid input")
@@ -450,8 +481,12 @@ func TestCalls(t *testing.T) {
 	if len(result.Content) != 1 || result.Content[0].Type != "text" || json.Unmarshal([]byte(result.Content[0].Text), &decoded) != nil || !reflect.DeepEqual(decoded, result.StructuredContent) || !reflect.DeepEqual(decoded, map[string]string{"id": publicID, "address": address}) {
 		t.Fatal("inconsistent public identity result")
 	}
-	h.request("tools/call", `{"name":"threads"}`, nil)
-	h.request("tools/call", `{"name":"inbox","arguments":{}}`, nil)
+	if h.request("tools/call", `{"name":"threads"}`, nil) != "Operation denied" {
+		t.Error("expected denial for forbidden identity")
+	}
+	if h.request("tools/call", `{"name":"inbox","arguments":{}}`, nil) != "Operation unavailable" {
+		t.Error("expected unavailable for malformed dashboard response")
+	}
 	h.write(`{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"start","arguments":{"peer":"@sam/peer","key":"attempt","body":"PRIVATE_CANARY"}}}`)
 	select {
 	case <-waiting:

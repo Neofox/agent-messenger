@@ -5,6 +5,7 @@ package agentclient
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"os"
 )
@@ -49,6 +50,12 @@ func OpenSession(file, address string, port int, pipe *os.File) (*Session, error
 		sendKey: p.Keys["send"],
 	}, nil
 }
+
+// IsInvalidInput reports whether Call rejected the operation or its arguments.
+func IsInvalidInput(err error) bool { return errors.Is(err, errInput) }
+
+// IsDenied reports whether Call failed an identity or access check.
+func IsDenied(err error) bool { return errors.Is(err, errDenied) }
 
 // Call validates the entire operation before contacting the dashboard.
 // JSON v2 rejects duplicate names and invalid UTF-8. Checking the exact

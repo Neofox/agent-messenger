@@ -103,12 +103,19 @@ func TestSessionUnlock(t *testing.T) {
 		t.Fatal("regular fixture")
 	}
 	defer regular.Close()
-	regular.WriteString(sessionPass)
-	regular.Seek(0, 0)
+	if _, err := regular.WriteString(sessionPass); err != nil {
+		t.Fatal("writing regular fixture")
+	}
+	if _, err := regular.Seek(0, io.SeekStart); err != nil {
+		t.Fatal("rewinding regular fixture")
+	}
 	for _, in := range []*os.File{nil, os.Stdin, os.Stdout, os.Stderr, regular, passPipe(t, "different private phrase\n"), passPipe(t, sessionPass+"extra\n"), passPipe(t, strings.Repeat("ab", 1025))} {
 		if got, err := OpenSession(file, p.Address, port, in); err == nil || got != nil {
 			t.Fatal("accepted invalid unlock input")
 		}
+	}
+	if offset, err := regular.Seek(0, io.SeekCurrent); err != nil || offset != 0 {
+		t.Fatal("regular file must be rejected without reading")
 	}
 	for _, bad := range []struct {
 		path, addr string

@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // IOTransport writes one complete frame per Write, including legacy batches.
@@ -38,7 +39,16 @@ func (w publicOutput) Write(p []byte) (int, error) {
 			if e, ok := resp.Error.(*jsonrpc.Error); ok {
 				code = e.Code
 			}
-			resp.Error = &jsonrpc.Error{Code: code, Message: "Request rejected"}
+			public := &jsonrpc.Error{Code: code, Message: "Request rejected"}
+			if code == mcp.CodeUnsupportedProtocolVersion {
+				// Clients need the server defaults to retry discovery. The SDK's
+				// original data also includes the untrusted requested version.
+				public.Data, err = json.Marshal(map[string][]string{"supported": mcp.SupportedProtocolVersions()})
+				if err != nil {
+					return 0, err
+				}
+			}
+			resp.Error = public
 			frames[i], err = jsonrpc.EncodeMessage(resp)
 			if err != nil {
 				return 0, err

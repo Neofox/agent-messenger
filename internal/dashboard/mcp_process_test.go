@@ -326,6 +326,7 @@ func TestMCPProcess(t *testing.T) {
 	lunaHost.list("threads", 0)
 	lunaHost.denied("read", mcpArgs{"threadId": cross.ThreadID, "id": followID})
 	sender.denied("send", follow)
+	sender.denied("send", mcpArgs{"threadId": cross.ThreadID, "key": "after-disconnect", "body": "synthetic new message"})
 	if sender.list("threads", 1)[0].ThreadID != link.ThreadID || sender.call("read", answer).Body != reply["body"] {
 		t.Fatal("disconnect affected unrelated link")
 	}
