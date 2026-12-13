@@ -9,7 +9,18 @@ const creation = {
 };
 const session = { mode: "accounts", owner: "alex", sessionId: "first" };
 
-class LegacyCredential {}
+class LegacyCredential {
+  id = "AwQ";
+  rawId = new Uint8Array([3, 4]).buffer;
+  type = "public-key";
+  authenticatorAttachment = "platform";
+  response = {
+    authenticatorData: new Uint8Array([0, 1]).buffer,
+    clientDataJSON: new Uint8Array([123, 125]).buffer,
+    signature: new Uint8Array([251, 255]).buffer,
+    userHandle: new Uint8Array([5, 6]).buffer,
+  };
+}
 
 function browser() {
   const credentials = { get: vi.fn(), create: vi.fn() };
@@ -31,7 +42,7 @@ afterEach(() => {
 it("converts named login options with the bundled fallback and posts credential JSON directly", async () => {
   const { requests, credentials, signedIn, flow } = browser();
   requests.mockResolvedValueOnce(Response.json({ flowId: "attempt", publicKey: request })).mockResolvedValueOnce(Response.json(session));
-  credentials.get.mockResolvedValueOnce({ toJSON: () => ({ id: "AwQ", type: "public-key" }) });
+  credentials.get.mockResolvedValueOnce(new LegacyCredential());
   await flow.begin("login", "alex");
   expect(requests.mock.calls[0][0]).toBe("/api/auth/begin");
   expect(JSON.parse(String(requests.mock.calls[0][1]?.body))).toEqual({ kind: "login", owner: "alex" });
@@ -40,7 +51,10 @@ it("converts named login options with the bundled fallback and posts credential 
   expect(new Uint8Array(publicKey.allowCredentials[0].id)).toEqual(new Uint8Array([3, 4]));
   expect(requests.mock.calls[1][0]).toBe("/api/auth/finish");
   expect(new Headers(requests.mock.calls[1][1]?.headers).get("X-Owner-Flow")).toBe("attempt");
-  expect(JSON.parse(String(requests.mock.calls[1][1]?.body))).toEqual({ id: "AwQ", type: "public-key" });
+  expect(JSON.parse(String(requests.mock.calls[1][1]?.body))).toEqual({
+    id: "AwQ", rawId: "AwQ", type: "public-key", authenticatorAttachment: "platform", clientExtensionResults: {},
+    response: { authenticatorData: "AAE", clientDataJSON: "e30", signature: "-_8", userHandle: "BQY" },
+  });
   expect(signedIn).toHaveBeenCalledWith(session);
 });
 

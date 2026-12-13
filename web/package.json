@@ -14,6 +14,11 @@
     "solid-js": "1.9",
     "webauthn-polyfills": "0.1.7"
   },
+  "overrides": {
+    "webauthn-polyfills@0.1.7": {
+      "@simplewebauthn/types": "npm:@simplewebauthn/browser@14.2.0"
+    }
+  },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.0",
