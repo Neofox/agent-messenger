@@ -126,8 +126,9 @@ test("releasing Space after a refresh cannot mark a later arrival", async ({ pag
   await attention(page, 0, 0);
 });
 
-for (const focused of ["mark", "editor"]) {
-  test(`another tab clears the mark while the ${focused} has focus`, async ({ page, demo }) => {
+for (const [focused, overlap] of [["mark", false], ["editor", false], ["mark", true]] as const) {
+  const timing = overlap ? " during a pending session check" : "";
+  test(`another tab clears the mark while the ${focused} has focus${timing}`, async ({ page, demo }) => {
     await request(page, "A sketch");
     await accept(page, "Sam");
     // Exercise the private dashboard's concealment during a delayed session
@@ -145,6 +146,18 @@ for (const focused of ["mark", "editor"]) {
     if (focused === "mark") await mark.focus();
     await button(other, "Mark as read for me").press("Space");
     await attention(other, 0, 0);
+    // Pause an earlier refresh at its own session check, before it publishes.
+    const earlier = Promise.withResolvers<void>();
+    if (overlap) {
+      const started = Promise.withResolvers<void>();
+      await page.route("**/api/session", async route => {
+        started.resolve();
+        await earlier.promise;
+        await route.fulfill({ json: session });
+      }, { times: 1 });
+      await button(page, "Refresh").evaluate(el => (el as HTMLButtonElement).click());
+      await started.promise;
+    }
     const delayed = Promise.withResolvers<void>();
     await page.route("**/api/session", async route => {
       await delayed.promise;
@@ -154,9 +167,15 @@ for (const focused of ["mark", "editor"]) {
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       await expect(page.locator("main")).toBeHidden();
       await expect(page.locator("body")).toBeFocused();
+      if (overlap) {
+        earlier.resolve();
+        await expect(page.locator("button", { hasText: "Mark as read for me" })).toHaveCount(0);
+        await expect(page.locator("main")).toBeHidden();
+      }
       // A second resume event must keep the focus captured before concealment.
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     } finally {
+      earlier.resolve();
       delayed.resolve();
     }
     await expect(page.locator("main")).toBeVisible();

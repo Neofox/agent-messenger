@@ -177,7 +177,7 @@ function Conversation(props: Props & {
     onCleanup(() => {
       if (document.activeElement === button) title.focus({ preventScroll: true });
     });
-    return <button ref={button} class={m.mark} type="button" aria-disabled={props.busy}
+    return <button ref={button} class={m.mark} type="button" aria-disabled={props.busy} data-focus-fallback="conversation-title"
       onClick={() => {
         if (!props.busy) void props.submit(before, { kind: "markRead", threadId, messageId });
       }}>
