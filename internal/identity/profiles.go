@@ -13,7 +13,7 @@ type RuntimeOwner struct {
 }
 
 // OpenProfile requires the caller to hold the profile locks. It verifies
-// the pinned identities before upgrading an intact version-zero registry.
+// the pinned identities before upgrading an intact older registry.
 func OpenProfile(path string, marker [sha256.Size]byte) (*Registry, error) {
 	return openRegistry(path, false, &marker)
 }

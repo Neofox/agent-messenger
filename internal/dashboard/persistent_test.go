@@ -389,8 +389,9 @@ func TestPersistentDamagedWAL(t *testing.T) {
 	}
 }
 
-// Keep real account and message data, removing only the additions to version 0.
-const legacyRegistry = "DROP TABLE IF EXISTS owner_reads; DROP TABLE IF EXISTS client_acks; PRAGMA user_version = 0;"
+// Keep account and message data, removing only the additions after each version.
+const readRegistry = "DROP VIEW verified_pairs; DROP VIEW pair_endpoints; DROP TABLE client_links; PRAGMA user_version = 1;"
+const legacyRegistry = readRegistry + "DROP TABLE IF EXISTS owner_reads; DROP TABLE IF EXISTS client_acks; PRAGMA user_version = 0;"
 
 func editRegistry(t *testing.T, dir, statements string) int {
 	t.Helper()
@@ -421,11 +422,14 @@ func TestPersistentUpgrade(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if version := editRegistry(t, dir, ""); version != 1 {
-		t.Errorf("new registry version = %d, want 1", version)
+	if version := editRegistry(t, dir, ""); version != 2 {
+		t.Errorf("new registry version = %d, want 2", version)
 	}
 	editRegistry(t, dir, legacyRegistry)
-	for _, want := range []int{1, 0} {
+	for i, want := range []int{1, 0, 0} {
+		if i == 1 {
+			editRegistry(t, dir, readRegistry)
+		}
 		s, _ = openPersistent(t, dir)
 		service = s.http.Handler.(handler).service
 		got := readOwner(t, service, "sam")
@@ -444,15 +448,20 @@ func TestPersistentUpgrade(t *testing.T) {
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if version := editRegistry(t, dir, ""); version != 1 {
-			t.Fatalf("reopened registry version = %d, want 1", version)
+		if version := editRegistry(t, dir, ""); version != 2 {
+			t.Fatalf("reopened registry version = %d, want 2", version)
 		}
 	}
 }
 
 func TestPersistentUpgradeRefusesDamage(t *testing.T) {
 	for name, statements := range map[string]string{
-		"unknown":                "PRAGMA user_version = 2",
+		"unknown":                "PRAGMA user_version = 3",
+		"v1 with link table":     "PRAGMA user_version = 1",
+		"v2 missing link table":  "DROP TABLE client_links",
+		"v1 partial":             readRegistry + "DROP TABLE owner_reads",
+		"v1 wrong marker":        readRegistry,
+		"v1 invalid read":        readRegistry + "INSERT INTO client_acks VALUES ('missing','missing')",
 		"legacy with new tables": "PRAGMA user_version = 0",
 		"missing read state":     legacyRegistry + "PRAGMA user_version = 1",
 		"partial migration":      "DROP TABLE client_acks; PRAGMA user_version = 0",
@@ -470,7 +479,7 @@ func TestPersistentUpgradeRefusesDamage(t *testing.T) {
 				t.Fatal(err)
 			}
 			editRegistry(t, dir, statements)
-			if name == "wrong marker" {
+			if strings.HasSuffix(name, "wrong marker") {
 				marker := profileVersion + strings.Repeat("x", sha256.Size)
 				if err := os.WriteFile(filepath.Join(dir, "profile"), []byte(marker), 0600); err != nil {
 					t.Fatal(err)

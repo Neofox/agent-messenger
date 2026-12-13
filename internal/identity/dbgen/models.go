@@ -26,6 +26,15 @@ type ClientAck struct {
 	MessageID string
 }
 
+type ClientLink struct {
+	ThreadID      string
+	InitiatorID   string
+	RecipientID   string
+	SenderOwner   string
+	ReceiverOwner string
+	Stage         string
+}
+
 type Credential struct {
 	AgentID     string
 	Scope       string
@@ -81,6 +90,22 @@ type OwnerSession struct {
 }
 
 type Pair struct {
+	ID          string
+	InitiatorID string
+	RecipientID string
+	State       string
+}
+
+type PairEndpoint struct {
+	ID       string
+	OwnerID  string
+	Name     string
+	Status   string
+	Terminal int64
+	Pinned   int64
+}
+
+type VerifiedPair struct {
 	ID          string
 	InitiatorID string
 	RecipientID string

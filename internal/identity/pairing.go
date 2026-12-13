@@ -24,6 +24,10 @@ func (p participants) active() bool {
 	return p.from.Status == "active" && p.to.Status == "active"
 }
 
+func (p participants) terminals() bool {
+	return clientid.Valid(p.from.ID) && clientid.Valid(p.to.ID)
+}
+
 func requiredRow(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrDenied
@@ -40,15 +44,19 @@ func lookupParticipants(ctx context.Context, q *dbgen.Queries, fromID, toID stri
 	if err != nil {
 		return participants{}, requiredRow(err)
 	}
-	if from.OwnerID == to.OwnerID {
+	p := participants{from, to}
+	if from.ID == to.ID || (from.OwnerID == to.OwnerID && !p.terminals()) {
 		return participants{}, ErrDenied
 	}
-	return participants{from, to}, nil
+	return p, nil
 }
 
 func (r *Registry) pairEvents(ctx context.Context, q *dbgen.Queries, p participants, fromKind, toKind string) error {
 	if err := r.appendEvent(ctx, q, p.from.OwnerID, Event{Kind: fromKind, AgentID: p.from.ID, Name: p.from.Name}); err != nil {
 		return err
+	}
+	if toKind == "" || p.from.OwnerID == p.to.OwnerID {
+		return nil
 	}
 	return r.appendEvent(ctx, q, p.to.OwnerID, Event{Kind: toKind, AgentID: p.to.ID, Name: p.to.Name})
 }
@@ -72,39 +80,13 @@ func (r *Registry) RequestPair(ctx context.Context, ownerToken, sendKey, peerID,
 		if err != nil {
 			return err
 		}
-		if owner.ID != sender.OwnerID || !p.active() {
+		if owner.ID != sender.OwnerID || !p.active() || p.from.OwnerID == p.to.OwnerID || p.terminals() {
 			return ErrDenied
 		}
 
-		open, err := q.OpenPair(ctx, dbgen.OpenPairParams{LocalID: sender.ID, PeerID: peerID})
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		previous, err := q.DirectByKey(ctx, dbgen.DirectByKeyParams{SenderID: sender.ID, RequestKey: key})
-		if err == nil {
-			if !previous.FirstNote || previous.ThreadID != open.ID || previous.Body != body {
-				return ErrDenied
-			}
-			id = open.ID
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if open.ID != "" {
-			return ErrDenied
-		}
-
-		id = newID()
-		if err := q.CreatePair(ctx, dbgen.CreatePairParams{ID: id, InitiatorID: sender.ID, RecipientID: peerID}); err != nil {
-			return err
-		}
-		if err := q.CreateDirectMessage(ctx, dbgen.CreateDirectMessageParams{
-			ID: newID(), ThreadID: id, SenderID: sender.ID, RequestKey: key, FirstNote: true, Body: body, AtNs: r.now().UnixNano(),
-		}); err != nil {
-			return err
-		}
-		return r.pairEvents(ctx, q, p, "pair_requested", "pair_received")
+		link, err := r.startPair(ctx, q, p, key, body)
+		id = link.ThreadID
+		return err
 	})
 	if err != nil {
 		return "", err
@@ -112,9 +94,61 @@ func (r *Registry) RequestPair(ctx context.Context, ownerToken, sendKey, peerID,
 	return id, nil
 }
 
-func (r *Registry) transition(ctx context.Context, q *dbgen.Queries, p participants, id, state, kind string) error {
-	if err := q.SetPairState(ctx, dbgen.SetPairStateParams{ID: id, State: state}); err != nil {
+// startPair serializes first-note retries and conflicting starts in either
+// direction. Both entry points share the sender's message key namespace.
+func (r *Registry) startPair(ctx context.Context, q *dbgen.Queries, p participants, key, body string) (ClientLink, error) {
+	open, err := q.OpenPair(ctx, dbgen.OpenPairParams{LocalID: p.from.ID, PeerID: p.to.ID})
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ClientLink{}, err
+	}
+	previous, err := q.DirectByKey(ctx, dbgen.DirectByKeyParams{SenderID: p.from.ID, RequestKey: key})
+	if err == nil {
+		if !previous.FirstNote || previous.ThreadID != open.ID || previous.Body != body || open.InitiatorID != p.from.ID {
+			return ClientLink{}, ErrDenied
+		}
+		state := open.State
+		if state == "proposed" {
+			state = "pending"
+		}
+		return ClientLink{ThreadID: open.ID, State: state}, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return ClientLink{}, err
+	}
+	if open.ID != "" {
+		return ClientLink{}, ErrDenied
+	}
+
+	id := newID()
+	if err := q.CreatePair(ctx, dbgen.CreatePairParams{ID: id, InitiatorID: p.from.ID, RecipientID: p.to.ID}); err != nil {
+		return ClientLink{}, err
+	}
+	if err := q.CreateDirectMessage(ctx, dbgen.CreateDirectMessageParams{
+		ID: newID(), ThreadID: id, SenderID: p.from.ID, RequestKey: key, FirstNote: true, Body: body, AtNs: r.now().UnixNano(),
+	}); err != nil {
+		return ClientLink{}, err
+	}
+	fromKind, toKind := "pair_requested", "pair_received"
+	if p.terminals() {
+		if err := q.CreateClientLink(ctx, dbgen.CreateClientLinkParams{
+			ThreadID: id, InitiatorID: p.from.ID, RecipientID: p.to.ID, SenderOwner: p.from.OwnerID, ReceiverOwner: p.to.OwnerID,
+		}); err != nil {
+			return ClientLink{}, err
+		}
+		fromKind, toKind = "pair_proposed", ""
+	} else if _, err := q.OpenPairByID(ctx, id); err != nil {
+		// Apply the same pinned Muse requirements as reads and restart.
+		return ClientLink{}, requiredRow(err)
+	}
+	return ClientLink{ThreadID: id, State: "pending"}, r.pairEvents(ctx, q, p, fromKind, toKind)
+}
+
+func (r *Registry) transition(ctx context.Context, q *dbgen.Queries, p participants, pair dbgen.VerifiedPair, state, kind string) error {
+	if err := q.SetPairState(ctx, dbgen.SetPairStateParams{ID: pair.ID, State: state}); err != nil {
 		return err
+	}
+	if pair.State == "proposed" {
+		return r.pairEvents(ctx, q, p, kind, "")
 	}
 	return r.pairEvents(ctx, q, p, kind, kind)
 }
@@ -140,14 +174,30 @@ func (r *Registry) DecidePair(ctx context.Context, ownerToken, threadID, decisio
 
 		from, to := owner.ID == p.from.OwnerID, owner.ID == p.to.OwnerID
 		switch {
+		case pair.State == "proposed" && from && decision == "allow":
+			if to {
+				if err := advanceConsent(ctx, q, threadID, "proposed", "approved"); err != nil {
+					return err
+				}
+				return r.transition(ctx, q, p, pair, "active", "pair_allowed")
+			}
+			if err := advanceConsent(ctx, q, threadID, "proposed", "released"); err != nil {
+				return err
+			}
+			return r.pairEvents(ctx, q, p, "pair_allowed", "pair_received")
 		case pair.State == "pending" && to && decision == "accept":
-			return r.transition(ctx, q, p, threadID, "active", "pair_accepted")
+			if p.terminals() {
+				if err := advanceConsent(ctx, q, threadID, "released", "approved"); err != nil {
+					return err
+				}
+			}
+			return r.transition(ctx, q, p, pair, "active", "pair_accepted")
 		case pair.State == "pending" && to && decision == "decline":
-			return r.transition(ctx, q, p, threadID, "closed", "pair_declined")
-		case pair.State == "pending" && from && decision == "withdraw":
-			return r.transition(ctx, q, p, threadID, "closed", "pair_withdrawn")
+			return r.transition(ctx, q, p, pair, "closed", "pair_declined")
+		case (pair.State == "pending" || pair.State == "proposed") && from && decision == "withdraw":
+			return r.transition(ctx, q, p, pair, "closed", "pair_withdrawn")
 		case pair.State == "active" && (from || to) && decision == "disconnect":
-			return r.transition(ctx, q, p, threadID, "closed", "pair_disconnected")
+			return r.transition(ctx, q, p, pair, "closed", "pair_disconnected")
 		default:
 			return ErrDenied
 		}
@@ -163,7 +213,7 @@ func (r *Registry) closeAgentPairs(ctx context.Context, q *dbgen.Queries, agentI
 	for _, pair := range pairs {
 		kind := "pair_disconnected"
 		if !disabled {
-			if pair.InitiatorID != agentID || pair.State != "pending" {
+			if pair.InitiatorID != agentID || pair.State == "active" {
 				continue
 			}
 			kind = "pair_withdrawn"
@@ -172,7 +222,7 @@ func (r *Registry) closeAgentPairs(ctx context.Context, q *dbgen.Queries, agentI
 		if err != nil {
 			return err
 		}
-		if err := r.transition(ctx, q, p, pair.ID, "closed", kind); err != nil {
+		if err := r.transition(ctx, q, p, pair, "closed", kind); err != nil {
 			return err
 		}
 	}
@@ -207,6 +257,10 @@ func (r *Registry) Conversation(ctx context.Context, ownerToken, localID, peerID
 		if err != nil {
 			return err
 		}
+		if pair.State == "proposed" && pair.InitiatorID != localID && p.from.OwnerID != p.to.OwnerID {
+			view.State = "idle"
+			return nil
+		}
 		view, err = threadView(ctx, q, pair.ID, pair.State, pair.InitiatorID, localID, peerID)
 		return err
 	})
@@ -223,11 +277,15 @@ func threadView(ctx context.Context, q *dbgen.Queries, id, state, initiatorID, l
 		return Thread{}, err
 	}
 	view.ID = id
-	if state == "pending" {
+	if state == "pending" || state == "proposed" {
 		if len(rows) != 1 || !rows[0].FirstNote {
 			return Thread{}, errStore
 		}
 		view.Note = rows[0].Body
+		if state == "proposed" {
+			view.State = state
+			return view, nil
+		}
 		view.State = "incoming"
 		if initiatorID == localID {
 			view.State = "outgoing"

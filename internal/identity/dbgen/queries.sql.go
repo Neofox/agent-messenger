@@ -89,6 +89,24 @@ func (q *Queries) ActiveByAddress(ctx context.Context, address string) (ActiveBy
 	return i, err
 }
 
+const advanceClientLink = `-- name: AdvanceClientLink :execrows
+UPDATE client_links SET stage = ? WHERE thread_id = ? AND stage = ?3
+`
+
+type AdvanceClientLinkParams struct {
+	Stage    string
+	ThreadID string
+	Previous string
+}
+
+func (q *Queries) AdvanceClientLink(ctx context.Context, arg AdvanceClientLinkParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, advanceClientLink, arg.Stage, arg.ThreadID, arg.Previous)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const advanceOwnerRead = `-- name: AdvanceOwnerRead :exec
 INSERT INTO owner_reads (owner_id, thread_id, through_sequence) VALUES (?, ?, ?)
 ON CONFLICT (owner_id, thread_id) DO UPDATE SET through_sequence = excluded.through_sequence
@@ -123,20 +141,20 @@ func (q *Queries) AgentByID(ctx context.Context, id string) (Agent, error) {
 }
 
 const agentPairs = `-- name: AgentPairs :many
-SELECT id, initiator_id, recipient_id, state FROM pairs
+SELECT id, initiator_id, recipient_id, state FROM verified_pairs
 WHERE state <> 'closed' AND (initiator_id = ?1 OR recipient_id = ?1)
 ORDER BY id
 `
 
-func (q *Queries) AgentPairs(ctx context.Context, agentID string) ([]Pair, error) {
+func (q *Queries) AgentPairs(ctx context.Context, agentID string) ([]VerifiedPair, error) {
 	rows, err := q.db.QueryContext(ctx, agentPairs, agentID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Pair
+	var items []VerifiedPair
 	for rows.Next() {
-		var i Pair
+		var i VerifiedPair
 		if err := rows.Scan(
 			&i.ID,
 			&i.InitiatorID,
@@ -201,24 +219,22 @@ func (q *Queries) ApproveAgent(ctx context.Context, arg ApproveAgentParams) (str
 }
 
 const clientIncoming = `-- name: ClientIncoming :many
-SELECT d.thread_id, d.id, m.handle, d.at_ns, d.reply_to,
+SELECT d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to,
        CAST(CASE WHEN CAST(?1 AS TEXT) <> '' THEN d.body ELSE '' END AS TEXT) AS body
 FROM direct_messages d
-JOIN pairs p ON p.id = d.thread_id AND p.state = 'active'
-JOIN owner_accounts m ON m.muse_id = d.sender_id
-JOIN agents sender ON sender.id = m.muse_id AND sender.owner_id = m.owner_id AND sender.status = 'active'
-WHERE m.owner_id <> ?2
-    AND ((p.initiator_id = m.muse_id AND p.recipient_id = ?3)
-      OR (p.recipient_id = m.muse_id AND p.initiator_id = ?3))
+JOIN verified_pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
+JOIN owners o ON o.id = sender.owner_id
+WHERE ((p.initiator_id = sender.id AND p.recipient_id = ?2)
+      OR (p.recipient_id = sender.id AND p.initiator_id = ?2))
     AND ((?1 = '' AND NOT EXISTS (
-        SELECT 1 FROM client_acks a WHERE a.client_id = ?3 AND a.message_id = d.id
-    )) OR (d.thread_id = ?4 AND d.id = ?1))
+        SELECT 1 FROM client_acks a WHERE a.client_id = ?2 AND a.message_id = d.id
+    )) OR (d.thread_id = ?3 AND d.id = ?1))
 ORDER BY d.sequence
 `
 
 type ClientIncomingParams struct {
 	MessageID string
-	OwnerID   string
 	ClientID  string
 	ThreadID  string
 }
@@ -227,19 +243,15 @@ type ClientIncomingRow struct {
 	ThreadID string
 	ID       string
 	Handle   string
+	Name     string
 	AtNs     int64
 	ReplyTo  string
 	Body     string
 }
 
-// Both reads use the same active, cross-owner link. Only an exact lookup selects a body.
+// Only an exact lookup selects a body.
 func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) ([]ClientIncomingRow, error) {
-	rows, err := q.db.QueryContext(ctx, clientIncoming,
-		arg.MessageID,
-		arg.OwnerID,
-		arg.ClientID,
-		arg.ThreadID,
-	)
+	rows, err := q.db.QueryContext(ctx, clientIncoming, arg.MessageID, arg.ClientID, arg.ThreadID)
 	if err != nil {
 		return nil, err
 	}
@@ -251,9 +263,56 @@ func (q *Queries) ClientIncoming(ctx context.Context, arg ClientIncomingParams) 
 			&i.ThreadID,
 			&i.ID,
 			&i.Handle,
+			&i.Name,
 			&i.AtNs,
 			&i.ReplyTo,
 			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const clientThreads = `-- name: ClientThreads :many
+SELECT p.id, peer.name, o.handle, CAST(CASE WHEN p.state = 'active' THEN 'active' ELSE 'pending' END AS TEXT) AS state
+FROM verified_pairs p
+JOIN agents peer ON peer.id = CASE WHEN p.initiator_id = ?1 THEN p.recipient_id ELSE p.initiator_id END
+JOIN owners o ON o.id = peer.owner_id
+WHERE peer.status = 'active'
+    AND ((p.state = 'active' AND (p.initiator_id = ?1 OR p.recipient_id = ?1))
+        OR (p.state IN ('pending', 'proposed') AND p.initiator_id = ?1))
+ORDER BY o.handle, peer.name
+`
+
+type ClientThreadsRow struct {
+	ID     string
+	Name   string
+	Handle string
+	State  string
+}
+
+func (q *Queries) ClientThreads(ctx context.Context, clientID string) ([]ClientThreadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, clientThreads, clientID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClientThreadsRow
+	for rows.Next() {
+		var i ClientThreadsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Handle,
+			&i.State,
 		); err != nil {
 			return nil, err
 		}
@@ -313,6 +372,30 @@ type CreateAgentParams struct {
 
 func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) error {
 	_, err := q.db.ExecContext(ctx, createAgent, arg.ID, arg.OwnerID, arg.Name)
+	return err
+}
+
+const createClientLink = `-- name: CreateClientLink :exec
+INSERT INTO client_links (thread_id, initiator_id, recipient_id, sender_owner, receiver_owner, stage)
+VALUES (?, ?, ?, ?, ?, 'proposed')
+`
+
+type CreateClientLinkParams struct {
+	ThreadID      string
+	InitiatorID   string
+	RecipientID   string
+	SenderOwner   string
+	ReceiverOwner string
+}
+
+func (q *Queries) CreateClientLink(ctx context.Context, arg CreateClientLinkParams) error {
+	_, err := q.db.ExecContext(ctx, createClientLink,
+		arg.ThreadID,
+		arg.InitiatorID,
+		arg.RecipientID,
+		arg.SenderOwner,
+		arg.ReceiverOwner,
+	)
 	return err
 }
 
@@ -474,16 +557,47 @@ func (q *Queries) DisableAgent(ctx context.Context, arg DisableAgentParams) (str
 	return name, err
 }
 
+const invalidPairs = `-- name: InvalidPairs :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM pairs p
+    JOIN agents a ON a.id = p.initiator_id
+    JOIN agents b ON b.id = p.recipient_id
+    LEFT JOIN verified_pairs v ON v.id = p.id
+    WHERE v.id IS NULL OR a.status = 'pending' OR b.status = 'pending'
+        OR (p.state <> 'closed' AND (a.status <> 'active' OR b.status <> 'active'))
+        OR (p.state = 'pending' AND NOT EXISTS (
+            SELECT 1 FROM credentials c WHERE c.agent_id = a.id AND c.scope = 'send'
+        ))
+        OR (SELECT count(*) FROM direct_messages d
+            WHERE d.thread_id = p.id AND d.first_note AND d.sender_id = a.id) <> 1
+        OR (SELECT count(*) FROM direct_messages d WHERE d.thread_id = p.id)
+            > CASE WHEN p.state = 'pending' THEN 1 ELSE 50 END
+) OR EXISTS (
+    SELECT 1 FROM direct_messages d JOIN pairs p ON p.id = d.thread_id
+    WHERE d.sender_id NOT IN (p.initiator_id, p.recipient_id)
+        OR (d.first_note AND d.sender_id <> p.initiator_id)
+) AS INTEGER) AS invalid
+`
+
+func (q *Queries) InvalidPairs(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, invalidPairs)
+	var invalid int64
+	err := row.Scan(&invalid)
+	return invalid, err
+}
+
 const invalidReadState = `-- name: InvalidReadState :one
 WITH incoming AS (
     SELECT d.sequence, d.thread_id, d.id, recipient.owner_id, recipient.id AS recipient_id,
-           sender.id AS sender_id, sender.owner_id AS sender_owner
+           recipient.terminal
     FROM direct_messages d
-    JOIN pairs p ON p.id = d.thread_id AND p.state IN ('active', 'closed')
+    JOIN verified_pairs p ON p.id = d.thread_id AND p.state IN ('active', 'closed')
+    LEFT JOIN client_links l ON l.thread_id = p.id
     JOIN agents sender ON sender.id = d.sender_id AND sender.status <> 'pending'
-    JOIN agents recipient ON recipient.status <> 'pending' AND sender.owner_id <> recipient.owner_id
+    JOIN pair_endpoints recipient ON recipient.status <> 'pending'
         AND ((p.initiator_id = sender.id AND p.recipient_id = recipient.id)
           OR (p.recipient_id = sender.id AND p.initiator_id = recipient.id))
+    WHERE l.thread_id IS NULL OR l.stage = 'approved'
 )
 SELECT CAST(EXISTS (
     SELECT 1 FROM owner_reads r WHERE NOT EXISTS (
@@ -493,10 +607,8 @@ SELECT CAST(EXISTS (
 ) OR EXISTS (
     SELECT 1 FROM client_acks a WHERE NOT EXISTS (
         SELECT 1 FROM incoming i
-        JOIN owner_accounts m ON m.muse_id = i.sender_id AND m.owner_id = i.sender_owner
         WHERE i.id = a.message_id AND i.recipient_id = a.client_id
-            AND a.client_id GLOB 'cli_*' AND length(a.client_id) = 68
-            AND substr(a.client_id, 5) NOT GLOB '*[^0-9a-f]*'
+            AND i.terminal
     )
 ) AS INTEGER) AS invalid
 `
@@ -558,29 +670,31 @@ func (q *Queries) MarkProfile(ctx context.Context) (int64, error) {
 }
 
 const openClientPairs = `-- name: OpenClientPairs :many
-SELECT p.id, p.initiator_id, p.state, c.id AS client_id, c.owner_id AS client_owner,
-       c.name, o.handle AS client_handle, m.muse_id, m.handle AS muse_handle
-FROM pairs p
-JOIN owner_accounts m ON m.muse_id IN (p.initiator_id, p.recipient_id)
-JOIN agents muse ON muse.id = m.muse_id AND muse.owner_id = m.owner_id
-JOIN agents c ON c.id IN (p.initiator_id, p.recipient_id) AND c.owner_id <> m.owner_id
-JOIN owners o ON o.id = c.owner_id
-WHERE p.state <> 'closed' AND muse.status = 'active' AND c.status = 'active'
-    AND c.id GLOB 'cli_*'
-    AND (m.owner_id = ?1 OR c.owner_id = ?1)
-ORDER BY o.handle, c.name
+SELECT p.id, p.initiator_id, p.recipient_id, p.state,
+       a.owner_id AS sender_owner, a.name AS sender_name, ao.handle AS sender_handle,
+       b.owner_id AS receiver_owner, b.name AS receiver_name, bo.handle AS receiver_handle
+FROM verified_pairs p
+JOIN pair_endpoints a ON a.id = p.initiator_id AND a.status = 'active'
+JOIN pair_endpoints b ON b.id = p.recipient_id AND b.status = 'active'
+JOIN owners ao ON ao.id = a.owner_id
+JOIN owners bo ON bo.id = b.owner_id
+WHERE p.state <> 'closed'
+    AND (a.terminal OR b.terminal)
+    AND (a.owner_id = ?1 OR (b.owner_id = ?1 AND p.state <> 'proposed'))
+ORDER BY ao.handle, a.name, bo.handle, b.name
 `
 
 type OpenClientPairsRow struct {
-	ID           string
-	InitiatorID  string
-	State        string
-	ClientID     string
-	ClientOwner  string
-	Name         string
-	ClientHandle string
-	MuseID       string
-	MuseHandle   string
+	ID             string
+	InitiatorID    string
+	RecipientID    string
+	State          string
+	SenderOwner    string
+	SenderName     string
+	SenderHandle   string
+	ReceiverOwner  string
+	ReceiverName   string
+	ReceiverHandle string
 }
 
 func (q *Queries) OpenClientPairs(ctx context.Context, ownerID string) ([]OpenClientPairsRow, error) {
@@ -595,13 +709,14 @@ func (q *Queries) OpenClientPairs(ctx context.Context, ownerID string) ([]OpenCl
 		if err := rows.Scan(
 			&i.ID,
 			&i.InitiatorID,
+			&i.RecipientID,
 			&i.State,
-			&i.ClientID,
-			&i.ClientOwner,
-			&i.Name,
-			&i.ClientHandle,
-			&i.MuseID,
-			&i.MuseHandle,
+			&i.SenderOwner,
+			&i.SenderName,
+			&i.SenderHandle,
+			&i.ReceiverOwner,
+			&i.ReceiverName,
+			&i.ReceiverHandle,
 		); err != nil {
 			return nil, err
 		}
@@ -617,7 +732,7 @@ func (q *Queries) OpenClientPairs(ctx context.Context, ownerID string) ([]OpenCl
 }
 
 const openPair = `-- name: OpenPair :one
-SELECT id, initiator_id, recipient_id, state FROM pairs
+SELECT id, initiator_id, recipient_id, state FROM verified_pairs
 WHERE state <> 'closed' AND (
     (initiator_id = ?1 AND recipient_id = ?2) OR
     (initiator_id = ?2 AND recipient_id = ?1)
@@ -629,9 +744,9 @@ type OpenPairParams struct {
 	PeerID  string
 }
 
-func (q *Queries) OpenPair(ctx context.Context, arg OpenPairParams) (Pair, error) {
+func (q *Queries) OpenPair(ctx context.Context, arg OpenPairParams) (VerifiedPair, error) {
 	row := q.db.QueryRowContext(ctx, openPair, arg.LocalID, arg.PeerID)
-	var i Pair
+	var i VerifiedPair
 	err := row.Scan(
 		&i.ID,
 		&i.InitiatorID,
@@ -642,12 +757,12 @@ func (q *Queries) OpenPair(ctx context.Context, arg OpenPairParams) (Pair, error
 }
 
 const openPairByID = `-- name: OpenPairByID :one
-SELECT id, initiator_id, recipient_id, state FROM pairs WHERE id = ? AND state <> 'closed'
+SELECT id, initiator_id, recipient_id, state FROM verified_pairs WHERE id = ? AND state <> 'closed'
 `
 
-func (q *Queries) OpenPairByID(ctx context.Context, id string) (Pair, error) {
+func (q *Queries) OpenPairByID(ctx context.Context, id string) (VerifiedPair, error) {
 	row := q.db.QueryRowContext(ctx, openPairByID, id)
-	var i Pair
+	var i VerifiedPair
 	err := row.Scan(
 		&i.ID,
 		&i.InitiatorID,
@@ -799,11 +914,10 @@ func (q *Queries) OwnerHandle(ctx context.Context, id string) (string, error) {
 const ownerIncomingSequence = `-- name: OwnerIncomingSequence :one
 SELECT d.sequence
 FROM direct_messages d
-JOIN pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN verified_pairs p ON p.id = d.thread_id AND p.state = 'active'
 JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
 JOIN agents recipient ON recipient.owner_id = ?1 AND recipient.status = 'active'
 WHERE d.thread_id = ?2 AND d.id = ?3
-    AND sender.owner_id <> recipient.owner_id
     AND ((p.initiator_id = sender.id AND p.recipient_id = recipient.id)
       OR (p.recipient_id = sender.id AND p.initiator_id = recipient.id))
 `
@@ -1060,15 +1174,17 @@ SELECT COUNT(CASE WHEN r.through_sequence IS NULL OR d.sequence > r.through_sequ
        COUNT(CASE WHEN a.message_id IS NULL THEN 1 END) AS agent_unread
 FROM direct_messages d
 JOIN agents local ON local.id = ?1
+JOIN agents peer ON peer.id = ?2
 LEFT JOIN owner_reads r ON r.owner_id = local.owner_id AND r.thread_id = d.thread_id
-LEFT JOIN client_acks a ON a.client_id = local.id AND a.message_id = d.id
-WHERE d.thread_id = ?2 AND d.sender_id = ?3
+LEFT JOIN client_acks a ON a.client_id = CASE WHEN d.sender_id = peer.id THEN local.id ELSE peer.id END AND a.message_id = d.id
+WHERE d.thread_id = ?3
+    AND (d.sender_id = peer.id OR (peer.owner_id = local.owner_id AND d.sender_id = local.id))
 `
 
 type ThreadUnreadParams struct {
 	LocalID  string
-	ThreadID string
 	PeerID   string
+	ThreadID string
 }
 
 type ThreadUnreadRow struct {
@@ -1077,7 +1193,7 @@ type ThreadUnreadRow struct {
 }
 
 func (q *Queries) ThreadUnread(ctx context.Context, arg ThreadUnreadParams) (ThreadUnreadRow, error) {
-	row := q.db.QueryRowContext(ctx, threadUnread, arg.LocalID, arg.ThreadID, arg.PeerID)
+	row := q.db.QueryRowContext(ctx, threadUnread, arg.LocalID, arg.PeerID, arg.ThreadID)
 	var i ThreadUnreadRow
 	err := row.Scan(&i.OwnerUnread, &i.AgentUnread)
 	return i, err

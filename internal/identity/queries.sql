@@ -82,17 +82,17 @@ SELECT * FROM agents WHERE id = ?;
 INSERT INTO pairs (id, initiator_id, recipient_id, state) VALUES (?, ?, ?, 'pending');
 
 -- name: OpenPair :one
-SELECT * FROM pairs
+SELECT * FROM verified_pairs
 WHERE state <> 'closed' AND (
     (initiator_id = sqlc.arg(local_id) AND recipient_id = sqlc.arg(peer_id)) OR
     (initiator_id = sqlc.arg(peer_id) AND recipient_id = sqlc.arg(local_id))
 );
 
 -- name: OpenPairByID :one
-SELECT * FROM pairs WHERE id = ? AND state <> 'closed';
+SELECT * FROM verified_pairs WHERE id = ? AND state <> 'closed';
 
 -- name: AgentPairs :many
-SELECT * FROM pairs
+SELECT * FROM verified_pairs
 WHERE state <> 'closed' AND (initiator_id = sqlc.arg(agent_id) OR recipient_id = sqlc.arg(agent_id))
 ORDER BY id;
 
@@ -180,30 +180,68 @@ SELECT CAST(EXISTS (SELECT 1 FROM credentials WHERE credentials.token_digest = s
 SELECT a.id, a.owner_id FROM agents a JOIN owners o ON o.id = a.owner_id
 WHERE a.status = 'active' AND '@' || o.handle || '/' || a.name = sqlc.arg(address);
 
+-- name: CreateClientLink :exec
+INSERT INTO client_links (thread_id, initiator_id, recipient_id, sender_owner, receiver_owner, stage)
+VALUES (?, ?, ?, ?, ?, 'proposed');
+
+-- name: AdvanceClientLink :execrows
+UPDATE client_links SET stage = ? WHERE thread_id = ? AND stage = sqlc.arg(previous);
+
+-- name: InvalidPairs :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM pairs p
+    JOIN agents a ON a.id = p.initiator_id
+    JOIN agents b ON b.id = p.recipient_id
+    LEFT JOIN verified_pairs v ON v.id = p.id
+    WHERE v.id IS NULL OR a.status = 'pending' OR b.status = 'pending'
+        OR (p.state <> 'closed' AND (a.status <> 'active' OR b.status <> 'active'))
+        OR (p.state = 'pending' AND NOT EXISTS (
+            SELECT 1 FROM credentials c WHERE c.agent_id = a.id AND c.scope = 'send'
+        ))
+        OR (SELECT count(*) FROM direct_messages d
+            WHERE d.thread_id = p.id AND d.first_note AND d.sender_id = a.id) <> 1
+        OR (SELECT count(*) FROM direct_messages d WHERE d.thread_id = p.id)
+            > CASE WHEN p.state = 'pending' THEN 1 ELSE 50 END
+) OR EXISTS (
+    SELECT 1 FROM direct_messages d JOIN pairs p ON p.id = d.thread_id
+    WHERE d.sender_id NOT IN (p.initiator_id, p.recipient_id)
+        OR (d.first_note AND d.sender_id <> p.initiator_id)
+) AS INTEGER) AS invalid;
+
 -- name: OpenClientPairs :many
-SELECT p.id, p.initiator_id, p.state, c.id AS client_id, c.owner_id AS client_owner,
-       c.name, o.handle AS client_handle, m.muse_id, m.handle AS muse_handle
-FROM pairs p
-JOIN owner_accounts m ON m.muse_id IN (p.initiator_id, p.recipient_id)
-JOIN agents muse ON muse.id = m.muse_id AND muse.owner_id = m.owner_id
-JOIN agents c ON c.id IN (p.initiator_id, p.recipient_id) AND c.owner_id <> m.owner_id
-JOIN owners o ON o.id = c.owner_id
-WHERE p.state <> 'closed' AND muse.status = 'active' AND c.status = 'active'
-    AND c.id GLOB 'cli_*'
-    AND (m.owner_id = sqlc.arg(owner_id) OR c.owner_id = sqlc.arg(owner_id))
-ORDER BY o.handle, c.name;
+SELECT p.id, p.initiator_id, p.recipient_id, p.state,
+       a.owner_id AS sender_owner, a.name AS sender_name, ao.handle AS sender_handle,
+       b.owner_id AS receiver_owner, b.name AS receiver_name, bo.handle AS receiver_handle
+FROM verified_pairs p
+JOIN pair_endpoints a ON a.id = p.initiator_id AND a.status = 'active'
+JOIN pair_endpoints b ON b.id = p.recipient_id AND b.status = 'active'
+JOIN owners ao ON ao.id = a.owner_id
+JOIN owners bo ON bo.id = b.owner_id
+WHERE p.state <> 'closed'
+    AND (a.terminal OR b.terminal)
+    AND (a.owner_id = sqlc.arg(owner_id) OR (b.owner_id = sqlc.arg(owner_id) AND p.state <> 'proposed'))
+ORDER BY ao.handle, a.name, bo.handle, b.name;
+
+-- name: ClientThreads :many
+SELECT p.id, peer.name, o.handle, CAST(CASE WHEN p.state = 'active' THEN 'active' ELSE 'pending' END AS TEXT) AS state
+FROM verified_pairs p
+JOIN agents peer ON peer.id = CASE WHEN p.initiator_id = sqlc.arg(client_id) THEN p.recipient_id ELSE p.initiator_id END
+JOIN owners o ON o.id = peer.owner_id
+WHERE peer.status = 'active'
+    AND ((p.state = 'active' AND (p.initiator_id = sqlc.arg(client_id) OR p.recipient_id = sqlc.arg(client_id)))
+        OR (p.state IN ('pending', 'proposed') AND p.initiator_id = sqlc.arg(client_id)))
+ORDER BY o.handle, peer.name;
 
 -- name: ClientIncoming :many
--- Both reads use the same active, cross-owner link. Only an exact lookup selects a body.
-SELECT d.thread_id, d.id, m.handle, d.at_ns, d.reply_to,
+-- Only an exact lookup selects a body.
+SELECT d.thread_id, d.id, o.handle, sender.name, d.at_ns, d.reply_to,
        CAST(CASE WHEN CAST(sqlc.arg(message_id) AS TEXT) <> '' THEN d.body ELSE '' END AS TEXT) AS body
 FROM direct_messages d
-JOIN pairs p ON p.id = d.thread_id AND p.state = 'active'
-JOIN owner_accounts m ON m.muse_id = d.sender_id
-JOIN agents sender ON sender.id = m.muse_id AND sender.owner_id = m.owner_id AND sender.status = 'active'
-WHERE m.owner_id <> sqlc.arg(owner_id)
-    AND ((p.initiator_id = m.muse_id AND p.recipient_id = sqlc.arg(client_id))
-      OR (p.recipient_id = m.muse_id AND p.initiator_id = sqlc.arg(client_id)))
+JOIN verified_pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
+JOIN owners o ON o.id = sender.owner_id
+WHERE ((p.initiator_id = sender.id AND p.recipient_id = sqlc.arg(client_id))
+      OR (p.recipient_id = sender.id AND p.initiator_id = sqlc.arg(client_id)))
     AND ((sqlc.arg(message_id) = '' AND NOT EXISTS (
         SELECT 1 FROM client_acks a WHERE a.client_id = sqlc.arg(client_id) AND a.message_id = d.id
     )) OR (d.thread_id = sqlc.arg(thread_id) AND d.id = sqlc.arg(message_id)))
@@ -212,11 +250,10 @@ ORDER BY d.sequence;
 -- name: OwnerIncomingSequence :one
 SELECT d.sequence
 FROM direct_messages d
-JOIN pairs p ON p.id = d.thread_id AND p.state = 'active'
+JOIN verified_pairs p ON p.id = d.thread_id AND p.state = 'active'
 JOIN agents sender ON sender.id = d.sender_id AND sender.status = 'active'
 JOIN agents recipient ON recipient.owner_id = sqlc.arg(owner_id) AND recipient.status = 'active'
 WHERE d.thread_id = sqlc.arg(thread_id) AND d.id = sqlc.arg(message_id)
-    AND sender.owner_id <> recipient.owner_id
     AND ((p.initiator_id = sender.id AND p.recipient_id = recipient.id)
       OR (p.recipient_id = sender.id AND p.initiator_id = recipient.id));
 
@@ -230,13 +267,15 @@ WHERE excluded.through_sequence > owner_reads.through_sequence;
 -- Reconstruct the original direction without requiring live credentials.
 WITH incoming AS (
     SELECT d.sequence, d.thread_id, d.id, recipient.owner_id, recipient.id AS recipient_id,
-           sender.id AS sender_id, sender.owner_id AS sender_owner
+           recipient.terminal
     FROM direct_messages d
-    JOIN pairs p ON p.id = d.thread_id AND p.state IN ('active', 'closed')
+    JOIN verified_pairs p ON p.id = d.thread_id AND p.state IN ('active', 'closed')
+    LEFT JOIN client_links l ON l.thread_id = p.id
     JOIN agents sender ON sender.id = d.sender_id AND sender.status <> 'pending'
-    JOIN agents recipient ON recipient.status <> 'pending' AND sender.owner_id <> recipient.owner_id
+    JOIN pair_endpoints recipient ON recipient.status <> 'pending'
         AND ((p.initiator_id = sender.id AND p.recipient_id = recipient.id)
           OR (p.recipient_id = sender.id AND p.initiator_id = recipient.id))
+    WHERE l.thread_id IS NULL OR l.stage = 'approved'
 )
 SELECT CAST(EXISTS (
     SELECT 1 FROM owner_reads r WHERE NOT EXISTS (
@@ -246,10 +285,8 @@ SELECT CAST(EXISTS (
 ) OR EXISTS (
     SELECT 1 FROM client_acks a WHERE NOT EXISTS (
         SELECT 1 FROM incoming i
-        JOIN owner_accounts m ON m.muse_id = i.sender_id AND m.owner_id = i.sender_owner
         WHERE i.id = a.message_id AND i.recipient_id = a.client_id
-            AND a.client_id GLOB 'cli_*' AND length(a.client_id) = 68
-            AND substr(a.client_id, 5) NOT GLOB '*[^0-9a-f]*'
+            AND i.terminal
     )
 ) AS INTEGER) AS invalid;
 
@@ -262,6 +299,8 @@ SELECT COUNT(CASE WHEN r.through_sequence IS NULL OR d.sequence > r.through_sequ
        COUNT(CASE WHEN a.message_id IS NULL THEN 1 END) AS agent_unread
 FROM direct_messages d
 JOIN agents local ON local.id = sqlc.arg(local_id)
+JOIN agents peer ON peer.id = sqlc.arg(peer_id)
 LEFT JOIN owner_reads r ON r.owner_id = local.owner_id AND r.thread_id = d.thread_id
-LEFT JOIN client_acks a ON a.client_id = local.id AND a.message_id = d.id
-WHERE d.thread_id = sqlc.arg(thread_id) AND d.sender_id = sqlc.arg(peer_id);
+LEFT JOIN client_acks a ON a.client_id = CASE WHEN d.sender_id = peer.id THEN local.id ELSE peer.id END AND a.message_id = d.id
+WHERE d.thread_id = sqlc.arg(thread_id)
+    AND (d.sender_id = peer.id OR (peer.owner_id = local.owner_id AND d.sender_id = local.id));

@@ -65,10 +65,11 @@ func (r *Registry) ClientTarget(ctx context.Context, target string) (Agent, erro
 	return Agent{ID: row.ID, OwnerID: row.OwnerID, Address: target}, nil
 }
 
-// ClientConversation orients one open Muse/client link toward the viewing owner.
+// ClientConversation orients one open terminal link toward the viewing owner.
 type ClientConversation struct {
-	Local, Peer string
-	Thread      Thread
+	Local, Peer     string
+	LocalID, PeerID string
+	Thread          Thread
 }
 
 // ClientConversations includes pending owner reviews and accepted conversations.
@@ -85,12 +86,9 @@ func (r *Registry) ClientConversations(ctx context.Context, ownerToken string) (
 		}
 		views = make([]ClientConversation, 0, len(pairs))
 		for _, pair := range pairs {
-			if !clientid.Valid(pair.ClientID) {
-				continue
-			}
-			local, peer := address(pair.ClientHandle, pair.Name), address(pair.MuseHandle, "muse")
-			localID, peerID := pair.ClientID, pair.MuseID
-			if owner.ID != pair.ClientOwner {
+			local, peer := address(pair.SenderHandle, pair.SenderName), address(pair.ReceiverHandle, pair.ReceiverName)
+			localID, peerID := pair.InitiatorID, pair.RecipientID
+			if owner.ID != pair.SenderOwner {
 				local, peer = peer, local
 				localID, peerID = peerID, localID
 			}
@@ -98,7 +96,7 @@ func (r *Registry) ClientConversations(ctx context.Context, ownerToken string) (
 			if err != nil {
 				return err
 			}
-			views = append(views, ClientConversation{Local: local, Peer: peer, Thread: thread})
+			views = append(views, ClientConversation{Local: local, Peer: peer, LocalID: localID, PeerID: peerID, Thread: thread})
 		}
 		return nil
 	})
@@ -144,7 +142,7 @@ func (r *Registry) clientIncoming(ctx context.Context, readKey, threadID, id str
 		messages = make([]ClientMessage, 0, len(rows))
 		for _, row := range rows {
 			messages = append(messages, ClientMessage{
-				ThreadID: row.ThreadID, ID: row.ID, From: address(row.Handle, "muse"),
+				ThreadID: row.ThreadID, ID: row.ID, From: address(row.Handle, row.Name),
 				At: time.Unix(0, row.AtNs).UTC(), ReplyTo: row.ReplyTo, Body: row.Body,
 			})
 		}
@@ -159,15 +157,12 @@ func (r *Registry) clientIncoming(ctx context.Context, readKey, threadID, id str
 // Use the same live credential and link checks for the inbox, exact reads
 // and acknowledgements. The caller holds the write transaction throughout.
 func clientIncomingRows(ctx context.Context, q *dbgen.Queries, readKey, threadID, id string) (string, []dbgen.ClientIncomingRow, error) {
-	client, err := q.ActiveAgent(ctx, dbgen.ActiveAgentParams{TokenDigest: tokenDigest(readKey), Scope: "read"})
+	clientID, err := activeClient(ctx, q, readKey, "read")
 	if err != nil {
-		return "", nil, requiredRow(err)
-	}
-	if !clientid.Valid(client.ID) {
-		return "", nil, ErrDenied
+		return "", nil, err
 	}
 	rows, err := q.ClientIncoming(ctx, dbgen.ClientIncomingParams{
-		OwnerID: client.OwnerID, ClientID: client.ID, ThreadID: threadID, MessageID: id,
+		ClientID: clientID, ThreadID: threadID, MessageID: id,
 	})
-	return client.ID, rows, err
+	return clientID, rows, err
 }
