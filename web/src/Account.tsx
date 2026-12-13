@@ -1,7 +1,7 @@
 import { createEffect, createSignal, createUniqueId, onCleanup, Show, type JSX } from "solid-js";
 import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-solid";
 import { createPasskeys, type Intent } from "./passkeys";
-import type { SignedIn } from "./api";
+import { namePattern, type SignedIn } from "./api";
 import { watchSession } from "./workspace";
 import { display } from "./Identity";
 import logo from "./art/messenger.svg";
@@ -10,10 +10,10 @@ import s from "./App.module.css";
 import a from "./Account.module.css";
 
 function Frame(props: { title: string; concealed?: boolean; children: JSX.Element }) {
-  createEffect(() => { document.title = props.title + " · Agent Messenger"; });
+  createEffect(() => { document.title = props.title + " · Relay Park"; });
   return <main class={a.page} classList={{ [s.concealed]: props.concealed }}>
     <div class={a.shell}>
-      <div class={a.brand}><img src={logo} alt="" width={36} height={36} />Agent Messenger</div>
+      <div class={a.brand}><img src={logo} alt="" width={36} height={36} />Relay Park</div>
       <div class={s.panel}>
         <img class={s.banner + " " + a.valley} src={scene} alt="" width={384} height={88} />
         <div class={a.content}>
@@ -37,9 +37,9 @@ export function SessionCheck(props: { error: string; retry: () => void }) {
 
 const titles = { login: "Owner sign in", setup: "Set up a passkey", recover: "Recover account" };
 const hints = {
-  login: "Enter alex or sam to open a local test workspace.",
-  setup: "Use the setup code from the local terminal within 15 minutes of startup. Use a test authenticator.",
-  recover: "Use your saved code and a different authenticator, or one that no longer holds the original passkey.",
+  login: "Enter the owner name your operator set up for this pool. First visit? Choose “Set up a passkey” below.",
+  setup: "Enter your owner name and the setup code from the local terminal. The code expires 15 minutes after startup.",
+  recover: "Use your saved recovery code and an authenticator that doesn’t hold any of your current passkeys.",
 };
 
 export function Account(props: { login: (session: SignedIn) => void; notice: string; check: () => Promise<void> }) {
@@ -102,6 +102,7 @@ export function Account(props: { login: (session: SignedIn) => void; notice: str
           <div class={a.field}>
             <label for={id}>Owner name</label>
             <input id={id} ref={name} name="owner" required autocomplete="username" value={owner()}
+              maxlength={32} pattern={namePattern} title="Start with a lowercase letter. Use up to 32 lowercase letters, digits, underscores or hyphens."
               autocapitalize="none" autocorrect="off" spellcheck={false} aria-describedby={id + "-hint"} />
           </div>
           <Show when={!signingIn()}>
@@ -124,7 +125,7 @@ export function Account(props: { login: (session: SignedIn) => void; notice: str
           </button>
         </form>
       </>}>
-        <p id={id + "-save"}>Save this code offline for <strong>{display(owner())}</strong>. It appears only once and activates after passkey creation succeeds. Losing both means losing access.</p>
+        <p id={id + "-save"}>Save this code offline for <strong>{display(owner())}</strong>. It appears only once and activates after passkey creation succeeds. If you lose every passkey and this code, you’ll lose access.</p>
         <form method="post" action="/api/auth/finish" onSubmit={event => {
           event.preventDefault();
           void flow.register(saved.checked);
@@ -135,7 +136,7 @@ export function Account(props: { login: (session: SignedIn) => void; notice: str
               autocomplete="off" aria-describedby={id + "-save"} onFocus={event => event.currentTarget.select()} />
           </div>
           <Show when={recovering()}>
-            <p>Replacing the passkey signs out all sessions and invalidates the old passkey and code. Copies may remain on devices. Cancel to keep your current access.</p>
+            <p>Recovery signs out all sessions and replaces all previous passkeys and the old recovery code. Copies may remain on devices. Cancel to keep your current access.</p>
           </Show>
           <div class={a.confirm}>
             <input id={id + "-saved"} ref={saved} type="checkbox" name="saved" required autocomplete="off" />

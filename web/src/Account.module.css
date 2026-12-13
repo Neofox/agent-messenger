@@ -6,11 +6,12 @@
 .content, .field { display: grid; grid-template-columns: minmax(0, 1fr); }
 .content { gap: .875rem; }
 .content form { display: flex; flex-direction: column; gap: 1.125rem; margin-block-start: .5rem; }
-.content p { color: var(--muted); line-height: 1.55; }
+.content p { overflow-wrap: anywhere; color: var(--muted); line-height: 1.55; }
 .content button { min-block-size: 3rem; }
 .field { gap: .375rem; }
 .field label { font-weight: 600; }
 .field input, .field textarea { font-size: max(1rem, 16px); min-block-size: 3rem; inline-size: 100%; }
+.field input:user-invalid { border-color: var(--error); }
 .secret { position: relative; }
 .secret input { padding-inline-end: 3.25rem; }
 .secret button { position: absolute; inset: 0 0 0 auto; inline-size: 3rem; color: var(--muted); }
@@ -35,3 +36,16 @@
 .content .failure, .content .notice { border-radius: 9px; padding: .75rem 1rem; }
 .content .failure { background: var(--error-bg); color: var(--error); }
 .content .notice { background: var(--soft); color: var(--violet); }
+
+.passkeys { overflow-wrap: anywhere; }
+.passkeys li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-block-start: 1px solid var(--line);
+  padding-block: .75rem;
+}
+.passkeys li span { display: block; color: var(--muted); font-size: .8125rem; }
+.passkeys li button { min-block-size: 2.75rem; color: var(--error); }
+.passkeys .failure { color: var(--error); }

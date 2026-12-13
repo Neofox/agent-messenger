@@ -123,7 +123,7 @@ func TestContactArguments(t *testing.T) {
 			t.Fatal("accepted invalid contact arguments")
 		}
 	}
-	for _, owner := range []string{"@alex/", "@sam/"} {
+	for _, owner := range []string{"@alex/", "@sam/", "@other/", "@test_owner-2/"} {
 		for _, name := range []string{"muse", "codex", "gemini", "deepseek", "scout", "a", strings.Repeat("a", 32)} {
 			peer := owner + name
 			if !valid("claim", peer) || !valid("start", peer, "one") {
@@ -131,7 +131,7 @@ func TestContactArguments(t *testing.T) {
 			}
 		}
 	}
-	for _, peer := range []string{" @alex/nova", "@Alex/nova", "@other/nova", "@sam/Nova", "@alex/nova/", "@sam/", "@sam/1", "@alex/" + strings.Repeat("a", 33)} {
+	for _, peer := range []string{" @alex/nova", "@Alex/nova", "@-other/nova", "@sam/Nova", "@alex/nova/", "@sam/", "@sam/1", "@alex/" + strings.Repeat("a", 33)} {
 		if valid("claim", peer) || valid("start", peer, "one") {
 			t.Errorf("accepted invalid terminal address %q", peer)
 		}

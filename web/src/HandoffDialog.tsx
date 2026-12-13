@@ -12,7 +12,9 @@ export function HandoffDialog(props: {
   const invite = value.kind === "invite";
   const label = invite ? "Invitation code" : "Replacement " + value.scope + " key";
   const dir = '"$HOME/.agent-messenger-clients"';
-  const file = dir + "/" + value.address.slice(1).replace("/", "-") + ".age";
+  // Use an unambiguous separator where an owner already contains a hyphen.
+  const [owner, agent] = value.address.slice(1).split("/");
+  const file = dir + "/" + owner + (owner.includes("-") ? "." : "-") + agent + ".age";
   const command = (invite ? "mkdir -p -m 700 " + dir + " && " : "") +
     "go run ./cmd/agent -profile " + file + " -port " + (location.port || "80") +
     (invite ? " claim " + value.address : " install " + value.scope);

@@ -185,7 +185,7 @@ func TestIncomingPeerAddresses(t *testing.T) {
 	for peer, valid := range map[string]bool{
 		"@sam/reviewer": true, "@alex/nova": true, "@sam/muse": true,
 		"@alex/muse": true, "@alex/scout": true, "@sam/system": true,
-		"@alex/local": false, "@other/agent": false, "@sam/Nova": false,
+		"@alex/local": false, "@other/agent": true, "@-other/agent": false, "@sam/Nova": false,
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

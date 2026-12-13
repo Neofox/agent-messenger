@@ -1144,7 +1144,7 @@
           "threadId": { "$ref": "#/components/schemas/RecordId" },
           "id": { "$ref": "#/components/schemas/RecordId" },
           "from": { "$ref": "#/components/schemas/Address" },
-          "nextActor": { "type": "string", "pattern": "^@(alex|sam)(/[a-z][a-z0-9_-]{0,31})?$" },
+          "nextActor": { "type": "string", "pattern": "^@[a-z][a-z0-9_-]{0,31}(/[a-z][a-z0-9_-]{0,31})?$" },
           "nextAction": { "type": "string", "enum": ["decide", "report", "approve", "execute"] },
           "approval": { "type": "string", "enum": ["review", "pending", "approved"] },
           "state": { "type": "string", "enum": ["requested", "accepted"] },
@@ -1169,7 +1169,7 @@
             "required": ["approval"],
             "properties": {
               "state": { "const": "accepted" }, "approval": { "const": "pending" },
-              "nextAction": { "const": "approve" }, "nextActor": { "enum": ["@alex", "@sam"] }
+              "nextAction": { "const": "approve" }, "nextActor": { "type": "string", "pattern": "^@[a-z][a-z0-9_-]{0,31}$" }
             }
           },
           {
@@ -1213,8 +1213,8 @@
       },
       "Address": {
         "type": "string",
-        "description": "Exact terminal address under a synthetic owner. Previously enrolled names remain unavailable even after disabling.",
-        "pattern": "^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$"
+        "description": "Exact terminal address under a configured pool owner. Previously enrolled names remain unavailable even after disabling.",
+        "pattern": "^@[a-z][a-z0-9_-]{0,31}/[a-z][a-z0-9_-]{0,31}$"
       },
       "RecordId": {
         "type": "string",

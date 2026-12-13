@@ -16,7 +16,7 @@ const ceremonyLifetime = 5 * time.Minute
 func newVerifier(host string) (*webauthn.WebAuthn, error) {
 	timeout := webauthn.TimeoutConfig{Timeout: ceremonyLifetime, Enforce: true}
 	return webauthn.New(&webauthn.Config{
-		RPID: "localhost", RPDisplayName: "Agent Messenger",
+		RPID: "localhost", RPDisplayName: "Relay Park",
 		RPOrigins:              []string{"http://" + host},
 		AuthenticatorSelection: protocol.AuthenticatorSelection{UserVerification: protocol.VerificationRequired},
 		AttestationPreference:  protocol.PreferNoAttestation,
@@ -35,11 +35,12 @@ func (u passkeyUser) WebAuthnDisplayName() string                { return u.name
 func (u passkeyUser) WebAuthnCredentials() []webauthn.Credential { return u.credentials }
 
 type ceremony struct {
-	flowID  string
-	user    passkeyUser
-	session *webauthn.SessionData
-	update  identity.PasskeyUpdate
-	expires time.Time
+	flowID          string
+	boundID, target string
+	user            passkeyUser
+	session         *webauthn.SessionData
+	update          identity.PasskeyUpdate
+	expires         time.Time
 }
 
 type challenge struct {
@@ -51,16 +52,22 @@ type challenge struct {
 func (f *ceremony) start(verifier *webauthn.WebAuthn, account identity.Account, kind string, timeout int) (challenge, error) {
 	f.user = passkeyUser{id: account.ID, name: account.Handle}
 	f.update = identity.PasskeyUpdate{Handle: account.Handle, Kind: kind, Revision: account.Revision}
-	if account.Revision != 0 {
+	for _, key := range account.Passkeys {
+		if f.target == key.ID {
+			continue
+		}
 		var credential webauthn.Credential
-		if json.Unmarshal(account.CredentialJSON, &credential) != nil || !bytes.Equal(credential.ID, account.CredentialID) ||
+		if json.Unmarshal(key.CredentialJSON, &credential) != nil || !bytes.Equal(credential.ID, key.CredentialID) ||
 			len(credential.PublicKey) == 0 || credential.Authenticator.CloneWarning {
 			return challenge{}, identity.ErrDenied
 		}
-		f.user.credentials = webauthn.Credentials{credential}
+		f.user.credentials = append(f.user.credentials, credential)
 	}
 	switch kind {
-	case "login":
+	case "login", "verify", "remove":
+		if len(f.user.credentials) == 0 || kind == "remove" && len(f.user.credentials) != len(account.Passkeys)-1 {
+			return challenge{}, identity.ErrDenied
+		}
 		options, session, err := verifier.BeginLogin(f.user)
 		if err != nil {
 			return challenge{}, err
@@ -68,7 +75,7 @@ func (f *ceremony) start(verifier *webauthn.WebAuthn, account identity.Account, 
 		options.Response.Timeout = timeout
 		f.session = session
 		return challenge{PublicKey: options.Response}, nil
-	case "setup", "recover":
+	case "setup", "recover", "add":
 		options, session, err := verifier.BeginRegistration(f.user,
 			webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired),
 			webauthn.WithExtensions(webauthn.WithExtensionCredProps()),
@@ -79,6 +86,9 @@ func (f *ceremony) start(verifier *webauthn.WebAuthn, account identity.Account, 
 		}
 		options.Response.Timeout = timeout
 		f.session = session
+		if kind == "add" {
+			return challenge{PublicKey: options.Response}, nil
+		}
 		code, digest := newSecret()
 		f.update.NextRecoveryDigest = digest[:]
 		return challenge{PublicKey: options.Response, RecoveryCode: code}, nil
@@ -94,7 +104,7 @@ func (f *ceremony) verify(verifier *webauthn.WebAuthn, data []byte) error {
 	var err error
 	origin := verifier.Config.RPOrigins[0]
 	switch f.update.Kind {
-	case "setup", "recover":
+	case "setup", "recover", "add":
 		var raw protocol.CredentialCreationResponse
 		if json.Unmarshal(data, &raw, json.RejectUnknownMembers(true)) != nil {
 			return identity.ErrDenied
@@ -107,7 +117,7 @@ func (f *ceremony) verify(verifier *webauthn.WebAuthn, data []byte) error {
 		if err != nil || !bytes.Equal(credential.ID, parsed.RawID) || credential.Extensions.RK != nil && !*credential.Extensions.RK {
 			return identity.ErrDenied
 		}
-	case "login":
+	case "login", "verify", "remove":
 		var raw protocol.CredentialAssertionResponse
 		if json.Unmarshal(data, &raw, json.RejectUnknownMembers(true)) != nil {
 			return identity.ErrDenied

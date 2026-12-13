@@ -57,7 +57,7 @@ nav, nav strong, .row, footer, form, button {
 nav { min-block-size: 4.5rem; gap: .25rem 1.25rem; padding-block: .5rem; }
 nav strong { font-size: 1.125rem; letter-spacing: -.04em; }
 a { color: var(--violet); text-underline-offset: .2em; padding-block: .65rem; }
-#owner { margin-inline-start: auto; font-weight: 600; }
+#owner { margin-inline-start: auto; overflow-wrap: anywhere; font-weight: 600; }
 main { padding-block: 2rem; }
 .row { justify-content: space-between; }
 button {

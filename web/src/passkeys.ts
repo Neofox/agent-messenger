@@ -13,7 +13,7 @@ function expired(registration: boolean) {
 }
 const different = "Use a different authenticator or one that no longer holds the original passkey.";
 
-function guidance(error: unknown, verifying: boolean, registration: boolean) {
+export function guidance(error: unknown, verifying: boolean, registration: boolean) {
   if (error === 428) return "This browser didn’t return the secure localhost cookie. Reload with cookies enabled or open this address in Chromium.";
   if (error === 429) return "Too many requests. Wait five minutes and try again.";
   if (error === 401 || error === 400) {
@@ -33,6 +33,13 @@ function guidance(error: unknown, verifying: boolean, registration: boolean) {
   if (!verifying) return "Couldn’t start the passkey request. Check the local service and try again.";
   return registration ? "Couldn’t confirm the result. Keep your codes safe and reload to check your session."
     : "Couldn’t confirm sign in. Reload to check your session.";
+}
+
+export async function preparePasskeys() {
+  if (!globalThis.isSecureContext || !globalThis.PublicKeyCredential ||
+      !navigator.credentials?.get || !navigator.credentials.create) throw new DOMException("", "NotSupportedError");
+  if (!PublicKeyCredential.parseCreationOptionsFromJSON || !PublicKeyCredential.parseRequestOptionsFromJSON ||
+      !PublicKeyCredential.prototype.toJSON) await import("webauthn-polyfills");
 }
 
 export function createPasskeys(signedIn: (session: SignedIn) => void) {
@@ -81,8 +88,6 @@ export function createPasskeys(signedIn: (session: SignedIn) => void) {
 
   async function begin(kind: Intent, owner: string, code?: string) {
     if (controller) return;
-    if (!globalThis.isSecureContext || !globalThis.PublicKeyCredential ||
-        !navigator.credentials?.get || !navigator.credentials.create) return cancel(unsupported);
     controller = new AbortController();
     const { signal } = controller;
     registration = kind !== "login";
@@ -91,8 +96,7 @@ export function createPasskeys(signedIn: (session: SignedIn) => void) {
     setError("");
     setStep("preparing");
     try {
-      if (!PublicKeyCredential.parseCreationOptionsFromJSON || !PublicKeyCredential.parseRequestOptionsFromJSON ||
-          !PublicKeyCredential.prototype.toJSON) await import("webauthn-polyfills");
+      await preparePasskeys();
       if (signal.aborted) return;
       const body = kind === "login" ? { kind, owner } : { kind, owner, code };
       const started = Date.now();

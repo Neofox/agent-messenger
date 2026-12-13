@@ -47,10 +47,10 @@ type Registry struct {
 
 // Open opens or creates an unmarked registry in the caller's private directory.
 func Open(path string) (*Registry, error) {
-	return openRegistry(path, nil)
+	return openRegistry(path, nil, nil)
 }
 
-func openRegistry(path string, marker *[sha256.Size]byte) (*Registry, error) {
+func openRegistry(path string, marker *[sha256.Size]byte, expected []string) (*Registry, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, errStore
@@ -87,8 +87,11 @@ func openRegistry(path string, marker *[sha256.Size]byte) (*Registry, error) {
 		db.Close()
 		return nil, errStore
 	}
-	if err := prepareRegistry(db, fresh, marker); err != nil {
+	if err := prepareRegistry(db, fresh, marker, expected); err != nil {
 		db.Close()
+		if errors.Is(err, ErrDenied) {
+			return nil, ErrDenied
+		}
 		return nil, errStore
 	}
 	return &Registry{db: db, queries: dbgen.New(db), now: time.Now}, nil
@@ -96,7 +99,7 @@ func openRegistry(path string, marker *[sha256.Size]byte) (*Registry, error) {
 
 // Install the schema only in an empty database. Validate every registry
 // under the write lock before any owner credentials can be rebound.
-func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
+func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte, expected []string) error {
 	ctx := context.Background()
 	tx, err := db.Begin()
 	if err != nil {
@@ -124,8 +127,11 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte) error {
 		return errStore
 	}
 	if marker != nil {
-		actual, err := profileDigest(ctx, q)
-		if err != nil || actual != *marker {
+		actual, err := profileDigest(ctx, q, expected...)
+		if err != nil {
+			return err
+		}
+		if actual != *marker {
 			return errStore
 		}
 	}
@@ -277,12 +283,28 @@ func (r *Registry) appendEvent(ctx context.Context, q *dbgen.Queries, ownerID st
 	})
 }
 
-// Bootstrap creates both owners in one transaction and releases their tokens after commit.
-func (r *Registry) Bootstrap(ctx context.Context, first, second string) ([2]Owner, error) {
-	if first == second || !clientapi.ValidName(first) || !clientapi.ValidName(second) {
-		return [2]Owner{}, ErrDenied
+const MaxOwners = 32
+
+func ValidOwners(handles []string) bool {
+	if len(handles) < 1 || len(handles) > MaxOwners {
+		return false
 	}
-	var owners [2]Owner
+	seen := make(map[string]bool, len(handles))
+	for _, handle := range handles {
+		if !clientapi.ValidName(handle) || seen[handle] {
+			return false
+		}
+		seen[handle] = true
+	}
+	return true
+}
+
+// Bootstrap creates all owners in one transaction and releases their tokens after commit.
+func (r *Registry) Bootstrap(ctx context.Context, handles ...string) ([]Owner, error) {
+	if !ValidOwners(handles) {
+		return nil, ErrDenied
+	}
+	owners := make([]Owner, len(handles))
 	err := r.write(ctx, func(q *dbgen.Queries) error {
 		n, err := q.CountOwners(ctx)
 		if err != nil {
@@ -291,7 +313,7 @@ func (r *Registry) Bootstrap(ctx context.Context, first, second string) ([2]Owne
 		if n != 0 {
 			return ErrDenied
 		}
-		for i, handle := range [2]string{first, second} {
+		for i, handle := range handles {
 			owner := Owner{ID: newID(), Handle: handle, Token: newToken()}
 			if err := q.CreateOwner(ctx, dbgen.CreateOwnerParams{
 				ID: owner.ID, Handle: handle, TokenDigest: tokenDigest(owner.Token),
@@ -306,7 +328,7 @@ func (r *Registry) Bootstrap(ctx context.Context, first, second string) ([2]Owne
 		return nil
 	})
 	if err != nil {
-		return [2]Owner{}, err
+		return nil, err
 	}
 	return owners, nil
 }

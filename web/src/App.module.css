@@ -133,8 +133,9 @@ button:disabled, button[aria-disabled=true] { opacity: .58; cursor: default; }
 .initial, .avatar, .scopeIcon { display: grid; place-items: center; flex: none; }
 .initial { width: max(32px, 1.8em); aspect-ratio: 1; border-radius: 50%; background: var(--soft); color: var(--violet); font-weight: 650; }
 .initial::before { content: attr(data-letter); }
-.account { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
-.account button { margin-inline-start: 6px; color: var(--violet); min-height: 40px; padding-inline: 8px; }
+.account { display: flex; max-inline-size: 100%; flex-wrap: wrap; overflow-wrap: anywhere; align-items: center; gap: 8px; margin-inline-start: auto; }
+.account strong { max-inline-size: min(16ch, 100%); }
+.account button { color: var(--violet); min-height: 40px; padding-inline: 8px; }
 .disclosure { position: relative; }
 .trigger { min-height: 36px; padding: 3px 6px; gap: 9px; }
 .trigger svg, .iconButton, .chevron { color: var(--muted); }

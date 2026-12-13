@@ -130,7 +130,7 @@ async function load(choice, background = false) {
     if (!session) {
       const account = await request("/api/session");
       if (current !== generation) return;
-      if (account.mode !== "accounts" || !["alex", "sam"].includes(account.owner) ||
+      if (account.mode !== "accounts" || typeof account.owner !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(account.owner) ||
           typeof account.sessionId !== "string" || !account.sessionId.trim()) {
         status.textContent = "Sign in with your passkey on the dashboard, then return here and refresh.";
         return;

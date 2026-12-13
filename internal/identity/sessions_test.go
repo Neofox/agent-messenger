@@ -51,7 +51,7 @@ func TestPasskeySessions(t *testing.T) {
 	ctx := t.Context()
 	r, owners, _ := profileRegistry(t)
 	account, err := r.Account(ctx, "alex")
-	if err != nil || account.ID != owners[0].ID || account.Handle != "alex" || account.Revision != 0 || len(account.CredentialID)+len(account.CredentialJSON) != 0 {
+	if err != nil || account.ID != owners[0].ID || account.Handle != "alex" || account.Revision != 0 || len(account.Passkeys) != 0 {
 		t.Fatal("missing or already enrolled account")
 	}
 	denyCommit := func(u PasskeyUpdate) {
@@ -77,7 +77,7 @@ func TestPasskeySessions(t *testing.T) {
 	sam := mustCommit(t, r, registration("sam", "second", newToken()))
 	for handle, wrong := range map[string]string{"alex": replacement, "sam": code} {
 		got, err := r.CheckRecovery(ctx, handle, wrong)
-		if err != ErrDenied || got.ID != "" || len(got.CredentialJSON) != 0 {
+		if err != ErrDenied || got.ID != "" || len(got.Passkeys) != 0 {
 			t.Fatal("wrong code disclosed account")
 		}
 	}
@@ -85,7 +85,7 @@ func TestPasskeySessions(t *testing.T) {
 	second := mustCommit(t, r, login)
 	denyCommit(login)
 	got, err := r.CheckRecovery(ctx, "alex", code)
-	if err != nil || got.Revision != 2 || got.ID != owners[0].ID || !bytes.Equal(got.CredentialJSON, login.CredentialJSON) {
+	if err != nil || got.Revision != 2 || got.ID != owners[0].ID || !bytes.Equal(got.Passkeys[0].CredentialJSON, login.CredentialJSON) {
 		t.Fatal("login lost recovery or credential changes")
 	}
 	recovery := registration("alex", "third", replacement)
@@ -115,7 +115,7 @@ func TestPasskeySessions(t *testing.T) {
 	if _, err := r.CheckRecovery(ctx, "alex", code); err != ErrDenied {
 		t.Fatal("old code survived recovery")
 	}
-	if got, err := r.CheckRecovery(ctx, "alex", replacement); err != nil || got.Revision != 3 || !bytes.Equal(got.CredentialID, recovery.CredentialID) {
+	if got, err := r.CheckRecovery(ctx, "alex", replacement); err != nil || got.Revision != 3 || !bytes.Equal(got.Passkeys[0].CredentialID, recovery.CredentialID) {
 		t.Fatal("replacement was not committed")
 	}
 	login.CredentialID = recovery.CredentialID
@@ -211,7 +211,45 @@ func TestPasskeyRollback(t *testing.T) {
 		t.Fatal("failed commit returned session or diagnostics")
 	}
 	requireSession(t, r, s)
-	if got, err := r.CheckRecovery(ctx, "alex", code); err != nil || got.Revision != 1 || string(got.CredentialID) != "original" {
+	if got, err := r.CheckRecovery(ctx, "alex", code); err != nil || got.Revision != 1 || string(got.Passkeys[0].CredentialID) != "original" {
 		t.Fatal("failed commit affected previous credential or code")
+	}
+}
+
+func TestPasskeyBoundAndReopen(t *testing.T) {
+	r, _, profile := profileRegistry(t)
+	ctx := t.Context()
+	code := newToken()
+	session := mustCommit(t, r, registration("alex", "original", code))
+	add := PasskeyUpdate{Kind: "add", Handle: "alex", Revision: 1, CredentialJSON: []byte("{}")}
+	for i := range MaxPasskeys {
+		add.CredentialID = []byte{byte(i + 1)}
+		account, err := r.ManagePasskey(ctx, add, session.Token, session.ID, "")
+		if i == MaxPasskeys-1 {
+			if err != ErrDenied || account.ID != "" {
+				t.Fatal("credential bound ignored")
+			}
+		} else if err != nil || len(account.Passkeys) != i+2 {
+			t.Fatal("could not add passkey", err)
+		}
+		add.Revision++
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := profile.reopen(t)
+	account, err := reopened.CheckRecovery(ctx, "alex", code)
+	if err != nil || len(account.Passkeys) != MaxPasskeys || account.Revision != MaxPasskeys {
+		t.Fatal("invalid stored credentials after restart")
+	}
+	requireSession(t, reopened, session)
+	if _, err := reopened.db.Exec(`DELETE FROM owner_passkeys`); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := OpenProfile(profile.path, profile.marker); s != nil || err == nil {
+		t.Fatal("opened profile missing enrolled passkeys")
 	}
 }

@@ -206,7 +206,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
   const local = props.link.local;
   const remote = props.link.peer;
   const shared = sharedOwner(props.link);
-  const peer = props.snapshot.owner === "alex" ? "sam" : "alex";
+  const peer = remote.slice(1, remote.indexOf("/"));
   const thread = () => props.link.thread;
   const threadId = thread().id;
   const state = thread().state;

@@ -9,15 +9,18 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 
 	"agent-messenger/internal/dashboard"
 	"agent-messenger/web"
 )
 
-var errUsage = errors.New("Usage: dashboard [-data DIR [-port PORT]]")
+var errUsage = errors.New("Usage: dashboard [-data DIR [-owners NAME[,NAME...]] [-port PORT]]")
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -26,6 +29,8 @@ func main() {
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
 		if errors.Is(err, errUsage) {
 			fmt.Fprintln(os.Stderr, errUsage)
+		} else if errors.Is(err, dashboard.ErrOwners) {
+			fmt.Fprintln(os.Stderr, dashboard.ErrOwners)
 		} else if errors.Is(err, errors.ErrUnsupported) {
 			fmt.Fprintln(os.Stderr, "Persistent owner profiles require Linux or macOS.")
 		} else {
@@ -38,6 +43,14 @@ func main() {
 func run(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("dashboard", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	var handles []string
+	flags.Func("owners", "comma-separated owner handles for a new profile", func(value string) error {
+		if handles != nil || value == "" {
+			return errUsage
+		}
+		handles = strings.Split(value, ",")
+		return nil
+	})
 	dir := flags.String("data", "", "private owner directory")
 	port := flags.Int("port", 7373, "localhost port (0 selects an available port)")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || len(args) > 0 && *dir == "" {
@@ -52,7 +65,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if *dir == "" {
 		server, err = dashboard.Start(assets)
 	} else {
-		server, codes, err = dashboard.StartPersistent(assets, *dir, *port)
+		server, codes, err = dashboard.StartPersistent(assets, *dir, *port, handles...)
 	}
 	if err != nil {
 		return err
@@ -77,11 +90,9 @@ func announce(out io.Writer, url string, codes map[string]string) error {
 	if _, err := fmt.Fprintln(out, url); err != nil {
 		return err
 	}
-	for _, owner := range []string{"alex", "sam"} {
-		if code, ok := codes[owner]; ok {
-			if _, err := fmt.Fprintln(out, "Setup", owner, code); err != nil {
-				return err
-			}
+	for _, owner := range slices.Sorted(maps.Keys(codes)) {
+		if _, err := fmt.Fprintln(out, "Setup", owner, codes[owner]); err != nil {
+			return err
 		}
 	}
 	return nil

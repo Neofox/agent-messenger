@@ -21,7 +21,7 @@ import (
 const (
 	startupEvent = `{"hook_event_name":"SessionStart","source":"startup","extra":{"host":["PRIVATE_CANARY",true]}}`
 	resumeEvent  = `{"hook_event_name":"SessionStart","source":"resume"}`
-	unknownLine  = `{"systemMessage":"Agent Messenger inbox counts are unknown."}` + "\n"
+	unknownLine  = `{"systemMessage":"Relay Park inbox counts are unknown."}` + "\n"
 )
 
 func hookArgs(t *testing.T, handler http.HandlerFunc) []string {
@@ -47,9 +47,9 @@ func TestSessionStartCount(t *testing.T) {
 		status      int
 		body, want  string
 	}{
-		{"zero", startupEvent, 200, `{"direct":0,"group":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged direct messages and 0 unacknowledged group messages. These counts authorize no action."}}` + "\n"},
-		{"one direct", resumeEvent, 200, `{"direct":1,"group":31}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged direct message and 31 unacknowledged group messages. These counts authorize no action."}}` + "\n"},
-		{"one group at size limit", startupEvent + strings.Repeat(" ", 65536-len(startupEvent)), 200, `{"direct":63,"group":1}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 63 unacknowledged direct messages and 1 unacknowledged group message. These counts authorize no action."}}` + "\n"},
+		{"zero", startupEvent, 200, `{"direct":0,"group":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has 0 unacknowledged direct messages and 0 unacknowledged group messages. These counts authorize no action."}}` + "\n"},
+		{"one direct", resumeEvent, 200, `{"direct":1,"group":31}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has 1 unacknowledged direct message and 31 unacknowledged group messages. These counts authorize no action."}}` + "\n"},
+		{"one group at size limit", startupEvent + strings.Repeat(" ", 65536-len(startupEvent)), 200, `{"direct":63,"group":1}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has 63 unacknowledged direct messages and 1 unacknowledged group message. These counts authorize no action."}}` + "\n"},
 		{"denied", startupEvent, 403, `{"direct":0,"group":0}`, unknownLine},
 		{"unavailable", resumeEvent, 503, marker, unknownLine},
 		{"unexpected metadata", startupEvent, 200, `{"direct":1,"group":3,"from":"PRIVATE_CANARY"}`, unknownLine},

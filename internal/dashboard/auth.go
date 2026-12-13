@@ -39,7 +39,7 @@ func newSecret() (string, [sha256.Size]byte) {
 	return value, sha256.Sum256([]byte(value))
 }
 
-func newAccounts(registry *identity.Registry, host string) (*accounts, map[string]string, error) {
+func newAccounts(service *Service, host string) (*accounts, map[string]string, error) {
 	port, ok := strings.CutPrefix(host, "localhost:")
 	n, err := strconv.Atoi(port)
 	if !ok || err != nil || n < 1 || n == 80 || n > 65535 || strconv.Itoa(n) != port {
@@ -50,14 +50,14 @@ func newAccounts(registry *identity.Registry, host string) (*accounts, map[strin
 		return nil, nil, err
 	}
 	a := &accounts{
-		registry: registry, verifier: verifier, port: port, now: time.Now,
+		registry: service.registry, verifier: verifier, port: port, now: time.Now,
 		setup:        make(map[string][sha256.Size]byte),
 		setupExpires: time.Now().Add(15 * time.Minute),
 		flows:        make(map[[sha256.Size]byte]*ceremony),
 	}
 	codes := make(map[string]string)
-	for _, owner := range []string{"alex", "sam"} {
-		account, err := registry.Account(context.Background(), owner)
+	for owner := range service.tokens {
+		account, err := a.registry.Account(context.Background(), owner)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -98,11 +98,6 @@ func (a *accounts) begin(ctx context.Context, req beginRequest) (challenge, stri
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
-	for id, f := range a.flows {
-		if !now.Before(f.expires) {
-			delete(a.flows, id)
-		}
-	}
 	if !now.Before(a.setupExpires) {
 		clear(a.setup)
 	}
@@ -136,6 +131,18 @@ func (a *accounts) begin(ctx context.Context, req beginRequest) (challenge, stri
 	if (req.Kind == "setup") != (account.Revision == 0) {
 		return challenge{}, "", http.StatusUnauthorized
 	}
+	return a.issue(f, account, req.Kind)
+}
+
+// Caller holds mu. Setup, recovery, login and management share a single
+// bounded pool of expiring, one-use challenges.
+func (a *accounts) issue(f *ceremony, account identity.Account, kind string) (challenge, string, int) {
+	now := a.now()
+	for id, pending := range a.flows {
+		if !now.Before(pending.expires) {
+			delete(a.flows, id)
+		}
+	}
 	if len(a.flows) >= 128 {
 		return challenge{}, "", http.StatusTooManyRequests
 	}
@@ -143,7 +150,7 @@ func (a *accounts) begin(ctx context.Context, req beginRequest) (challenge, stri
 	if timeout <= 0 {
 		return challenge{}, "", http.StatusUnauthorized
 	}
-	options, err := f.start(a.verifier, account, req.Kind, timeout)
+	options, err := f.start(a.verifier, account, kind, timeout)
 	if err != nil {
 		return challenge{}, "", authStatus(err)
 	}
@@ -247,6 +254,18 @@ func (a *accounts) session(w http.ResponseWriter, r *http.Request) {
 
 func (a *accounts) auth(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
+	case "/api/auth/passkeys":
+		data, status := readJSON(w, r, 4<<10)
+		if status != 0 {
+			w.WriteHeader(status)
+			return
+		}
+		var req manageRequest
+		if json.Unmarshal(data, &req, json.RejectUnknownMembers(true), nonEmptyStrings) != nil || (req.Kind == "remove") != (req.Target != "") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		a.manage(r, req, nil).write(a, w)
 	case "/api/auth/begin":
 		if a.cookie(r, "check") != "1" {
 			w.WriteHeader(http.StatusPreconditionRequired)
@@ -290,6 +309,10 @@ func (a *accounts) auth(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := f.verify(a.verifier, data); err != nil {
 			w.WriteHeader(authStatus(err))
+			return
+		}
+		if f.boundID != "" {
+			a.manage(r, manageRequest{}, f).write(a, w)
 			return
 		}
 		s, err := a.commit(r.Context(), f)

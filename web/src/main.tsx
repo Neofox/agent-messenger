@@ -1,6 +1,7 @@
 import { batch, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { render } from "solid-js/web";
 import { ArrowLeft, Bot, Check, ChevronDown, History, LogOut, MessageCircle, Plus, RefreshCw, Users } from "lucide-solid";
+import { PasskeyDialog } from "./PasskeyDialog";
 import { Account, SessionCheck } from "./Account";
 import { attention, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, initialOwner, watchSession, type SessionBinding } from "./workspace";
 import type { Action, Agent, Handoff, Owner, Snapshot } from "./api";
@@ -43,6 +44,7 @@ function Dashboard(props: {
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal("");
   const [drill, setDrill] = createSignal(false);
+  const [manageKeys, setManageKeys] = createSignal(false);
   const [dialog, setDialog] = createSignal<{ before: Snapshot; decision: Decision }>();
   const [message, setMessage] = createStatus();
   const [handoff, setHandoff] = createSignal<Handoff>();
@@ -80,7 +82,7 @@ function Dashboard(props: {
   });
 
   createEffect(() => {
-    document.title = `${page()} · ${display(app.owner())} · Agent Messenger`;
+    document.title = `${page()} · ${display(app.owner())} · Relay Park`;
   });
 
   // A resume read may supersede a dialog while its replacement is still hidden.
@@ -273,7 +275,7 @@ function Dashboard(props: {
     }}>Skip to content</a>
     <header class={s.top}>
       <div class={s.container}>
-        <div class={s.brand}><img src={logo} alt="" width={35} height={35} />Agent Messenger</div>
+        <div class={s.brand}><img src={logo} alt="" width={35} height={35} />Relay Park</div>
         <nav aria-label="Workspace" classList={{ [s.persistent]: !!account }}>
           <button aria-current={page() === "Agents" ? "page" : undefined} onClick={() => navigate("Agents")}>
             <Bot size={18} />Agents
@@ -318,11 +320,19 @@ function Dashboard(props: {
           {active => <div class={s.account}>
             <span class={s.initial} aria-hidden="true" data-letter={app.owner().charAt(0).toUpperCase()} />
             <strong>{display(app.owner())}</strong>
+            <button type="button" aria-haspopup="dialog" onClick={event => {
+              event.currentTarget.focus({ preventScroll: true });
+              setManageKeys(true);
+            }}>Passkeys</button>
             <button type="button" onClick={() => active().logout(app.pendingChange())}><LogOut size={16} />Sign out</button>
           </div>}
         </Show>
       </div>
     </header>
+    <Show when={manageKeys() && account}>
+      {binding => <PasskeyDialog sessionId={binding().sessionId} owner={app.owner()}
+        check={() => binding().check(app.pendingChange)} close={() => setManageKeys(false)} />}
+    </Show>
     <main ref={content} class={s.container} id="content" tabIndex={-1} data-profile={drill() && !!agent()}>
       <div class={s.toolbar}>
         <h1 tabIndex={-1}>{page()}</h1>

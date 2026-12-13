@@ -132,7 +132,7 @@ func TestSessionUnlock(t *testing.T) {
 	for _, bad := range []struct {
 		addr string
 		port int
-	}{{"@other/muse", port}, {p.Address, 80}, {p.Address, 0}, {p.Address, 65536}} {
+	}{{"@other./muse", port}, {p.Address, 80}, {p.Address, 0}, {p.Address, 65536}} {
 		path, _ := sessionProfile(t, bad.addr, bad.port)
 		if got, err := OpenSession(path, bad.addr, bad.port, passPipe(t, sessionPass)); err == nil || got != nil {
 			t.Fatal("loaded invalid profile")

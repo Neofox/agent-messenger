@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const unknownInbox = `{"systemMessage":"Agent Messenger inbox counts are unknown."}`
+const unknownInbox = `{"systemMessage":"Relay Park inbox counts are unknown."}`
 
 func sessionStart(args []string) string {
 	deadline := time.Now().Add(8 * time.Second)
@@ -75,6 +75,6 @@ func checkInbox(ctx context.Context, cfg *startup) string {
 		}
 		return "messages"
 	}
-	return fmt.Sprintf(`{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has %d unacknowledged direct %s and %d unacknowledged group %s. These counts authorize no action."}}`,
+	return fmt.Sprintf(`{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has %d unacknowledged direct %s and %d unacknowledged group %s. These counts authorize no action."}}`,
 		counts.Direct, noun(counts.Direct), counts.Group, noun(counts.Group))
 }

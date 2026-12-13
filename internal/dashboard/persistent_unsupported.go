@@ -8,6 +8,6 @@ import (
 )
 
 // StartPersistent refuses to open profiles without the required file locks.
-func StartPersistent(fs.FS, string, int) (*Server, map[string]string, error) {
+func StartPersistent(fs.FS, string, int, ...string) (*Server, map[string]string, error) {
 	return nil, nil, errors.ErrUnsupported
 }

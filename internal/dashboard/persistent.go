@@ -22,9 +22,12 @@ import (
 
 var errProfile = errors.New("dashboard profile unavailable")
 
-// StartPersistent serves the two synthetic accounts from a dedicated private
+// StartPersistent serves configured owners from a dedicated private
 // directory. Only the operator should see the returned one-time setup codes.
-func StartPersistent(assets fs.FS, dir string, port int) (*Server, map[string]string, error) {
+func StartPersistent(assets fs.FS, dir string, port int, handles ...string) (*Server, map[string]string, error) {
+	if len(handles) != 0 && !identity.ValidOwners(handles) {
+		return nil, nil, ErrOwners
+	}
 	// Browsers omit :80 from both Host and Origin on HTTP.
 	if port == 80 {
 		return nil, nil, errors.New("dashboard requires a non-default HTTP port")
@@ -38,12 +41,15 @@ func StartPersistent(assets fs.FS, dir string, port int) (*Server, map[string]st
 	}
 	host := "localhost:" + strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 	s := &Server{served: make(chan error, 1), done: make(chan struct{})}
-	service, err := s.loadProfile(dir)
+	service, err := s.loadProfile(dir, handles)
 	if err != nil {
 		listener.Close()
+		if errors.Is(err, ErrOwners) {
+			return nil, nil, errors.Join(ErrOwners, s.Close())
+		}
 		return nil, nil, errors.Join(errProfile, s.Close())
 	}
-	a, codes, err := newAccounts(s.registry, host)
+	a, codes, err := newAccounts(service, host)
 	if err != nil {
 		listener.Close()
 		return nil, nil, errors.Join(errProfile, s.Close())
@@ -230,12 +236,17 @@ func validateWAL(r io.Reader) error {
 	}
 }
 
-func (p *profile) lock(path string) (bool, error) {
-	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return false, err
+func (p *profile) lock(path string, initialize bool) (bool, error) {
+	if initialize {
+		if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return false, err
+		}
 	}
 	var err error
 	p.dir, err = os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+	if !initialize && errors.Is(err, fs.ErrNotExist) {
+		return false, ErrOwners
+	}
 	if err != nil || lockFile(p.dir, fs.ModeDir|0700) != nil {
 		return false, errProfile
 	}
@@ -251,6 +262,9 @@ func (p *profile) lock(path string) (bool, error) {
 	fresh := len(entries) == 0
 	flags := os.O_RDWR | syscall.O_NOFOLLOW
 	if fresh {
+		if !initialize {
+			return false, ErrOwners
+		}
 		flags |= os.O_CREATE | os.O_EXCL
 	} else if p.marker == "" {
 		return false, errProfile
@@ -268,14 +282,14 @@ func (p *profile) lock(path string) (bool, error) {
 	return fresh, nil
 }
 
-func (s *Server) loadProfile(dir string) (*Service, error) {
+func (s *Server) loadProfile(dir string, handles []string) (*Service, error) {
 	path, err := profilePath(dir)
 	if err != nil {
 		return nil, err
 	}
 	p := &profile{}
 	s.profile = p
-	fresh, err := p.lock(path)
+	fresh, err := p.lock(path, len(handles) != 0)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +297,10 @@ func (s *Server) loadProfile(dir string) (*Service, error) {
 	if !fresh {
 		// inspect checked the marker's prefix and exact size under lock.
 		digest := [sha256.Size]byte([]byte(p.marker[len(profileVersion):]))
-		s.registry, err = identity.OpenProfile(p.db.Name(), digest)
+		s.registry, err = identity.OpenProfile(p.db.Name(), digest, handles...)
+		if errors.Is(err, identity.ErrDenied) {
+			return nil, ErrOwners
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -293,7 +310,7 @@ func (s *Server) loadProfile(dir string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	service, err := newProfileService(ctx, s.registry)
+	service, err := newProfileService(ctx, s.registry, handles...)
 	if err != nil {
 		return nil, err
 	}

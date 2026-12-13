@@ -110,7 +110,7 @@ func (h handler) api(w http.ResponseWriter, r *http.Request) {
 			h.accounts.session(w, r)
 		}
 		return
-	case "/api/auth/begin", "/api/auth/finish", "/api/auth/logout":
+	case "/api/auth/begin", "/api/auth/finish", "/api/auth/logout", "/api/auth/passkeys":
 		if h.accounts == nil {
 			w.WriteHeader(http.StatusNotFound)
 			return

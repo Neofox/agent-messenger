@@ -262,10 +262,10 @@ func restartMCPDashboard(t *testing.T, s *Server, dbDir, port string) *Server {
 
 func TestMCPProcess(t *testing.T) {
 	const (
-		empty   = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged direct messages and 0 unacknowledged group messages. These counts authorize no action."}}`
-		one     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged direct message and 0 unacknowledged group messages. These counts authorize no action."}}`
-		two     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 2 unacknowledged direct messages and 0 unacknowledged group messages. These counts authorize no action."}}`
-		unknown = `{"systemMessage":"Agent Messenger inbox counts are unknown."}`
+		empty   = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has 0 unacknowledged direct messages and 0 unacknowledged group messages. These counts authorize no action."}}`
+		one     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has 1 unacknowledged direct message and 0 unacknowledged group messages. These counts authorize no action."}}`
+		two     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has 2 unacknowledged direct messages and 0 unacknowledged group messages. These counts authorize no action."}}`
+		unknown = `{"systemMessage":"Relay Park inbox counts are unknown."}`
 	)
 
 	ctx, s, dbDir, enroll := prepareMCPProcess(t)
@@ -488,7 +488,7 @@ func TestMCPProcessInboxPages(t *testing.T) {
 	for i := 1; i <= 25; i++ {
 		last = sender.call("send", mcpArgs{"threadId": link.ThreadID, "key": strconv.Itoa(i), "body": "synthetic follow-up"}).ID
 	}
-	iris.checkInbox(t, ctx, "startup", `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 26 unacknowledged direct messages and 0 unacknowledged group messages. These counts authorize no action."}}`)
+	iris.checkInbox(t, ctx, "startup", `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has 26 unacknowledged direct messages and 0 unacknowledged group messages. These counts authorize no action."}}`)
 	reader := iris.launch(t, ctx, "")
 	notice := sender.call("inbox", mcpArgs{"view": "system"})
 	if len(notice.Items) != 1 || notice.Items[0].Peer != iris.address || notice.Items[0].Kind != "contact_approved" ||
@@ -705,7 +705,7 @@ func TestMCPProcessGroups(t *testing.T) {
 	first := sender.call("group-send", post).ID
 	target := mcpArgs{"groupId": id, "id": first}
 	// The session hook must not report group deliveries as direct mail.
-	iris.checkInbox(t, ctx, "startup", `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged direct messages and 1 unacknowledged group message. These counts authorize no action."}}`)
+	iris.checkInbox(t, ctx, "startup", `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has 0 unacknowledged direct messages and 1 unacknowledged group message. These counts authorize no action."}}`)
 	if counts := reader.call("counts", mcpArgs{}); counts.Direct != 0 || counts.Group != 1 {
 		t.Fatal("wrong count summary for first group post")
 	}
@@ -733,7 +733,7 @@ func TestMCPProcessGroups(t *testing.T) {
 	if got := joiner.call("group-history", group); len(got.Items) != 1 || got.Items[0].ID != second || joiner.list("groups", 1)[0].Unread != 0 {
 		t.Fatal("restart lost join or read position")
 	}
-	iris.checkInbox(t, ctx, "resume", `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged direct messages and 2 unacknowledged group messages. These counts authorize no action."}}`)
+	iris.checkInbox(t, ctx, "resume", `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Relay Park has 0 unacknowledged direct messages and 2 unacknowledged group messages. These counts authorize no action."}}`)
 	var page mcpResult
 	if json.Unmarshal(iris.transfer(t, ctx, "", "group-inbox", id), &page) != nil || !reflect.DeepEqual(page, reader.call("group-inbox", group)) || len(page.Items) != 2 || page.Items[0].ID != first {
 		t.Fatal("inconsistent inbox after restart")

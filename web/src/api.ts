@@ -1,4 +1,4 @@
-export type Owner = "alex" | "sam";
+export type Owner = string;
 export type Scope = "read" | "send" | "listen";
 export type Agent = {
   id: string;
@@ -155,7 +155,7 @@ export function parseSession(value: Session): Session {
   if (value?.mode === "demo" && Object.keys(value).length === 1) return value;
   if (value?.mode === "accounts" &&
       ((value.owner === "" && value.sessionId === "") ||
-      ((value.owner === "alex" || value.owner === "sam") && typeof value.sessionId === "string" && value.sessionId.trim()))) {
+      (typeof value.owner === "string" && validName.test(value.owner) && typeof value.sessionId === "string" && value.sessionId.trim()))) {
     return value;
   }
   throw new Error("Invalid session");
@@ -220,7 +220,7 @@ function validThread(thread: Thread, local: string, peer: string, persistent: bo
   return !!id && !!note && ["proposed", "incoming", "outgoing"].includes(state);
 }
 
-const agentAddress = new RegExp("^@(alex|sam)/" + namePattern + "$");
+const agentAddress = new RegExp("^@" + namePattern + "/" + namePattern + "$");
 
 export function sharedOwner(link: ClientConversation) {
   return link.local.split("/")[0] === link.peer.split("/")[0];
@@ -340,7 +340,7 @@ function validConversations(snapshot: Snapshot, persistent: boolean) {
   return validGroups(snapshot.groups, agents, projects) && clients.every(link => {
     const { local, peer, thread } = link;
     const project = projects.get(local);
-    if (!project || !agentAddress.test(peer) || local === peer ||
+    if (!project || typeof peer !== "string" || !agentAddress.test(peer) || local === peer ||
         !validThread(thread, local, peer, persistent) || !thread.id || threadIds.has(thread.id)) return false;
     threadIds.add(thread.id);
     if (project !== "household" && thread.state === "active") {
@@ -353,6 +353,7 @@ function validConversations(snapshot: Snapshot, persistent: boolean) {
 }
 
 export async function request(owner: Owner, action?: Action & { version: number }, sessionId?: string) {
+  if (typeof owner !== "string" || !validName.test(owner)) throw new Error("Invalid owner handle");
   const { handoff, ...snapshot }: Snapshot & { handoff?: Handoff } =
     await json("/api/owners/" + owner + (action ? "/actions" : ""), action, { sessionId });
   if (snapshot.owner !== owner || !Number.isInteger(snapshot.version) ||
