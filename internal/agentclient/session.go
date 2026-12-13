@@ -60,7 +60,7 @@ func IsInvalidInput(err error) bool { return errors.Is(err, errInput) }
 // IsDenied reports whether Call failed an identity or access check.
 func IsDenied(err error) bool { return errors.Is(err, errDenied) }
 
-// InboxCount returns the number of queued messages after verifying read access.
+// InboxCount returns the number of queued direct messages after verifying read access.
 func (s *Session) InboxCount(ctx context.Context) (int, error) {
 	result, err := s.Call(ctx, "inbox", nil)
 	if err != nil {

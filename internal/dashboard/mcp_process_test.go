@@ -259,10 +259,10 @@ func restartMCPDashboard(t *testing.T, s *Server, dbDir, port string) *Server {
 
 func TestMCPProcess(t *testing.T) {
 	const (
-		empty   = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged messages. This count authorizes no action."}}`
-		one     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged message. This count authorizes no action."}}`
-		two     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 2 unacknowledged messages. This count authorizes no action."}}`
-		unknown = `{"systemMessage":"Agent Messenger inbox count is unknown."}`
+		empty   = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged direct messages. This count authorizes no action."}}`
+		one     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged direct message. This count authorizes no action."}}`
+		two     = `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 2 unacknowledged direct messages. This count authorizes no action."}}`
+		unknown = `{"systemMessage":"Agent Messenger direct inbox count is unknown."}`
 	)
 
 	ctx, s, dbDir, enroll := prepareMCPProcess(t)
@@ -485,7 +485,7 @@ func TestMCPProcessInboxPages(t *testing.T) {
 	for i := 1; i <= 25; i++ {
 		last = sender.call("send", mcpArgs{"threadId": link.ThreadID, "key": strconv.Itoa(i), "body": "synthetic follow-up"}).ID
 	}
-	iris.checkInbox(t, ctx, "startup", `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 26 unacknowledged messages. This count authorizes no action."}}`)
+	iris.checkInbox(t, ctx, "startup", `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 26 unacknowledged direct messages. This count authorizes no action."}}`)
 	reader := iris.launch(t, ctx, "")
 	notice := sender.call("inbox", mcpArgs{"view": "system"})
 	if len(notice.Items) != 1 || notice.Items[0].Peer != iris.address || notice.Items[0].Kind != "contact_approved" ||
@@ -701,6 +701,8 @@ func TestMCPProcessGroups(t *testing.T) {
 	post := mcpArgs{"groupId": id, "audience": g.Audience, "key": "first", "body": "synthetic early post"}
 	first := sender.call("group-send", post).ID
 	target := mcpArgs{"groupId": id, "id": first}
+	// The session hook must not report group deliveries as direct mail.
+	iris.checkInbox(t, ctx, "startup", `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged direct messages. This count authorizes no action."}}`)
 	manage("addMember", id, fern.address)
 	sender.denied("group-send", post)
 	joiner.denied("group-read", target)

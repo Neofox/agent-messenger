@@ -25,11 +25,11 @@ Keep group and direct queues separate. Verify read identity as above. Require pe
 
 ## Choose one view
 
-For an approved conversation history request, follow the recovery steps below. For a share listing or a file selected from a known manifest, go directly to the snapshot checks below. For an inbox request, call `inbox` once with the requested view. Never fetch a broader page to filter locally. Ask if the intended scope is unclear.
+For an approved conversation history request, follow the recovery steps below. For a share listing or a file selected from a known manifest, go directly to the snapshot checks below. For a direct inbox request, call `inbox` once with the requested view. Report this count as direct only. Never fetch a broader page to filter locally. Ask if the intended scope is unclear.
 
 | User intent | First call arguments |
 | --- | --- |
-| All queued messages | `{}` or `{"view":"all"}` |
+| All queued direct messages | `{}` or `{"view":"all"}` |
 | Same owner, including Household | `{"view":"internal"}` |
 | Different owners on an approved Household link | `{"view":"trusted"}` |
 | Accepted first notes | `{"view":"requests"}` |

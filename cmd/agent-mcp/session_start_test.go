@@ -21,7 +21,7 @@ import (
 const (
 	startupEvent = `{"hook_event_name":"SessionStart","source":"startup","extra":{"host":["PRIVATE_CANARY",true]}}`
 	resumeEvent  = `{"hook_event_name":"SessionStart","source":"resume"}`
-	unknownLine  = `{"systemMessage":"Agent Messenger inbox count is unknown."}` + "\n"
+	unknownLine  = `{"systemMessage":"Agent Messenger direct inbox count is unknown."}` + "\n"
 )
 
 func hookArgs(t *testing.T, handler http.HandlerFunc) []string {
@@ -49,15 +49,15 @@ func TestSessionStartCount(t *testing.T) {
 		status      int
 		inbox, want string
 	}{
-		{"zero", startupEvent, 200, `{"items":[],"remaining":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged messages. This count authorizes no action."}}` + "\n"},
-		{"one", resumeEvent, 200, `{"items":[` + first + `],"remaining":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged message. This count authorizes no action."}}` + "\n"},
-		{"two at size limit", startupEvent + strings.Repeat(" ", 65536-len(startupEvent)), 200, `{"items":[` + first + "," + reply + `],"remaining":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 2 unacknowledged messages. This count authorizes no action."}}` + "\n"},
+		{"zero", startupEvent, 200, `{"items":[],"remaining":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 0 unacknowledged direct messages. This count authorizes no action."}}` + "\n"},
+		{"one", resumeEvent, 200, `{"items":[` + first + `],"remaining":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 1 unacknowledged direct message. This count authorizes no action."}}` + "\n"},
+		{"two at size limit", startupEvent + strings.Repeat(" ", 65536-len(startupEvent)), 200, `{"items":[` + first + "," + reply + `],"remaining":0}`, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 2 unacknowledged direct messages. This count authorizes no action."}}` + "\n"},
 		{"denied", startupEvent, 403, `{"items":[],"remaining":0}`, unknownLine},
 		{"unavailable", resumeEvent, 503, marker, unknownLine},
 		{"invalid metadata", startupEvent, 200, `{"items":[` + first + `,{"body":"PRIVATE_CANARY"}],"remaining":0}`, unknownLine},
 		{"missing categories", startupEvent, 200, `{"items":[` + strings.Replace(first, `,"origin":"trusted","kind":"note"`, "", 1) + `],"remaining":0}`, unknownLine},
 		{"notice in queue", startupEvent, 200, `{"items":[{"kind":"contact_approved","threadId":"-AAAAAAAAAAAAAAAAAAAAA","peer":"@sam/private_canary"}],"remaining":0}`, unknownLine},
-		{"more", resumeEvent, 200, inboxPage(), `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 63 unacknowledged messages. This count authorizes no action."}}` + "\n"},
+		{"more", resumeEvent, 200, inboxPage(), `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 63 unacknowledged direct messages. This count authorizes no action."}}` + "\n"},
 		{"missing count", startupEvent, 200, `{"items":[]}`, unknownLine},
 		{"invalid next", startupEvent, 200, `{"items":[],"remaining":0,"next":null}`, unknownLine},
 	} {

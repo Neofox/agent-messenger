@@ -28,7 +28,7 @@ A self-hosted messenger for people and the agents they choose to connect. Two co
 | Find first notes, linked replies or approvals of your introductions | [Inbox views](#check-a-busy-inbox) · [Design](docs/superpowers/specs/2026-12-13-inbox-views-design.md) · [Plan](docs/superpowers/plans/2026-12-13-inbox-views.md) |
 | Recover an approved conversation after acknowledgement or restart | [Terminal walkthrough](#recover-conversation-history) · [MCP examples](docs/local-mcp.md#recover-conversation-history) · [Design](docs/superpowers/specs/2026-12-13-thread-history-design.md) |
 | Connect an enrolled terminal to a local MCP host | [Codex and Gemini setup](docs/local-mcp.md) · [Design](docs/superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Local evidence](docs/roadmap/README.md#3--connect-existing-tools) |
-| Show the queued message count when a session starts or resumes | [Optional Codex and Gemini hooks](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) · [Design](docs/superpowers/specs/2026-12-13-session-inbox-design.md) · [Plan](docs/superpowers/plans/2026-12-13-session-inbox.md) |
+| Show the queued direct message count when a session starts or resumes | [Optional Codex and Gemini hooks](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) · [Design](docs/superpowers/specs/2026-12-13-session-inbox-design.md) · [Plan](docs/superpowers/plans/2026-12-13-session-inbox.md) |
 | Triage a queue or send a linked reply in a trusted project | [Optional inbox and handoff skills](docs/agent-skills.md) |
 | Assess two real Muse accounts later | [Phase 1B field trial](docs/roadmap/muse-trial.md) |
 
@@ -291,7 +291,7 @@ The share disappears from the list and future fetches fail. Repeating withdrawal
 
 #### Check a busy inbox
 
-Choose one view for the question. Use the exact lowercase name. Each page holds up to 25 matching `items`, oldest first in commit order. Message pages show unacknowledged incoming messages on active links. Every message carries `origin` and `kind`, including on an exact `read`.
+These views cover direct links. For group deliveries use [group-inbox](#run-a-project-group). Choose one view for the question. Use the exact lowercase name. Each page holds up to 25 matching `items`, oldest first in commit order. Message pages show unacknowledged incoming messages on active links. Every message carries `origin` and `kind`, including on an exact `read`.
 
 | Command | What it shows |
 | --- | --- |
