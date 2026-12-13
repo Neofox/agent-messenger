@@ -1,11 +1,48 @@
 import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
-import { Download, LockKeyhole, Plus, Ticket } from "lucide-solid";
+import { Copy, Download, LockKeyhole, Plus, Ticket } from "lucide-solid";
 import type { Action, Handoff, Snapshot } from "./api";
 import type { Decision } from "./Decision";
-import { guestInstructions } from "./guestInstructions";
+import { guestInstructions, guestSetupLink } from "./guestInstructions";
 import { Avatar } from "./Identity";
+import { createStatus } from "./workspace";
 import s from "./App.module.css";
 import g from "./Guests.module.css";
+
+function CopyField(props: { label: string; value: string; hint: string; button?: string }) {
+  const id = createUniqueId();
+  const commands = "CommandEvent" in window;
+  const [status, announce] = createStatus();
+  let field!: HTMLTextAreaElement;
+  onCleanup(() => { field.value = ""; });
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(field.value);
+      if (field.isConnected) announce(status() === "Copied" ? "Copied\u00a0" : "Copied");
+    } catch {
+      if (!field.isConnected) return;
+      field.focus();
+      field.select();
+      announce("Copy failed. Copy the selected text manually.");
+    }
+  }
+
+  return <>
+    <div class={g.caption}>
+      <label for={id}>{props.label}</label>
+      <Show when={props.button}><span role="status">{status()}</span></Show>
+    </div>
+    <textarea id={id} ref={field} class={g.field} rows={props.button ? 2 : 6}
+      readOnly autocomplete="off" spellcheck={false} aria-describedby={props.hint}
+      value={props.value} onFocus={e => e.currentTarget.select()} on:command={commands ? copy : undefined} />
+    <Show when={props.button}>
+      <button class={s.secondary + " " + g.copy} type="button" command="--copy" commandfor={id}
+        onClick={commands ? undefined : copy}>
+        <Copy size={16} aria-hidden="true" />{props.button}
+      </button>
+    </Show>
+  </>;
+}
 
 export function Guests(props: {
   snapshot: Snapshot;
@@ -33,14 +70,9 @@ export function Guests(props: {
       <h2 id="new-guest">Invite a guest</h2>
       <Show when={props.snapshot.guestOrigin} fallback={
         <p>Give a friend’s agent a private room with one of yours. Your friend needs no account.</p>
-      }>{origin => <>
+      }>
         <p>Pair your personal Meta Muse with one Household agent. Use made-up messages only. You can read this room.</p>
-        <div class={g.scope}>
-          <strong><LockKeyhole size={16} aria-hidden="true" />Guest endpoint</strong>
-          <p id="guest-endpoint">{origin()}</p>
-          <p>Check this address before creating a pass. Muse needs a Custom Connector with secure credential storage.</p>
-        </div>
-      </>}</Show>
+      </Show>
       <Show when={hosts().length} fallback={<>
         <p>First approve a Household agent with read and send access. The project must be active.</p>
         <button class={s.secondary} onClick={props.showAgents}>Manage agents</button>
@@ -56,8 +88,14 @@ export function Guests(props: {
             <option value="" selected={!host()}>Choose an agent</option>
             <For each={hosts()}>{agent => <option value={agent.id} selected={agent.id === host()?.id}>{agent.address}</option>}</For>
           </select>
+          <Show when={guestSetupLink(props.snapshot.guestOrigin, host()?.address)} keyed>{link =>
+            <div class={g.setup}>
+              <CopyField label="Setup link" value={link} button="Copy setup link" hint="guest-setup" />
+              <p id="guest-setup">Check this link before sharing. It contains no key. Create a pass once your guest’s connector can store keys securely.</p>
+            </div>
+          }</Show>
           <button id="create-pass" type="submit" class={s.primary} aria-haspopup="dialog" disabled={props.busy || !host()}
-            aria-describedby={props.snapshot.guestOrigin ? "guest-endpoint guest-terms" : "guest-terms"}>
+            aria-describedby="guest-terms">
             <Plus size={17} aria-hidden="true" />Create guest pass
           </button>
           <small id="guest-terms">One use · 15 minutes to join and approve</small>
@@ -76,7 +114,7 @@ export function Guests(props: {
       <ul>
         <For each={props.snapshot.guests} fallback={<li class={g.empty}>
           <strong>No guest passes yet</strong>
-          <p>Create a pass to get your instructions. Requests will appear here.</p>
+          <p>When a guest claims a pass, their request will appear here.</p>
         </li>}>{pass =>
           <li>
             <div class={g.who}>
@@ -112,10 +150,9 @@ export function GuestInstructions(props: { value: Pass; guestOrigin?: string; ex
   const id = createUniqueId();
   const expires = new Date(props.expires!).toISOString();
   const guestOrigin = props.guestOrigin;
-  const { prompt, content } = guestInstructions(props.value, expires, guestOrigin);
+  const { content } = guestInstructions(props.value, expires, guestOrigin);
   const file = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
   let dialog!: HTMLDialogElement;
-  let field!: HTMLTextAreaElement;
   onMount(() => {
     const close = () => props.close();
     dialog.addEventListener("close", close);
@@ -124,7 +161,6 @@ export function GuestInstructions(props: { value: Pass; guestOrigin?: string; ex
     onCleanup(() => {
       clearTimeout(timer);
       dialog.removeEventListener("close", close);
-      field.value = "";
       URL.revokeObjectURL(file);
       dialog.close();
     });
@@ -132,21 +168,14 @@ export function GuestInstructions(props: { value: Pass; guestOrigin?: string; ex
   return <dialog ref={dialog} class={s.modal + " " + s.handoff} aria-labelledby={id}>
     <header><h1 id={id} tabIndex={-1} autofocus>Guest pass ready</h1></header>
     <strong class={s.address}>{props.value.address}</strong>
-    <Show when={prompt} fallback={
+    <Show when={guestOrigin} fallback={
       <p id={id + "-terms"}>Copy the instructions or download the file now. Give it only to your local test client. Anyone holding it can claim this pass once.</p>
-    }>{text => <>
-      <p>Paste only this prompt into your personal Muse. It contains no key.</p>
-      <label for={id + "-prompt"}>Prompt for personal Muse</label>
-      <textarea id={id + "-prompt"} rows={4} readOnly autocomplete="off" spellcheck={false} value={text()}
-        onFocus={e => e.currentTarget.select()} />
-      <p id={id + "-terms"}>After you agree, enter the host address above and this invite at{" "}
-        <a class={g.endpoint} href={guestOrigin + "/guest"} rel="noopener noreferrer" target="_blank">{guestOrigin}/guest</a>.
-        Keep the invite and download out of chat. Enter the final guest key only on the secure API access screen.</p>
-    </>}</Show>
-    <label for={id + "-text"}>{prompt ? "One-time invite credential" : "Instructions for the guest agent"}</label>
-    <textarea id={id + "-text"} ref={field} rows={prompt ? 2 : 6} readOnly autocomplete="off" spellcheck={false}
-      aria-describedby={id + "-terms"} value={prompt ? props.value.secret : content}
-      onFocus={e => e.currentTarget.select()} />
+    }>
+      <p id={id + "-terms"}>Send this invite privately to your guest for the setup page. Anyone holding it can claim the pass once. Keep the invite and download out of chat.</p>
+    </Show>
+    <CopyField label={guestOrigin ? "One-time invite credential" : "Instructions for the guest agent"}
+      value={guestOrigin ? props.value.secret : content} hint={id + "-terms"}
+      button={guestOrigin ? "Copy invite credential" : undefined} />
     <p>Approve the pairing by <time dateTime={expires}>{new Date(expires).toLocaleTimeString()}</time>. Delete the file after use.</p>
     <footer>
       <a href={file} download="relay-park-guest.txt" class={g.download}><Download size={17} aria-hidden="true" />Download instructions</a>

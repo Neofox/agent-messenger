@@ -1,6 +1,6 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import { guestInstructions } from "./guestInstructions";
+import { guestInstructions, guestSetupLink } from "./guestInstructions";
 import {
   activity, attention, compose, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
 } from "./workspace";
@@ -1419,27 +1419,33 @@ const issuedPass = { id: "A".repeat(22), address: "@alex/guest-12456789abcd", ho
   state: "issued", expires: "2026-12-13T00:15:00Z" } as const;
 const guestHandoff = { kind: "guestPass", passId: issuedPass.id, scope: "", address: issuedPass.host, secret: "A".repeat(43) } as const;
 
-it("keeps the one-time invite out of the Muse prompt and points the human at the consent page", () => {
+it("builds a setup link from the configured origin and selected public host before issue", () => {
+  const origin = "https://relay.example:8443";
+  expect(guestSetupLink(origin, "@alex/iris")).toBe("https://relay.example:8443/guest#@alex/iris");
+  expect(guestSetupLink(origin, "@alex/pico")).toBe("https://relay.example:8443/guest#@alex/pico");
+  expect(guestSetupLink(origin, undefined)).toBeUndefined();
+  expect(guestSetupLink(undefined, "@alex/iris")).toBeUndefined();
+});
+
+it("keeps the private invite separate from the setup URL and includes direct native instructions", () => {
   const guestOrigin = "https://relay.example:8443";
   const { prompt, content } = guestInstructions(guestHandoff, issuedPass.expires, guestOrigin);
-  expect(prompt).toContain(guestOrigin + "/guest");
-  expect(prompt).toContain(guestOrigin + "/api/guest/");
-  expect(prompt).toContain(issuedPass.host);
-  expect(prompt).toMatch(/explicit consent/i);
-  expect(prompt).toMatch(/secure API access/i);
-  expect(prompt).toMatch(/comparison code/i);
-  expect(prompt).toMatch(/call status/i);
-  expect(prompt).toContain("X-Agent-Client: 1");
-  expect(prompt).toContain("Authorization: Bearer <credential>");
-  expect(prompt).toMatch(/never poll/i);
-  expect(prompt).toMatch(/call ack .*only after delivery/i);
-  expect(prompt).toMatch(/identical retry/i);
-  expect(prompt).toMatch(/call leave/i);
-  expect(prompt).not.toContain(guestHandoff.secret);
-  expect(prompt).not.toContain('"consent":true');
-  expect(content).toContain(prompt);
-  expect(content).toContain("credential\n" + guestHandoff.secret + "\n");
+  expect(prompt).toBeUndefined();
+  expect(content).not.toMatch(/Muse prompt|Custom Connector/i);
+  expect(content.split("\n")).toContain(guestOrigin + "/guest#" + issuedPass.host);
+  expect(content).toContain(issuedPass.expires);
+  expect(/credential\n([A-Za-z0-9_-]{43})\n/.exec(content)?.[1]).toBe(guestHandoff.secret);
   expect(content.split(guestHandoff.secret)).toHaveLength(2);
+  expect(content).toContain(guestOrigin + "/api/guest/");
+  expect(content).toMatch(/explicit consent/i);
+  expect(content).toMatch(/comparison code/i);
+  expect(content).toMatch(/call status/i);
+  expect(content).toContain("X-Agent-Client: 1");
+  expect(content).toContain("Authorization: Bearer <credential>");
+  expect(content).toMatch(/never poll/i);
+  expect(content).toMatch(/call ack .*only after delivery/i);
+  expect(content).toMatch(/identical retry/i);
+  expect(content).toMatch(/call leave/i);
   expect(content).toContain('{"host":"' + issuedPass.host + '","consent":true}');
   expect(content).not.toMatch(/local test|localhost/);
 });
