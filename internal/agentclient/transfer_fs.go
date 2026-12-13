@@ -3,6 +3,7 @@
 package agentclient
 
 import (
+	"bytes"
 	"crypto/rand"
 	"io"
 	"os"
@@ -140,6 +141,11 @@ func (s *sourceTree) capture(parent *os.File, name, path string) (string, error)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, s.remaining+1))
 	if err != nil || int64(len(data)) != info.Size() {
+		return "", errInput
+	}
+	// A second terminal's encrypted profile can be named without .age.
+	// Refuse the passphrase-encrypted age format even after a rename.
+	if bytes.HasPrefix(data, []byte("age-encryption.org/v1\n-> scrypt ")) {
 		return "", errInput
 	}
 	if path == "" {

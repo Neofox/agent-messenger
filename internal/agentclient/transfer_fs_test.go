@@ -81,6 +81,17 @@ func rejectSource(t *testing.T, path, profile string) {
 	}
 }
 
+func TestCaptureOtherProfile(t *testing.T) {
+	own, _ := sessionProfile(t, "@alex/nova", 7373)
+	other, _ := sessionProfile(t, "@alex/iris", 7373)
+	renamed := filepath.Join(t.TempDir(), "backup")
+	if err := os.Rename(other, renamed); err != nil {
+		t.Fatal("prepare private profile fixture")
+	}
+	rejectSource(t, renamed, own)
+	rejectSource(t, filepath.Dir(renamed), own)
+}
+
 func TestHiddenWorkingDirectory(t *testing.T) {
 	root := t.TempDir()
 	profile := filepath.Join(root, "client")
