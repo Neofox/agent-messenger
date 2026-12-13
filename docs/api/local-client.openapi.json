@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "1.3.0",
+    "version": "2.0.0",
     "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. Keep credentials and message content out of logs, traces and URLs. There is no browser authority, external service, wake or automatic execution. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
@@ -132,19 +132,19 @@
     "/api/client/inbox": {
       "post": {
         "operationId": "inbox",
-        "summary": "List pending incoming metadata",
-        "description": "Poll with an empty object. Only unacknowledged messages from each active link's peer appear, oldest first in commit order. Polling, reading, replying and owner actions do not acknowledge messages. No message text or held notes are returned.",
+        "summary": "List up to 25 queued incoming messages as metadata",
+        "description": "Send {} to start a fresh check. To continue, pass the previous next ID as after. Items are in commit order on currently active links. The anchor must be an incoming message still accessible to this terminal, even if acknowledged. Unknown, outgoing and inaccessible anchors are denied. Each call checks live access and queue state. A newly approved note may sort before the cursor, so never reuse a cursor for a fresh check. Listing, reading, replying and owner read progress do not acknowledge any item. No message text or held notes are returned.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
         "requestBody": {
           "required": true,
           "x-maxBytes": 4096,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyRequest" } } }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InboxRequest" } } }
         },
         "responses": {
           "200": {
-            "description": "The items array is empty when there is no visible mail.",
+            "description": "Remaining counts visible unacknowledged items beyond this page at query time. When positive, next is the final returned message ID. The final page omits next and has zero remaining.",
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Inbox" } } }
           },
@@ -408,11 +408,23 @@
         "required": ["items"],
         "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Link" } } }
       },
+      "InboxRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "after": { "$ref": "#/components/schemas/RecordId" } }
+      },
       "Inbox": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["items"],
-        "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Metadata" } } }
+        "required": ["items", "remaining"],
+        "properties": {
+          "items": { "type": "array", "maxItems": 25, "items": { "$ref": "#/components/schemas/Metadata" } },
+          "remaining": { "type": "integer", "minimum": 0 },
+          "next": { "$ref": "#/components/schemas/RecordId" }
+        },
+        "if": { "properties": { "remaining": { "minimum": 1 } } },
+        "then": { "required": ["next"], "properties": { "items": { "minItems": 25 } } },
+        "else": { "not": { "required": ["next"] } }
       },
       "Metadata": {
         "type": "object",

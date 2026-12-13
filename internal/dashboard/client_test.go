@@ -96,10 +96,15 @@ func TestClientHTTPBoundary(t *testing.T) {
 			`{"peer":"@sam/nova","key":"k","body":"x","replyTo":"m"}`, `{"peer":"@sam/nova","peer":"@alex/nova","key":"k","body":"x"}`,
 		},
 		"threads": {"null", `{"peer":"@sam/nova"}`},
-		"inbox":   {"null", `{"threadId":"x"}`},
-		"send":    {`{"key":"a","body":"b"}`, `{"threadId":"t","key":"a","body":"b","replyTo":null}`, `{"threadId":"t","key":"a","body":"b","replyTo":""}`, `{"threadId":"t","key":"a","body":"` + strings.Repeat("x", 513) + `"}`},
-		"read":    {`{"id":"m"}`, `{"threadID":"t","id":"m"}`},
-		"ack":     {`{"id":"m"}`, `{"threadId":"t"}`, `{"threadID":"t","id":"m"}`, `{"threadId":"t","id":null}`, `{"threadId":"t","id":""}`, `{"threadId":"t","id":"m","id":"m"}`, `{"threadId":"t","id":"m","body":"x"}`},
+		"inbox": {
+			"null", `{"threadId":"x"}`, `{"after":""}`, `{"after":null}`, `{"after":"x"}`, `{"after":1}`,
+			`{"after":"AAAAAAAAAAAAAAAAAAAAAB"}`, `{"After":"AAAAAAAAAAAAAAAAAAAAAA"}`,
+			`{"after":"AAAAAAAAAAAAAAAAAAAAAA","after":"AAAAAAAAAAAAAAAAAAAAAA"}`,
+			`{"after":"AAAAAAAAAAAAAAAAAAAAAA","limit":25}`,
+		},
+		"send": {`{"key":"a","body":"b"}`, `{"threadId":"t","key":"a","body":"b","replyTo":null}`, `{"threadId":"t","key":"a","body":"b","replyTo":""}`, `{"threadId":"t","key":"a","body":"` + strings.Repeat("x", 513) + `"}`},
+		"read": {`{"id":"m"}`, `{"threadID":"t","id":"m"}`},
+		"ack":  {`{"id":"m"}`, `{"threadId":"t"}`, `{"threadID":"t","id":"m"}`, `{"threadId":"t","id":null}`, `{"threadId":"t","id":""}`, `{"threadId":"t","id":"m","id":"m"}`, `{"threadId":"t","id":"m","body":"x"}`},
 	} {
 		token := key
 		if route == "claim" {
@@ -177,7 +182,7 @@ func TestClientHTTPClaimAndScopes(t *testing.T) {
 		}
 	}
 	w := checkResponse(t, h, clientRequest("inbox", c.read, "{}"), 200)
-	if w.Body.String() != `{"items":[]}` {
+	if w.Body.String() != `{"items":[],"remaining":0}` {
 		t.Fatal("expected empty inbox")
 	}
 	ctx, cancel := context.WithCancel(ctx)

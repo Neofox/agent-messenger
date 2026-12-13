@@ -32,12 +32,12 @@ func clientHeaders(r *http.Request) bool {
 	return true
 }
 
-func canonicalToken(value string) bool {
-	if len(value) != base64.RawURLEncoding.EncodedLen(32) {
+func canonicalBase64(value string, size int) bool {
+	if len(value) != base64.RawURLEncoding.EncodedLen(size) {
 		return false
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
-	return err == nil && len(raw) == 32
+	return err == nil && len(raw) == size
 }
 
 func (h handler) client(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +74,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 		}
 		var ok bool
 		token, ok = strings.CutPrefix(auth[0], "Bearer ")
-		if !ok || !canonicalToken(token) {
+		if !ok || !canonicalBase64(token, 32) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -108,6 +108,9 @@ type clientCommand struct {
 	identity struct {
 		Scope string `json:"scope"`
 	}
+	inbox *struct {
+		After string `json:"after"`
+	}
 	read struct {
 		ThreadID string `json:"threadId"`
 		ID       string `json:"id"`
@@ -134,14 +137,16 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 	c.route = route
 	switch route {
 	case "claim":
-		if !decode(&c.claim) || c.claim.Address == "" || !canonicalToken(c.claim.Invitation) {
+		if !decode(&c.claim) || c.claim.Address == "" || !canonicalBase64(c.claim.Invitation, 32) {
 			return false
 		}
 		_, err := c.digests().ID()
 		return err == nil
 	case "identity":
 		return decode(&c.identity) && (c.identity.Scope == "read" || c.identity.Scope == "send" || c.identity.Scope == "listen")
-	case "inbox", "threads":
+	case "inbox":
+		return decode(&c.inbox) && c.inbox != nil && (c.inbox.After == "" || canonicalBase64(c.inbox.After, 16))
+	case "threads":
 		var empty *struct{}
 		return decode(&empty) && empty != nil
 	case "read", "ack":
@@ -226,15 +231,19 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 		}
 		return map[string][]clientLink{"items": items}, nil
 	case "inbox":
-		messages, err := s.registry.ClientInbox(ctx, token)
+		page, err := s.registry.ClientInbox(ctx, token, c.inbox.After)
 		if err != nil {
 			return nil, err
 		}
-		items := make([]clientMetadata, len(messages))
-		for i, m := range messages {
+		items := make([]clientMetadata, len(page.Items))
+		for i, m := range page.Items {
 			items[i] = metadata(m)
 		}
-		return map[string][]clientMetadata{"items": items}, nil
+		return struct {
+			Items     []clientMetadata `json:"items"`
+			Remaining int              `json:"remaining"`
+			Next      string           `json:"next,omitempty"`
+		}{items, page.Remaining, page.Next}, nil
 	case "ack":
 		if err := s.registry.ClientAck(ctx, token, c.read.ThreadID, c.read.ID); err != nil {
 			return nil, err

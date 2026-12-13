@@ -198,8 +198,7 @@ func TestClientContractHTTP(t *testing.T) {
 }
 
 // Compare the fields actually exchanged with the closed shapes in the document.
-// The only optional member in the protocol is replyTo on send.
-func checkContractFields(t *testing.T, doc, schema, data contractObject, send bool) {
+func checkContractFields(t *testing.T, doc, schema, data contractObject, optional string) {
 	t.Helper()
 	props := contractAt(t, schema, "properties")
 	required, _ := schema["required"].([]any)
@@ -207,9 +206,9 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, send bo
 		t.Fatal("expected a closed JSON object")
 	}
 	wantRequired := len(props)
-	if send {
-		if props["replyTo"] == nil {
-			t.Fatal("missing optional send target")
+	if optional != "" {
+		if props[optional] == nil {
+			t.Fatalf("missing optional field %s", optional)
 		}
 		wantRequired--
 	}
@@ -221,7 +220,7 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, send bo
 		if _, ok := field["$ref"]; ok {
 			field = contractRef(t, doc, field, "schemas")
 		}
-		if name == "replyTo" && !send {
+		if name == "replyTo" && optional != "replyTo" {
 			choices := []any{contractObject{"const": ""}, contractObject{"$ref": "#/components/schemas/RecordId"}}
 			if !reflect.DeepEqual(field["oneOf"], choices) {
 				t.Fatal("unexpected incoming replyTo schema")
@@ -232,15 +231,23 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, send bo
 			field = contractAt(t, doc, "components", "schemas", "RecordId")
 		}
 		switch {
+		case name == "remaining":
+			n, ok := value.(float64)
+			if !ok || n < 0 || float64(int(n)) != n || field["type"] != "integer" || field["minimum"] != float64(0) {
+				t.Fatal("expected a nonnegative integer count")
+			}
 		case name == "items":
 			items, ok := value.([]any)
 			if !ok || field["type"] != "array" {
 				t.Fatal("expected metadata array")
 			}
+			if optional == "next" && (field["maxItems"] != float64(25) || len(items) > 25) {
+				t.Fatal("expected at most 25 metadata entries")
+			}
 			metadata := contractRef(t, doc, contractAt(t, field, "items"), "schemas")
 			for _, item := range items {
 				entry, _ := item.(contractObject)
-				checkContractFields(t, doc, metadata, entry, false)
+				checkContractFields(t, doc, metadata, entry, "")
 				if _, ok := entry["body"]; ok {
 					t.Fatal("message text in metadata")
 				}
@@ -267,18 +274,17 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, send bo
 		}
 	}
 	for name := range props {
-		mandatory := !send || name != "replyTo"
+		mandatory := name != optional
 		if slices.Contains(required, any(name)) != mandatory || mandatory && data[name] == nil {
 			t.Fatal("required fields differ from exchange")
 		}
 	}
 }
 
-func TestClientContractExchange(t *testing.T) {
+func contractExchange(t *testing.T, h handler) func(*http.Request) contractObject {
+	t.Helper()
 	doc := loadClientContract(t)
-	h, codes := accountHandler(t)
-	a := ownerSession(t, h, "alex", codes["alex"])
-	post := func(r *http.Request) contractObject {
+	return func(r *http.Request) contractObject {
 		t.Helper()
 		op := contractAt(t, doc, "paths", r.URL.Path, "post")
 		raw, err := io.ReadAll(r.Body)
@@ -287,17 +293,65 @@ func TestClientContractExchange(t *testing.T) {
 			t.Fatal("bad request fixture")
 		}
 		requestSchema := clientContractSchema(t, doc, contractAt(t, op, "requestBody"))
-		checkContractFields(t, doc, requestSchema, input, r.URL.Path == "/api/client/send")
+		var optionalRequest, optionalResponse string
+		switch r.URL.Path {
+		case "/api/client/send":
+			optionalRequest = "replyTo"
+		case "/api/client/inbox":
+			optionalRequest, optionalResponse = "after", "next"
+		}
+		checkContractFields(t, doc, requestSchema, input, optionalRequest)
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		w := checkResponse(t, h, r, 200)
 		if w.Header().Get("Content-Type") != "application/json" || json.Unmarshal(w.Body.Bytes(), &output) != nil {
 			t.Fatal("expected JSON result")
 		}
 		responseSchema := clientContractSchema(t, doc, contractAt(t, op, "responses", "200"))
-		checkContractFields(t, doc, responseSchema, output, false)
+		checkContractFields(t, doc, responseSchema, output, optionalResponse)
 		return output
 	}
+}
 
+func TestClientInboxPages(t *testing.T) {
+	h, _ := accountHandler(t)
+	ctx, s := t.Context(), h.service
+	a := approvedClient(t, h, "alex", "a")
+	b := approvedClient(t, h, "alex", "b")
+	thread := startContact(t, h, "alex", a, "@alex/b", "first")
+	var ids []string
+	for i := 1; i <= 26; i++ {
+		id, err := s.registry.SendDirect(ctx, a.send, thread, fmt.Sprint(i), "private", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	post := contractExchange(t, h)
+	first := post(clientRequest("inbox", b.read, "{}"))
+	items := first["items"].([]any)
+	if len(items) != 25 || first["remaining"] != float64(2) || first["next"] != ids[23] || items[24].(contractObject)["id"] != first["next"] {
+		t.Fatal("expected first 25 items and the last ID as the continuation")
+	}
+	after := fmt.Sprintf(`{"after":%q}`, ids[23])
+	checkResponse(t, h, clientRequest("inbox", a.read, after), 403)
+	checkResponse(t, h, clientRequest("inbox", b.read, `{"after":"AAAAAAAAAAAAAAAAAAAAAA"}`), 403)
+	post(clientRequest("ack", b.read, fmt.Sprintf(`{"threadId":%q,"id":%q}`, thread, ids[23])))
+	last := post(clientRequest("inbox", b.read, after))
+	items = last["items"].([]any)
+	if len(last) != 2 || last["remaining"] != float64(0) || len(items) != 2 ||
+		items[0].(contractObject)["id"] != ids[24] || items[1].(contractObject)["id"] != ids[25] {
+		t.Fatal("last page after acknowledging the cursor")
+	}
+	if err := s.registry.DecidePair(ctx, s.tokens["alex"], thread, "disconnect"); err != nil {
+		t.Fatal(err)
+	}
+	checkResponse(t, h, clientRequest("inbox", b.read, after), 403)
+}
+
+func TestClientContractExchange(t *testing.T) {
+	h, codes := accountHandler(t)
+	a := ownerSession(t, h, "alex", codes["alex"])
+	post := contractExchange(t, h)
 	s, ctx, c := h.service, t.Context(), clientFixture()
 	invitation, err := s.registry.Invite(ctx, s.tokens["alex"], "nova")
 	if err != nil {

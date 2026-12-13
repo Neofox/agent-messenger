@@ -742,7 +742,7 @@ async function projectsFlow(setup: string) {
   stage = "resume project";
   await decide(page, "Resume project");
   await expect(pause).toBeVisible();
-  expect(receiver.run(["inbox"])).toEqual({ items: [] });
+  expect(receiver.run(["inbox"])).toEqual({ items: [], remaining: 0 });
   expect(sender.run(["threads"])).toEqual({ items: [] });
   await button(page, "Activity").press("Enter");
   for (const label of ["Project paused", "Project resumed", "Agent approved"]) {
@@ -786,7 +786,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   expect(pendingPair).toEqual({ threadId: expect.any(String), peer: "@alex/orbit", state: "pending" });
   expect(run(["threads"])).toEqual({ items: [pendingPair] });
   expect(other.run(["threads"])).toEqual({ items: [] });
-  expect(other.run(["inbox"])).toEqual({ items: [] });
+  expect(other.run(["inbox"])).toEqual({ items: [], remaining: 0 });
   await button(alex, "Messages").press("Enter");
   await refreshData(alex);
   await expect(alex.getByText(seed, { exact: true })).toBeVisible();
@@ -812,8 +812,8 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   await expect(list(alex).locator("p")).toHaveText([seed, response]);
   expect(run(["ack", sharedId, responseId]).id).toBe(responseId);
   await restart();
-  expect(run(["inbox"])).toEqual({ items: [] });
-  expect(other.run(["inbox"])).toEqual({ items: [first] });
+  expect(run(["inbox"])).toEqual({ items: [], remaining: 0 });
+  expect(other.run(["inbox"])).toEqual({ items: [first], remaining: 0 });
   await refreshData(alex);
   await counts(1, 1);
   expect(other.run(["ack", sharedId, first.id]).id).toBe(first.id);
@@ -837,7 +837,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
     await expect(link(alex)).toHaveCount(0);
     await expect(alex.getByText(note, { exact: true })).toHaveCount(0);
     await counts(1, 0);
-    expect(run(["inbox"])).toEqual({ items: [] });
+    expect(run(["inbox"])).toEqual({ items: [], remaining: 0 });
     await decide(sam, "Allow");
     await expect(button(sam, "Withdraw request")).toBeVisible();
     await expect(button(sam, "Allow")).toHaveCount(0);
@@ -846,7 +846,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
     await expect(alex.getByText(note, { exact: true })).toBeVisible();
     await expect(button(alex, "Accept request")).toBeVisible();
     await counts(2, 0);
-    expect(run(["inbox"])).toEqual({ items: [] });
+    expect(run(["inbox"])).toEqual({ items: [], remaining: 0 });
     return note;
   }
   async function cleared(actor: Page, peer: Page) {
@@ -855,7 +855,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
     await expect(link(peer)).toHaveCount(0);
     await expect(list(alex).locator("p")).toHaveText([seed, response]);
     await expect(sam.getByText(/agent -profile FILE -port [0-9]+ start/)).toBeVisible();
-    expect(run(["inbox"])).toEqual({ items: [] });
+    expect(run(["inbox"])).toEqual({ items: [], remaining: 0 });
   }
   stage = "client decline";
   await request();
@@ -885,7 +885,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   expect(run(["status"], undefined, false)).toEqual({ ...active, grants: { ...active.grants, read: "denied" } });
   expect(run(["inbox"], undefined, false)).toEqual({ error: "denied" });
   expect(other.run(["status"])).toEqual(other.active);
-  expect(other.run(["inbox"])).toEqual({ items: [] });
+  expect(other.run(["inbox"])).toEqual({ items: [], remaining: 0 });
 
   async function replace(scope: "read" | "send") {
     const label = (scope === "read" ? "Restore" : "Rotate") + " " + scope + " key";

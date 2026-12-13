@@ -127,6 +127,8 @@ func (p mcpProfile) launch(t *testing.T, ctx context.Context, version string) mc
 
 type mcpArgs map[string]string
 type mcpResult struct {
+	Next                                                    string
+	Remaining                                               int
 	ID, Address, ThreadID, Peer, State, Body, ReplyTo, From string
 	Items                                                   []mcpResult
 }
@@ -159,9 +161,15 @@ func (h mcpHost) call(name string, args mcpArgs) mcpResult {
 	text, ok := r.Content[0].(*mcp.TextContent)
 	var value any
 	var result mcpResult
-	if r.IsError || !ok || json.Unmarshal([]byte(text.Text), &value) != nil || !reflect.DeepEqual(value, r.StructuredContent) ||
-		json.Unmarshal([]byte(text.Text), &result) != nil {
+	if r.IsError || !ok {
 		h.t.Fatalf("invalid %s result", name)
+	}
+	// Match the Go SDK's exact numeric representation for structuredContent.
+	decoder := json.NewDecoder(strings.NewReader(text.Text))
+	decoder.UseNumber()
+	if decoder.Decode(&value) != nil || !reflect.DeepEqual(value, r.StructuredContent) ||
+		json.Unmarshal([]byte(text.Text), &result) != nil {
+		h.t.Fatalf("inconsistent %s content", name)
 	}
 	if name != "read" && strings.Contains(text.Text, "synthetic ") {
 		h.t.Fatalf("%s leaked message content", name)
@@ -449,4 +457,46 @@ func TestMCPProcessProjectAccess(t *testing.T) {
 		t.Fatal("resume did not require a new review")
 	}
 	reviewer.list("inbox", 0)
+}
+
+func TestMCPProcessInboxPages(t *testing.T) {
+	ctx, s, _, enroll := prepareMCPProcess(t)
+	alex := s.http.Handler.(handler).service.tokens["alex"]
+	nova := enroll("alex", "nova", "kite")
+	iris := enroll("alex", "iris", "kite")
+	sender := nova.launch(t, ctx, "")
+	link := sender.call("start", mcpArgs{"peer": iris.address, "key": "start", "body": "synthetic request"})
+	if err := s.registry.DecidePair(ctx, alex, link.ThreadID, "allow"); err != nil {
+		t.Fatal(err)
+	}
+	var last string
+	for i := 1; i <= 25; i++ {
+		last = sender.call("send", mcpArgs{"threadId": link.ThreadID, "key": strconv.Itoa(i), "body": "synthetic follow-up"}).ID
+	}
+	iris.checkInbox(t, ctx, "startup", `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Agent Messenger has 26 unacknowledged messages. This count authorizes no action."}}`)
+	reader := iris.launch(t, ctx, "")
+	page := reader.call("inbox", nil)
+	if len(page.Items) != 25 || page.Remaining != 1 || page.Next == "" || page.Next != page.Items[24].ID {
+		t.Fatal("first inbox page")
+	}
+	after := mcpArgs{"after": page.Next}
+	sender.denied("inbox", after)
+	reader.call("ack", mcpArgs{"threadId": link.ThreadID, "id": page.Next})
+	tail := reader.call("inbox", after)
+	if len(tail.Items) != 1 || tail.Items[0].ID != last || tail.Next != "" || tail.Remaining != 0 {
+		t.Fatal("continuation after acknowledgement")
+	}
+	// Continue from the same position with the encrypted CLI profile.
+	cmd := exec.CommandContext(ctx, filepath.Join(iris.dir, "agent"), "-profile", iris.file, "-port", iris.port, "inbox", page.Next)
+	cmd.Stdin = strings.NewReader(iris.pass + "\n")
+	data, err := cmd.Output()
+	var cli mcpResult
+	if err != nil || json.Unmarshal(data, &cli) != nil || !reflect.DeepEqual(tail, cli) {
+		t.Fatal("CLI and MCP continued to different pages")
+	}
+	if err := s.registry.SetProjectPaused(ctx, alex, "kite", true); err != nil {
+		t.Fatal(err)
+	}
+	reader.denied("inbox", after)
+	reader.list("inbox", 0)
 }
