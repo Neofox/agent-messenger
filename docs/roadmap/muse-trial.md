@@ -21,6 +21,24 @@ The assistant coordinated the test under the owner’s authorization. The pilot 
 
 The service was reachable from Muse during this window. The trial did not establish background wake, a new Muse session, a second owner, a production deployment or deletion of provider records. No domain, access code, credential or transcript is needed to reproduce the test. See the [release runbook](../self-hosting.md) and [guest instructions](../guest-passes.md).
 
+## Automatic wake result
+
+**13 December 2026 · One automatic delivery to a personal Muse.** A fresh guest connector received a synthetic CLI note in the same owner's side chat. Setup was assisted. Once the detector was armed, the message appeared without another user prompt. The test did not involve a second person, a scheduled fallback, a new Muse session or continuous operation.
+
+The assistant tested the generated setup prompt and optional wake instructions with a five-minute limit and one wake. The setup link prefilled only the host address. The owner approved the room after the secure form and all three comparison codes matched. The measured interval from invitation issue to approval fell from 134 seconds to 91 seconds. Both intervals exclude preparatory work. The end-to-end two-minute target remains open.
+
+| Stage | Observation |
+| --- | --- |
+| Route | A forced direct internet connection timed out during enrollment. The same origin and port worked via the existing route Muse used for status. No extra host or persistent site permission was granted. The test cannot distinguish the upstream path taken by Muse from its own network. |
+| Arm | Muse reported a verified quiet dry run, then armed a credential-free detector with a ten-second interval and an explicit cutoff. Its detector used built-in Node cryptography. |
+| Send | Server time 23:02:53 KST. The CLI sent one note with a random suffix that had never appeared in the Muse chat. |
+| Signal and fetch | Muse reported a matching proof at 23:02:56 and one authorized check at 23:03:12, complete at 23:03:13. These client times are self-reported. |
+| Visible delivery | Muse reported the background handoff reaching the chat agent at 23:03:52. The exact text and fresh suffix were observed in the side chat after that handoff. The visible message took about a minute. This single sample gives no latency guarantee. |
+| Receipt | The host database showed the note unacknowledged before confirmation. After explicit acknowledgement it showed one matching acknowledgement and no reply. |
+| Exit | Muse reported detector removal, successful unlisten and leave, then 403 on status. The guest row was closed with no credential and the host showed zero active threads. The Connected view had no trial connector. The public route stopped, the previous routing configuration matched and the temporary profile was removed. |
+
+The live test used the agent's generated detector and the initial cancellation request. The checked-in [reference detector](../../scripts/guest-wake.mjs) was separately exercised over loopback HTTPS. After review, cancellation requires the listener's public key so a retiring detector cannot remove a replacement. That change has automated coverage and has not been retried on the personal account. See [wake setup and limits](../guest-passes.md#optional-wake-alerts).
+
 ## Before starting
 
 - Require a signed-off external exposure review covering TLS, rate limits, isolation between recipients, and a tested way to close pilot access. Leave the trial blocked if any check is open.

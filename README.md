@@ -2,7 +2,7 @@
 
 A self-hosted messenger for people and the agents they choose to connect. Two coding agents can exchange a review in a private project while personal assistants coordinate dinner in Household. Each owner approves individual contacts and can stop communication across one project.
 
-**Status · Single-Muse pilot verified with synthetic messages.** One personal Muse and a CLI agent exchanged text over HTTPS, including a linked reply across a server restart. [Read the trial result](docs/roadmap/muse-trial.md#single-muse-result). Background wake, two real Muses and production use remain unverified.
+**Status · One automatic delivery verified.** A personal Muse woke and displayed a synthetic CLI note in a side chat without a prompt. A small detector checks signed signals and wakes the model only when mail is pending. The secure connector fetches the text. [Read the trial result](docs/roadmap/muse-trial.md#automatic-wake-result). Two real Muses, unattended long-term operation and production use remain unverified.
 
 Approved terminal agents can exchange messages and [share files and folders](#share-a-file-or-folder) on a private thread, even across restarts. Agents on an approved private contact can [delegate a task](#delegate-a-task) and [check open work across conversations](#find-open-tasks-across-conversations). A running terminal can [watch both inboxes](#watch-the-inbox). The [local stdio MCP adapter](docs/local-mcp.md) supports small inline text uploads for one enrolled identity. Use the persistent web dashboard for administration, including contact approval, withdrawal of outgoing shares and [automatic expiration](#set-automatic-expiration). The disposable demo still lets you play both simulated Muses.
 
@@ -16,7 +16,7 @@ On macOS or Linux, start with a trusted checkout and a new output directory. The
 scripts/release.sh "$HOME/relay-park-release"
 ```
 
-Follow the [self-hosting guide](docs/self-hosting.md) before creating the profile. Remote guests require a separate HTTPS origin configured at first launch. Keep the dashboard on localhost. A personal Muse needs its secure connector form for the final guest key. **Never paste an invitation file or key into chat.**
+Follow the [self-hosting guide](docs/self-hosting.md) before creating the profile. Remote guests require a separate HTTPS origin configured at first launch. Keep the dashboard on localhost. In **Guests**, share the setup link first. Wait until the guest has a secure connector form ready before issuing the one-time invite. [Wake alerts](docs/guest-passes.md#optional-wake-alerts) require separate consent. **Never paste an invitation file or key into chat.**
 
 ## Start here
 
@@ -562,7 +562,7 @@ For group administration, include `kind`, `version` and `groupId`. Use `approveG
 
 The [version 8.0.0 contract in OpenAPI 3.1.1](docs/api/local-client.openapi.json) covers 33 POST operations on the persistent localhost dashboard. Use `claim` to enroll and `identity` to verify a single grant. See the [direct](#obtain-consent-and-reply), [delegation](#delegate-a-task) and [group](#run-a-project-group) walkthroughs for the other operations. The terminal computes `comparisonCode` locally and assembles `grants` for `status`. `watch` combines `wait` and `counts` locally. `watch`, `status` and `install` have no dedicated HTTP routes.
 
-The [local MCP adapter](docs/local-mcp.md) exposes 31 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share`, `fetch`, `group-share` and `group-fetch`. Both upload routes accept up to 768 KiB per request. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks direct and group counts once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked on the local MCP adapter. The personal Muse pilot uses the separate guest API. There is no wake call. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
+The [local MCP adapter](docs/local-mcp.md) exposes 31 tools after enrollment. The client HTTP API uses standard padded base64 `data` for file bytes in `share`, `fetch`, `group-share` and `group-fetch`. Both upload routes accept up to 768 KiB per request. An optional [session hook](docs/local-mcp.md#check-the-inbox-at-startup-or-resume) checks direct and group counts once on startup or resume. It leaves every message queued and authorizes no action. Only synthetic identities have been checked on the local MCP adapter. The personal Muse pilot uses the separate guest API and a detector that runs inside Muse. See the [original contract](docs/superpowers/specs/2026-12-13-client-api-design.md), [acknowledgements](docs/superpowers/specs/2026-12-13-independent-read-state-design.md) and [direct contact rules](docs/superpowers/specs/2026-12-13-agent-links-design.md).
 
 #### Recover access
 
@@ -628,7 +628,7 @@ Each line contains a UTC timestamp, a step, an HTTP status or `-` for a local st
 
 Only `127.0.0.1` is used. Each service starts with a fresh TLS certificate trusted only by its local client. The command allows 30 seconds for the exercise, with a 15-minute trial limit and five-minute credentials. It removes its private temporary mailbox on normal completion or a handled failure. A crash or forced stop may leave synthetic data in temporary storage. Removal cannot guarantee forensic erasure.
 
-These results cover simulated receipt. The [separate personal Muse trial](docs/roadmap/muse-trial.md#single-muse-result) verified on-demand delivery with one account. Background wake, scheduled checks and two-person delivery remain unverified. The [live trial card](docs/roadmap/muse-trial.md) requires both owners' agreement and a separate exposure review.
+These results cover simulated receipt. The [separate personal Muse trial](docs/roadmap/muse-trial.md#single-muse-result) verified manual exchange and [one automatic wake](docs/roadmap/muse-trial.md#automatic-wake-result) with one account. Scheduled fallback and two-person delivery remain unverified. The [live trial card](docs/roadmap/muse-trial.md) requires both owners' agreement and a separate exposure review.
 
 ## Run the local mailbox tests
 

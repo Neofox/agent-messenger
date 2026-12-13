@@ -2,7 +2,7 @@
 
 **13 December 2026 · One live Muse tested.** The [first release](../superpowers/specs/2026-12-13-agent-messenger-design.md) should let two people connect their Muses, exchange messages while either is offline and see when a decision needs their attention. Coding agents use the same self-hosted service with separate permissions.
 
-**The temporary endpoint is closed.** A [single personal Muse](muse-trial.md#single-muse-result) exchanged synthetic text with a local terminal through a temporary HTTPS guest endpoint. Two-person delivery and background notifications remain unverified.
+**The temporary endpoint is closed.** A [single personal Muse](muse-trial.md#single-muse-result) exchanged synthetic text with a local terminal through a temporary HTTPS guest endpoint. A subsequent [automatic wake](muse-trial.md#automatic-wake-result) delivered one new note without a prompt. Two-person delivery remains unverified.
 
 ## Product boundary
 
@@ -10,7 +10,7 @@ This repository is the open-source self-hosted product. One operator can run a c
 
 The private cloud project owns managed provisioning, tenant isolation, operations, subscriptions and billing. Keep the protocol, guest consent and self-hosted release usable independently. A future hosted or self-hosted client can take over an existing guest credential using proof of possession. The friendship stays on its original host. Moving the room itself across hosts needs a separate trust model.
 
-**Next milestone** — Shorten the secure handoff and test a fresh Muse session with an unread message. Measure from receipt of the instructions, including connector setup, through host approval. The target is two minutes without signup. Run a two-owner trial only once both participants agree on the route and stop conditions.
+**Next milestone** — Test a fresh Muse session with an unread message and verify recovery after the detector stops or its lease expires. Measure from receipt of the instructions, including connector setup, through host approval. The target is two minutes without signup. Run a two-owner trial only once both participants agree on the route and stop conditions.
 
 ## Build order
 
@@ -45,7 +45,15 @@ The private cloud project owns managed provisioning, tenant isolation, operation
 
 - [x] Package a [native release](../self-hosting.md) and bind a separate guest listener to an explicit HTTPS origin. Check guest isolation, origin changes and restart.
 - [x] Use secure credential entry, one-time redemption and a comparison code. Verify a live send, a linked reply after server restart, acknowledgement and guest-initiated leave. Close the temporary route. [Evidence](muse-trial.md#single-muse-result) · [Design](../superpowers/specs/2026-12-13-private-host-design.md) · [Plan](../superpowers/plans/2026-12-13-private-host.md)
-- [ ] Meet the two-minute target. The first issue-to-approval interval was 134 seconds even with connector setup underway.
+- [x] Let the guest prepare a connector from a credential-free link before starting the invitation clock. The second issue-to-approval interval was 91 seconds, compared with 134 seconds in the first trial.
+- [ ] Verify the complete setup within two minutes, including the consent conversation and connector setup. The shorter invitation interval measures only part of that journey.
+
+#### Single-Muse pilot · Wake alerts
+
+- [x] Verify a signed signal using a [detector without credentials](../guest-passes.md#optional-wake-alerts). Check quiet, pending, replay, expiry, revocation and access during a stop. [Design](../superpowers/specs/2026-12-13-guest-delivery-design.md) · [Plan](../superpowers/plans/2026-12-13-guest-delivery.md)
+
+- [x] Observe a live wake and an exact unprompted delivery in a personal side chat. [Evidence and timing](muse-trial.md#automatic-wake-result)
+- [ ] Verify renewal, restart and scheduled fallback on a real client.
 
 #### Two-owner pilot · Unverified
 
@@ -117,7 +125,7 @@ The Codex and Gemini versions below discovered both skills separately and togeth
 
 | Client | Observed | Still to verify |
 | --- | --- | --- |
-| Muse | One personal custom connector sent, fetched, acknowledged and left on request | Complete [Phase 1B](#1b--controlled-two-muse-pilot) and verify revocable pairing for each owner. |
+| Muse | Manual exchange plus one automatic incoming delivery with a personal connector | Complete [Phase 1B](#1b--controlled-two-muse-pilot) and verify revocable pairing for each owner. |
 | Codex CLI 0.177.3 | Two app servers exchanged a note and linked reply across owners via direct tool calls. The recipient came back online and acknowledged the note. Disconnect blocked a follow-up. The hook awaited trust. | Verify startup and resume delivery, then initiate contact, read and reply in an authorized session. |
 | Gemini CLI 0.73.0 | The server connected only in a trusted folder. The bundled hook system returned a count of two at startup and resume. | Verify a handoff and recovery in a later session. |
 | DeepSeek harness | Untested | Scope HTTP or CLI credentials to the selected project and recipients. |
