@@ -15,6 +15,7 @@ CREATE TABLE audit_events (
 );
 
 CREATE INDEX audit_owner_sequence ON audit_events(owner_id, sequence);
+CREATE INDEX terminal_approval ON audit_events(agent_id, owner_id, scope) WHERE kind = 'approved';
 
 CREATE TABLE invitations (
     owner_id TEXT NOT NULL REFERENCES owners(id),
@@ -236,4 +237,106 @@ JOIN credentials c ON c.agent_id = d.sender_id AND c.scope = 'send'
 WHERE d.sender_id IN (p.initiator_id, p.recipient_id)
     AND d.attachment IN ('file', 'folder');
 
-PRAGMA user_version = 5;
+CREATE TABLE project_groups (
+    id TEXT PRIMARY KEY NOT NULL,
+    owner_id TEXT NOT NULL,
+    project TEXT NOT NULL CHECK (project <> 'household'),
+    name TEXT NOT NULL,
+    proposer_id TEXT NOT NULL REFERENCES agents(id),
+    request_key TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','active','closed')),
+    audience TEXT NOT NULL DEFAULT '',
+    owner_read INTEGER NOT NULL DEFAULT 0 CHECK (owner_read BETWEEN 0 AND 50),
+    CHECK ((state = 'active' AND length(audience) = 22) OR (state <> 'active' AND audience = '')),
+    UNIQUE (proposer_id, request_key),
+    FOREIGN KEY (owner_id, project) REFERENCES projects(owner_id, name)
+);
+
+CREATE UNIQUE INDEX live_group_name ON project_groups(owner_id, project, name) WHERE state <> 'closed';
+
+-- Keep original proposal membership for exact retries. Leaving and rejoining
+-- only change current eligibility and the exclusive history boundary.
+CREATE TABLE group_members (
+    group_id TEXT NOT NULL REFERENCES project_groups(id),
+    agent_id TEXT NOT NULL REFERENCES agents(id),
+    original BOOLEAN NOT NULL CHECK (original IN (0,1)),
+    present BOOLEAN NOT NULL DEFAULT 1 CHECK (present IN (0,1)),
+    joined_after INTEGER NOT NULL CHECK (joined_after BETWEEN 0 AND 50),
+    PRIMARY KEY (group_id, agent_id)
+);
+
+CREATE TABLE group_messages (
+    group_id TEXT NOT NULL,
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 50),
+    id TEXT NOT NULL UNIQUE,
+    sender_id TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    audience TEXT NOT NULL CHECK (length(audience) = 22),
+    body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) BETWEEN 1 AND 512),
+    reply_to TEXT NOT NULL,
+    at_ns INTEGER NOT NULL,
+    PRIMARY KEY (group_id, position),
+    UNIQUE (sender_id, request_key),
+    FOREIGN KEY (group_id, sender_id) REFERENCES group_members(group_id, agent_id)
+);
+
+CREATE TABLE group_acks (
+    group_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (group_id, agent_id, position),
+    FOREIGN KEY (group_id, agent_id) REFERENCES group_members(group_id, agent_id),
+    FOREIGN KEY (group_id, position) REFERENCES group_messages(group_id, position)
+);
+
+-- Look up retry keys under the same write lock as all three insert paths.
+CREATE VIEW sender_requests AS
+SELECT sender_id, request_key, id, CAST('direct' AS TEXT) AS kind FROM direct_messages
+UNION ALL SELECT proposer_id, request_key, id, 'start' FROM project_groups
+UNION ALL SELECT sender_id, request_key, id, 'post' FROM group_messages;
+
+CREATE VIEW group_terminals AS
+SELECT a.id, a.owner_id, t.project, a.name, CAST('@' || o.handle || '/' || a.name AS TEXT) AS address
+FROM pair_endpoints a
+JOIN owners o ON o.id = a.owner_id
+JOIN terminal_projects t ON t.agent_id = a.id AND t.owner_id = a.owner_id
+JOIN projects p ON p.owner_id = t.owner_id AND p.name = t.project
+WHERE a.terminal AND a.status = 'active' AND NOT p.paused AND p.name <> 'household'
+    AND EXISTS (
+        SELECT 1 FROM audit_events e WHERE e.agent_id = a.id AND e.owner_id = a.owner_id
+            AND e.kind = 'approved' AND e.scope = t.project
+    );
+
+-- Check the entire roster, even for an exact read or an authorized retry.
+CREATE VIEW live_groups AS
+SELECT g.*, a.name AS proposer_name, o.handle,
+       (SELECT count(*) FROM group_members m WHERE m.group_id = g.id AND m.present) AS members,
+       (SELECT count(*) FROM group_messages d WHERE d.group_id = g.id) AS posts
+FROM project_groups g
+JOIN agents a ON a.id = g.proposer_id AND a.owner_id = g.owner_id
+JOIN owners o ON o.id = g.owner_id
+WHERE g.state <> 'closed' AND members BETWEEN 2 AND 8
+    AND NOT EXISTS (
+        SELECT 1 FROM group_members m LEFT JOIN group_terminals t
+            ON t.id = m.agent_id AND t.owner_id = g.owner_id AND t.project = g.project
+        WHERE m.group_id = g.id AND m.present AND t.id IS NULL
+    )
+    AND (g.state = 'active' OR (
+        posts = 0 AND EXISTS (
+            SELECT 1 FROM credentials c WHERE c.agent_id = g.proposer_id AND c.scope = 'send'
+        ) AND NOT EXISTS (
+            SELECT 1 FROM group_members m WHERE m.group_id = g.id AND (NOT m.original OR NOT m.present)
+        ) AND EXISTS (
+            SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.agent_id = g.proposer_id
+        )
+    ));
+
+-- Acknowledging one delivery never changes visibility or owner review.
+CREATE VIEW group_deliveries AS
+SELECT m.group_id, m.agent_id, d.position
+FROM group_members m
+JOIN group_messages d ON d.group_id = m.group_id AND d.position > m.joined_after AND d.sender_id <> m.agent_id
+LEFT JOIN group_acks a ON a.group_id = m.group_id AND a.agent_id = m.agent_id AND a.position = d.position
+WHERE m.present AND a.position IS NULL;
+
+PRAGMA user_version = 6;

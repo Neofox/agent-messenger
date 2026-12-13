@@ -145,8 +145,8 @@ UPDATE pairs SET state = ? WHERE id = ?;
 INSERT INTO direct_messages (id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
--- name: DirectByKey :one
-SELECT * FROM direct_messages WHERE sender_id = ? AND request_key = ?;
+-- name: DirectByID :one
+SELECT * FROM direct_messages WHERE id = ?;
 
 -- name: ThreadMessages :many
 SELECT * FROM direct_messages WHERE thread_id = ? ORDER BY sequence;
@@ -461,3 +461,135 @@ LEFT JOIN owner_reads r ON r.owner_id = local.owner_id AND r.thread_id = d.threa
 LEFT JOIN client_acks a ON a.client_id = CASE WHEN d.sender_id = peer.id THEN local.id ELSE peer.id END AND a.message_id = d.id
 WHERE d.thread_id = sqlc.arg(thread_id)
     AND (d.sender_id = peer.id OR (peer.owner_id = local.owner_id AND d.sender_id = local.id));
+
+-- name: SenderRequest :one
+SELECT id, kind FROM sender_requests WHERE sender_id = ? AND request_key = ?;
+
+-- name: GroupTerminal :one
+SELECT * FROM group_terminals WHERE id = ?;
+
+-- name: GroupPeer :one
+SELECT * FROM group_terminals WHERE owner_id = ? AND project = ? AND address = ?;
+
+-- name: ProjectGroupCapacity :one
+SELECT count(*) AS occupied, count(CASE WHEN name = ? THEN 1 END) AS taken
+FROM project_groups WHERE owner_id = ? AND project = ? AND state <> 'closed';
+
+-- name: CreateGroup :exec
+INSERT INTO project_groups (id, owner_id, project, name, proposer_id, request_key)
+VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: JoinGroup :execrows
+INSERT INTO group_members (group_id, agent_id, original, joined_after)
+VALUES (?, ?, ?, ?)
+ON CONFLICT (group_id, agent_id) DO UPDATE SET present = 1, joined_after = excluded.joined_after
+WHERE NOT group_members.present;
+
+-- name: LeaveGroup :execrows
+UPDATE group_members SET present = 0 WHERE group_id = ? AND agent_id = ? AND present;
+
+-- name: SetGroupState :exec
+UPDATE project_groups SET state = ?, audience = ? WHERE id = ?;
+
+-- name: MarkGroupRead :exec
+UPDATE project_groups SET owner_read = ? WHERE id = ?;
+
+-- name: LiveGroupByID :one
+SELECT * FROM live_groups WHERE id = ?;
+
+-- name: ClientGroupList :many
+SELECT g.* FROM live_groups g
+JOIN group_members m ON m.group_id = g.id AND m.agent_id = ? AND m.present
+WHERE g.state = 'active' OR g.proposer_id = m.agent_id
+ORDER BY g.name;
+
+-- name: OwnerGroupList :many
+SELECT * FROM live_groups WHERE owner_id = ? ORDER BY project, name;
+
+-- name: OriginalGroupPeers :many
+SELECT CAST('@' || o.handle || '/' || a.name AS TEXT) AS address
+FROM group_members m
+JOIN agents a ON a.id = m.agent_id
+JOIN owners o ON o.id = a.owner_id
+WHERE m.group_id = ? AND m.original AND m.agent_id <> ?
+ORDER BY address;
+
+-- name: GroupRoster :many
+SELECT t.id, t.address,
+       (SELECT count(*) FROM group_deliveries d WHERE d.group_id = m.group_id AND d.agent_id = m.agent_id) AS unread
+FROM group_members m JOIN group_terminals t ON t.id = m.agent_id
+WHERE m.group_id = ? AND m.present
+ORDER BY t.address;
+
+-- name: GroupMembership :one
+SELECT joined_after FROM group_members WHERE group_id = ? AND agent_id = ? AND present;
+
+-- name: OpenGroupsForAgent :many
+SELECT g.* FROM project_groups g
+JOIN group_members m ON m.group_id = g.id AND m.agent_id = ? AND m.present
+WHERE g.state <> 'closed' ORDER BY g.name;
+
+-- name: OpenGroupsForProject :many
+SELECT * FROM project_groups WHERE owner_id = ? AND project = ? AND state <> 'closed' ORDER BY name;
+
+-- name: GroupSize :one
+SELECT count(*) FROM group_members WHERE group_id = ? AND present;
+
+-- name: CreateGroupMessage :exec
+INSERT INTO group_messages (group_id, position, id, sender_id, request_key, audience, body, reply_to, at_ns)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GroupPost :one
+SELECT * FROM group_messages WHERE group_id = ? AND id = ?;
+
+-- name: SharedReplyTarget :one
+SELECT d.id FROM group_messages d
+WHERE d.group_id = ? AND d.id = ? AND NOT EXISTS (
+    SELECT 1 FROM group_members m
+    WHERE m.group_id = d.group_id AND m.present AND m.joined_after >= d.position
+);
+
+-- name: GroupEntries :many
+-- The caller has authorized membership or owner access in this transaction.
+-- Only exact reads and owner review select bodies.
+SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns,
+       CAST(CASE WHEN CAST(sqlc.arg(include_body) AS INTEGER) THEN d.body ELSE '' END AS TEXT) AS body
+FROM group_messages d JOIN agents a ON a.id = d.sender_id
+WHERE d.group_id = sqlc.arg(group_id) AND d.position > sqlc.arg(joined_after)
+    AND (d.id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
+    AND (d.position < sqlc.arg(before_position) OR sqlc.arg(before_position) = 0)
+    AND (CAST(sqlc.arg(recipient_id) AS TEXT) = '' OR EXISTS (
+        SELECT 1 FROM group_deliveries x
+        WHERE x.group_id = d.group_id AND x.agent_id = sqlc.arg(recipient_id) AND x.position = d.position
+    ))
+ORDER BY d.position;
+
+-- name: AcknowledgeGroupMessage :exec
+INSERT INTO group_acks (group_id, agent_id, position) VALUES (?, ?, ?)
+ON CONFLICT (group_id, agent_id, position) DO NOTHING;
+
+-- name: InvalidGroups :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM project_groups g LEFT JOIN live_groups l ON l.id = g.id
+    WHERE (g.state <> 'closed' AND l.id IS NULL)
+       OR (SELECT count(*) FROM group_members m WHERE m.group_id = g.id AND m.original) NOT BETWEEN 2 AND 8
+       OR NOT EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.original AND m.agent_id = g.proposer_id)
+       OR g.owner_read > (SELECT count(*) FROM group_messages d WHERE d.group_id = g.id)
+) OR EXISTS (
+    SELECT 1 FROM group_members m JOIN project_groups g ON g.id = m.group_id
+    LEFT JOIN terminal_projects t ON t.agent_id = m.agent_id AND t.owner_id = g.owner_id AND t.project = g.project
+    WHERE t.agent_id IS NULL OR m.joined_after > (SELECT count(*) FROM group_messages d WHERE d.group_id = m.group_id)
+) OR EXISTS (
+    SELECT 1 FROM group_messages d WHERE d.reply_to <> '' AND NOT EXISTS (
+        SELECT 1 FROM group_messages p WHERE p.id = d.reply_to AND p.group_id = d.group_id AND p.position < d.position
+    )
+) OR EXISTS (
+    SELECT 1 FROM group_acks a JOIN group_messages d ON d.group_id = a.group_id AND d.position = a.position
+    WHERE a.agent_id = d.sender_id
+) OR EXISTS (
+    SELECT 1 FROM group_messages GROUP BY group_id HAVING max(position) <> count(*)
+) OR EXISTS (
+    SELECT 1 FROM project_groups WHERE state <> 'closed' GROUP BY owner_id, project HAVING count(*) > 8
+) OR EXISTS (
+    SELECT 1 FROM sender_requests GROUP BY sender_id, request_key HAVING count(*) > 1
+) AS INTEGER) AS invalid;

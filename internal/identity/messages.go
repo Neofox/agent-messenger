@@ -90,7 +90,7 @@ func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, re
 		if upload != nil && !p.terminals() {
 			return ErrDenied
 		}
-		previous, err := q.DirectByKey(ctx, dbgen.DirectByKeyParams{SenderID: p.from.ID, RequestKey: key})
+		previous, err := directRetry(ctx, q, p.from.ID, key)
 		if err == nil {
 			if previous.FirstNote || previous.Attachment != attachment || previous.ThreadID != threadID || previous.Body != body || previous.ReplyTo != replyTo {
 				return ErrDenied
@@ -130,4 +130,31 @@ func (r *Registry) deliver(ctx context.Context, sendKey, threadID, key, body, re
 		return "", err
 	}
 	return id, nil
+}
+
+// Every sender operation checks this shared namespace inside its transaction.
+// Closed conversations and removed files still reserve their request keys.
+func senderRetry(ctx context.Context, q *dbgen.Queries, sender, key, kind string) (string, error) {
+	previous, err := q.SenderRequest(ctx, dbgen.SenderRequestParams{SenderID: sender, RequestKey: key})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if previous.Kind != kind {
+		return "", ErrDenied
+	}
+	return previous.ID, nil
+}
+
+func directRetry(ctx context.Context, q *dbgen.Queries, sender, key string) (dbgen.DirectMessage, error) {
+	id, err := senderRetry(ctx, q, sender, key, "direct")
+	if err != nil {
+		return dbgen.DirectMessage{}, err
+	}
+	if id == "" {
+		return dbgen.DirectMessage{}, sql.ErrNoRows
+	}
+	return q.DirectByID(ctx, id)
 }

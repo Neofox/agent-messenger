@@ -59,11 +59,67 @@ type DirectMessage struct {
 	Attachment string
 }
 
+type GroupAck struct {
+	GroupID  string
+	AgentID  string
+	Position int64
+}
+
+type GroupDelivery struct {
+	GroupID  string
+	AgentID  string
+	Position int64
+}
+
+type GroupMember struct {
+	GroupID     string
+	AgentID     string
+	Original    bool
+	Present     bool
+	JoinedAfter int64
+}
+
+type GroupMessage struct {
+	GroupID    string
+	Position   int64
+	ID         string
+	SenderID   string
+	RequestKey string
+	Audience   string
+	Body       string
+	ReplyTo    string
+	AtNs       int64
+}
+
+type GroupTerminal struct {
+	ID      string
+	OwnerID string
+	Project string
+	Name    string
+	Address string
+}
+
 type Invitation struct {
 	OwnerID     string
 	Name        string
 	TokenDigest []byte
 	ExpiresNs   int64
+}
+
+type LiveGroup struct {
+	ID           string
+	OwnerID      string
+	Project      string
+	Name         string
+	ProposerID   string
+	RequestKey   string
+	State        string
+	Audience     string
+	OwnerRead    int64
+	ProposerName string
+	Handle       string
+	Members      int64
+	Posts        int64
 }
 
 type LivePair struct {
@@ -136,6 +192,25 @@ type Project struct {
 	OwnerID string
 	Name    string
 	Paused  int64
+}
+
+type ProjectGroup struct {
+	ID         string
+	OwnerID    string
+	Project    string
+	Name       string
+	ProposerID string
+	RequestKey string
+	State      string
+	Audience   string
+	OwnerRead  int64
+}
+
+type SenderRequest struct {
+	SenderID   string
+	RequestKey string
+	ID         string
+	Kind       string
 }
 
 type Share struct {

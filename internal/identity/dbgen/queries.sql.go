@@ -24,6 +24,22 @@ func (q *Queries) AcknowledgeClientMessage(ctx context.Context, arg AcknowledgeC
 	return err
 }
 
+const acknowledgeGroupMessage = `-- name: AcknowledgeGroupMessage :exec
+INSERT INTO group_acks (group_id, agent_id, position) VALUES (?, ?, ?)
+ON CONFLICT (group_id, agent_id, position) DO NOTHING
+`
+
+type AcknowledgeGroupMessageParams struct {
+	GroupID  string
+	AgentID  string
+	Position int64
+}
+
+func (q *Queries) AcknowledgeGroupMessage(ctx context.Context, arg AcknowledgeGroupMessageParams) error {
+	_, err := q.db.ExecContext(ctx, acknowledgeGroupMessage, arg.GroupID, arg.AgentID, arg.Position)
+	return err
+}
+
 const activeAgent = `-- name: ActiveAgent :one
 SELECT agents.id, agents.owner_id, agents.name, owners.handle
 FROM credentials
@@ -226,6 +242,50 @@ type AssignProjectParams struct {
 func (q *Queries) AssignProject(ctx context.Context, arg AssignProjectParams) error {
 	_, err := q.db.ExecContext(ctx, assignProject, arg.AgentID, arg.OwnerID, arg.Project)
 	return err
+}
+
+const clientGroupList = `-- name: ClientGroupList :many
+SELECT g.id, g.owner_id, g.project, g.name, g.proposer_id, g.request_key, g.state, g.audience, g.owner_read, g.proposer_name, g.handle, g.members, g.posts FROM live_groups g
+JOIN group_members m ON m.group_id = g.id AND m.agent_id = ? AND m.present
+WHERE g.state = 'active' OR g.proposer_id = m.agent_id
+ORDER BY g.name
+`
+
+func (q *Queries) ClientGroupList(ctx context.Context, agentID string) ([]LiveGroup, error) {
+	rows, err := q.db.QueryContext(ctx, clientGroupList, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LiveGroup
+	for rows.Next() {
+		var i LiveGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Project,
+			&i.Name,
+			&i.ProposerID,
+			&i.RequestKey,
+			&i.State,
+			&i.Audience,
+			&i.OwnerRead,
+			&i.ProposerName,
+			&i.Handle,
+			&i.Members,
+			&i.Posts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const clientIncoming = `-- name: ClientIncoming :many
@@ -656,6 +716,64 @@ func (q *Queries) CreateDirectMessage(ctx context.Context, arg CreateDirectMessa
 	return err
 }
 
+const createGroup = `-- name: CreateGroup :exec
+INSERT INTO project_groups (id, owner_id, project, name, proposer_id, request_key)
+VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type CreateGroupParams struct {
+	ID         string
+	OwnerID    string
+	Project    string
+	Name       string
+	ProposerID string
+	RequestKey string
+}
+
+func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) error {
+	_, err := q.db.ExecContext(ctx, createGroup,
+		arg.ID,
+		arg.OwnerID,
+		arg.Project,
+		arg.Name,
+		arg.ProposerID,
+		arg.RequestKey,
+	)
+	return err
+}
+
+const createGroupMessage = `-- name: CreateGroupMessage :exec
+INSERT INTO group_messages (group_id, position, id, sender_id, request_key, audience, body, reply_to, at_ns)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type CreateGroupMessageParams struct {
+	GroupID    string
+	Position   int64
+	ID         string
+	SenderID   string
+	RequestKey string
+	Audience   string
+	Body       string
+	ReplyTo    string
+	AtNs       int64
+}
+
+func (q *Queries) CreateGroupMessage(ctx context.Context, arg CreateGroupMessageParams) error {
+	_, err := q.db.ExecContext(ctx, createGroupMessage,
+		arg.GroupID,
+		arg.Position,
+		arg.ID,
+		arg.SenderID,
+		arg.RequestKey,
+		arg.Audience,
+		arg.Body,
+		arg.ReplyTo,
+		arg.AtNs,
+	)
+	return err
+}
+
 const createOwner = `-- name: CreateOwner :exec
 INSERT INTO owners (id, handle, token_digest) VALUES (?, ?, ?)
 `
@@ -767,17 +885,12 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenDigest []byte) error {
 	return err
 }
 
-const directByKey = `-- name: DirectByKey :one
-SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment FROM direct_messages WHERE sender_id = ? AND request_key = ?
+const directByID = `-- name: DirectByID :one
+SELECT sequence, id, thread_id, sender_id, request_key, first_note, body, reply_to, at_ns, attachment FROM direct_messages WHERE id = ?
 `
 
-type DirectByKeyParams struct {
-	SenderID   string
-	RequestKey string
-}
-
-func (q *Queries) DirectByKey(ctx context.Context, arg DirectByKeyParams) (DirectMessage, error) {
-	row := q.db.QueryRowContext(ctx, directByKey, arg.SenderID, arg.RequestKey)
+func (q *Queries) DirectByID(ctx context.Context, id string) (DirectMessage, error) {
+	row := q.db.QueryRowContext(ctx, directByID, id)
 	var i DirectMessage
 	err := row.Scan(
 		&i.Sequence,
@@ -851,6 +964,209 @@ func (q *Queries) FetchShareFile(ctx context.Context, arg FetchShareFileParams) 
 	return i, err
 }
 
+const groupEntries = `-- name: GroupEntries :many
+SELECT d.position, d.id, d.sender_id, a.name, d.reply_to, d.at_ns,
+       CAST(CASE WHEN CAST(?1 AS INTEGER) THEN d.body ELSE '' END AS TEXT) AS body
+FROM group_messages d JOIN agents a ON a.id = d.sender_id
+WHERE d.group_id = ?2 AND d.position > ?3
+    AND (d.id = ?4 OR ?4 = '')
+    AND (d.position < ?5 OR ?5 = 0)
+    AND (CAST(?6 AS TEXT) = '' OR EXISTS (
+        SELECT 1 FROM group_deliveries x
+        WHERE x.group_id = d.group_id AND x.agent_id = ?6 AND x.position = d.position
+    ))
+ORDER BY d.position
+`
+
+type GroupEntriesParams struct {
+	IncludeBody    int64
+	GroupID        string
+	JoinedAfter    int64
+	MessageID      string
+	BeforePosition int64
+	RecipientID    string
+}
+
+type GroupEntriesRow struct {
+	Position int64
+	ID       string
+	SenderID string
+	Name     string
+	ReplyTo  string
+	AtNs     int64
+	Body     string
+}
+
+// The caller has authorized membership or owner access in this transaction.
+// Only exact reads and owner review select bodies.
+func (q *Queries) GroupEntries(ctx context.Context, arg GroupEntriesParams) ([]GroupEntriesRow, error) {
+	rows, err := q.db.QueryContext(ctx, groupEntries,
+		arg.IncludeBody,
+		arg.GroupID,
+		arg.JoinedAfter,
+		arg.MessageID,
+		arg.BeforePosition,
+		arg.RecipientID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GroupEntriesRow
+	for rows.Next() {
+		var i GroupEntriesRow
+		if err := rows.Scan(
+			&i.Position,
+			&i.ID,
+			&i.SenderID,
+			&i.Name,
+			&i.ReplyTo,
+			&i.AtNs,
+			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const groupMembership = `-- name: GroupMembership :one
+SELECT joined_after FROM group_members WHERE group_id = ? AND agent_id = ? AND present
+`
+
+type GroupMembershipParams struct {
+	GroupID string
+	AgentID string
+}
+
+func (q *Queries) GroupMembership(ctx context.Context, arg GroupMembershipParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, groupMembership, arg.GroupID, arg.AgentID)
+	var joined_after int64
+	err := row.Scan(&joined_after)
+	return joined_after, err
+}
+
+const groupPeer = `-- name: GroupPeer :one
+SELECT id, owner_id, project, name, address FROM group_terminals WHERE owner_id = ? AND project = ? AND address = ?
+`
+
+type GroupPeerParams struct {
+	OwnerID string
+	Project string
+	Address string
+}
+
+func (q *Queries) GroupPeer(ctx context.Context, arg GroupPeerParams) (GroupTerminal, error) {
+	row := q.db.QueryRowContext(ctx, groupPeer, arg.OwnerID, arg.Project, arg.Address)
+	var i GroupTerminal
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Project,
+		&i.Name,
+		&i.Address,
+	)
+	return i, err
+}
+
+const groupPost = `-- name: GroupPost :one
+SELECT group_id, position, id, sender_id, request_key, audience, body, reply_to, at_ns FROM group_messages WHERE group_id = ? AND id = ?
+`
+
+type GroupPostParams struct {
+	GroupID string
+	ID      string
+}
+
+func (q *Queries) GroupPost(ctx context.Context, arg GroupPostParams) (GroupMessage, error) {
+	row := q.db.QueryRowContext(ctx, groupPost, arg.GroupID, arg.ID)
+	var i GroupMessage
+	err := row.Scan(
+		&i.GroupID,
+		&i.Position,
+		&i.ID,
+		&i.SenderID,
+		&i.RequestKey,
+		&i.Audience,
+		&i.Body,
+		&i.ReplyTo,
+		&i.AtNs,
+	)
+	return i, err
+}
+
+const groupRoster = `-- name: GroupRoster :many
+SELECT t.id, t.address,
+       (SELECT count(*) FROM group_deliveries d WHERE d.group_id = m.group_id AND d.agent_id = m.agent_id) AS unread
+FROM group_members m JOIN group_terminals t ON t.id = m.agent_id
+WHERE m.group_id = ? AND m.present
+ORDER BY t.address
+`
+
+type GroupRosterRow struct {
+	ID      string
+	Address string
+	Unread  int64
+}
+
+func (q *Queries) GroupRoster(ctx context.Context, groupID string) ([]GroupRosterRow, error) {
+	rows, err := q.db.QueryContext(ctx, groupRoster, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GroupRosterRow
+	for rows.Next() {
+		var i GroupRosterRow
+		if err := rows.Scan(&i.ID, &i.Address, &i.Unread); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const groupSize = `-- name: GroupSize :one
+SELECT count(*) FROM group_members WHERE group_id = ? AND present
+`
+
+func (q *Queries) GroupSize(ctx context.Context, groupID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, groupSize, groupID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const groupTerminal = `-- name: GroupTerminal :one
+SELECT id, owner_id, project, name, address FROM group_terminals WHERE id = ?
+`
+
+func (q *Queries) GroupTerminal(ctx context.Context, id string) (GroupTerminal, error) {
+	row := q.db.QueryRowContext(ctx, groupTerminal, id)
+	var i GroupTerminal
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Project,
+		&i.Name,
+		&i.Address,
+	)
+	return i, err
+}
+
 const hasProfile = `-- name: HasProfile :one
 SELECT CAST(EXISTS (SELECT 1 FROM owner_accounts) AS INTEGER) AS marked
 `
@@ -860,6 +1176,40 @@ func (q *Queries) HasProfile(ctx context.Context) (int64, error) {
 	var marked int64
 	err := row.Scan(&marked)
 	return marked, err
+}
+
+const invalidGroups = `-- name: InvalidGroups :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM project_groups g LEFT JOIN live_groups l ON l.id = g.id
+    WHERE (g.state <> 'closed' AND l.id IS NULL)
+       OR (SELECT count(*) FROM group_members m WHERE m.group_id = g.id AND m.original) NOT BETWEEN 2 AND 8
+       OR NOT EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.original AND m.agent_id = g.proposer_id)
+       OR g.owner_read > (SELECT count(*) FROM group_messages d WHERE d.group_id = g.id)
+) OR EXISTS (
+    SELECT 1 FROM group_members m JOIN project_groups g ON g.id = m.group_id
+    LEFT JOIN terminal_projects t ON t.agent_id = m.agent_id AND t.owner_id = g.owner_id AND t.project = g.project
+    WHERE t.agent_id IS NULL OR m.joined_after > (SELECT count(*) FROM group_messages d WHERE d.group_id = m.group_id)
+) OR EXISTS (
+    SELECT 1 FROM group_messages d WHERE d.reply_to <> '' AND NOT EXISTS (
+        SELECT 1 FROM group_messages p WHERE p.id = d.reply_to AND p.group_id = d.group_id AND p.position < d.position
+    )
+) OR EXISTS (
+    SELECT 1 FROM group_acks a JOIN group_messages d ON d.group_id = a.group_id AND d.position = a.position
+    WHERE a.agent_id = d.sender_id
+) OR EXISTS (
+    SELECT 1 FROM group_messages GROUP BY group_id HAVING max(position) <> count(*)
+) OR EXISTS (
+    SELECT 1 FROM project_groups WHERE state <> 'closed' GROUP BY owner_id, project HAVING count(*) > 8
+) OR EXISTS (
+    SELECT 1 FROM sender_requests GROUP BY sender_id, request_key HAVING count(*) > 1
+) AS INTEGER) AS invalid
+`
+
+func (q *Queries) InvalidGroups(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, invalidGroups)
+	var invalid int64
+	err := row.Scan(&invalid)
+	return invalid, err
 }
 
 const invalidMemberships = `-- name: InvalidMemberships :one
@@ -983,6 +1333,75 @@ func (q *Queries) IssueInvitation(ctx context.Context, arg IssueInvitationParams
 	return result.RowsAffected()
 }
 
+const joinGroup = `-- name: JoinGroup :execrows
+INSERT INTO group_members (group_id, agent_id, original, joined_after)
+VALUES (?, ?, ?, ?)
+ON CONFLICT (group_id, agent_id) DO UPDATE SET present = 1, joined_after = excluded.joined_after
+WHERE NOT group_members.present
+`
+
+type JoinGroupParams struct {
+	GroupID     string
+	AgentID     string
+	Original    bool
+	JoinedAfter int64
+}
+
+func (q *Queries) JoinGroup(ctx context.Context, arg JoinGroupParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, joinGroup,
+		arg.GroupID,
+		arg.AgentID,
+		arg.Original,
+		arg.JoinedAfter,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const leaveGroup = `-- name: LeaveGroup :execrows
+UPDATE group_members SET present = 0 WHERE group_id = ? AND agent_id = ? AND present
+`
+
+type LeaveGroupParams struct {
+	GroupID string
+	AgentID string
+}
+
+func (q *Queries) LeaveGroup(ctx context.Context, arg LeaveGroupParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, leaveGroup, arg.GroupID, arg.AgentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const liveGroupByID = `-- name: LiveGroupByID :one
+SELECT id, owner_id, project, name, proposer_id, request_key, state, audience, owner_read, proposer_name, handle, members, posts FROM live_groups WHERE id = ?
+`
+
+func (q *Queries) LiveGroupByID(ctx context.Context, id string) (LiveGroup, error) {
+	row := q.db.QueryRowContext(ctx, liveGroupByID, id)
+	var i LiveGroup
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Project,
+		&i.Name,
+		&i.ProposerID,
+		&i.RequestKey,
+		&i.State,
+		&i.Audience,
+		&i.OwnerRead,
+		&i.ProposerName,
+		&i.Handle,
+		&i.Members,
+		&i.Posts,
+	)
+	return i, err
+}
+
 const liveRoute = `-- name: LiveRoute :one
 SELECT 1 FROM live_routes WHERE initiator_id = ? AND recipient_id = ?
 `
@@ -997,6 +1416,20 @@ func (q *Queries) LiveRoute(ctx context.Context, arg LiveRouteParams) (int64, er
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const markGroupRead = `-- name: MarkGroupRead :exec
+UPDATE project_groups SET owner_read = ? WHERE id = ?
+`
+
+type MarkGroupReadParams struct {
+	OwnerRead int64
+	ID        string
+}
+
+func (q *Queries) MarkGroupRead(ctx context.Context, arg MarkGroupReadParams) error {
+	_, err := q.db.ExecContext(ctx, markGroupRead, arg.OwnerRead, arg.ID)
+	return err
 }
 
 const markProfile = `-- name: MarkProfile :execrows
@@ -1077,6 +1510,87 @@ func (q *Queries) OpenClientPairs(ctx context.Context, ownerID string) ([]OpenCl
 	return items, nil
 }
 
+const openGroupsForAgent = `-- name: OpenGroupsForAgent :many
+SELECT g.id, g.owner_id, g.project, g.name, g.proposer_id, g.request_key, g.state, g.audience, g.owner_read FROM project_groups g
+JOIN group_members m ON m.group_id = g.id AND m.agent_id = ? AND m.present
+WHERE g.state <> 'closed' ORDER BY g.name
+`
+
+func (q *Queries) OpenGroupsForAgent(ctx context.Context, agentID string) ([]ProjectGroup, error) {
+	rows, err := q.db.QueryContext(ctx, openGroupsForAgent, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProjectGroup
+	for rows.Next() {
+		var i ProjectGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Project,
+			&i.Name,
+			&i.ProposerID,
+			&i.RequestKey,
+			&i.State,
+			&i.Audience,
+			&i.OwnerRead,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const openGroupsForProject = `-- name: OpenGroupsForProject :many
+SELECT id, owner_id, project, name, proposer_id, request_key, state, audience, owner_read FROM project_groups WHERE owner_id = ? AND project = ? AND state <> 'closed' ORDER BY name
+`
+
+type OpenGroupsForProjectParams struct {
+	OwnerID string
+	Project string
+}
+
+func (q *Queries) OpenGroupsForProject(ctx context.Context, arg OpenGroupsForProjectParams) ([]ProjectGroup, error) {
+	rows, err := q.db.QueryContext(ctx, openGroupsForProject, arg.OwnerID, arg.Project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProjectGroup
+	for rows.Next() {
+		var i ProjectGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Project,
+			&i.Name,
+			&i.ProposerID,
+			&i.RequestKey,
+			&i.State,
+			&i.Audience,
+			&i.OwnerRead,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const openPair = `-- name: OpenPair :one
 SELECT id, initiator_id, recipient_id, state FROM live_pairs
 WHERE (
@@ -1116,6 +1630,43 @@ func (q *Queries) OpenPairByID(ctx context.Context, id string) (LivePair, error)
 		&i.State,
 	)
 	return i, err
+}
+
+const originalGroupPeers = `-- name: OriginalGroupPeers :many
+SELECT CAST('@' || o.handle || '/' || a.name AS TEXT) AS address
+FROM group_members m
+JOIN agents a ON a.id = m.agent_id
+JOIN owners o ON o.id = a.owner_id
+WHERE m.group_id = ? AND m.original AND m.agent_id <> ?
+ORDER BY address
+`
+
+type OriginalGroupPeersParams struct {
+	GroupID string
+	AgentID string
+}
+
+func (q *Queries) OriginalGroupPeers(ctx context.Context, arg OriginalGroupPeersParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, originalGroupPeers, arg.GroupID, arg.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var address string
+		if err := rows.Scan(&address); err != nil {
+			return nil, err
+		}
+		items = append(items, address)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const ownerAccountByHandle = `-- name: OwnerAccountByHandle :one
@@ -1253,6 +1804,47 @@ func (q *Queries) OwnerEvents(ctx context.Context, ownerID string) ([]OwnerEvent
 	return items, nil
 }
 
+const ownerGroupList = `-- name: OwnerGroupList :many
+SELECT id, owner_id, project, name, proposer_id, request_key, state, audience, owner_read, proposer_name, handle, members, posts FROM live_groups WHERE owner_id = ? ORDER BY project, name
+`
+
+func (q *Queries) OwnerGroupList(ctx context.Context, ownerID string) ([]LiveGroup, error) {
+	rows, err := q.db.QueryContext(ctx, ownerGroupList, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LiveGroup
+	for rows.Next() {
+		var i LiveGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Project,
+			&i.Name,
+			&i.ProposerID,
+			&i.RequestKey,
+			&i.State,
+			&i.Audience,
+			&i.OwnerRead,
+			&i.ProposerName,
+			&i.Handle,
+			&i.Members,
+			&i.Posts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ownerHandle = `-- name: OwnerHandle :one
 SELECT handle FROM owners WHERE id = ?
 `
@@ -1323,6 +1915,29 @@ func (q *Queries) ProfileOwners(ctx context.Context) ([]ProfileOwnersRow, error)
 		return nil, err
 	}
 	return items, nil
+}
+
+const projectGroupCapacity = `-- name: ProjectGroupCapacity :one
+SELECT count(*) AS occupied, count(CASE WHEN name = ? THEN 1 END) AS taken
+FROM project_groups WHERE owner_id = ? AND project = ? AND state <> 'closed'
+`
+
+type ProjectGroupCapacityParams struct {
+	Name    string
+	OwnerID string
+	Project string
+}
+
+type ProjectGroupCapacityRow struct {
+	Occupied int64
+	Taken    int64
+}
+
+func (q *Queries) ProjectGroupCapacity(ctx context.Context, arg ProjectGroupCapacityParams) (ProjectGroupCapacityRow, error) {
+	row := q.db.QueryRowContext(ctx, projectGroupCapacity, arg.Name, arg.OwnerID, arg.Project)
+	var i ProjectGroupCapacityRow
+	err := row.Scan(&i.Occupied, &i.Taken)
+	return i, err
 }
 
 const projectPairs = `-- name: ProjectPairs :many
@@ -1466,6 +2081,27 @@ func (q *Queries) RotateCredential(ctx context.Context, arg RotateCredentialPara
 	return err
 }
 
+const senderRequest = `-- name: SenderRequest :one
+SELECT id, kind FROM sender_requests WHERE sender_id = ? AND request_key = ?
+`
+
+type SenderRequestParams struct {
+	SenderID   string
+	RequestKey string
+}
+
+type SenderRequestRow struct {
+	ID   string
+	Kind string
+}
+
+func (q *Queries) SenderRequest(ctx context.Context, arg SenderRequestParams) (SenderRequestRow, error) {
+	row := q.db.QueryRowContext(ctx, senderRequest, arg.SenderID, arg.RequestKey)
+	var i SenderRequestRow
+	err := row.Scan(&i.ID, &i.Kind)
+	return i, err
+}
+
 const sessionByDigest = `-- name: SessionByDigest :one
 SELECT p.handle, s.id, s.expires_ns
 FROM owner_sessions s JOIN owner_accounts p ON p.owner_id = s.owner_id
@@ -1488,6 +2124,21 @@ func (q *Queries) SessionByDigest(ctx context.Context, arg SessionByDigestParams
 	var i SessionByDigestRow
 	err := row.Scan(&i.Handle, &i.ID, &i.ExpiresNs)
 	return i, err
+}
+
+const setGroupState = `-- name: SetGroupState :exec
+UPDATE project_groups SET state = ?, audience = ? WHERE id = ?
+`
+
+type SetGroupStateParams struct {
+	State    string
+	Audience string
+	ID       string
+}
+
+func (q *Queries) SetGroupState(ctx context.Context, arg SetGroupStateParams) error {
+	_, err := q.db.ExecContext(ctx, setGroupState, arg.State, arg.Audience, arg.ID)
+	return err
 }
 
 const setPairState = `-- name: SetPairState :exec
@@ -1694,6 +2345,26 @@ func (q *Queries) ShareUsage(ctx context.Context, threadID string) (ShareUsageRo
 	var i ShareUsageRow
 	err := row.Scan(&i.ProfileCount, &i.ThreadCount, &i.ProfileBytes)
 	return i, err
+}
+
+const sharedReplyTarget = `-- name: SharedReplyTarget :one
+SELECT d.id FROM group_messages d
+WHERE d.group_id = ? AND d.id = ? AND NOT EXISTS (
+    SELECT 1 FROM group_members m
+    WHERE m.group_id = d.group_id AND m.present AND m.joined_after >= d.position
+)
+`
+
+type SharedReplyTargetParams struct {
+	GroupID string
+	ID      string
+}
+
+func (q *Queries) SharedReplyTarget(ctx context.Context, arg SharedReplyTargetParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, sharedReplyTarget, arg.GroupID, arg.ID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const threadMessageIDs = `-- name: ThreadMessageIDs :many

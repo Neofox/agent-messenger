@@ -36,6 +36,9 @@ func (r *Registry) Revoke(ctx context.Context, ownerToken, agentID, scope string
 			return ErrDenied
 		}
 		if scope == "send" {
+			if err := r.cancelAgentGroups(ctx, q, agentID, false); err != nil {
+				return err
+			}
 			return r.closeAgentPairs(ctx, q, agentID, false)
 		}
 		return nil
@@ -79,6 +82,9 @@ func (r *Registry) Disable(ctx context.Context, ownerToken, agentID string) erro
 		if err != nil {
 			return err
 		}
+		if err := r.cancelAgentGroups(ctx, q, agentID, true); err != nil {
+			return err
+		}
 		if err := r.closeAgentPairs(ctx, q, agentID, true); err != nil {
 			return err
 		}
@@ -110,6 +116,9 @@ func (r *Registry) SetProjectPaused(ctx context.Context, ownerToken, project str
 			return ErrDenied
 		}
 		if paused {
+			if err := r.closeProjectGroups(ctx, q, owner.ID, project); err != nil {
+				return err
+			}
 			pairs, err := q.ProjectPairs(ctx, dbgen.ProjectPairsParams{OwnerID: owner.ID, Project: project})
 			if err != nil {
 				return err

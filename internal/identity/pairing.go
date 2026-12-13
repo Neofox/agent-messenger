@@ -104,7 +104,7 @@ func (r *Registry) startPair(ctx context.Context, q *dbgen.Queries, p participan
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return ClientLink{}, err
 	}
-	previous, err := q.DirectByKey(ctx, dbgen.DirectByKeyParams{SenderID: p.from.ID, RequestKey: key})
+	previous, err := directRetry(ctx, q, p.from.ID, key)
 	if err == nil {
 		if !previous.FirstNote || previous.ThreadID != open.ID || previous.Body != body || open.InitiatorID != p.from.ID {
 			return ClientLink{}, ErrDenied
