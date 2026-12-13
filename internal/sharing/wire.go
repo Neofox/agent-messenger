@@ -5,6 +5,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"strings"
+
+	"agent-messenger/internal/clientapi"
 )
 
 var invalid = errors.New("invalid snapshot field")
@@ -60,7 +62,7 @@ type contentFields struct {
 }
 
 func (f contentFields) verifiedBytes(conversation string) ([]byte, error) {
-	if !recordID.MatchString(conversation) || !recordID.MatchString(f.ID) || !ValidPath(f.Path) {
+	if !clientapi.ValidID(conversation) || !clientapi.ValidID(f.ID) || !ValidPath(f.Path) {
 		return nil, invalid
 	}
 	b, err := decodeBytes(f.Data)

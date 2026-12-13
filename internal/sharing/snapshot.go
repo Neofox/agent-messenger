@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 
+	"agent-messenger/internal/clientapi"
+
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
@@ -60,8 +62,6 @@ type Content struct {
 var (
 	component = regexp.MustCompile(`^[\pL\pN_+@()\-][\pL\pM\pN_+@(). \-]*$`)
 	device    = regexp.MustCompile(`^(con|prn|aux|nul|com[0-9]|lpt[0-9])$`)
-	recordID  = regexp.MustCompile(`^[A-Za-z0-9_-]{21}[AQgw]$`)
-	retryKey  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	address   = regexp.MustCompile(`^@[a-z][a-z0-9_-]{0,31}/[a-z][a-z0-9_-]{0,31}$`)
 	digest    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
@@ -144,7 +144,7 @@ func ValidUpload(u Upload) bool {
 }
 
 func validUpload(conversation, key, kind, name string, files []File) bool {
-	return recordID.MatchString(conversation) && retryKey.MatchString(key) &&
+	return clientapi.ValidID(conversation) && clientapi.ValidRetryKey(key) &&
 		ValidFiles(files) && validRoot(kind, name, files[0].Path, len(files))
 }
 
@@ -153,7 +153,7 @@ func ValidManifest(m Manifest) bool {
 }
 
 func validManifest(conversation, id, from, kind, name string, files []FileInfo) bool {
-	return recordID.MatchString(id) && recordID.MatchString(conversation) && address.MatchString(from) &&
+	return clientapi.ValidID(id) && clientapi.ValidID(conversation) && address.MatchString(from) &&
 		validTree(len(files), func(i int) (string, int) {
 			f := files[i]
 			if !digest.MatchString(f.SHA256) {

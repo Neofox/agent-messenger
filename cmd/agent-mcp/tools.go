@@ -9,6 +9,7 @@ import (
 	"log/slog"
 
 	"agent-messenger/internal/agentclient"
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/inbox"
 	"agent-messenger/internal/sharing"
 
@@ -69,7 +70,7 @@ func failure(text string) *mcp.CallToolResult {
 
 func tools() []*mcp.Tool {
 	type schema = map[string]any
-	id := schema{"type": "string", "pattern": "^[A-Za-z0-9_-]{21}[AQgw]$", "minLength": 22, "maxLength": 22}
+	id := schema{"type": "string", "pattern": clientapi.IDPattern, "minLength": 22, "maxLength": 22}
 	path := schema{
 		"type": "string", "minLength": 1, "maxLength": 240,
 		"description": "Exact relative path within the snapshot, up to 240 UTF-8 bytes and eight components. For a single file use its name.",
@@ -89,15 +90,15 @@ func tools() []*mcp.Tool {
 		"audience": id,
 		"id":       id,
 		"replyTo":  id,
-		"peer":     {"type": "string", "pattern": agentclient.TerminalAddressPattern, "description": "Exact address of a different enrolled terminal."},
-		"key":      {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "Use a new key for each distinct operation. Retry only with the original key and identical arguments."},
+		"peer":     {"type": "string", "pattern": clientapi.AddressPattern, "description": "Exact address of a different enrolled terminal."},
+		"key":      {"type": "string", "minLength": 1, "maxLength": 64, "pattern": clientapi.RetryKeyPattern, "description": "Use a new key for each distinct operation. Retry only with the original key and identical arguments."},
 		"body":     {"type": "string", "minLength": 1, "maxLength": 512, "description": "Nonblank message of at most 512 UTF-8 bytes."},
 		"kind":     {"type": "string", "enum": []string{"file", "folder"}},
 		"name":     {"type": "string", "minLength": 1, "maxLength": 80, "description": "Single visible file or folder name, up to 80 UTF-8 bytes."},
 		"path":     path,
 		"peers": {
 			"type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": true,
-			"items":       schema{"type": "string", "pattern": agentclient.TerminalAddressPattern},
+			"items":       schema{"type": "string", "pattern": clientapi.AddressPattern},
 			"description": "Exact addresses of other terminals in your private project. Exclude yourself.",
 		},
 		"files": {
@@ -121,7 +122,7 @@ func tools() []*mcp.Tool {
 		case "task-update":
 			props["result"] = properties["result"]
 		case "group-start":
-			props["name"] = schema{"type": "string", "minLength": 1, "maxLength": 32, "pattern": agentclient.GroupNamePattern}
+			props["name"] = schema{"type": "string", "minLength": 1, "maxLength": 32, "pattern": clientapi.NamePattern}
 		case "group-inbox":
 			props["after"] = id
 		case "send", "group-send":

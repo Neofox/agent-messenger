@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/clientid"
 	"agent-messenger/internal/identity/dbgen"
 )
@@ -30,7 +31,7 @@ func activeClientRow(ctx context.Context, q *dbgen.Queries, token, scope string)
 
 // ClientStart authenticates and resolves both endpoints under the write lock.
 func (r *Registry) ClientStart(ctx context.Context, sendKey, peer, key, body string) (ClientLink, error) {
-	if !validMessage(key, body) {
+	if !clientapi.ValidMessage(key, body) {
 		return ClientLink{}, ErrDenied
 	}
 	var link ClientLink

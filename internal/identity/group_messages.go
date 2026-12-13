@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/identity/dbgen"
 	"agent-messenger/internal/sharing"
 )
@@ -38,7 +39,7 @@ func authorizeGroup(ctx context.Context, q *dbgen.Queries, token, scope, groupID
 
 // GroupSend binds the post and any retry to the same current audience.
 func (r *Registry) GroupSend(ctx context.Context, sendKey, groupID, audience, key, body, replyTo string) (string, error) {
-	if !validMessage(key, body) || audience == "" {
+	if !clientapi.ValidMessage(key, body) || audience == "" {
 		return "", ErrDenied
 	}
 	return r.deliverGroup(ctx, sendKey, groupID, audience, key, body, replyTo, nil)

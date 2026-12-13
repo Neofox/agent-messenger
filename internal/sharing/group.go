@@ -1,6 +1,10 @@
 package sharing
 
-import "encoding/json/v2"
+import (
+	"encoding/json/v2"
+
+	"agent-messenger/internal/clientapi"
+)
 
 // GroupUpload binds a snapshot to the roster the sender reviewed. Group and
 // direct envelopes have distinct required fields even when sharing file data.
@@ -31,7 +35,7 @@ type GroupContent struct {
 }
 
 func ValidGroupUpload(u GroupUpload) bool {
-	return recordID.MatchString(u.Audience) && validUpload(u.GroupID, u.Key, u.Kind, u.Name, u.Files)
+	return clientapi.ValidID(u.Audience) && validUpload(u.GroupID, u.Key, u.Kind, u.Name, u.Files)
 }
 
 func ValidGroupManifest(m GroupManifest) bool {

@@ -2,11 +2,9 @@ package dashboard
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -33,14 +31,6 @@ func clientHeaders(r *http.Request) bool {
 		}
 	}
 	return true
-}
-
-func canonicalBase64(value string, size int) bool {
-	if len(value) != base64.RawURLEncoding.EncodedLen(size) {
-		return false
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
-	return err == nil && len(raw) == size
 }
 
 func (h handler) client(w http.ResponseWriter, r *http.Request) {
@@ -75,7 +65,7 @@ func (h handler) client(w http.ResponseWriter, r *http.Request) {
 		}
 		var ok bool
 		token, ok = strings.CutPrefix(auth[0], "Bearer ")
-		if !ok || !canonicalBase64(token, 32) {
+		if !ok || !clientapi.ValidToken(token) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -152,8 +142,6 @@ type clientCommand struct {
 	}
 }
 
-var clientRetryKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-
 func (c *clientCommand) decode(route string, data []byte) bool {
 	decode := func(dst any) bool {
 		return json.Unmarshal(data, dst, json.RejectUnknownMembers(true), nonEmptyStrings) == nil
@@ -161,7 +149,7 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 	c.route = route
 	switch route {
 	case "claim":
-		if !decode(&c.claim) || c.claim.Address == "" || !canonicalBase64(c.claim.Invitation, 32) {
+		if !decode(&c.claim) || c.claim.Address == "" || !clientapi.ValidToken(c.claim.Invitation) {
 			return false
 		}
 		_, err := c.digests().ID()
@@ -175,9 +163,9 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 		if c.inbox.View == "" {
 			c.inbox.View = "all"
 		}
-		return inbox.ValidView(c.inbox.View) && (c.inbox.After == "" || canonicalBase64(c.inbox.After, 16))
+		return inbox.ValidView(c.inbox.View) && (c.inbox.After == "" || clientapi.ValidID(c.inbox.After))
 	case "wait":
-		return decode(&c.wait) && c.wait != nil && (c.wait.Cursor == "" || canonicalBase64(c.wait.Cursor, 32))
+		return decode(&c.wait) && c.wait != nil && (c.wait.Cursor == "" || clientapi.ValidToken(c.wait.Cursor))
 	case "counts", "threads", "groups":
 		var empty *struct{}
 		return decode(&empty) && empty != nil
@@ -188,26 +176,22 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 	case "task-request", "task-update":
 		return c.task.decode(route, decode)
 	case "tasks", "shares":
-		return decode(&c.thread) && canonicalBase64(c.thread.ThreadID, 16)
+		return decode(&c.thread) && clientapi.ValidID(c.thread.ThreadID)
 	case "fetch":
-		return decode(&c.fetch) && canonicalBase64(c.fetch.ThreadID, 16) && canonicalBase64(c.fetch.ID, 16) && sharing.ValidPath(c.fetch.Path)
+		return decode(&c.fetch) && clientapi.ValidID(c.fetch.ThreadID) && clientapi.ValidID(c.fetch.ID) && sharing.ValidPath(c.fetch.Path)
 	case "history":
-		return decode(&c.history) && canonicalBase64(c.history.ThreadID, 16) &&
-			(c.history.Before == "" || canonicalBase64(c.history.Before, 16))
+		return decode(&c.history) && clientapi.ValidID(c.history.ThreadID) &&
+			(c.history.Before == "" || clientapi.ValidID(c.history.Before))
 	case "unshare", "sent":
-		return decode(&c.read) && canonicalBase64(c.read.ThreadID, 16) && canonicalBase64(c.read.ID, 16)
+		return decode(&c.read) && clientapi.ValidID(c.read.ThreadID) && clientapi.ValidID(c.read.ID)
 	case "read", "ack":
 		return decode(&c.read) && c.read.ThreadID != "" && c.read.ID != ""
 	case "start":
-		return decode(&c.start) && c.start.Peer != "" && validClientMessage(c.start.Key, c.start.Body)
+		return decode(&c.start) && c.start.Peer != "" && clientapi.ValidMessage(c.start.Key, c.start.Body)
 	case "send":
-		return decode(&c.send) && c.send.ThreadID != "" && validClientMessage(c.send.Key, c.send.Body)
+		return decode(&c.send) && c.send.ThreadID != "" && clientapi.ValidMessage(c.send.Key, c.send.Body)
 	}
 	return c.group.decode(route, decode)
-}
-
-func validClientMessage(key, body string) bool {
-	return clientRetryKey.MatchString(key) && len(body) <= 512 && strings.TrimSpace(body) != ""
 }
 
 func (c *clientCommand) digests() clientid.Digests {

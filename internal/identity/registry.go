@@ -11,9 +11,9 @@ import (
 	"errors"
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"time"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/identity/dbgen"
 	_ "modernc.org/sqlite"
 )
@@ -25,8 +25,6 @@ var errStore = errors.New("identity storage unavailable")
 
 //go:embed schema.sql
 var schema string
-
-var canonicalName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // Owner includes the management token issued by Bootstrap.
 type Owner struct {
@@ -278,7 +276,7 @@ func (r *Registry) appendEvent(ctx context.Context, q *dbgen.Queries, ownerID st
 
 // Bootstrap creates both owners in one transaction and releases their tokens after commit.
 func (r *Registry) Bootstrap(ctx context.Context, first, second string) ([2]Owner, error) {
-	if first == second || !canonicalName.MatchString(first) || !canonicalName.MatchString(second) {
+	if first == second || !clientapi.ValidName(first) || !clientapi.ValidName(second) {
 		return [2]Owner{}, ErrDenied
 	}
 	var owners [2]Owner

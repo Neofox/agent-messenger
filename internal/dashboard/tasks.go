@@ -1,6 +1,10 @@
 package dashboard
 
-import "time"
+import (
+	"time"
+
+	"agent-messenger/internal/clientapi"
+)
 
 type taskCommand struct {
 	request struct {
@@ -23,21 +27,21 @@ type taskCommand struct {
 func (c *taskCommand) decode(route string, decode func(any) bool) bool {
 	if route == "task-request" {
 		r := &c.request
-		if !decode(r) || !canonicalBase64(r.ThreadID, 16) || !validClientMessage(r.Key, r.Body) {
+		if !decode(r) || !clientapi.ValidID(r.ThreadID) || !clientapi.ValidMessage(r.Key, r.Body) {
 			return false
 		}
 		deadline, err := time.Parse(time.RFC3339, r.Deadline)
 		return err == nil && deadline.UTC().Format(time.RFC3339) == r.Deadline
 	}
 	u := &c.update
-	if !decode(u) || !canonicalBase64(u.ThreadID, 16) || !canonicalBase64(u.TaskID, 16) || !clientRetryKey.MatchString(u.Key) {
+	if !decode(u) || !clientapi.ValidID(u.ThreadID) || !clientapi.ValidID(u.TaskID) || !clientapi.ValidRetryKey(u.Key) {
 		return false
 	}
 	switch u.Action {
 	case "accept", "decline", "cancel":
 		return u.Result == ""
 	case "complete", "fail":
-		return validClientMessage(u.Key, u.Result)
+		return clientapi.ValidText(u.Result)
 	}
 	return false
 }

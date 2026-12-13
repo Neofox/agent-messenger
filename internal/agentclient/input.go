@@ -6,22 +6,19 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/inbox"
 	"agent-messenger/internal/sharing"
 
 	"golang.org/x/term"
 )
 
-var (
-	errInput = errors.New("invalid input")
-	retryID  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-)
+var errInput = errors.New("invalid input")
 
 type command struct {
 	client
@@ -39,7 +36,7 @@ func validInboxArgs(args map[string]string) bool {
 				return false
 			}
 		case "after":
-			if !encoded(value, 16) {
+			if !clientapi.ValidID(value) {
 				return false
 			}
 		default:
@@ -86,16 +83,16 @@ func parse(args []string) (command, error) {
 	var valid bool
 	switch cmd.action {
 	case "claim":
-		valid = len(a) == 1 && addressPattern.MatchString(a[0])
+		valid = len(a) == 1 && clientapi.ValidAddress(a[0])
 	case "group-start":
-		valid = len(a) >= 3 && (groupProposal{a[0], a[1], a[2:]}).valid()
+		valid = len(a) >= 3 && (clientapi.GroupProposal{Name: a[0], Key: a[1], Peers: a[2:]}).Valid()
 	case "group-send":
-		valid = (len(a) == 3 || len(a) == 4 && encoded(a[3], 16)) && encoded(a[0], 16) && encoded(a[1], 16) && retryID.MatchString(a[2])
+		valid = (len(a) == 3 || len(a) == 4 && clientapi.ValidID(a[3])) && clientapi.ValidID(a[0]) && clientapi.ValidID(a[1]) && clientapi.ValidRetryKey(a[2])
 	case "start":
-		valid = len(a) == 2 && addressPattern.MatchString(a[0]) && retryID.MatchString(a[1])
+		valid = len(a) == 2 && clientapi.ValidAddress(a[0]) && clientapi.ValidRetryKey(a[1])
 	case "inbox":
 		cmd.inboxArgs = map[string]string{}
-		if len(a) == 1 && encoded(a[0], 16) {
+		if len(a) == 1 && clientapi.ValidID(a[0]) {
 			cmd.inboxArgs["after"] = a[0]
 		} else if len(a) > 0 {
 			cmd.inboxArgs["view"] = a[0]
@@ -105,27 +102,27 @@ func parse(args []string) (command, error) {
 		}
 		valid = len(a) <= 2 && validInboxArgs(cmd.inboxArgs)
 	case "history", "group-history", "group-inbox":
-		valid = (len(a) == 1 || len(a) == 2 && encoded(a[1], 16)) && encoded(a[0], 16)
+		valid = (len(a) == 1 || len(a) == 2 && clientapi.ValidID(a[1])) && clientapi.ValidID(a[0])
 	case "status", "threads", "groups", "counts", "watch":
 		valid = len(a) == 0
 	case "install":
 		valid = len(a) == 1 && slices.Contains(scopes, a[0])
 	case "read", "sent", "ack", "unshare", "group-read", "group-ack", "group-unshare":
-		valid = len(a) == 2 && encoded(a[0], 16) && encoded(a[1], 16)
+		valid = len(a) == 2 && clientapi.ValidID(a[0]) && clientapi.ValidID(a[1])
 	case "group-share":
-		valid = len(a) == 4 && encoded(a[0], 16) && encoded(a[1], 16) && retryID.MatchString(a[2]) && a[3] != ""
+		valid = len(a) == 4 && clientapi.ValidID(a[0]) && clientapi.ValidID(a[1]) && clientapi.ValidRetryKey(a[2]) && a[3] != ""
 	case "share":
-		valid = len(a) == 3 && encoded(a[0], 16) && retryID.MatchString(a[1]) && a[2] != ""
+		valid = len(a) == 3 && clientapi.ValidID(a[0]) && clientapi.ValidRetryKey(a[1]) && a[2] != ""
 	case "shares", "group-shares", "tasks":
-		valid = len(a) == 1 && encoded(a[0], 16)
+		valid = len(a) == 1 && clientapi.ValidID(a[0])
 	case "task-request":
-		valid = len(a) == 3 && encoded(a[0], 16) && retryID.MatchString(a[1]) && validTaskDeadline(a[2])
+		valid = len(a) == 3 && clientapi.ValidID(a[0]) && clientapi.ValidRetryKey(a[1]) && validTaskDeadline(a[2])
 	case "task-update":
 		valid = len(a) == 4 && validTaskUpdate(a[0], a[1], a[2], a[3])
 	case "fetch", "group-fetch":
-		valid = (len(a) == 3 || len(a) == 4 && sharing.ValidPath(a[3])) && encoded(a[0], 16) && encoded(a[1], 16) && a[2] != ""
+		valid = (len(a) == 3 || len(a) == 4 && sharing.ValidPath(a[3])) && clientapi.ValidID(a[0]) && clientapi.ValidID(a[1]) && a[2] != ""
 	case "send":
-		valid = (len(a) == 2 || len(a) == 3 && encoded(a[2], 16)) && encoded(a[0], 16) && retryID.MatchString(a[1])
+		valid = (len(a) == 2 || len(a) == 3 && clientapi.ValidID(a[2])) && clientapi.ValidID(a[0]) && clientapi.ValidRetryKey(a[1])
 	}
 	if !valid {
 		return command{}, errInput
@@ -200,7 +197,7 @@ func (c command) readInput(in *os.File, prompt io.Writer) (string, string, error
 		return "", "", errInput
 	}
 	secret := action == "claim" || action == "install"
-	if secret && !encoded(value, 32) || !secret && second != "" && !validText(value) {
+	if secret && !clientapi.ValidToken(value) || !secret && second != "" && !clientapi.ValidText(value) {
 		return "", "", errInput
 	}
 	return pass, value, nil

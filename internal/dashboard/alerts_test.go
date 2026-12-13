@@ -10,6 +10,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"agent-messenger/internal/clientapi"
 )
 
 func TestInboxAlertBoundary(t *testing.T) {
@@ -37,7 +39,7 @@ func TestInboxAlertBoundary(t *testing.T) {
 		t.Fatal("initial counts")
 	}
 	signal := post(clientRequest("wait", c.listen, "{}"))
-	if signal["pending"] != false || !canonicalBase64(signal["cursor"].(string), 32) {
+	if signal["pending"] != false || !clientapi.ValidToken(signal["cursor"].(string)) {
 		t.Fatal("initial signal")
 	}
 	again := post(clientRequest("wait", c.listen, fmt.Sprintf(`{"cursor":%q}`, c.listen)))

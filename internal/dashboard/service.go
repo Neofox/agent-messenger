@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/identity"
 )
 
@@ -105,7 +106,7 @@ func (a Action) valid(persistent bool) bool {
 	}
 	switch a.Kind {
 	case "enableDelegation", "disableDelegation":
-		return persistent && canonicalBase64(a.ThreadID, 16) && a == (Action{Kind: a.Kind, Version: a.Version, ThreadID: a.ThreadID})
+		return persistent && clientapi.ValidID(a.ThreadID) && a == (Action{Kind: a.Kind, Version: a.Version, ThreadID: a.ThreadID})
 	case "invite":
 		return noMessage && a.Name != "" && a.AgentID == "" && a.Scope == ""
 	case "approve", "disable":

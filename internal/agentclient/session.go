@@ -25,7 +25,7 @@ type Session struct {
 // OpenSession unlocks an existing profile without contacting the dashboard.
 // The caller owns pipe and must close it.
 func OpenSession(file, address string, port int, pipe *os.File) (*Session, error) {
-	if !addressPattern.MatchString(address) || !ValidPort(port) || pipe == nil || pipe.Fd() < 3 {
+	if !clientapi.ValidAddress(address) || !ValidPort(port) || pipe == nil || pipe.Fd() < 3 {
 		return nil, errProfile
 	}
 	info, err := pipe.Stat()
@@ -131,7 +131,7 @@ type Signal struct {
 // Wait obtains the initial signal with an empty cursor. Subsequent calls
 // return on change or after a bounded wait with the same cursor.
 func (s *Session) Wait(ctx context.Context, cursor string) (Signal, error) {
-	if cursor != "" && !encoded(cursor, 32) {
+	if cursor != "" && !clientapi.ValidToken(cursor) {
 		return Signal{}, errInput
 	}
 	key, err := s.authorize(ctx, clientapi.Scope("wait"))
@@ -148,7 +148,7 @@ func (s *Session) Wait(ctx context.Context, cursor string) (Signal, error) {
 	if err := s.client.post(ctx, "wait", key, in, &out); err != nil {
 		return Signal{}, err
 	}
-	if out.Pending == nil || !encoded(out.Cursor, 32) {
+	if out.Pending == nil || !clientapi.ValidToken(out.Cursor) {
 		return Signal{}, errUnavailable
 	}
 	return Signal{Pending: *out.Pending, Cursor: out.Cursor}, nil
@@ -160,7 +160,7 @@ func (s *Session) Wait(ctx context.Context, cursor string) (Signal, error) {
 func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any, error) {
 	var a map[string]string
 	var upload any
-	var proposal groupProposal
+	var proposal clientapi.GroupProposal
 	if name != "share" && name != "group-share" && name != "group-start" && len(arguments) != 0 {
 		if json.Unmarshal(arguments, &a) != nil || a == nil {
 			return nil, errInput
@@ -189,12 +189,12 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 			return counts, nil
 		}
 	case "group-start":
-		if json.Unmarshal(arguments, &proposal, json.RejectUnknownMembers(true)) != nil || !proposal.valid() || !s.client.validGroupPeers(proposal.Peers) {
+		if json.Unmarshal(arguments, &proposal, json.RejectUnknownMembers(true)) != nil || !proposal.Valid() || !s.client.validGroupPeers(proposal.Peers) {
 			return nil, errInput
 		}
 	case "group-send":
-		validShape := len(a) == 4 || len(a) == 5 && encoded(a["replyTo"], 16)
-		if !validShape || !encoded(a["groupId"], 16) || !encoded(a["audience"], 16) || !retryID.MatchString(a["key"]) || !validText(a["body"]) {
+		validShape := len(a) == 4 || len(a) == 5 && clientapi.ValidID(a["replyTo"])
+		if !validShape || !clientapi.ValidID(a["groupId"]) || !clientapi.ValidID(a["audience"]) || !clientapi.ValidMessage(a["key"], a["body"]) {
 			return nil, errInput
 		}
 	case "group-history", "group-inbox":
@@ -202,27 +202,27 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if name == "group-inbox" {
 			cursor = "after"
 		}
-		if !encoded(a["groupId"], 16) || !(len(a) == 1 || len(a) == 2 && encoded(a[cursor], 16)) {
+		if !clientapi.ValidID(a["groupId"]) || !(len(a) == 1 || len(a) == 2 && clientapi.ValidID(a[cursor])) {
 			return nil, errInput
 		}
 	case "group-shares":
-		if len(a) != 1 || !encoded(a["groupId"], 16) {
+		if len(a) != 1 || !clientapi.ValidID(a["groupId"]) {
 			return nil, errInput
 		}
 	case "group-fetch":
-		if len(a) != 3 || !encoded(a["groupId"], 16) || !encoded(a["id"], 16) || !sharing.ValidPath(a["path"]) {
+		if len(a) != 3 || !clientapi.ValidID(a["groupId"]) || !clientapi.ValidID(a["id"]) || !sharing.ValidPath(a["path"]) {
 			return nil, errInput
 		}
 	case "group-ack", "group-read", "group-unshare":
-		if len(a) != 2 || !encoded(a["groupId"], 16) || !encoded(a["id"], 16) {
+		if len(a) != 2 || !clientapi.ValidID(a["groupId"]) || !clientapi.ValidID(a["id"]) {
 			return nil, errInput
 		}
 	case "history":
-		if !encoded(a["threadId"], 16) || !(len(a) == 1 || len(a) == 2 && encoded(a["before"], 16)) {
+		if !clientapi.ValidID(a["threadId"]) || !(len(a) == 1 || len(a) == 2 && clientapi.ValidID(a["before"])) {
 			return nil, errInput
 		}
 	case "ack", "read", "sent", "unshare":
-		if len(a) != 2 || !encoded(a["threadId"], 16) || !encoded(a["id"], 16) {
+		if len(a) != 2 || !clientapi.ValidID(a["threadId"]) || !clientapi.ValidID(a["id"]) {
 			return nil, errInput
 		}
 	case "share", "group-share":
@@ -232,30 +232,30 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 			return nil, err
 		}
 	case "shares", "tasks":
-		if len(a) != 1 || !encoded(a["threadId"], 16) {
+		if len(a) != 1 || !clientapi.ValidID(a["threadId"]) {
 			return nil, errInput
 		}
 	case "task-request":
-		if len(a) != 4 || !encoded(a["threadId"], 16) || !retryID.MatchString(a["key"]) || !validTaskDeadline(a["deadline"]) || !validText(a["body"]) {
+		if len(a) != 4 || !clientapi.ValidID(a["threadId"]) || !validTaskDeadline(a["deadline"]) || !clientapi.ValidMessage(a["key"], a["body"]) {
 			return nil, errInput
 		}
 	case "task-update":
 		needsResult := taskNeedsResult(a["action"])
 		if !validTaskUpdate(a["threadId"], a["taskId"], a["key"], a["action"]) ||
-			needsResult && (len(a) != 5 || !validText(a["result"])) || !needsResult && len(a) != 4 {
+			needsResult && (len(a) != 5 || !clientapi.ValidText(a["result"])) || !needsResult && len(a) != 4 {
 			return nil, errInput
 		}
 	case "fetch":
-		if len(a) != 3 || !encoded(a["threadId"], 16) || !encoded(a["id"], 16) || !sharing.ValidPath(a["path"]) {
+		if len(a) != 3 || !clientapi.ValidID(a["threadId"]) || !clientapi.ValidID(a["id"]) || !sharing.ValidPath(a["path"]) {
 			return nil, errInput
 		}
 	case "start":
-		if len(a) != 3 || !s.client.validPeer(a["peer"]) || !retryID.MatchString(a["key"]) || !validText(a["body"]) {
+		if len(a) != 3 || !s.client.validPeer(a["peer"]) || !clientapi.ValidMessage(a["key"], a["body"]) {
 			return nil, errInput
 		}
 	case "send":
-		validShape := len(a) == 3 || len(a) == 4 && encoded(a["replyTo"], 16)
-		if !validShape || !encoded(a["threadId"], 16) || !retryID.MatchString(a["key"]) || !validText(a["body"]) {
+		validShape := len(a) == 3 || len(a) == 4 && clientapi.ValidID(a["replyTo"])
+		if !validShape || !clientapi.ValidID(a["threadId"]) || !clientapi.ValidMessage(a["key"], a["body"]) {
 			return nil, errInput
 		}
 	default:

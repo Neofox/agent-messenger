@@ -4,11 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"regexp"
-	"strings"
 	"time"
-	"unicode/utf8"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/identity/dbgen"
 	"agent-messenger/internal/sharing"
 )
@@ -25,12 +23,6 @@ func directMessage(row dbgen.DirectMessage) DirectMessage {
 		ID: row.ID, SenderID: row.SenderID, Body: row.Body, ReplyTo: row.ReplyTo, Attachment: row.Attachment,
 		At: time.Unix(0, row.AtNs).UTC(),
 	}
-}
-
-var senderKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-
-func validMessage(key, body string) bool {
-	return senderKey.MatchString(key) && len(body) <= 512 && utf8.ValidString(body) && strings.TrimSpace(body) != ""
 }
 
 // authorizedSender orients the active pair with the sender first.
@@ -69,7 +61,7 @@ func activeParticipants(ctx context.Context, q *dbgen.Queries, agentID, threadID
 
 // SendDirect appends one message or returns an identical authorized retry.
 func (r *Registry) SendDirect(ctx context.Context, sendKey, threadID, key, body, replyTo string) (string, error) {
-	if !validMessage(key, body) {
+	if !clientapi.ValidMessage(key, body) {
 		return "", ErrDenied
 	}
 	return r.deliver(ctx, sendKey, threadID, key, body, replyTo, nil)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/clientid"
 	"agent-messenger/internal/identity/dbgen"
 )
@@ -26,7 +27,7 @@ func address(handle, name string) string {
 
 // Invite issues a ten-minute invitation, superseding any unclaimed one for this name.
 func (r *Registry) Invite(ctx context.Context, ownerToken, name string) (string, error) {
-	if !canonicalName.MatchString(name) {
+	if !clientapi.ValidName(name) {
 		return "", ErrDenied
 	}
 	var invitation string
@@ -126,7 +127,7 @@ func (r *Registry) Approve(ctx context.Context, ownerToken, agentID string) erro
 
 // ApproveClient binds a terminal to its owner's chosen project exactly once.
 func (r *Registry) ApproveClient(ctx context.Context, ownerToken, agentID, project string) error {
-	if !clientid.Valid(agentID) || !canonicalName.MatchString(project) {
+	if !clientid.Valid(agentID) || !clientapi.ValidName(project) {
 		return ErrDenied
 	}
 	return r.approve(ctx, ownerToken, agentID, project)

@@ -6,18 +6,14 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
-	"regexp"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/clientid"
 )
 
-// TerminalAddressPattern is shared by the client and the MCP tool schema.
-const TerminalAddressPattern = `^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$`
-
 var (
-	errProfile     = errors.New("profile unavailable")
-	addressPattern = regexp.MustCompile(TerminalAddressPattern)
-	scopes         = []string{"read", "send", "listen"}
+	errProfile = errors.New("profile unavailable")
+	scopes     = []string{"read", "send", "listen"}
 )
 
 type identity struct {
@@ -30,15 +26,6 @@ type profile struct {
 	Version int               `json:"version"`
 	Port    int               `json:"port"`
 	Keys    map[string]string `json:"keys"`
-}
-
-func encoded(s string, n int) bool {
-	enc := base64.RawURLEncoding.Strict()
-	if len(s) != enc.EncodedLen(n) {
-		return false
-	}
-	b, err := enc.DecodeString(s)
-	return err == nil && len(b) == n
 }
 
 func newProfile(address string, port int) (profile, error) {
@@ -66,13 +53,13 @@ func (p profile) digests() clientid.Digests {
 func decodeProfile(data []byte, port int) (profile, error) {
 	var p profile
 	if json.Unmarshal(data, &p, json.RejectUnknownMembers(true)) != nil || p.Version != 1 || p.Port != port ||
-		!clientid.Valid(p.ID) || !addressPattern.MatchString(p.Address) || len(p.Keys) != len(scopes) {
+		!clientid.Valid(p.ID) || !clientapi.ValidAddress(p.Address) || len(p.Keys) != len(scopes) {
 		return profile{}, errProfile
 	}
 	seen := map[string]bool{}
 	for _, scope := range scopes {
 		key := p.Keys[scope]
-		if !encoded(key, 32) || seen[key] {
+		if !clientapi.ValidToken(key) || seen[key] {
 			return profile{}, errProfile
 		}
 		seen[key] = true

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/identity/dbgen"
 )
 
@@ -44,7 +45,7 @@ type OwnerGroup struct {
 // GroupStart proposes an exact private roster, reserving the sender's key
 // without creating a direct link or releasing any message.
 func (r *Registry) GroupStart(ctx context.Context, sendKey, name, key string, peers []string) (string, error) {
-	if !canonicalName.MatchString(name) || !senderKey.MatchString(key) || len(peers) < 1 || len(peers) > 7 {
+	if !clientapi.ValidName(name) || !clientapi.ValidRetryKey(key) || len(peers) < 1 || len(peers) > 7 {
 		return "", ErrDenied
 	}
 	peers = slices.Clone(peers)

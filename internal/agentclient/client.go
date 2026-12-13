@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/sharing"
 )
 
@@ -108,7 +108,7 @@ func (a *attachment) UnmarshalJSON(data []byte) error {
 func (a attachment) validBody(body string) bool {
 	switch a {
 	case "":
-		return validText(body)
+		return clientapi.ValidText(body)
 	case "file":
 		return body == "Shared a file."
 	case "folder":
@@ -129,7 +129,7 @@ type messageMetadata struct {
 }
 
 func (m messageMetadata) valid() bool {
-	if !encoded(m.ThreadID, 16) || !encoded(m.ID, 16) || m.At.IsZero() || m.At.Location() != time.UTC || m.ReplyTo == nil {
+	if !clientapi.ValidID(m.ThreadID) || !clientapi.ValidID(m.ID) || m.At.IsZero() || m.At.Location() != time.UTC || m.ReplyTo == nil {
 		return false
 	}
 	if m.Attachment != "" {
@@ -138,7 +138,7 @@ func (m messageMetadata) valid() bool {
 	if *m.ReplyTo == "" {
 		return m.Kind == "request" || m.Kind == "note"
 	}
-	return m.Kind == "reply" && *m.ReplyTo != m.ID && encoded(*m.ReplyTo, 16)
+	return m.Kind == "reply" && *m.ReplyTo != m.ID && clientapi.ValidID(*m.ReplyTo)
 }
 
 type metadata struct {
@@ -148,7 +148,7 @@ type metadata struct {
 }
 
 func (c client) validPeer(peer string) bool {
-	return peer != c.local && addressPattern.MatchString(peer)
+	return peer != c.local && clientapi.ValidAddress(peer)
 }
 
 func (c client) validMetadata(m metadata) bool {
@@ -180,10 +180,6 @@ func (m metadata) matches(view string) bool {
 	return false
 }
 
-func validText(s string) bool {
-	return len(s) <= 512 && utf8.ValidString(s) && strings.TrimSpace(s) != ""
-}
-
 type link struct {
 	ThreadID string `json:"threadId"`
 	Peer     string `json:"peer"`
@@ -191,7 +187,7 @@ type link struct {
 }
 
 func (c client) validLink(l link) bool {
-	return encoded(l.ThreadID, 16) && c.validPeer(l.Peer) && (l.State == "active" || l.State == "pending")
+	return clientapi.ValidID(l.ThreadID) && c.validPeer(l.Peer) && (l.State == "active" || l.State == "pending")
 }
 
 func (c client) start(ctx context.Context, key, peer, retry, body string) (any, error) {
@@ -244,7 +240,7 @@ func (c client) inbox(ctx context.Context, key string, in map[string]string) (an
 		// At most one live pair can exist with any given peer.
 		peers := map[string]bool{}
 		return fetchInbox(ctx, c, key, in, func(n contactNotice) (string, bool) {
-			if n.Kind != "contact_approved" || !encoded(n.ThreadID, 16) || !c.validPeer(n.Peer) || peers[n.Peer] {
+			if n.Kind != "contact_approved" || !clientapi.ValidID(n.ThreadID) || !c.validPeer(n.Peer) || peers[n.Peer] {
 				return "", false
 			}
 			peers[n.Peer] = true
@@ -344,7 +340,7 @@ func (c client) appendMessage(ctx context.Context, route, key string, in any) (a
 	if err := c.post(ctx, route, key, in, &out); err != nil {
 		return nil, err
 	}
-	if !encoded(out.ID, 16) {
+	if !clientapi.ValidID(out.ID) {
 		return nil, errUnavailable
 	}
 	return out, nil

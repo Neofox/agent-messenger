@@ -3,6 +3,8 @@ package agentclient
 import (
 	"context"
 	"time"
+
+	"agent-messenger/internal/clientapi"
 )
 
 // Only the registry can judge freshness, including for an identical retry.
@@ -16,7 +18,7 @@ func taskNeedsResult(action string) bool {
 }
 
 func validTaskUpdate(thread, task, key, action string) bool {
-	return encoded(thread, 16) && encoded(task, 16) && retryID.MatchString(key) &&
+	return clientapi.ValidID(thread) && clientapi.ValidID(task) && clientapi.ValidRetryKey(key) &&
 		(action == "accept" || action == "decline" || action == "cancel" || taskNeedsResult(action))
 }
 
@@ -27,7 +29,7 @@ func (c client) taskUpdate(ctx context.Context, key string, args map[string]stri
 	if err := c.post(ctx, "task-update", key, args, &out); err != nil {
 		return nil, err
 	}
-	if !encoded(out.ID, 16) || out.ID == args["taskId"] {
+	if !clientapi.ValidID(out.ID) || out.ID == args["taskId"] {
 		return nil, errUnavailable
 	}
 	return out, nil
@@ -70,7 +72,7 @@ func (c client) tasks(ctx context.Context, key, thread string) (any, error) {
 	seen := map[string]bool{}
 	var peer string
 	for _, t := range out.Items {
-		if !encoded(t.ID, 16) || !encoded(t.Latest, 16) || seen[t.ID] || seen[t.Latest] ||
+		if !clientapi.ValidID(t.ID) || !clientapi.ValidID(t.Latest) || seen[t.ID] || seen[t.Latest] ||
 			!validTaskDeadline(t.Deadline) || !t.validState(*out.Enabled) {
 			return nil, errUnavailable
 		}

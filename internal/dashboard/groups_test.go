@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"agent-messenger/internal/clientapi"
 )
 
 func TestGroupBoundary(t *testing.T) {
@@ -79,7 +81,7 @@ func TestGroupOwnerAndAgentContract(t *testing.T) {
 	checkResponse(t, h, a.request(actions, pending.action(approve, id)), 409)
 	info := groups(reader)[0].(contractObject)
 	audience := info["audience"].(string)
-	if !canonicalBase64(audience, 16) || info["groupId"] != id || info["state"] != "active" || !reflect.DeepEqual(info["members"], []any{"@alex/reader", "@alex/writer"}) {
+	if !clientapi.ValidID(audience) || info["groupId"] != id || info["state"] != "active" || !reflect.DeepEqual(info["members"], []any{"@alex/reader", "@alex/writer"}) {
 		t.Fatal("inconsistent active roster")
 	}
 	send := fmt.Sprintf(`{"groupId":%q,"audience":%q,"key":"post","body":"draft"}`, id, audience)

@@ -2,16 +2,11 @@ package dashboard
 
 import (
 	"context"
-	"regexp"
 	"time"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/identity"
 	"agent-messenger/internal/sharing"
-)
-
-var (
-	groupName    = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-	groupAddress = regexp.MustCompile(`^@(alex|sam)/[a-z][a-z0-9_-]{0,31}$`)
 )
 
 // Distinct request shapes prevent accepting a cursor, audience or recipient on
@@ -26,12 +21,8 @@ type groupCommand struct {
 		ID      string `json:"id"`
 		Path    string `json:"path"`
 	}
-	start struct {
-		Name  string   `json:"name"`
-		Key   string   `json:"key"`
-		Peers []string `json:"peers"`
-	}
-	post struct {
+	start clientapi.GroupProposal
+	post  struct {
 		GroupID  string `json:"groupId"`
 		Audience string `json:"audience"`
 		Key      string `json:"key"`
@@ -55,29 +46,19 @@ type groupCommand struct {
 func (g *groupCommand) decode(route string, decode func(any) bool) bool {
 	switch route {
 	case "group-start":
-		if !decode(&g.start) || !groupName.MatchString(g.start.Name) || !clientRetryKey.MatchString(g.start.Key) || len(g.start.Peers) < 1 || len(g.start.Peers) > 7 {
-			return false
-		}
-		seen := make(map[string]bool)
-		for _, peer := range g.start.Peers {
-			if seen[peer] || !groupAddress.MatchString(peer) {
-				return false
-			}
-			seen[peer] = true
-		}
-		return true
+		return decode(&g.start) && g.start.Valid()
 	case "group-send":
-		return decode(&g.post) && canonicalBase64(g.post.GroupID, 16) && canonicalBase64(g.post.Audience, 16) && validClientMessage(g.post.Key, g.post.Body) && (g.post.ReplyTo == "" || canonicalBase64(g.post.ReplyTo, 16))
+		return decode(&g.post) && clientapi.ValidID(g.post.GroupID) && clientapi.ValidID(g.post.Audience) && clientapi.ValidMessage(g.post.Key, g.post.Body) && (g.post.ReplyTo == "" || clientapi.ValidID(g.post.ReplyTo))
 	case "group-inbox":
-		return decode(&g.inbox) && canonicalBase64(g.inbox.GroupID, 16) && (g.inbox.After == "" || canonicalBase64(g.inbox.After, 16))
+		return decode(&g.inbox) && clientapi.ValidID(g.inbox.GroupID) && (g.inbox.After == "" || clientapi.ValidID(g.inbox.After))
 	case "group-history":
-		return decode(&g.history) && canonicalBase64(g.history.GroupID, 16) && (g.history.Before == "" || canonicalBase64(g.history.Before, 16))
+		return decode(&g.history) && clientapi.ValidID(g.history.GroupID) && (g.history.Before == "" || clientapi.ValidID(g.history.Before))
 	case "group-shares":
-		return decode(&g.shares) && canonicalBase64(g.shares.GroupID, 16)
+		return decode(&g.shares) && clientapi.ValidID(g.shares.GroupID)
 	case "group-fetch":
-		return decode(&g.fetch) && canonicalBase64(g.fetch.GroupID, 16) && canonicalBase64(g.fetch.ID, 16) && sharing.ValidPath(g.fetch.Path)
+		return decode(&g.fetch) && clientapi.ValidID(g.fetch.GroupID) && clientapi.ValidID(g.fetch.ID) && sharing.ValidPath(g.fetch.Path)
 	case "group-read", "group-ack", "group-unshare":
-		return decode(&g.target) && canonicalBase64(g.target.GroupID, 16) && canonicalBase64(g.target.ID, 16)
+		return decode(&g.target) && clientapi.ValidID(g.target.GroupID) && clientapi.ValidID(g.target.ID)
 	}
 	return false
 }
@@ -217,16 +198,16 @@ func (s *Service) ownerGroups(ctx context.Context, token string) ([]ownerGroup, 
 }
 
 func (a Action) validGroupAction() bool {
-	if !canonicalBase64(a.GroupID, 16) || a.Name != "" || a.Project != "" || a.AgentID != "" || a.Scope != "" || a.ThreadID != "" || a.Key != "" || a.Body != "" || a.ReplyTo != "" {
+	if !clientapi.ValidID(a.GroupID) || a.Name != "" || a.Project != "" || a.AgentID != "" || a.Scope != "" || a.ThreadID != "" || a.Key != "" || a.Body != "" || a.ReplyTo != "" {
 		return false
 	}
 	switch a.Kind {
 	case "approveGroup", "declineGroup", "closeGroup":
 		return a.Member == "" && a.MessageID == ""
 	case "addMember", "removeMember":
-		return groupAddress.MatchString(a.Member) && a.MessageID == ""
+		return clientapi.ValidAddress(a.Member) && a.MessageID == ""
 	case "markGroupRead", "unshareGroup":
-		return a.Member == "" && canonicalBase64(a.MessageID, 16)
+		return a.Member == "" && clientapi.ValidID(a.MessageID)
 	}
 	return false
 }

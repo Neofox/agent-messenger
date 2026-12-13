@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"time"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/identity/dbgen"
 )
 
@@ -157,7 +158,7 @@ type taskPost struct {
 // Recheck the exact contact and grant even for an identical retry. A task
 // action shares one commit with its inbox delivery and content-free audit.
 func (r *Registry) postTask(ctx context.Context, sendKey, threadID, key string, post taskPost) (string, error) {
-	if !validMessage(key, post.body) {
+	if !clientapi.ValidMessage(key, post.body) {
 		return "", ErrDenied
 	}
 	var id string

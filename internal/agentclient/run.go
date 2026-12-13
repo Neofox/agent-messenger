@@ -132,7 +132,7 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 	case "groups":
 		return c.groups(ctx, key)
 	case "group-start":
-		return c.appendMessage(ctx, c.action, key, groupProposal{c.args[0], c.args[1], c.args[2:]})
+		return c.appendMessage(ctx, c.action, key, clientapi.GroupProposal{Name: c.args[0], Key: c.args[1], Peers: c.args[2:]})
 	case "group-send":
 		request := map[string]string{"groupId": c.args[0], "audience": c.args[1], "key": c.args[2], "body": value}
 		if len(c.args) == 4 {

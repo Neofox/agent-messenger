@@ -131,6 +131,19 @@ func clientContractSchema(t *testing.T, doc, message contractObject) contractObj
 	return contractRef(t, doc, contractAt(t, content, "application/json", "schema"), "schemas")
 }
 
+func TestClientContractPatterns(t *testing.T) {
+	doc := loadClientContract(t)
+	for schema, pattern := range map[string]string{
+		"GroupName": clientapi.NamePattern, "Address": clientapi.AddressPattern,
+		"RecordId": clientapi.IDPattern, "Token32": clientapi.TokenPattern,
+		"RetryKey": clientapi.RetryKeyPattern,
+	} {
+		if contractAt(t, doc, "components", "schemas", schema)["pattern"] != pattern {
+			t.Errorf("client and OpenAPI disagree on %s", schema)
+		}
+	}
+}
+
 func TestClientContractLinkPeers(t *testing.T) {
 	doc := loadClientContract(t)
 	response := func(route string) contractObject {

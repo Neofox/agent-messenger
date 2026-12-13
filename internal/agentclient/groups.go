@@ -6,35 +6,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"agent-messenger/internal/clientapi"
 )
 
-const (
-	// GroupNamePattern also constrains proposal names in MCP discovery.
-	GroupNamePattern  = `^[a-z][a-z0-9_-]{0,31}$`
-	groupMessageLimit = 50
-)
-
-var groupName = regexp.MustCompile(GroupNamePattern)
-
-type groupProposal struct {
-	Name  string   `json:"name"`
-	Key   string   `json:"key"`
-	Peers []string `json:"peers"`
-}
-
-func (p groupProposal) valid() bool {
-	if !groupName.MatchString(p.Name) || !retryID.MatchString(p.Key) || len(p.Peers) < 1 || len(p.Peers) > 7 {
-		return false
-	}
-	seen := map[string]bool{}
-	for _, peer := range p.Peers {
-		if !addressPattern.MatchString(peer) || seen[peer] {
-			return false
-		}
-		seen[peer] = true
-	}
-	return true
-}
+const groupMessageLimit = 50
 
 func (c client) sameOwner(address string) bool {
 	owner, _, _ := strings.Cut(c.local, "/")
@@ -63,13 +39,13 @@ type groupInfo struct {
 }
 
 func (c client) validGroup(g groupInfo) bool {
-	if !encoded(g.GroupID, 16) || !groupName.MatchString(g.Name) || !groupName.MatchString(g.Project) || g.Project == "household" ||
+	if !clientapi.ValidID(g.GroupID) || !clientapi.ValidName(g.Name) || !clientapi.ValidName(g.Project) || g.Project == "household" ||
 		len(g.Members) < 2 || len(g.Members) > 8 || !slices.Contains(g.Members, c.local) ||
 		g.Unread == nil || *g.Unread < 0 || *g.Unread > groupMessageLimit || g.Audience == nil {
 		return false
 	}
 	for i, member := range g.Members {
-		if !addressPattern.MatchString(member) || !c.sameOwner(member) || i > 0 && g.Members[i-1] >= member {
+		if !clientapi.ValidAddress(member) || !c.sameOwner(member) || i > 0 && g.Members[i-1] >= member {
 			return false
 		}
 	}
@@ -77,7 +53,7 @@ func (c client) validGroup(g groupInfo) bool {
 	case "pending":
 		return *g.Audience == "" && *g.Unread == 0
 	case "active":
-		return encoded(*g.Audience, 16)
+		return clientapi.ValidID(*g.Audience)
 	}
 	return false
 }
@@ -122,9 +98,9 @@ var groupTime = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2
 func (c client) validGroupItem(m groupItem, group string) bool {
 	at, err := time.Parse(time.RFC3339Nano, m.At)
 	// Historical authors need not belong to the current roster.
-	return m.GroupID == group && encoded(m.ID, 16) && addressPattern.MatchString(m.From) && c.sameOwner(m.From) &&
+	return m.GroupID == group && clientapi.ValidID(m.ID) && clientapi.ValidAddress(m.From) && c.sameOwner(m.From) &&
 		groupTime.MatchString(m.At) && err == nil && !at.IsZero() && m.ReplyTo != nil &&
-		(*m.ReplyTo == "" || m.Attachment == "" && *m.ReplyTo != m.ID && encoded(*m.ReplyTo, 16))
+		(*m.ReplyTo == "" || m.Attachment == "" && *m.ReplyTo != m.ID && clientapi.ValidID(*m.ReplyTo))
 }
 
 func (c client) groupPage(ctx context.Context, route, key, group, anchor string) (any, error) {

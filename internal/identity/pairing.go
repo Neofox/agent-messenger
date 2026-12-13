@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/clientid"
 	"agent-messenger/internal/identity/dbgen"
 )
@@ -63,7 +64,7 @@ func (r *Registry) pairEvents(ctx context.Context, q *dbgen.Queries, p participa
 
 // RequestPair binds a demo owner's consent and a held note to one simulated peer.
 func (r *Registry) RequestPair(ctx context.Context, ownerToken, sendKey, peerID, key, body string) (string, error) {
-	if !validMessage(key, body) {
+	if !clientapi.ValidMessage(key, body) {
 		return "", ErrDenied
 	}
 	var id string

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"agent-messenger/internal/clientapi"
 	"agent-messenger/internal/identity/dbgen"
 )
 
@@ -94,7 +95,7 @@ func (r *Registry) Disable(ctx context.Context, ownerToken, agentID string) erro
 
 // SetProjectPaused changes the state of an existing project owned by the caller.
 func (r *Registry) SetProjectPaused(ctx context.Context, ownerToken, project string, paused bool) error {
-	if !canonicalName.MatchString(project) {
+	if !clientapi.ValidName(project) {
 		return ErrDenied
 	}
 	return r.write(ctx, func(q *dbgen.Queries) error {
