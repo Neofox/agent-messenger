@@ -13,6 +13,8 @@ const events = {
   disabled: ["Agent disabled", ShieldBan],
   rotated: ["key rotated", KeyRound],
   revoked: ["key revoked", KeyRound],
+  pair_proposed: ["Agent proposed a conversation", MailPlus],
+  pair_allowed: ["Owner allowed the request", BadgeCheck],
   pair_requested: ["Pairing requested", MailPlus],
   pair_received: ["Pairing request received", MailPlus],
   pair_withdrawn: ["Pairing request withdrawn", Link2Off],

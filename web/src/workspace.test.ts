@@ -401,8 +401,9 @@ it("clears a verified workspace on a failed session check without claiming sign 
   expect(auth.notice()).toBe("");
 });
 
+const allow = { kind: "allow", threadId: "proposal" } as const;
 const mark = { kind: "markRead", threadId: "pair", messageId: "first" } as const;
-it.each([[request, "Messages"], [mark, "Messages"], [revoke, "Activity"]] as const)(
+it.each([[allow, "Messages"], [mark, "Messages"], [revoke, "Activity"]] as const)(
   "warns where to check a lost command result without repeating the write (#%#)",
   async (command, destination) => {
     const requests = ownerTransport().mockRejectedValueOnce(new Error("lost response"));
@@ -458,7 +459,7 @@ it("refreshes terminal and owner counts independently without an audit event", a
   const { app } = bound();
   for (const [direct, owner, agent] of [[1, 1, 1], [1, 1, 0], [1, 0, 0], [0, 0, 0]]) {
     const snapshot = {
-      ...alex, thread: { ...pair, ownerUnread: direct },
+      ...alex, agents: terminals, thread: { ...pair, ownerUnread: direct },
       clients: [{ ...client, thread: { ...client.thread, ownerUnread: owner, agentUnread: agent } }],
     };
     requests.mockResolvedValueOnce(Response.json(snapshot)).mockResolvedValueOnce(Response.json(signedIn));
@@ -489,7 +490,7 @@ it("checks for a pending write when a background session check settles", async (
   const { auth, app, dispose } = bound();
   await app.refresh();
   const check = auth.check(app.pendingChange);
-  const save = app.submit(app.snapshot()!, request);
+  const save = app.submit(app.snapshot()!, allow);
   checking.reject(new Error("offline"));
   await check;
   expect(auth.session()).toBeUndefined();
@@ -561,7 +562,7 @@ it("keeps a generic warning across automatic checks on the sign-in screen until 
     .mockResolvedValueOnce(Response.json(signedOut));
   const { auth, app, dispose } = bound();
   await app.refresh();
-  const save = app.submit(app.snapshot()!, request);
+  const save = app.submit(app.snapshot()!, allow);
   await auth.check(app.pendingChange);
   dispose();
   writing.reject(new Error("lost response"));
@@ -656,23 +657,52 @@ it("uses the original 16 hexadecimal digits only for terminal identities", () =>
   expect(comparisonCode(deepseek)).toBe("");
 });
 
-it("addresses a client using the current owner’s Muse even with a live seeded pair", () => {
-  const paired: Snapshot = { ...sam, thread: { ...idle, id: "seed", state: "active" }, clients: [] };
-  expect(compose(paired, "note", "", "", "@alex/nova")).toEqual({
-    kind: "request", agentId: "sam-muse", peer: "@alex/nova", key: expect.any(String), body: "note",
-  });
+const terminals = [...alex.agents,
+  { ...agent("nova", "active"), id: nova.id },
+  { ...agent("orbit", "active"), id: "cli_" + "0".repeat(64) }];
+const proposal = { ...idle, id: "proposal", state: "proposed" as const, note: crypto.randomUUID() };
+const link = { local: "@alex/nova", peer: "@alex/orbit", thread: proposal };
+const proposalSnapshot = { ...alex, agents: terminals, clients: [link] };
+
+it("counts proposals before release and both directions after shared approval", () => {
+  expect(attention(proposalSnapshot)).toEqual({ requests: 1, messages: 0, needsYou: 1, agents: 0 });
+  expect(attention({ ...proposalSnapshot, clients: [
+    { ...link, thread: { ...pair, ownerUnread: 2, agentUnread: 2, messages: [
+      { ...received, from: link.local }, { ...received, id: "other", from: link.peer },
+    ] } },
+    { ...link, peer: "@sam/nova", thread: { ...proposal, state: "outgoing" } },
+  ] })).toEqual({ requests: 0, messages: 2, needsYou: 2, agents: 2 });
 });
 
-it("binds replies to the selected link and refuses missing links and local client impersonation", () => {
-  const thread = { ...idle, id: "other", state: "active" as const };
-  const client = { local: "@sam/muse", peer: "@alex/nova", thread };
-  const outgoing = { ...sam, clients: [client] };
-  expect(compose(outgoing, "reply", "message", "other")).toEqual({
-    kind: "send", threadId: "other", replyTo: "message", body: "reply", key: expect.any(String),
-  });
-  expect(compose(outgoing, "reply", "", "gone")).toBeUndefined();
-  const incoming = { ...alex, clients: [{ local: "@alex/nova", peer: "@sam/muse", thread }] };
-  expect(compose(incoming, "reply", "", "other")).toBeUndefined();
+it.each(["@alex/orbit", "@sam/nova"])("reviews the exact terminal pair with %s once", async peer => {
+  const before = { ...proposalSnapshot, clients: [{ ...link, peer }] };
+  const after = { ...before, version: 4, clients: [{ ...link, peer, thread: peer === "@alex/orbit"
+    ? { ...pair, id: proposal.id, agentUnread: 1, messages: [{ ...received, from: link.local }] }
+    : { ...proposal, state: "outgoing" } }] };
+  const requests = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(before)).mockResolvedValueOnce(Response.json(signedIn))
+    .mockResolvedValueOnce(Response.json(after)).mockResolvedValueOnce(Response.json(signedIn));
+  vi.stubGlobal("fetch", requests);
+  const { app } = bound();
+  await app.refresh();
+  expect(app.snapshot()?.clients?.[0].thread.state).toBe("proposed");
+  const original = app.snapshot()!;
+  await app.submit(original, allow);
+  await app.submit(original, allow);
+  expect(app.snapshot()?.version).toBe(4);
+  expect(requests.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+  expect(JSON.parse(String(requests.mock.calls[2][1]?.body))).toEqual({ version: 3, kind: "allow", threadId: "proposal" });
+});
+
+it("keeps all authoring in the disposable demo", async () => {
+  const requests = ownerTransport();
+  const { app } = bound();
+  await app.refresh();
+  const before = app.snapshot()!;
+  for (const action of [request, { kind: "send", threadId: "seed", key: "unique", body: crypto.randomUUID() }] as const) {
+    await app.submit(before, action);
+  }
+  expect(requests.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
 });
 
 it("keeps a delayed private read off screen after the cookie switches accounts", async () => {
@@ -702,8 +732,19 @@ it("never interpolates a noncanonical address from a replacement into a terminal
   expect(!!app.snapshot()).toBe(false);
 });
 
-it("refuses mixed, partial and seeded addresses in a client request", () => {
-  for (const peer of ["@alex/nova", "@sam/", "@sam/muse", "@sam/not valid", "nova"]) {
-    expect(compose({ ...alex, clients: [] }, "note", "", "", peer)).toBeUndefined();
+it("rejects ambiguous or unrelated links and third-party message authors", async () => {
+  for (const change of [
+    { peer: "@alex/nova" }, { peer: "@sam/" }, { peer: "@sam/not valid" },
+    { local: "@sam/nova" }, { peer: "@alex/missing" }, { peer: "@sam/muse" },
+    { peer: "@alex/muse", thread: { ...pair, id: "a" } }, { peer: "@sam/other", thread: { ...pair, id: "b" } },
+    { peer: "@sam/other", thread: idle },
+    { thread: { ...proposal, state: "incoming" } }, { thread: { ...proposal, messages: [received] } },
+  ]) {
+    const invalid = { ...proposalSnapshot, thread: pair, clients: [{ ...link, ...change }] };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(invalid))
+      .mockResolvedValueOnce(Response.json(signedIn)));
+    const { app } = bound();
+    await app.refresh();
+    expect(!!app.snapshot()).toBe(false);
   }
 });

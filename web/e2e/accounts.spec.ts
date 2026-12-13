@@ -9,7 +9,7 @@ test.skip(!["darwin", "linux"].includes(process.platform), "Persistent profiles 
 // Keep the actual Playwright Library sessions outside the runner. No browser
 // events, stdout, stderr or assertion payloads enter the report.
 async function rehearse(binary: string, scenario: string, agent?: string) {
-  const timeout = agent ? 120_000 : 45_000;
+  const timeout = scenario === "terminal" ? 240_000 : agent ? 120_000 : 45_000;
   test.setTimeout(timeout + 15_000);
   const child = fork("e2e/accountBrowser.ts", [binary, scenario, ...(agent ? [agent] : [])], {
     execArgv: ["--experimental-strip-types"],
@@ -26,7 +26,7 @@ async function rehearse(binary: string, scenario: string, agent?: string) {
 }
 
 test("owner isolation, pending and active messages and revoked grants survive restart", async ({ binary }) => {
-  await rehearse(binary, "restart");
+  await rehearse(binary, "restart", buildAgent(binary));
 });
 
 test("cancel keeps the old key, recovery rejects replays, stale sessions and the old key", async ({ binary }) => {
@@ -38,7 +38,11 @@ test("one-time invitation, client review and isolated conversations on a narrow 
 });
 
 test("terminal enrollment, consent, offline delivery, linked retries and independent grants", async ({ binary }) => {
+  await rehearse(binary, "terminal", buildAgent(binary));
+});
+
+function buildAgent(binary: string) {
   const agent = join(dirname(binary), "agent");
   execFileSync("go", ["build", "-o", agent, "../cmd/agent"]);
-  await rehearse(binary, "terminal", agent);
-});
+  return agent;
+}

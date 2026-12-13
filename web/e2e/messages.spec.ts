@@ -126,7 +126,7 @@ test("releasing Space after a refresh cannot mark a later arrival", async ({ pag
   await attention(page, 0, 0);
 });
 
-for (const [focused, overlap] of [["mark", false], ["editor", false], ["mark", true]] as const) {
+for (const [focused, overlap] of [["mark", false], ["disconnect", false], ["mark", true]] as const) {
   const timing = overlap ? " during a pending session check" : "";
   test(`another tab clears the mark while the ${focused} has focus${timing}`, async ({ page, demo }) => {
     await request(page, "A sketch");
@@ -140,8 +140,9 @@ for (const [focused, overlap] of [["mark", false], ["editor", false], ["mark", t
     const other = await page.context().newPage();
     await other.goto(demo + "/?owner=sam");
     await button(other, "Messages").click();
-    await button(page, "Reply").press("Enter");
-    await editor(page).fill("Keep this draft");
+    await expect(editor(page)).toHaveCount(0);
+    const disconnect = button(page, "Disconnect");
+    await disconnect.focus();
     const mark = button(page, "Mark as read for me");
     if (focused === "mark") await mark.focus();
     await button(other, "Mark as read for me").press("Space");
@@ -181,9 +182,9 @@ for (const [focused, overlap] of [["mark", false], ["editor", false], ["mark", t
     await expect(page.locator("main")).toBeVisible();
     await expect(mark).toHaveCount(0);
     const title = page.getByRole("heading", { name: "Conversation", exact: true });
-    await expect(focused === "mark" ? title : editor(page)).toBeFocused();
-    await expect(editor(page)).toHaveValue("Keep this draft");
-    await expect(button(page, "Cancel reply")).toBeVisible();
+    await expect(focused === "mark" ? title : disconnect).toBeFocused();
+    await expect(editor(page)).toHaveCount(0);
+    await expect(button(page, "Reply")).toHaveCount(0);
   });
 }
 

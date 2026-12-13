@@ -115,12 +115,10 @@
 }
 
 .picker { display: grid; grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 5px; }
-.picker > button:first-child { margin-bottom: 6px; color: var(--violet); }
-.picker > button:first-child[aria-current] { background: var(--soft); border-color: currentColor; }
 .picker .state { display: inline-block; font-size: .75rem; margin-top: 5px; font-weight: 600; }
 .picker .state[data-state=active] { color: var(--active); }
 .picker .state[data-unread=true] { color: var(--violet); font-weight: 680; }
-.picker .state:is([data-state=incoming], [data-state=outgoing]) {
+.picker .state:is([data-state=proposed], [data-state=incoming], [data-state=outgoing]) {
   padding: 2px 7px;
   background: var(--pending-bg);
   color: var(--pending);
@@ -136,10 +134,24 @@
 .participants > div { min-width: 0; max-width: 100%; }
 .participants strong { color: var(--violet); }
 .participants button { margin-inline-start: auto; padding-inline: 6px; }
-.compose input { width: 100%; font-size: 1rem; }
-.compose input[aria-invalid=true] { border-color: var(--error); }
-.compose input + small { margin-top: 6px; }
-.compose input ~ .label { margin-top: 18px; }
+.empty {
+  grid-column: 1 / -1;
+  inline-size: min(100%, 40rem);
+  justify-self: center;
+}
+.empty > div { padding: var(--pad); }
+.empty p { font-size: .9375rem; color: var(--muted); margin-block-start: .75rem; line-height: 1.65; }
+.empty code {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  margin-block-start: 1rem;
+  padding: .875rem;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--violet);
+  font-size: .875rem;
+}
 @media (max-width: 50em) {
   .picker { max-height: max(14rem, 36dvh); overflow-y: auto; }
 }

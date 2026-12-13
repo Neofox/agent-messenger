@@ -136,15 +136,19 @@ async function restartFlow(codes: { alex: string; sam: string }) {
   expect((await new AxeBuilder({ page: sam }).analyze()).violations.map(v => v.id)).toEqual([]);
   await register(sam);
 
-  stage = "revoke and send request";
+  stage = "revoke and propose";
   const read = alex.getByRole("switch", { name: "Read key" });
   await read.click();
   await button(alex, "Revoke read key").click();
   await expect(read).not.toBeChecked();
-  await button(alex, "Messages").click();
+  const sender = await enroll(alex, "alex", "sender");
+  const receiver = await enroll(sam, "sam", "receiver");
   const note = crypto.randomUUID();
-  await alex.getByLabel("First note").fill(note);
-  stage = "session check during send";
+  const { threadId } = sender.run(["start", "@sam/receiver", crypto.randomUUID()], note);
+  await button(alex, "Messages").click();
+  await refreshData(alex);
+  await expect(alex.getByText(note, { exact: true })).toBeVisible();
+  stage = "session check during allow";
   let writes = 0;
   const committed = Promise.withResolvers<number>();
   const release = Promise.withResolvers<void>();
@@ -155,13 +159,14 @@ async function restartFlow(codes: { alex: string; sam: string }) {
     await route.abort();
   });
   try {
-    await button(alex, "Approve and send request").click();
+    await decide(alex, "Allow");
     expect(await committed.promise).toBe(200);
     await alex.route("**/api/session", route => route.abort(), { times: 1 });
     await alex.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(alex.getByRole("alert")).toContainText(/Retry only checks your session.*Messages/);
     await expect(button(alex, "Retry")).toBeFocused();
-    await expect(alex.locator("textarea, article")).toHaveCount(0);
+    await expect(alex.locator("dialog, textarea, article")).toHaveCount(0);
+    await expect(alex.getByText(note, { exact: true })).toHaveCount(0);
   } finally {
     release.resolve();
   }
@@ -175,10 +180,11 @@ async function restartFlow(codes: { alex: string; sam: string }) {
   await sam.reload();
   await button(sam, "Messages").tap();
   await expect(sam.getByText(note, { exact: true })).toBeVisible();
-  await button(sam, "Accept request").tap();
+  await decide(sam, "Accept request");
+  await expect(button(sam, "Disconnect")).toBeVisible();
   const reply = crypto.randomUUID();
-  await sam.getByLabel("Message", { exact: true }).fill(reply);
-  await button(sam, "Send").tap();
+  receiver.run(["send", threadId, crypto.randomUUID()], reply);
+  await refreshData(sam);
   await expect(sam.getByRole("listitem")).toHaveCount(2);
 
   stage = "active restart";
@@ -393,153 +399,134 @@ async function clientsFlow(setup: string) {
     { local: "@alex/muse", peer: remote, thread: { ...active, id: "remote", messages: [{ ...msg, from: remote }] } },
   ];
   snapshot.version++;
-  await refresh.press("Enter");
+  await refreshData(page);
   await enter("Messages");
-  await enter("Reply");
-  const editor = page.getByLabel("Message", { exact: true });
-  await editor.fill(crypto.randomUUID());
-  const pick = async (target: string) => page.getByRole("navigation", { name: "Conversations" })
+  const pick = (target: string) => page.getByRole("navigation", { name: "Conversations" })
     .getByRole("button").filter({ hasText: target }).press("Enter");
+  async function readOnly() {
+    await expect(page.getByRole("textbox")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^(New contact|Send|Reply|Approve and send request)$/ })).toHaveCount(0);
+  }
+  await expect(button(page, "Accept request")).toBeVisible();
+  await readOnly();
+  await checkLayout();
+  await enter("Accept request");
+  await expect(dialog).toContainText(address);
+  await expect(dialog).toContainText(peer);
+  await expect(button(page, "Cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Accept request")).toBeFocused();
   await pick(remote);
-  await expect(editor).toHaveValue("");
-  await expect(button(page, "Cancel reply")).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Messages" }).locator("strong")).toHaveText(remote);
+  await readOnly();
   await checkLayout();
 
-  // Re-activating either current destination keeps the same editor mounted.
-  // A successful send must clear both its draft and reply target.
-  const cleared: boolean[] = [];
-  for (const target of ["conversation", "messages"]) {
-    stage = "delayed send " + target;
-    const draft = crypto.randomUUID();
+  stage = "stale decision";
+  const note = crypto.randomUUID();
+  const held = { id: "proposal", state: "proposed", note, messages: [], ownerUnread: 0, agentUnread: 0 };
+  snapshot.clients.push({ local: address, peer: "@sam/other", thread: held });
+  snapshot.version++;
+  await refreshData(page);
+  await pick("@sam/other");
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  await enter("Allow");
+  await expect(dialog).toContainText(address);
+  await expect(dialog).toContainText("@sam/other");
+  await expect(dialog).toContainText(/Sam.*accept/i);
+  await checkLayout();
+  let writes = 0;
+  await page.route("**/api/owners/alex/actions", route => {
+    writes++;
+    return route.abort();
+  });
+  snapshot.clients.pop();
+  snapshot.version++;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("changed");
+  await expect(page.getByText(note, { exact: true })).toHaveCount(0);
+  await expect(button(page, "Allow")).toHaveCount(0);
+  expect(writes).toBe(0);
+  await page.unroute("**/api/owners/alex/actions");
+
+  // Resolving a pending decision must not steal a different selection or
+  // turn a repeated activation into a second write.
+  for (const target of ["conversation", "messages", "other"]) {
+    stage = "delayed allow " + target;
+    snapshot.clients.push({ local: address, peer: "@sam/other", thread: { ...held, id: target } });
+    snapshot.version++;
+    await refreshData(page);
+    await pick("@sam/other");
     const release = Promise.withResolvers<void>();
     await page.route("**/api/owners/alex/actions", async route => {
+      writes++;
       const action = route.request().postDataJSON();
-      if (action.kind !== "send" || action.threadId !== "remote" || action.body !== draft ||
-          action.replyTo !== msg.id || !action.key || action.version !== snapshot.version) return route.abort();
+      if (action.kind !== "allow" || action.threadId !== target || action.version !== snapshot.version) return route.abort();
       await release.promise;
       snapshot.version++;
-      snapshot.clients[1].thread.messages.push({
-        ...msg, id: crypto.randomUUID(), from: "@alex/muse", body: draft, replyTo: msg.id,
-      });
+      snapshot.clients.at(-1).thread.state = "outgoing";
       await route.fulfill({ json: snapshot });
     }, { times: 1 });
-    await button(page, "Reply").first().press("Enter");
-    await editor.fill(draft);
-    const sending = page.waitForRequest("**/api/owners/alex/actions");
-    await enter("Send");
-    await sending;
-    if (target === "conversation") await pick(remote);
-    else await enter("Messages");
-    await expect(editor).toHaveValue(draft);
-    release.resolve();
-    await expect(page.getByRole("list", { name: "Messages" }).getByText(draft, { exact: true })).toBeVisible();
-    cleared.push(await editor.inputValue() === "" && await button(page, "Cancel reply").count() === 0 &&
-      await button(page, "Send").isDisabled());
+    await enter("Allow");
+    const saving = page.waitForRequest("**/api/owners/alex/actions");
+    await dialog.getByRole("button", { name: "Allow", exact: true }).press("Enter");
+    await saving;
+    try {
+      if (target === "messages") await enter("Messages");
+      else await pick(target === "other" ? remote : "@sam/other");
+      await readOnly();
+    } finally {
+      release.resolve();
+    }
+    await expect(refresh).toHaveAttribute("aria-disabled", "false");
+    if (target === "other") {
+      await expect(page.getByRole("heading", { name: "Conversation", exact: true })).toBeFocused();
+      await expect(page.getByText(note, { exact: true })).toHaveCount(0);
+    } else {
+      await expect(button(page, "Withdraw request")).toBeVisible();
+      await expect(button(page, "Allow")).toHaveCount(0);
+    }
+    snapshot.clients.pop();
   }
-  stage = "delayed cleanup " + cleared.map(Number).join(" ");
-  expect(cleared).toEqual([true, true]);
-  stage = "client conversations";
-  await pick(address);
-  await expect(button(page, "Accept request")).toBeVisible();
-  await checkLayout();
+  expect(writes).toBe(3);
+
+  stage = "refresh during review";
   snapshot.clients[0].thread = { ...active, id: "local", agentUnread: 1 };
   snapshot.version++;
-  await refresh.press("Enter");
-  await expect(button(page, "Disconnect")).toBeVisible();
-  await expect(page.getByRole("textbox")).toHaveCount(0);
-  await expect(button(page, "Reply")).toHaveCount(0);
+  await refreshData(page);
+  await pick(address);
+  await readOnly();
   await enter("Disconnect");
   await expect(dialog).toContainText(address);
+  snapshot.clients[0].thread.agentUnread = 0;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Unread by agents 0", { exact: true })).toBeVisible();
+  await expect(button(page, "Cancel")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(button(page, "Disconnect")).toBeFocused();
-
-  stage = "refresh while drafting";
-  await pick(remote);
-  await button(page, "Reply").first().press("Enter");
-  const draft = crypto.randomUUID();
-  await editor.fill(draft);
-  const send = button(page, "Send");
-  await send.focus();
-  snapshot.clients[0].thread.agentUnread = 0;
-  await refresh.evaluate(el => (el as HTMLButtonElement).click());
-  await expect(page.getByText("Unread by agents 0", { exact: true })).toBeVisible();
-  await expect(send).toBeFocused();
-  await expect(editor).toHaveValue(draft);
-  await expect(button(page, "Cancel reply")).toBeVisible();
-  await pick(address);
 
   stage = "terminal thread limit";
   const full = Array.from({ length: 50 }, (_, index) => ({ ...msg, id: String(index) }));
   snapshot.clients[0].thread.messages = full;
   snapshot.clients[1].thread.messages = full.map(item => ({ ...item, from: remote }));
   snapshot.version++;
-  await refresh.press("Enter");
-  await expect(page.getByText(/full.*disconnect.*ask Sam.*request.*@sam\/muse/i)).toBeVisible();
-  await expect(button(page, "Disconnect")).toBeVisible();
-  await expect(page.getByRole("textbox")).toHaveCount(0);
-  await pick(remote);
-  await expect(page.getByText(/full.*disconnect and send a new pairing request/i)).toBeVisible();
-  await expect(page.getByRole("textbox")).toHaveCount(0);
-
-  stage = "new contact";
-  await enter("New contact");
-  const field = page.getByLabel("Client address");
-  await expect(field).toBeFocused();
-  await field.fill("@sam/other");
-  await page.getByLabel("First note").fill(crypto.randomUUID());
-  await checkLayout();
-  await field.fill("@sam/");
-  const first = page.getByLabel("First note");
-  await expect(first).toHaveValue("");
-  await first.fill(crypto.randomUUID());
-  await enter("Approve and send request");
-  await expect(field).toHaveAttribute("aria-invalid", "true");
-  await field.fill("@sam/missing");
-  await first.fill(crypto.randomUUID());
-  await page.route("**/api/owners/alex/actions", route => route.fulfill({ status: 403 }), { times: 1 });
-  await enter("Approve and send request");
-  await expect(page.getByRole("alert")).toBeFocused();
-  await field.fill("@sam/other");
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(first).toHaveValue("");
-  const note = crypto.randomUUID();
-  await first.fill(note);
-  await page.route("**/api/owners/alex/actions", route => {
-    const action = route.request().postDataJSON();
-    const muse = snapshot.agents.find((agent: { name: string }) => agent.name === "muse");
-    if (action.kind !== "request" || action.peer !== "@sam/other" || action.agentId !== muse.id ||
-        action.body !== note || !action.key || action.version !== snapshot.version) return route.abort();
-    snapshot.version++;
-    snapshot.clients.push({ local: "@alex/muse", peer: "@sam/other",
-      thread: { id: "pending", state: "outgoing", note, messages: [], ownerUnread: 0, agentUnread: 0 } });
-    return route.fulfill({ json: snapshot });
-  });
-  await enter("Approve and send request");
-  await expect(button(page, "Withdraw request")).toBeVisible();
-  await expect(page.getByText(note, { exact: true })).toBeVisible();
-  stage = "expired request";
-  snapshot.clients.pop();
-  snapshot.version++;
-  await refresh.press("Enter");
-  await expect(button(page, "Withdraw request")).toHaveCount(0);
-  await expect(page.getByText(note, { exact: true })).toHaveCount(0);
-  await expect(editor).toHaveValue("");
-  stage = "blocked new contact";
+  await refreshData(page);
+  for (const target of [address, remote]) {
+    await pick(target);
+    await expect(page.getByText(/full.*terminal/i)).toBeVisible();
+    await expect(button(page, "Disconnect")).toBeVisible();
+    await readOnly();
+  }
+  stage = "disabled muse";
   const muse = snapshot.agents.find((agent: { name: string }) => agent.name === "muse");
-  muse.send = false;
-  snapshot.version++;
-  await refresh.press("Enter");
-  await enter("New contact");
-  await expect(page.getByText(/restore your Muse’s send key/i)).toBeVisible();
-  Object.assign(muse, { status: "disabled", read: false, listen: false });
+  Object.assign(muse, { status: "disabled", read: false, listen: false, send: false });
   snapshot.thread = { id: "", state: "unavailable", note: "", messages: [], ownerUnread: 0, agentUnread: 0 };
   snapshot.clients.pop();
   snapshot.version++;
-  await refresh.press("Enter");
-  await expect(page.getByText(/your Muse is permanently disabled/i)).toBeVisible();
+  await refreshData(page);
+  await expect(page.getByRole("navigation", { name: "Conversations" }).getByRole("button")).toHaveCount(1);
   await expect(page.getByText(/restore|enter the exact address/i)).toHaveCount(0);
-  await expect(page.getByRole("textbox")).toHaveCount(0);
-  await page.unroute("**/api/owners/alex/actions");
+  await readOnly();
   await page.unroute("**/api/owners/alex");
   await page.reload();
   await invite();
@@ -566,6 +553,54 @@ function terminal(name: string) {
   };
 }
 
+async function enroll(page: Page, owner: string, name: string) {
+  const dialog = page.getByRole("dialog");
+  const run = terminal(name);
+  const address = "@" + owner + "/" + name;
+  stage = "terminal invitation";
+  await button(page, "Invite agent").press("Enter");
+  const field = dialog.getByLabel("Agent name");
+  await field.fill(name);
+  await field.press("Enter");
+  const invitation = await dialog.getByLabel("Invitation code").inputValue();
+  await button(page, "Close").press("Enter");
+  stage = "terminal claim";
+  const identity = run(["claim", address], invitation);
+  expect(identity.address).toBe(address);
+  expect(identity.comparisonCode).toMatch(/^[0-9a-f]{16}$/);
+  stage = "pending access";
+  expect(run(["inbox"], undefined, false)).toEqual({ error: "denied" });
+  expect(run(["status"], undefined, false)).toEqual({ ...identity,
+    grants: { read: "denied", send: "denied", listen: "denied" } });
+  if (name === "nova") {
+    expect(terminal("replay")(["claim", address], invitation, false)).toEqual({ error: "denied" });
+  }
+  stage = "terminal approval";
+  await button(page, "Refresh").press("Enter");
+  await page.getByRole("button", { name: /Review/ }).filter({ hasText: address }).press("Enter");
+  await button(page, "Approve agent").press("Enter");
+  await expect(dialog.locator("code")).toHaveText(identity.comparisonCode);
+  await dialog.getByRole("checkbox").press("Space");
+  await dialog.getByRole("button", { name: "Approve agent" }).press("Enter");
+  await expect(page.getByRole("switch", { name: "Read key" })).toBeChecked();
+  const active = { ...identity, grants: { read: "active", send: "active", listen: "active" } };
+  expect(run(["status"])).toEqual(active);
+  return { run, active };
+}
+
+async function decide(page: Page, name: string) {
+  await button(page, name).press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(button(page, "Cancel")).toBeFocused();
+  await dialog.getByRole("button", { name, exact: true }).press("Enter");
+}
+
+async function refreshData(page: Page) {
+  const refresh = button(page, "Refresh");
+  await refresh.press("Enter");
+  await expect(refresh).toHaveAttribute("aria-disabled", "false");
+}
+
 async function terminalFlow(codes: { alex: string; sam: string }) {
   stage = "terminal owners";
   const { page: alex } = await device();
@@ -576,91 +611,103 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   await register(sam);
 
   const dialog = alex.getByRole("dialog");
-  async function enroll(name: string) {
-    const run = terminal(name);
-    const address = "@alex/" + name;
-    stage = "terminal invitation";
-    await button(alex, "Invite agent").press("Enter");
-    const field = dialog.getByLabel("Agent name");
-    await field.fill(name);
-    await field.press("Enter");
-    const invitation = await dialog.getByLabel("Invitation code").inputValue();
-    await button(alex, "Close").press("Enter");
-    stage = "terminal claim";
-    const identity = run(["claim", address], invitation);
-    expect(identity.address).toBe(address);
-    expect(identity.comparisonCode).toMatch(/^[0-9a-f]{16}$/);
-    stage = "pending access";
-    expect(run(["inbox"], undefined, false)).toEqual({ error: "denied" });
-    expect(run(["status"], undefined, false)).toEqual({ ...identity,
-      grants: { read: "denied", send: "denied", listen: "denied" } });
-    if (name === "nova") {
-      expect(terminal("replay")(["claim", address], invitation, false)).toEqual({ error: "denied" });
-    }
-    stage = "terminal approval";
-    await button(alex, "Refresh").press("Enter");
-    await alex.getByRole("button", { name: /Review/ }).filter({ hasText: address }).press("Enter");
-    await button(alex, "Approve agent").press("Enter");
-    await expect(dialog.locator("code")).toHaveText(identity.comparisonCode);
-    await dialog.getByRole("checkbox").press("Space");
-    await dialog.getByRole("button", { name: "Approve agent" }).press("Enter");
-    await expect(alex.getByRole("switch", { name: "Read key" })).toBeChecked();
-    const active = { ...identity, grants: { read: "active", send: "active", listen: "active" } };
-    expect(run(["status"])).toEqual(active);
-    return { run, active };
-  }
-  const other = await enroll("orbit");
-  const { run, active } = await enroll("nova");
+  const other = await enroll(alex, "alex", "orbit");
+  const { run, active } = await enroll(alex, "alex", "nova");
+  const sender = await enroll(sam, "sam", "author");
 
-  stage = "parallel muse thread";
+  stage = "shared owner proposal";
   const list = (page: Page) => page.getByRole("list", { name: "Messages" });
   const link = (page: Page) => page.getByRole("navigation", { name: "Conversations" })
-    .getByRole("button").filter({ hasText: "@alex/nova" });
+    .getByRole("button").filter({ hasText: "@sam/author" });
   const seed = crypto.randomUUID();
-  await button(sam, "Messages").tap();
-  await sam.getByLabel("First note").fill(seed);
-  await button(sam, "Approve and send request").tap();
-  await expect(button(sam, "Withdraw request")).toBeVisible();
+  const proposal = ["start", "@alex/orbit", crypto.randomUUID()];
+  const pendingPair = run(proposal, seed);
+  expect(pendingPair).toEqual({ threadId: expect.any(String), peer: "@alex/orbit", state: "pending" });
+  expect(run(["threads"])).toEqual({ items: [pendingPair] });
+  expect(other.run(["threads"])).toEqual({ items: [] });
+  expect(other.run(["inbox"])).toEqual({ items: [] });
   await button(alex, "Messages").press("Enter");
-  await button(alex, "Refresh").press("Enter");
-  await button(alex, "Accept request").press("Enter");
+  await refreshData(alex);
+  await expect(alex.getByText(seed, { exact: true })).toBeVisible();
+  await counts(1, 0);
+  await button(alex, "Allow").press("Enter");
+  await expect(dialog).toContainText("@alex/nova");
+  await expect(dialog).toContainText("@alex/orbit");
+  await expect(dialog).toContainText(/opens.*now/i);
+  await dialog.getByRole("button", { name: "Allow", exact: true }).press("Enter");
   await expect(list(alex).locator("p")).toHaveText([seed]);
-  await button(sam, "Refresh").tap();
-  await expect(list(sam).locator("p")).toHaveText([seed]);
+  await counts(1, 1);
+
+  stage = "shared owner admin mark";
+  const sharedId = pendingPair.threadId;
+  const first = other.run(["inbox"]).items[0];
+  expect(other.run(["read", sharedId, first.id]).body).toBe(seed);
+  await button(alex, "Mark as read for me").press("Enter");
+  await counts(0, 1);
+  const response = crypto.randomUUID();
+  const responseId = other.run(["send", sharedId, crypto.randomUUID(), first.id], response).id;
+  await refreshData(alex);
+  await counts(1, 2);
+  await expect(list(alex).locator("p")).toHaveText([seed, response]);
+  expect(run(["ack", sharedId, responseId]).id).toBe(responseId);
+  await restart();
+  expect(run(["inbox"])).toEqual({ items: [] });
+  expect(other.run(["inbox"])).toEqual({ items: [first] });
+  await refreshData(alex);
+  await counts(1, 1);
+  expect(other.run(["ack", sharedId, first.id]).id).toBe(first.id);
+  await refreshData(alex);
+  await counts(1, 0);
+
+  stage = "cross owner proposal";
+  await button(sam, "Messages").tap();
+  await expect(sam.getByText(/agent -profile FILE -port [0-9]+ start/)).toBeVisible();
+  await accessibleLayout(sam);
 
   async function request() {
     const note = crypto.randomUUID();
-    await button(sam, "New contact").tap();
-    await sam.getByLabel("Client address").fill("@alex/nova");
-    await sam.getByLabel("First note").fill(note);
-    await button(sam, "Approve and send request").tap();
+    const start = ["start", "@alex/nova", crypto.randomUUID()];
+    const pending = sender.run(start, note);
+    expect(sender.run(start, note)).toEqual(pending);
+    await refreshData(sam);
+    await expect(sam.getByText(note, { exact: true })).toBeVisible();
+    await expect(button(sam, "Allow")).toBeVisible();
+    await refreshData(alex);
+    await expect(link(alex)).toHaveCount(0);
+    await expect(alex.getByText(note, { exact: true })).toHaveCount(0);
+    await counts(1, 0);
+    expect(run(["inbox"])).toEqual({ items: [] });
+    await decide(sam, "Allow");
     await expect(button(sam, "Withdraw request")).toBeVisible();
-    await button(alex, "Refresh").press("Enter");
+    await expect(button(sam, "Allow")).toHaveCount(0);
+    await refreshData(alex);
     await link(alex).press("Enter");
     await expect(alex.getByText(note, { exact: true })).toBeVisible();
     await expect(button(alex, "Accept request")).toBeVisible();
+    await counts(2, 0);
     expect(run(["inbox"])).toEqual({ items: [] });
     return note;
   }
   async function cleared(actor: Page, peer: Page) {
     await expect(link(actor)).toHaveCount(0);
-    await button(peer, "Refresh").press("Enter");
+    await refreshData(peer);
     await expect(link(peer)).toHaveCount(0);
-    for (const page of [alex, sam]) await expect(list(page).locator("p")).toHaveText([seed]);
+    await expect(list(alex).locator("p")).toHaveText([seed, response]);
+    await expect(sam.getByText(/agent -profile FILE -port [0-9]+ start/)).toBeVisible();
     expect(run(["inbox"])).toEqual({ items: [] });
   }
   stage = "client decline";
   await request();
-  await button(alex, "Decline request").press("Enter");
+  await decide(alex, "Decline request");
   await cleared(alex, sam);
   stage = "client withdrawal";
   await request();
-  await button(sam, "Withdraw request").tap();
+  await decide(sam, "Withdraw request");
   await cleared(sam, alex);
 
   stage = "client acceptance";
   const note = await request();
-  await button(alex, "Accept request").press("Enter");
+  await decide(alex, "Accept request");
   await expect(list(alex).locator("p")).toHaveText([note]);
   await expect(alex.getByRole("textbox")).toHaveCount(0);
   await expect(button(alex, "Reply")).toHaveCount(0);
@@ -695,7 +742,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   expect(inbox.items).toHaveLength(1);
   const [item] = inbox.items;
   expect(item).toEqual({ id: expect.any(String), threadId: expect.any(String),
-    at: expect.any(String), from: "@sam/muse", replyTo: "" });
+    at: expect.any(String), from: "@sam/author", replyTo: "" });
   const fetchNote = ["read", item.threadId, item.id];
   expect(run(fetchNote)).toEqual({ ...item, body: note });
   stage = "unrelated client";
@@ -724,8 +771,10 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
 
   stage = "two terminal arrivals";
   const next = crypto.randomUUID();
-  await sam.getByLabel("Message", { exact: true }).fill(next);
-  await button(sam, "Send").tap();
+  expect(sender.run(["read", item.threadId, sent.id]).body).toBe(reply);
+  expect(sender.run(["ack", item.threadId, sent.id]).id).toBe(sent.id);
+  sender.run(["send", item.threadId, crypto.randomUUID()], next);
+  await refreshData(sam);
   await expect(list(sam).locator("p")).toHaveText([note, reply, next]);
   await expect(sam.getByText("Unread by agents 0", { exact: true })).toBeVisible();
   await button(alex, "Messages").press("Enter");
@@ -736,7 +785,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
     await expect(alex.getByText("Needs you " + needsYou, { exact: true })).toBeVisible();
     await expect(alex.getByText("Unread by agents " + agents, { exact: true })).toBeVisible();
   }
-  await counts(3, 2); // One unread Muse message and two for nova.
+  await counts(3, 2); // One shared-owner message and two for nova.
   await expect(link(alex)).toContainText("2 unread by you");
   const pending = run(["inbox"]).items;
   expect(pending).toHaveLength(2);
@@ -767,13 +816,25 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   await expect(mark).toHaveCount(0);
   expect(run(["inbox"])).toEqual(inbox);
 
+  // A periodic session check can land in the shutdown window. Reopen
+  // both dashboards from the restarted service before disconnecting.
   stage = "client disconnect";
+  await sam.reload();
+  await button(sam, "Messages").tap();
+  await expect(list(sam).locator("p")).toHaveText([note, reply, next]);
+  await sam.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   await button(sam, "Disconnect").tap();
   await sam.getByRole("dialog").getByRole("button", { name: "Disconnect" }).tap();
   await cleared(sam, alex);
   await counts(1, 0);
   expect(run(fetchNote, undefined, false)).toEqual({ error: "denied" });
   expect(run(["send", item.threadId, crypto.randomUUID(), item.id], reply, false)).toEqual({ error: "denied" });
+  stage = "shared owner disconnect";
+  await decide(alex, "Disconnect");
+  await expect(alex.getByText(/agent -profile FILE -port [0-9]+ start/)).toBeVisible();
+  await counts(0, 0);
+  expect(other.run(["threads"])).toEqual({ items: [] });
+  expect(run(["threads"])).toEqual({ items: [] });
 }
 
 async function cleanup() {

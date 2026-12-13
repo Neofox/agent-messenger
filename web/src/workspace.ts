@@ -1,6 +1,6 @@
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
-import { clientPattern, namePattern, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot, type Thread } from "./api";
+import { namePattern, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot, type Thread } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -39,7 +39,7 @@ export function muse(snapshot: Snapshot) {
 export function attention(snapshot: Snapshot) {
   let requests = 0, messages = 0, agents = 0;
   for (const thread of [snapshot.thread, ...(snapshot.clients ?? []).map(link => link.thread)]) {
-    if (thread.state === "incoming") requests++;
+    if (thread.state === "proposed" || thread.state === "incoming") requests++;
     if (thread.state === "active") {
       messages += thread.ownerUnread;
       agents += thread.agentUnread;
@@ -49,7 +49,7 @@ export function attention(snapshot: Snapshot) {
 }
 
 function sameThread(a: Thread, b?: Thread) {
-  return a.id === b?.id && a.state === b.state;
+  return a.id === b?.id && a.state === b.state && a.note === b.note && a.messages.length === b.messages.length;
 }
 
 function unread({ ownerUnread, agentUnread }: Thread) {
@@ -57,20 +57,15 @@ function unread({ ownerUnread, agentUnread }: Thread) {
 }
 
 function checkMessages(kind: Action["kind"]) {
-  return kind === "send" || kind === "request" || kind === "markRead";
+  return ["send", "request", "allow", "accept", "withdraw", "decline", "disconnect", "markRead"].includes(kind);
 }
 
-export function compose(snapshot: Snapshot, body: string, replyTo: string, clientThreadId = "", peer = "") {
+export function compose(snapshot: Snapshot, body: string, replyTo: string) {
   const local = muse(snapshot);
-  if (!local.send) return;
-  if (peer && (clientThreadId || !snapshot.clients || !new RegExp("^" + clientPattern(snapshot.owner) + "$").test(peer))) return;
-  const client = snapshot.clients?.find(item => item.thread.id === clientThreadId);
-  if (clientThreadId && client?.local !== local.address) return;
-  const thread = client?.thread ?? snapshot.thread;
+  if (!local.send || snapshot.clients) return;
+  const { thread } = snapshot;
   const key = crypto.randomUUID();
-  if (peer || thread.state === "idle") {
-    return { kind: "request", agentId: local.id, key, body, ...(peer && { peer }) } as const;
-  }
+  if (thread.state === "idle") return { kind: "request", agentId: local.id, key, body } as const;
   if (thread.state !== "active") return;
   // The strict HTTP decoder rejects present but empty optional strings.
   return { kind: "send", threadId: thread.id, key, body, ...(replyTo && { replyTo }) } as const;
@@ -275,17 +270,14 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
         if (typeof failure === "number" && [400, 401, 403, 404, 405, 409, 413, 415].includes(failure)) {
           setRequestKind("rejected");
         }
-        const unavailable = failure === 403 && action.kind === "request" && action.peer;
-        if (binding && failure !== 409 && !unavailable) throw failure;
+        if (binding && failure !== 409) throw failure;
         // A failed command can still have committed. Never repeat the POST.
         next = (await request(target, undefined, binding?.sessionId)).snapshot;
         if (visit !== generation) return;
         const destination = checkMessages(action.kind)
           ? "Messages"
           : "the latest activity";
-        if (origin === view) setError(unavailable
-          ? "Request unavailable. Check the exact client address and your existing conversations."
-          : failure === 409
+        if (origin === view) setError(failure === 409
           ? "Another tab changed this account. Review the latest details before deciding again."
           : `We couldn’t confirm that change. Check ${destination} before trying again.`);
       }
@@ -300,7 +292,10 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
       const current = snapshot();
       if ((action && action.kind !== "markRead") || next.version !== current?.version || !sameThread(next.thread, current.thread) ||
           next.clients?.length !== current.clients?.length ||
-          next.clients?.some((link, i) => !sameThread(link.thread, current.clients?.[i]?.thread)) ||
+          next.clients?.some((link, i) => {
+            const old = current.clients?.[i];
+            return link.local !== old?.local || link.peer !== old.peer || !sameThread(link.thread, old.thread);
+          }) ||
           next.agents.length !== current.agents.length ||
           next.agents.some((agent, i) => agent.id !== current.agents[i].id)) {
         setData({ snapshot: next });
@@ -338,6 +333,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
   function submit(before: Snapshot, action: Action, reveal?: (value: Handoff) => void) {
     // Bind the decision to the exact snapshot shown at confirmation time.
     if (!before || before !== snapshot()) return;
+    if (binding && (action.kind === "request" || action.kind === "send")) return;
     return load({ ...action, version: before.version }, reveal);
   }
 

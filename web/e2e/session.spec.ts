@@ -25,23 +25,33 @@ test("a replaced session closes a private dialog and requires explicit review", 
   await expect(page.getByLabel("Agent name")).toHaveValue("");
 });
 
-test("a failed visible check clears a message draft, including on return to the same session", async ({ page, demo }) => {
+test("a failed visible check clears the decision even on return to the same session", async ({ page, demo }) => {
   await page.clock.install();
   let offline = false;
   await page.route("**/api/session", route => offline ? route.abort() : route.fulfill({ json: signedIn }));
   await page.goto(demo);
-  await page.getByRole("button", { name: "Messages", exact: true }).click();
-  await page.getByLabel("First note").fill("draft");
+  await page.getByRole("switch", { name: "Send key" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
   offline = true;
   await page.clock.fastForward(30000);
-  await expect(page.locator("textarea")).toHaveCount(0);
+  await expect(page.locator("dialog, article")).toHaveCount(0);
   offline = false;
   await page.getByRole("button", { name: "Retry" }).click();
-  await page.getByRole("button", { name: "Messages", exact: true }).click();
-  await expect(page.getByLabel("First note")).toHaveValue("");
+  await expect(page.getByRole("switch", { name: "Send key" })).toBeChecked();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("a lost send response stays visible through sign-in checks without resending", async ({ page, demo }) => {
+test("persistent owners can only inspect and administer conversations", async ({ page, demo }) => {
+  await page.route("**/api/session", route => route.fulfill({ json: signedIn }));
+  await page.goto(demo);
+  await page.getByRole("button", { name: "Messages", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /New contact|Send|Reply/i })).toHaveCount(0);
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByText(/agent -profile FILE -port [0-9]+ start/)).toBeVisible();
+});
+
+test("a lost decision response stays visible through sign-in checks without replay", async ({ page, demo }) => {
   let session = signedIn;
   let writes = 0;
   await page.route("**/api/session", route => route.fulfill({ json: session }));
@@ -51,12 +61,11 @@ test("a lost send response stays visible through sign-in checks without resendin
     await route.abort();
   });
   await page.goto(demo);
-  const messages = page.getByRole("button", { name: "Messages", exact: true });
+  const send = page.getByRole("switch", { name: "Send key" });
   const retry = page.getByRole("button", { name: "Retry" });
-  await messages.click();
-  await page.getByLabel("First note").fill("fixture");
-  await page.getByRole("button", { name: "Approve and send request" }).click();
-  await expect(page.getByRole("alert")).toContainText("Check Messages in the original account");
+  await send.click();
+  await page.getByRole("button", { name: "Revoke send key" }).click();
+  await expect(page.getByRole("alert")).toContainText("Check Activity in the original account");
   session = anonymous;
   await retry.click();
   await expect(page.getByRole("status")).toContainText("Messages or Activity");
@@ -65,8 +74,7 @@ test("a lost send response stays visible through sign-in checks without resendin
   await expect(page.getByRole("alert")).toContainText("Messages or Activity");
   session = signedIn;
   await retry.click();
-  await messages.click();
-  await expect(page.getByRole("button", { name: "Withdraw request" })).toBeVisible();
+  await expect(send).not.toBeChecked();
   expect(writes).toBe(1);
 });
 

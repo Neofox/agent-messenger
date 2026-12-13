@@ -196,6 +196,11 @@ function Dashboard(props: {
         setMessage("Marked as read for you.");
       } else {
         if (action.kind === "disconnect") setMessage(before.thread.id === action.threadId ? "Muses disconnected." : "Conversation disconnected.");
+        if (action.kind === "allow") {
+          const pair = result.clients?.find(link => link.thread.id === action.threadId);
+          setMessage(pair?.thread.state === "active" ? "Conversation opened." : "Request shared for review.");
+        }
+        if (action.kind === "accept") setMessage("Request accepted.");
         if (action.kind === "decline") setMessage("Request declined.");
         if (action.kind === "withdraw") setMessage("Request withdrawn.");
         focus("#conversation-title");

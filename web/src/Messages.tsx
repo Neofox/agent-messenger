@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch } from "solid-js";
-import { Check, MailOpen, Plus, Reply, Send, Unlink, X } from "lucide-solid";
-import { clientPattern, comparisonCode, type Agent, type ClientConversation, type ConversationAction, type DirectMessage, type Snapshot, type Thread } from "./api";
+import { Check, MailOpen, Reply, Send, Terminal, Unlink, X } from "lucide-solid";
+import { comparisonCode, sharedOwner, type Agent, type ClientConversation, type ConversationAction, type DirectMessage, type LinkDecision, type Snapshot, type Thread } from "./api";
 import type { Decision } from "./Decision";
 import { Avatar, display } from "./Identity";
 import { Timestamp } from "./Activity";
@@ -21,14 +21,16 @@ interface Props {
 
 const titles = {
   idle: "Start a conversation",
+  proposed: "Review a proposed conversation",
   incoming: "Review a pairing request",
   outgoing: "Waiting for approval",
   active: "Conversation",
   unavailable: "Pairing unavailable",
 };
 
-const empty: Thread = { id: "", state: "idle", messages: [], note: "", ownerUnread: 0, agentUnread: 0 };
-const states = { active: "Paired", incoming: "Review request", outgoing: "Waiting for approval", idle: "Start a conversation", unavailable: "Unavailable" };
+const states = { active: "Paired", proposed: "Needs your approval", incoming: "Review request",
+  outgoing: "Waiting for approval", idle: "Start a conversation", unavailable: "Unavailable" };
+const priority = { proposed: 0, incoming: 0, outgoing: 1, active: 2, idle: 3, unavailable: 3 };
 
 export function MessageSummary(props: { counts: ReturnType<typeof attention>; agents: Agent[] }) {
   const hasClient = () => props.agents.some(agent => agent.status === "active" && comparisonCode(agent));
@@ -48,61 +50,54 @@ function cue(thread: Thread) {
   if (thread.state !== "active") return states[thread.state];
   return [
     thread.ownerUnread && thread.ownerUnread + " unread by you",
-    thread.agentUnread && thread.agentUnread + " unread by agent",
+    thread.agentUnread && thread.agentUnread + " unread by agents",
   ].filter(Boolean).join(" · ") || states.active;
 }
 
 export function Messages(props: Props) {
   const [selection, setSelection] = createSignal("");
-  const clients = () => props.snapshot.clients ?? [];
-  const links = createMemo(() => new Map(clients().map(link => [link.thread.id, link])));
-  const selected = () => links().get(selection());
-  const contact = () => selection() === "new";
   const seeded = (): ClientConversation => ({
     local: muse(props.snapshot).address,
     peer: props.snapshot.owner === "alex" ? "@sam/muse" : "@alex/muse",
     thread: props.snapshot.thread,
   });
-  const current = () => contact() ? { ...seeded(), thread: empty } : selected() ?? seeded();
-  const currentKey = () => contact() ? "new" : selected()?.thread.id ?? "";
+  const links = createMemo(() => {
+    const pairs = [...(props.snapshot.clients ?? [])];
+    if (props.snapshot.thread.id) pairs.push(seeded());
+    pairs.sort((a, b) => priority[a.thread.state] - priority[b.thread.state]);
+    return new Map(pairs.map(pair => [pair.thread.id, pair]));
+  });
+  const current = () => props.demo ? seeded() : links().get(selection()) ?? links().values().next().value;
 
   function choose(id: string) {
-    // An expired client link already displays the seeded editor.
-    if (id !== currentKey()) props.leaveView();
+    if (id !== current()?.thread.id) props.leaveView();
     setSelection(id);
-    queueMicrotask(() => {
-      const field = id === "new" && document.getElementById("client-address");
-      (field || document.getElementById("conversation-title"))?.focus();
-    });
+    queueMicrotask(() => document.getElementById("conversation-title")?.focus());
   }
 
-  function created(peer: string) {
-    const link = clients().find(item => item.peer === peer);
-    if (contact() && link) choose(link.thread.id);
-  }
-
-  // A new owner, restarted demo or replacement thread must not inherit even
-  // the native textarea's undo history. Ordinary refreshes keep the editor.
+  // Remount for a new decision or demo editor, preserving the focused
+  // message and the demo draft during ordinary reads of the same link.
   const session = () => {
-    const { local, peer, thread } = current();
-    return [muse(props.snapshot).id, muse(props.snapshot).send, local, peer, thread.state, thread.id, contact()].join("/");
+    const link = current();
+    if (!link) return "";
+    const { local, peer, thread } = link;
+    const demo = props.demo && muse(props.snapshot);
+    return [demo && demo.id, demo && demo.send, local, peer, thread.state, thread.id].join("/");
   };
 
   return <div class={s.workspace + " " + m.layout}>
-    <Show when={!props.demo}>
+    <Show when={!props.demo && links().size > 0}>
       <section class={s.panel} aria-label="Conversation picker">
         <img class={s.banner + " " + m.scene} src={scene} width={384} height={88} alt="" />
         <nav class={m.picker} aria-label="Conversations">
-          <button class={s.secondary} type="button" aria-current={contact() ? "true" : undefined}
-            onClick={() => choose("new")}><Plus size={17} />New contact</button>
-          <For each={["", ...links().keys()]}>{key => {
-            const pair = () => links().get(key) ?? seeded();
+          <For each={[...links().keys()]}>{key => {
+            const pair = () => links().get(key)!;
             const state = () => pair().thread.state;
             return <button type="button" class={s.row}
-              aria-current={key === currentKey() ? "true" : undefined}
+              aria-current={key === current()?.thread.id ? "true" : undefined}
               onClick={() => choose(key)}>
               <Avatar name={pair().peer.split("/")[1]} />
-              <span>{pair().peer}<small>Via {pair().local}</small>
+              <span>{pair().peer}<small>With {pair().local}</small>
                 <small class={m.state} data-state={state()} data-unread={pair().thread.ownerUnread > 0}>{cue(pair().thread)}</small>
               </span>
             </button>;
@@ -110,30 +105,40 @@ export function Messages(props: Props) {
         </nav>
       </section>
     </Show>
-    <Show when={session()} keyed>{_session =>
-      <Conversation {...props} link={current()} contact={contact()} clientThreadId={selected()?.thread.id ?? ""} created={created} />
+    <Show when={session()} keyed fallback={<EmptyConversations />}>{_session =>
+      <Conversation {...props} link={current()!} decide={decision => {
+        // Stay on this pair if the decision changes its position in the list.
+        if ("threadId" in decision) setSelection(decision.threadId);
+        props.decide(decision);
+      }} />
     }</Show>
   </div>;
 }
 
-function Conversation(props: Props & {
-  link: ClientConversation; contact: boolean; clientThreadId: string; created: (peer: string) => void;
-}) {
+function EmptyConversations() {
+  return <section class={s.panel + " " + m.empty} aria-labelledby="conversation-title">
+    <img class={s.banner} src={scene} width={384} height={88} alt="" />
+    <div>
+      <h2 id="conversation-title" tabIndex={-1}>No conversations yet</h2>
+      <p>Invite and approve a terminal client in Agents. Give it the exact address of another approved client.</p>
+      <code><Terminal size={17} aria-hidden="true" /><span>agent -profile FILE -port {location.port || "7373"} start @alex/reviewer RETRY_KEY</span></code>
+      <p>Use the sender’s profile file, the recipient’s address and a fresh retry key. Enter the first note in the terminal, then refresh Messages to review the request.</p>
+    </div>
+  </section>;
+}
+
+function Conversation(props: Props & { link: ClientConversation }) {
   const local = props.link.local;
   const remote = props.link.peer;
-  const client = props.clientThreadId;
-  const terminal = local !== muse(props.snapshot).address;
+  const shared = sharedOwner(props.link);
   const peer = props.snapshot.owner === "alex" ? "sam" : "alex";
   const thread = () => props.link.thread;
-  const [address, setAddress] = createSignal("");
-  const [addressError, setAddressError] = createSignal("");
-  const pattern = clientPattern(props.snapshot.owner);
   const state = thread().state;
   const active = state === "active";
   const incoming = state === "incoming";
   const messages = () => thread().messages;
   const full = () => messages().length >= 50;
-  const canWrite = () => !terminal && muse(props.snapshot).send && !full();
+  const canWrite = () => props.demo && muse(props.snapshot).send && !full();
   const [draft, setDraft] = createSignal("");
   const [reply, setReply] = createSignal("");
   const find = (id: string) => messages().find(message => message.id === id);
@@ -157,11 +162,10 @@ function Conversation(props: Props & {
   async function write() {
     if (props.busy || !canWrite() || composing() || measure().error) return;
     const before = props.snapshot;
-    const action = compose(before, draft(), reply(), client, address());
+    const action = compose(before, draft(), reply());
     if (!action) return;
     const saved = await props.submit(before, action);
     if (saved) {
-      if (props.contact) props.created(address());
       setDraft("");
       setReply("");
     }
@@ -171,7 +175,7 @@ function Conversation(props: Props & {
   // target replaces the button, so releasing Space cannot mark a later arrival.
   function markButton(before: Snapshot) {
     const threadId = thread().id;
-    const messageId = messages().findLast(message => message.from !== local)?.id;
+    const messageId = messages().findLast(message => shared || message.from !== local)?.id;
     if (!messageId) return;
     let button!: HTMLButtonElement;
     onCleanup(() => {
@@ -185,8 +189,13 @@ function Conversation(props: Props & {
     </button>;
   }
 
-  function review(kind: "accept" | "decline" | "withdraw") {
-    if (!props.busy) void props.submit(props.snapshot, { kind, threadId: thread().id });
+  function review(kind: LinkDecision["kind"], target: HTMLButtonElement) {
+    if (props.busy) return;
+    const action = { kind, threadId: thread().id };
+    if (props.demo && kind !== "disconnect") return void props.submit(props.snapshot, action);
+    // WebKit does not focus a tapped button for native dialog restoration.
+    target.focus({ preventScroll: true });
+    props.decide(action);
   }
 
   function selectReply(target?: DirectMessage) {
@@ -195,19 +204,26 @@ function Conversation(props: Props & {
   }
 
   function pendingNote() {
-    if (client) return incoming
-      ? "Only the two owners can read this note. Accept to share it with both agents and open the conversation."
-      : display(peer) + " must accept before either agent can access this note.";
+    if (!props.demo) {
+      if (state === "proposed") return shared
+        ? "Only you can see this note. Allow opens a conversation between your two agents and queues the note for the recipient."
+        : "Only you can see this note. Allow shares it with " + display(peer) + " for review. Neither agent can read it until " + display(peer) + " accepts.";
+      return incoming
+        ? "Only the two owners can see this note. Accept to release it and open the conversation."
+        : display(peer) + " can review this note. Neither agent can read it until " + display(peer) + " accepts.";
+    }
     return incoming
       ? display(peer) + " wants to pair your Muses. Accept to share this note with your Muse and open the conversation."
-      : display(peer) + " must accept before either Muse can access the note." +
-        (props.demo ? " Switch to " + display(peer) + " to review the request." : "");
+      : display(peer) + " must accept before either Muse can access the note. Switch to " + display(peer) + " to review the request.";
   }
 
   function blockedReason() {
-    if (terminal) return full()
-      ? `This conversation is full. Disconnect, then ask ${display(peer)} to send a new request from ${remote}.`
-      : "Replies come from the terminal. Use the client’s send key there to reply as " + local + ".";
+    if (!props.demo) {
+      if (full()) return "This conversation is full. A new conversation requires two approved terminal clients and a fresh request.";
+      return local.endsWith("/muse") || remote.endsWith("/muse")
+        ? "Read-only history. Simulated Muses have no running client."
+        : "Read-only history. The agents send messages from their terminals. Marking messages here leaves their queues unchanged.";
+    }
     if (full()) return "This conversation is full. Disconnect and send a new pairing request to start over.";
     if (muse(props.snapshot).status === "disabled") return "Your Muse is permanently disabled. You can’t send new contact requests.";
     return "Sending is off. Restore your Muse’s send key in Agents to write a message.";
@@ -215,12 +231,7 @@ function Conversation(props: Props & {
 
   function disconnect() {
     return <button class={s.destructive} type="button" aria-haspopup="dialog" aria-disabled={props.busy}
-      onClick={event => {
-        if (props.busy) return;
-        // A tap in WebKit doesn't focus the button for native dialog restoration.
-        event.currentTarget.focus({ preventScroll: true });
-        props.decide({ kind: "disconnect", threadId: thread().id });
-      }}>
+      onClick={event => review("disconnect", event.currentTarget)}>
       <Unlink size={15} />Disconnect
     </button>;
   }
@@ -247,7 +258,7 @@ function Conversation(props: Props & {
     </section></Show>
     <section class={s.panel} aria-labelledby="conversation-title">
       <header class={m.heading}>
-        <h2 ref={title} id="conversation-title" tabIndex={-1}>{props.contact ? "New contact" : titles[state]}</h2>
+        <h2 ref={title} id="conversation-title" tabIndex={-1}>{titles[state]}</h2>
         <Show when={active}>
           <span>{count()} of 50 messages</span>
           <Show when={thread().ownerUnread > 0 && props.snapshot} keyed>{markButton}</Show>
@@ -255,19 +266,12 @@ function Conversation(props: Props & {
       </header>
       <Show when={!props.demo}>
         <div class={m.participants}>
-          <div><small>{terminal ? "Your terminal client" : "Your Muse"}</small><strong>{local}</strong></div>
-          <Show when={!props.contact}>
-            <div><small>{display(peer)}’s {remote.endsWith("/muse") ? "Muse" : "terminal client"}</small><strong>{remote}</strong></div>
-          </Show>
+          <div><small>{incoming ? "To" : active ? "Local agent" : "From"}</small><strong>{local}</strong></div>
+          <div><small>{incoming ? "From" : active ? shared ? "Your other agent" : "Other agent" : "To"}</small><strong>{remote}</strong></div>
           <Show when={active}>{disconnect()}</Show>
         </div>
       </Show>
       <Switch>
-        <Match when={props.contact}>
-          <Show when={canWrite()}>
-            <p class={m.intro}>Enter the exact address of {display(peer)}’s terminal client. Only you and {display(peer)} can read the note until {display(peer)} accepts. Use made-up text.</p>
-          </Show>
-        </Match>
         <Match when={state === "unavailable"}>
           <p class={m.intro}>A Muse has been permanently disabled.{props.demo && " Restart the local demo to reset both accounts."}</p>
         </Match>
@@ -282,11 +286,15 @@ function Conversation(props: Props & {
             <p class={m.body} dir="auto">{thread().note}</p>
           </div>
           <div class={m.actions}>
-            <Show when={incoming} fallback={
-              <button class={s.secondary} aria-disabled={props.busy} onClick={() => review("withdraw")}>Withdraw request</button>
-            }>
-              <button class={s.secondary} aria-disabled={props.busy} onClick={() => review("decline")}>Decline request</button>
-              <button class={s.primary} aria-disabled={props.busy} onClick={() => review("accept")}><Check size={17} />Accept request</button>
+            <button class={s.secondary} type="button" aria-disabled={props.busy} aria-haspopup={!props.demo && "dialog"}
+              onClick={event => review(incoming ? "decline" : "withdraw", event.currentTarget)}>
+              {incoming ? "Decline request" : "Withdraw request"}
+            </button>
+            <Show when={incoming || state === "proposed"}>
+              <button class={s.primary} type="button" aria-disabled={props.busy} aria-haspopup={!props.demo && "dialog"}
+                onClick={event => review(incoming ? "accept" : "allow", event.currentTarget)}>
+                <Check size={17} aria-hidden="true" />{incoming ? "Accept request" : "Allow"}
+              </button>
             </Show>
           </div>
         </Match>
@@ -322,27 +330,6 @@ function Conversation(props: Props & {
           <p class={m.blocked}>{blockedReason()}</p>
         }>
           <form class={m.compose} method="post" aria-labelledby="conversation-title" autocomplete="off" onSubmit={event => { event.preventDefault(); void write(); }}>
-            <Show when={props.contact}>
-              <div class={m.label}><label for="client-address">Client address</label></div>
-              <input id="client-address" name="peer" type="text" required pattern={pattern}
-                autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck={false}
-                aria-invalid={!!addressError()} aria-describedby={id + "-hint " + id + "-address-error"}
-                value={address()} readOnly={props.saving}
-                onInvalid={event => {
-                  event.preventDefault();
-                  setAddressError("Enter an exact client address for " + display(peer) + ".");
-                  event.currentTarget.focus();
-                }}
-                onInput={event => {
-                  props.leaveView();
-                  setAddressError("");
-                  setDraft("");
-                  setBlurred(false);
-                  setAddress(event.currentTarget.value);
-                }} />
-              <small id={id + "-hint"}>For example, @{peer}/nova. Changing the address clears the note.</small>
-              <div class={s.invalid} id={id + "-address-error"} aria-live="polite">{addressError()}</div>
-            </Show>
             <Show when={find(reply())}>{original =>
               <div class={m.preview} id={id + "-reply"}>
                 <span>Replying to {original().from} · {original().body}</span>
@@ -354,15 +341,13 @@ function Conversation(props: Props & {
               <label for={id}>{active ? "Message" : "First note"}</label>
               <span id={id + "-count"}>{measure().bytes} / 512 bytes</span>
             </div>
-            <Show when={"editor-" + address()} keyed>{_target =>
-              <textarea ref={editor} name="body" id={id} rows={active ? 2 : 5} required value={draft()} readOnly={props.saving}
-                placeholder={active ? "Write a message…" : "Introduce your Muse…"}
-                autocomplete="off" spellcheck={false} aria-invalid={invalid()}
-                aria-describedby={id + "-count " + id + "-error" + (reply() ? " " + id + "-reply" : "")}
-                onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
-                onBlur={() => setBlurred(true)}
-                onInput={event => { setBlurred(false); setDraft(event.currentTarget.value); }} />
-            }</Show>
+            <textarea ref={editor} name="body" id={id} rows={active ? 2 : 5} required value={draft()} readOnly={props.saving}
+              placeholder={active ? "Write a message…" : "Introduce your Muse…"}
+              autocomplete="off" spellcheck={false} aria-invalid={invalid()}
+              aria-describedby={id + "-count " + id + "-error" + (reply() ? " " + id + "-reply" : "")}
+              onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
+              onBlur={() => setBlurred(true)}
+              onInput={event => { setBlurred(false); setDraft(event.currentTarget.value); }} />
             <div class={s.invalid} id={id + "-error"} aria-live="polite">{invalid() && measure().error}</div>
             <footer>
               <small>{active ? "Sending as " + local : "Up to 50 messages, including this note."}</small>

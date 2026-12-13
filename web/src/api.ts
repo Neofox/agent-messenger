@@ -11,7 +11,7 @@ export interface AuditEvent {
   sequence: number;
   at: string;
   kind: "owner_created" | "invited" | "claimed" | "approved" | "disabled" | "rotated" | "revoked"
-    | "pair_requested" | "pair_received" | "pair_withdrawn" | "pair_declined" | "pair_accepted"
+    | "pair_proposed" | "pair_allowed" | "pair_requested" | "pair_received" | "pair_withdrawn" | "pair_declined" | "pair_accepted"
     | "pair_disconnected" | "message_sent" | "message_received";
   agentId: string;
   name: string;
@@ -28,7 +28,7 @@ export interface DirectMessage {
 
 export interface Thread {
   id: string;
-  state: "idle" | "incoming" | "outgoing" | "active" | "unavailable";
+  state: "idle" | "proposed" | "incoming" | "outgoing" | "active" | "unavailable";
   note: string;
   messages: DirectMessage[];
   ownerUnread: number;
@@ -49,10 +49,6 @@ export type Handoff = { address: string; secret: string } & (
 // HTML pattern uses Unicode sets, where a literal hyphen must be escaped.
 export const namePattern = String.raw`[a-z][a-z0-9_\-]{0,31}`;
 
-export function clientPattern(owner: Owner) {
-  return (owner === "alex" ? "@sam/" : "@alex/") + "(?!muse$)" + namePattern;
-}
-
 export function comparisonCode(agent: Agent) {
   return /^cli_[0-9a-f]{64}$/.test(agent.id) ? agent.id.slice(4, 20) : "";
 }
@@ -66,11 +62,12 @@ export interface Snapshot {
   events: AuditEvent[];
 }
 
+export type LinkDecision = { kind: "allow" | "accept" | "decline" | "withdraw" | "disconnect"; threadId: string };
+
 export type ConversationAction =
-  | { kind: "request"; peer?: string; agentId: string; key: string; body: string }
-  | { kind: "accept" | "decline" | "withdraw"; threadId: string }
+  | { kind: "request"; agentId: string; key: string; body: string }
+  | LinkDecision
   | { kind: "markRead"; threadId: string; messageId: string }
-  | { kind: "disconnect"; threadId: string }
   | { kind: "send"; threadId: string; key: string; body: string; replyTo?: string };
 
 export type Action =
@@ -112,27 +109,52 @@ export async function json(path: string, body?: object, { sessionId, flowId, sig
   return response.json();
 }
 
-function validThread(thread: Thread) {
-  return Array.isArray(thread?.messages) && typeof thread.id === "string" &&
-    [thread.ownerUnread, thread.agentUnread].every(count => Number.isInteger(count) && count >= 0 &&
-      count <= (thread.state === "active" ? thread.messages.length : 0)) &&
-    ["idle", "incoming", "outgoing", "active", "unavailable"].includes(thread.state);
+function validThread(thread: Thread, local: string, peer: string) {
+  if (!Array.isArray(thread?.messages) || typeof thread.id !== "string" || typeof thread.note !== "string") return false;
+  const { messages, state, note, id } = thread;
+  const active = state === "active";
+  if (![thread.ownerUnread, thread.agentUnread].every(count =>
+    Number.isInteger(count) && count >= 0 && count <= (active ? messages.length : 0))) return false;
+  if (active) return !!id && !note && messages.length > 0 && messages.length <= 50 &&
+    messages.every(message => message.from === local || message.from === peer);
+  if (messages.length) return false;
+  if (state === "idle" || state === "unavailable") return !id && !note;
+  return !!id && !!note && ["proposed", "incoming", "outgoing"].includes(state);
 }
 
-function validClient(owner: Owner, link: ClientConversation) {
-  const peer = owner === "alex" ? "sam" : "alex";
-  return link?.local?.startsWith("@" + owner + "/") && link.peer?.startsWith("@" + peer + "/") &&
-    (link.local === "@" + owner + "/muse") !== (link.peer === "@" + peer + "/muse") &&
-    validThread(link.thread) && link.thread.id && ["incoming", "outgoing", "active"].includes(link.thread.state);
+const agentAddress = new RegExp("^@(alex|sam)/" + namePattern + "$");
+
+export function sharedOwner(link: ClientConversation) {
+  return link.local.split("/")[0] === link.peer.split("/")[0];
+}
+
+function validConversations(snapshot: Snapshot) {
+  const { owner, thread, clients, agents } = snapshot;
+  const localMuse = "@" + owner + "/muse";
+  const otherMuse = owner === "alex" ? "@sam/muse" : "@alex/muse";
+  if (thread?.state === "proposed" || !validThread(thread, localMuse, otherMuse)) return false;
+  if (clients === undefined) return true;
+  const ids = new Set([thread.id]);
+  const terminals = new Set(agents.filter(a => a.status === "active" && comparisonCode(a)).map(a => a.address));
+  return Array.isArray(clients) && clients.every(link => {
+    const { local, peer, thread } = link;
+    if (!agentAddress.test(local) || !agentAddress.test(peer) || local === peer || !local.startsWith("@" + owner + "/") ||
+        (local !== localMuse && !terminals.has(local)) || !validThread(thread, local, peer) || !thread.id || ids.has(thread.id)) return false;
+    ids.add(thread.id);
+    // A legacy link can have one simulated Muse, always across owners.
+    if (sharedOwner(link)) return terminals.has(peer) && local !== localMuse &&
+      (thread.state === "proposed" || thread.state === "active");
+    if (local === localMuse || peer === otherMuse) return thread.state !== "proposed" && !(local === localMuse && peer === otherMuse);
+    return true;
+  });
 }
 
 export async function request(owner: Owner, action?: Action & { version: number }, sessionId?: string) {
   const { handoff, ...snapshot }: Snapshot & { handoff?: Handoff } =
     await json("/api/owners/" + owner + (action ? "/actions" : ""), action, { sessionId });
-  if (snapshot.owner !== owner || !Number.isInteger(snapshot.version) || !validThread(snapshot.thread) ||
+  if (snapshot.owner !== owner || !Number.isInteger(snapshot.version) ||
       !Array.isArray(snapshot.agents) || !Array.isArray(snapshot.events) ||
-      (snapshot.clients !== undefined && (!sessionId || !Array.isArray(snapshot.clients) ||
-        !snapshot.clients.every(link => validClient(owner, link))))) {
+      (!sessionId && snapshot.clients !== undefined) || !validConversations(snapshot)) {
     throw new Error("Invalid owner snapshot");
   }
 
