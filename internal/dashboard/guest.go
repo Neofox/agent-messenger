@@ -48,7 +48,12 @@ func (h handler) guestOperation(w http.ResponseWriter, r *http.Request, route st
 	}
 	var op guestCommand
 	switch route {
-	case "join", "redeem", "status", "transfer", "leave", "send", "inbox", "ack":
+	case "listen", "unlisten":
+		if h.service.guestOrigin == "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+	case "join", "redeem", "status", "transfer", "leave", "send", "inbox", "ack", "check":
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -61,6 +66,8 @@ func (h handler) guestOperation(w http.ResponseWriter, r *http.Request, route st
 	switch {
 	case errors.Is(err, identity.ErrDenied):
 		w.WriteHeader(http.StatusForbidden)
+	case errors.Is(err, errWakeCapacity):
+		w.WriteHeader(http.StatusTooManyRequests)
 	case err != nil:
 		w.WriteHeader(http.StatusInternalServerError)
 	default:
@@ -74,7 +81,7 @@ type guestCommand struct {
 		Consent   bool   `json:"consent"`
 		KeyDigest string `json:"keyDigest"`
 	}
-	transfer struct {
+	optIn struct {
 		Consent bool `json:"consent"`
 	}
 	send struct {
@@ -95,13 +102,13 @@ func (c *guestCommand) decode(route string, data []byte) bool {
 	case "join", "redeem":
 		return parse(&c.pair) && c.pair.Consent && clientapi.ValidAddress(c.pair.Host) &&
 			(route == "join" && c.pair.KeyDigest == "" || route == "redeem" && clientapi.ValidToken(c.pair.KeyDigest))
-	case "transfer":
-		return parse(&c.transfer) && c.transfer.Consent
+	case "transfer", "listen":
+		return parse(&c.optIn) && c.optIn.Consent
 	case "send":
 		return parse(&c.send) && clientapi.ValidMessage(c.send.Key, c.send.Body) && (c.send.ReplyTo == "" || clientapi.ValidID(c.send.ReplyTo))
 	case "ack":
 		return parse(&c.ack) && clientapi.ValidID(c.ack.ID)
-	case "status", "leave", "inbox":
+	case "status", "leave", "inbox", "check", "unlisten":
 		var empty *struct{}
 		return parse(&empty) && empty != nil
 	}
@@ -119,7 +126,7 @@ func (s *Service) runGuest(ctx context.Context, route, token string, c guestComm
 	case "redeem":
 		return reg.RedeemGuest(ctx, token, c.pair.Host, c.pair.Consent, c.pair.KeyDigest)
 	case "transfer":
-		ticket, err := reg.GuestTransfer(ctx, token, c.transfer.Consent)
+		ticket, err := reg.GuestTransfer(ctx, token, c.optIn.Consent)
 		return map[string]string{"ticket": ticket}, err
 	case "status":
 		return reg.GuestStatus(ctx, token)
@@ -135,6 +142,13 @@ func (s *Service) runGuest(ctx context.Context, route, token string, c guestComm
 			s.notifyInboxLocked()
 		}
 		return map[string]string{"id": id}, err
+	case "listen":
+		return s.listenGuest(ctx, token)
+	case "unlisten":
+		return struct{}{}, s.unlistenGuest(ctx, token)
+	case "check":
+		items, err := reg.GuestCheck(ctx, token)
+		return map[string][]identity.GuestMessage{"items": items}, err
 	case "inbox":
 		items, err := reg.GuestInbox(ctx, token)
 		return map[string][]identity.GuestMessage{"items": items}, err

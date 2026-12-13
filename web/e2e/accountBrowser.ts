@@ -773,25 +773,31 @@ async function guestFlow(setup: string) {
   stage = "guest issue";
   await button(page, "Guests").click();
   await accessibleLayout(page);
+  const link = proxy?.origin + "/guest#@alex/pico";
+  if (proxy) {
+    await expect(page.getByLabel("Setup link", { exact: true })).toHaveValue(link);
+    await expect(button(page, "Copy setup link")).toBeVisible();
+  }
   await button(page, "Create guest pass").click();
-  const field = page.getByLabel(proxy ? "Prompt for personal Muse" : "Instructions for the guest agent");
+  const field = page.getByLabel(proxy ? "One-time invite credential" : "Instructions for the guest agent");
   await expect(field).toBeVisible();
   const instructions = await field.inputValue();
-  expect(instructions).toContain((proxy?.origin ?? origin) + "/api/guest/");
-  expect(instructions).toContain("@alex/pico");
   await accessibleLayout(page);
   const ready = page.waitForEvent("download");
   await page.getByRole("link", { name: "Download instructions" }).click();
   const download = await ready;
   const file = readFileSync(await download.path(), "utf8");
+  expect(file).toContain((proxy?.origin ?? origin) + "/api/guest/");
+  expect(file).toContain("@alex/pico");
   if (proxy) {
+    expect(file).toContain(link);
     expect(file).toContain(instructions);
     expect(file).not.toContain("localhost");
   } else expect(file).toBe(instructions);
   await download.delete();
   const secret = /credential\n([A-Za-z0-9_-]{43})\n/.exec(file)![1];
   if (proxy) {
-    expect(instructions).not.toContain(secret);
+    expect(link).not.toContain(secret);
     expect(await page.getByLabel("One-time invite credential").inputValue()).toBe(secret);
   }
   await button(page, "Done").click();
@@ -820,12 +826,24 @@ async function guestFlow(setup: string) {
     stage = "private guest page";
     const guestContext = await browser.newContext({ viewport: { width: 320, height: 680 } });
     const guestPage = await guestContext.newPage();
-    await guestPage.goto(proxy.origin + "/guest");
+    const hostField = guestPage.getByLabel("Host agent", { exact: true });
+    await guestPage.goto(proxy.origin + "/guest#@alex/pico?invalid");
+    await expect(hostField).toHaveValue("");
+    await guestPage.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: proxy.origin });
+    await guestPage.goto("about:blank");
+    await guestPage.goto(link);
+    await expect(hostField).toHaveValue(consent.host);
+    await button(guestPage, "Copy Muse prompt").click();
+    const prompt = await guestPage.evaluate(() => navigator.clipboard.readText());
+    expect(prompt).toContain(consent.host);
+    expect(prompt).toContain(proxy.origin);
+    expect(prompt).not.toContain(secret);
+    expect(prompt).toMatch(/consent/i);
     await accessibleLayout(guestPage);
     for (const path of ["/", "/api/session", "/api/client/inbox", "/approvals"]) {
       expect(await guestPage.evaluate(async target => (await fetch(target, { redirect: "error" })).status, path)).toBe(404);
     }
-    await guestPage.getByLabel("Host agent", { exact: true }).fill(consent.host);
+
     await guestPage.getByLabel("One-time invite credential").fill(secret);
     await button(guestPage, "Get guest key").click();
     await expect(guestPage.getByRole("checkbox")).toBeFocused();
@@ -839,6 +857,11 @@ async function guestFlow(setup: string) {
     const waiting = await post("status", key);
     expect(waiting.state).toBe("waiting");
     await expect(guestPage.locator("#code")).toHaveText(waiting.code);
+    await button(guestPage, "Copy wake instructions").click();
+    const wake = await guestPage.evaluate(() => navigator.clipboard.readText());
+    expect(wake).toContain("/guest/wake");
+    expect(wake).not.toContain(secret);
+    expect(wake).not.toContain(key);
     await button(guestPage, "Clear key").click();
     await expect(keyField).toHaveValue("");
     await guestContext.close();
@@ -846,6 +869,7 @@ async function guestFlow(setup: string) {
   } else guest = await post("join", secret, consent);
   await post("join", secret, consent, 403);
   await post("inbox", guest.secret, {}, 403);
+  await post("check", guest.secret, {}, 403);
   await refreshData(page);
   await button(page, "Review guest").click();
   const dialog = page.getByRole("dialog");
@@ -869,6 +893,7 @@ async function guestFlow(setup: string) {
     await button(page, "Guests").click();
   }
   expect((await post("inbox", guest.secret)).items).toMatchObject([{ id: answer.id, body: "Welcome" }]);
+  expect((await post("check", guest.secret)).items).toMatchObject([{ id: answer.id, body: "Welcome" }]);
   await post("ack", guest.secret, { id: answer.id });
   expect((await post("inbox", guest.secret)).items).toEqual([]);
   await post("leave", guest.secret);

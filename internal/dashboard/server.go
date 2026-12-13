@@ -83,6 +83,8 @@ func (s *Server) serve(listener, upstream net.Listener, h handler) {
 	s.served = make(chan error, 2)
 	s.http = s.httpServer(ctx, h)
 	if upstream != nil {
+		h.service.publishGuestWake(ctx, time.Now())
+		s.maintenance.Go(func() { h.service.maintainGuestWake(ctx) })
 		host := strings.TrimPrefix(h.service.guestOrigin, "https://")
 		s.guest = s.httpServer(ctx, newGuestIngress(host, h.service))
 		go s.runHTTP(s.guest, upstream)

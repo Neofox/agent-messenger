@@ -69,6 +69,10 @@ func newGuestIngress(host string, service *Service) http.Handler {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
+		if r.URL.Path == "/guest/wake" {
+			service.serveGuestWake(w, r)
+			return
+		}
 		if r.URL.Path == "/guest" || strings.HasPrefix(r.URL.Path, "/guest.") || r.URL.Path == "/guest/claim" {
 			serveGuestPage(w, r, service)
 			return

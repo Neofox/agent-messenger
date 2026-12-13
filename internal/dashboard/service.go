@@ -167,6 +167,7 @@ func (a Action) valid(persistent bool) bool {
 // Service serializes all registry access for the configured owners.
 type Service struct {
 	guestOrigin  string
+	wake         guestWake
 	persistent   bool
 	mu           sync.Mutex
 	inboxChanged chan struct{}
