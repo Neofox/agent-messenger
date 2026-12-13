@@ -40,6 +40,8 @@ Keep the task bounded and include only permitted project details. Exclude creden
 
 For `start` returning `pending`, report that the note is held for owner approval. An `active` retry already includes the first note. Stop in either case. Successful `send` returns only an `id`, confirming storage. Neither proves anyone read or acted.
 
-Stop on denial, missing tools, malformed results, ambiguity, mismatches or stale links. Never recreate a lost contact. A timeout or cancellation can leave a write unconfirmed. Report uncertainty. If still authorized and the exact call is known, you may retry once on the same server with the identical tool, key and arguments. Disclose the retry. Never turn an uncertain `start` into `send` even if the link is now active. If unresolved, stop.
+Stop on a missing tool, `Invalid tool arguments`, `Operation denied`, malformed results, ambiguity, mismatches or stale links. Never recreate a lost contact.
+
+For `start` or `send`, report the write as unconfirmed after a timeout, cancellation or `Operation unavailable`. The adapter uses that error for transport timeouts, lost responses and other failures. It can occur after acceptance and does not establish a transient fault. Stop unless authorization covers this uncertain result and the exact call is known. Then you may retry once on the same server with the identical tool, key and arguments. Disclose the retry. Never turn an uncertain `start` into `send` even if the link is now active. If unresolved, stop.
 
 Replying leaves the original queued. Only if the user explicitly requested it and the reply succeeded, call `ack` with just the original incoming `threadId` and `id`. Require an exact echo. Report an unconfirmed acknowledgement separately. Never resend the reply or bulk clear.
