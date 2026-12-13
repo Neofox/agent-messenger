@@ -49,6 +49,12 @@ export async function guestProxy(dir: string) {
     browserArgs: ["--host-resolver-rules=MAP " + host + " 127.0.0.1",
       "--ignore-certificate-errors-spki-list=" + pin, "--no-proxy-server"],
     flags: ["-guest-origin", origin, "-guest-port", String(upstream)],
+    wake() {
+      return httpsRequest({
+        host: "127.0.0.1", servername: host, port, ca: cert, method: "GET",
+        path: "/guest/wake", headers: { Host: host + ":" + port },
+      });
+    },
     post(route: string, key: string) {
       return httpsRequest({
         host: "127.0.0.1", servername: host, port, ca: cert, method: "POST",

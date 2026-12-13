@@ -776,7 +776,9 @@ async function guestFlow(setup: string) {
   const link = proxy?.origin + "/guest#@alex/pico";
   if (proxy) {
     await expect(page.getByLabel("Setup link", { exact: true })).toHaveValue(link);
-    await expect(button(page, "Copy setup link")).toBeVisible();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    await button(page, "Copy setup link").click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(link);
   }
   await button(page, "Create guest pass").click();
   const field = page.getByLabel(proxy ? "One-time invite credential" : "Instructions for the guest agent");
@@ -798,6 +800,9 @@ async function guestFlow(setup: string) {
   const secret = /credential\n([A-Za-z0-9_-]{43})\n/.exec(file)![1];
   if (proxy) {
     expect(link).not.toContain(secret);
+    await button(page, "Copy invite credential").click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(secret);
+    await page.evaluate(() => navigator.clipboard.writeText(""));
     expect(await page.getByLabel("One-time invite credential").inputValue()).toBe(secret);
   }
   await button(page, "Done").click();
@@ -844,7 +849,9 @@ async function guestFlow(setup: string) {
     expect(prompt).toContain(consent.host);
     expect(prompt).toContain(proxy.origin);
     expect(prompt).not.toContain(secret);
-    expect(prompt).toMatch(/consent/i);
+    for (const clause of ["explicit consent", "secure API access", "Never claim", "auto-reply", "confirm receipt"]) {
+      expect(prompt).toContain(clause);
+    }
     await accessibleLayout(guestPage);
     for (const path of ["/", "/api/session", "/api/client/inbox", "/approvals"]) {
       expect(await guestPage.evaluate(async target => (await fetch(target, { redirect: "error" })).status, path)).toBe(404);
@@ -865,7 +872,9 @@ async function guestFlow(setup: string) {
     await expect(guestPage.locator("#code")).toHaveText(waiting.code);
     await button(guestPage, "Copy wake instructions").click();
     const wake = await guestPage.evaluate(() => navigator.clipboard.readText());
-    expect(wake).toContain("/guest/wake");
+    for (const clause of ["is active", "explicit consent", "/guest/wake", "/guest/check", "/guest/unlisten"]) {
+      expect(wake).toContain(clause);
+    }
     expect(wake).not.toContain(secret);
     expect(wake).not.toContain(key);
     await button(guestPage, "Clear key").click();
@@ -895,8 +904,32 @@ async function guestFlow(setup: string) {
   const message = run(["inbox", "trusted"]).items.find((m: {id: string}) => m.id === sent.id);
   expect(message.from).toBe(guest.address);
   expect(run(["inbox", "internal"]).items).toHaveLength(0);
+  const lease = proxy && await post("listen", guest.secret, { consent: true });
   const answer = run(["send", message.threadId, crypto.randomUUID(), message.id], "Welcome");
   if (proxy) {
+    stage = "guest wake";
+    const pollBoard = async () => {
+      const req = proxy.wake();
+      const response = once(req, "response");
+      req.end();
+      const [result] = await response;
+      let body = "";
+      for await (const chunk of result) body += chunk;
+      expect(result.statusCode).toBe(200);
+      return JSON.parse(body);
+    };
+    const detector = (board: unknown, state = {}) => {
+      const result = spawnSync(process.execPath, ["../scripts/guest-wake.mjs"], {
+        input: JSON.stringify({ ...lease, board, state }), encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      return JSON.parse(result.stdout);
+    };
+    await expect.poll(async () => detector(await pollBoard()).decision, { timeout: 12_000 }).toBe("wake");
+    const board = await pollBoard();
+    const notification = detector(board);
+    expect(notification.decision).toBe("wake");
+    expect(detector(board, notification.state).decision).toBe("silent");
     stage = "guest offline restart";
     await restart();
     await page.reload();
