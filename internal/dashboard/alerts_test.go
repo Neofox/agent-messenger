@@ -133,6 +133,26 @@ func TestInboxAlertWait(t *testing.T) {
 		if signal["pending"] != false {
 			t.Fatal("closed group still visible")
 		}
+		// Both a task request and a requester cancellation must wake a live
+		// listener. A retry must stay silent even while mail is pending.
+		applyOwner(t, h.service, "alex", Action{Kind: "enableDelegation", ThreadID: thread}, nil)
+		deadline := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+		ask := fmt.Sprintf(`{"threadId":%q,"key":"task","body":"private","deadline":%q}`, thread, deadline)
+		onRequest := wait(t.Context())
+		task := post(clientRequest("task-request", writer.send, ask))["id"]
+		finish(onRequest, 200)
+		requestCursor := signal["cursor"]
+		onCancel := wait(t.Context())
+		post(clientRequest("task-request", writer.send, ask))
+		synctest.Wait()
+		if len(onCancel) != 0 {
+			t.Fatal("retry produced a duplicate alert")
+		}
+		post(clientRequest("task-update", writer.send, fmt.Sprintf(`{"threadId":%q,"taskId":%q,"key":"stop","action":"cancel"}`, thread, task)))
+		finish(onCancel, 200)
+		if signal["pending"] != true || signal["cursor"] == requestCursor {
+			t.Fatal("task update failed to signal new mail")
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		pending := wait(ctx)
 		cancel()
