@@ -58,6 +58,18 @@ func (t taskItem) validState(enabled bool) bool {
 	return false
 }
 
+// Requests and their updates occupy the same message ID space.
+type taskMessages map[string]bool
+
+func (seen taskMessages) add(t taskItem, enabled bool) bool {
+	if !clientapi.ValidID(t.ID) || !clientapi.ValidID(t.Latest) || seen[t.ID] || seen[t.Latest] ||
+		!validTaskDeadline(t.Deadline) || !t.validState(enabled) {
+		return false
+	}
+	seen[t.ID], seen[t.Latest] = true, true
+	return true
+}
+
 func (c client) tasks(ctx context.Context, key, thread string) (any, error) {
 	var out struct {
 		Enabled *bool      `json:"enabled"`
@@ -69,11 +81,10 @@ func (c client) tasks(ctx context.Context, key, thread string) (any, error) {
 	if out.Enabled == nil || out.Items == nil || len(out.Items) > 50 {
 		return nil, errUnavailable
 	}
-	seen := map[string]bool{}
+	seen := taskMessages{}
 	var peer string
 	for _, t := range out.Items {
-		if !clientapi.ValidID(t.ID) || !clientapi.ValidID(t.Latest) || seen[t.ID] || seen[t.Latest] ||
-			!validTaskDeadline(t.Deadline) || !t.validState(*out.Enabled) {
+		if !seen.add(t, *out.Enabled) {
 			return nil, errUnavailable
 		}
 		if t.From != c.local {
@@ -82,7 +93,6 @@ func (c client) tasks(ctx context.Context, key, thread string) (any, error) {
 			}
 			peer = t.From
 		}
-		seen[t.ID], seen[t.Latest] = true, true
 	}
 	return out, nil
 }

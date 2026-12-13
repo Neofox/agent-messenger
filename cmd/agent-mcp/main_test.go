@@ -396,7 +396,7 @@ func TestDiscovery(t *testing.T) {
 		"ack": "id threadId", "read": "id threadId", "share": "files key kind name threadId",
 		"shares": "threadId", "fetch": "id path threadId", "unshare": "id threadId",
 		"history": "threadId", "sent": "id threadId",
-		"tasks": "threadId", "task-request": "body deadline key threadId", "task-update": "action key taskId threadId",
+		"tasks": "threadId", "task-inbox": "", "task-request": "body deadline key threadId", "task-update": "action key taskId threadId",
 		"group-start": "key name peers", "group-send": "audience body groupId key", "groups": "",
 		"group-inbox": "groupId", "group-history": "groupId", "group-read": "groupId id", "group-ack": "groupId id",
 		"group-share": "audience files groupId key kind name", "group-shares": "groupId",
@@ -445,7 +445,7 @@ func TestDiscovery(t *testing.T) {
 				t.Fatal("missing or incorrect inbox view choices")
 			}
 		}
-		if tool.Name == "group-inbox" {
+		if tool.Name == "group-inbox" || tool.Name == "task-inbox" {
 			names = append(names, "after")
 		}
 		if tool.Name == "history" || tool.Name == "group-history" {
@@ -755,14 +755,21 @@ func TestTaskCalls(t *testing.T) {
 	const id = "--AAAAAAAAAAAAAAAAAAAA"
 	const update = thread + `,"taskId":"` + id + `","key":"-update"`
 	const deadline = `"deadline":"2026-12-14T12:00:00Z"`
+	const open = `{"items":[{` + thread + `,"id":"` + id + `","from":"@alex/nova","nextActor":"` + address + `","nextAction":"report","state":"accepted",` + deadline + `,"latest":"AAAAAAAAAAAAAAAAAAAAAA"}],"remaining":0}`
 	calls := []toolExchange{
 		{"tasks", "read", `{` + thread + `}`, `{"enabled":true,"items":[{"id":"` + id + `","from":"@alex/nova",` + deadline + `,"state":"requested","latest":"` + id + `"}]}`},
+		{"task-inbox", "read", "{}", open},
+		{"task-inbox", "read", `{"after":"` + id + `"}`, `{"items":[],"remaining":0}`},
 		{"task-request", "send", `{` + thread + `,` + deadline + `,"key":"-ask","body":" fixture "}`, `{"id":"` + id + `"}`},
 		{"task-update", "send", `{` + update + `,"action":"accept"}`, `{"id":"AAAAAAAAAAAAAAAAAAAAAA"}`},
 		{"task-update", "send", `{` + thread + `,"taskId":"` + id + `","key":"-report","action":"complete","result":" <fixture> "}`, `{"id":"BBBBBBBBBBBBBBBBBBBBBA"}`},
 	}
 	testToolExchanges(t, calls, []string{
 		`{"name":"tasks","arguments":{` + thread + `,"enabled":true}}`,
+		`{"name":"task-inbox","arguments":{"view":"all"}}`,
+		`{"name":"task-inbox","arguments":{"after":null}}`,
+		`{"name":"task-inbox","arguments":{"after":"PRIVATE_CANARY"}}`,
+		`{"name":"task-inbox","arguments":{"after":"` + id + `","limit":"1"}}`,
 		`{"name":"task-request","arguments":{` + thread + `,"key":"-ask","deadline":"soon","body":"PRIVATE_CANARY"}}`,
 		`{"name":"task-update","arguments":{` + update + `,"action":"complete"}}`,
 		`{"name":"task-update","arguments":{` + update + `,"action":"accept","result":"PRIVATE_CANARY"}}`,

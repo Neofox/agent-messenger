@@ -173,8 +173,8 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		if len(a) != 1 || scope != "read" && scope != "send" {
 			return nil, errInput
 		}
-	case "inbox":
-		if !validInboxArgs(a) {
+	case "inbox", "task-inbox":
+		if !validInboxArgs(name, a) {
 			return nil, errInput
 		}
 	case "threads", "groups", "counts":
@@ -313,6 +313,8 @@ func (s *Session) Call(ctx context.Context, name string, arguments []byte) (any,
 		return c.shares(ctx, key, a["threadId"])
 	case "tasks":
 		return c.tasks(ctx, key, a["threadId"])
+	case "task-inbox":
+		return c.taskInbox(ctx, key, a)
 	case "task-request":
 		return c.appendMessage(ctx, name, key, a)
 	case "task-update":

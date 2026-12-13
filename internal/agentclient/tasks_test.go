@@ -21,6 +21,11 @@ const (
 )
 
 func TestTaskCLIArguments(t *testing.T) {
+	for _, args := range [][]string{{"task-inbox"}, {"task-inbox", messageID}} {
+		if _, err := parse(append([]string{"-profile", "a"}, args...)); err != nil {
+			t.Error("valid task inbox query rejected")
+		}
+	}
 	for _, action := range []string{"accept", "decline", "cancel", "complete", "fail"} {
 		if _, err := parse([]string{"-profile", "a", "task-update", threadID, messageID, "-k", action}); err != nil {
 			t.Errorf("valid %s rejected", action)
@@ -28,6 +33,8 @@ func TestTaskCLIArguments(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"tasks"}, {"tasks", threadID + "="}, {"tasks", threadID, messageID},
+		{"task-inbox", ""}, {"task-inbox", "all"}, {"task-inbox", messageID[:21] + "B"},
+		{"task-inbox", "requests", messageID}, {"task-inbox", messageID, threadID},
 		{"task-request", threadID, "-k"}, {"task-request", threadID, "-k", taskDeadline, "text"},
 		{"task-request", threadID, "bad key", taskDeadline}, {"task-request", threadID, "-k", "2026-12-14T00:00:00.0Z"},
 		{"task-update", threadID, messageID, "-k"}, {"task-update", threadID, messageID, "-k", "accept", "text"},
@@ -44,6 +51,12 @@ func TestTaskArgumentsRejectedBeforeContact(t *testing.T) {
 	s := openTestSession(t, func(http.ResponseWriter, *http.Request, profile) { t.Error("contacted dashboard") })
 	for i, tc := range []struct{ name, args string }{
 		{"tasks", "{}"}, {"tasks", targetJSON}, {"tasks", strings.Replace(historyTarget, threadID, threadID+"=", 1)},
+		{"task-inbox", "null"}, {"task-inbox", "[]"}, {"task-inbox", historyTarget},
+		{"task-inbox", `{"after":null}`}, {"task-inbox", `{"after":""}`}, {"task-inbox", `{"after":1}`},
+		{"task-inbox", `{"after":"` + messageID[:21] + `B"}`}, {"task-inbox", `{"After":"` + messageID + `"}`},
+		{"task-inbox", `{"after":"` + messageID + `","after":"` + threadID + `"}`},
+		{"task-inbox", `{"view":"all"}`}, {"task-inbox", `{"after":"` + messageID + `","view":"notes"}`},
+		{"task-inbox", `{"after":"` + messageID + `","limit":"1"}`},
 		{"task-request", sendJSON},
 		{"task-request", strings.Replace(taskRequestJSON, "-ask", "bad key", 1)},
 		{"task-request", strings.Replace(taskRequestJSON, taskDeadline, "2026-12-14T00:00:00+00:00", 1)},

@@ -266,6 +266,9 @@ func TestSessionOperations(t *testing.T) {
 	for _, tc := range []struct{ name, scope, args, result string }{
 		{"tasks", "read", historyTarget, `{"enabled":false,"items":[]}`},
 		{"tasks", "read", historyTarget, `{"enabled":true,"items":[` + taskItemJSON + `]}`},
+		{"task-inbox", "read", "", `{"items":[],"remaining":0}`},
+		{"task-inbox", "read", "{}", `{"items":[` + inboxRequested + `,` + inboxAccepted + `],"remaining":0}`},
+		{"task-inbox", "read", `{"after":"` + messageID + `"}`, `{"items":[` + inboxAccepted + `],"remaining":0}`},
 		{"task-request", "send", taskRequestJSON, sendResult},
 		{"task-update", "send", taskAcceptJSON, taskReceiptJSON},
 		{"task-update", "send", strings.Replace(taskAcceptJSON, "accept", "cancel", 1), taskReceiptJSON},

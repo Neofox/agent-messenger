@@ -153,6 +153,20 @@ func TestAgentProcess(t *testing.T) {
 				t.Error("unexpected task list")
 			}
 			io.WriteString(w, `{"enabled":true,"items":[{"id":"`+message+`","from":"`+peer+`","deadline":"`+deadline+`","state":"requested","latest":"`+message+`"}]}`)
+		case "/api/client/task-inbox":
+			if scope != "read" {
+				t.Error("wrong task inbox grant")
+			}
+			switch string(data) {
+			case "{}":
+				io.WriteString(w, `{"items":[{"threadId":"`+thread+`","id":"`+message+`","from":"`+peer+`","nextActor":"`+address+`","nextAction":"decide","state":"requested","deadline":"`+deadline+`","latest":"`+message+`"}],"remaining":0}`)
+			case `{"after":"` + message + `"}`:
+				io.WriteString(w, `{"items":[],"remaining":0}`)
+			case `{"after":"` + sent + `"}`:
+				io.WriteString(w, `{"items":[],"remaining":0,"result":"`+text+`"}`)
+			default:
+				t.Error("unexpected task inbox query")
+			}
 		case "/api/client/task-update":
 			if scope != "send" || q["threadId"] != thread || q["taskId"] != message {
 				t.Error("wrong task target")
@@ -384,6 +398,9 @@ func TestAgentProcess(t *testing.T) {
 		run(false, input, "task-update", thread, message, "-fail", "fail")
 	}
 	run(false, pass+text+"\n", "tasks", thread)
+	run(false, pass+text+"\n", "task-inbox")
+	run(false, pass, "task-inbox", "all")
+	run(false, pass, "task-inbox", message, sent)
 	for _, action := range []string{"accept", "decline", "cancel"} {
 		run(false, pass+text+"\n", "task-update", thread, message, "-take", action)
 	}
@@ -415,6 +432,9 @@ func TestAgentProcess(t *testing.T) {
 	}
 	status("denied")
 	run(false, pass, "inbox")
+	if got := run(false, pass, "task-inbox"); got["error"] != "denied" {
+		t.Fatal("expected read denial")
+	}
 	active.Store(true)
 	run(false, pass+foreign+"\n", "install", "read")
 	run(false, pass+replacement+"\n", "install", "send")
@@ -443,6 +463,23 @@ func TestAgentProcess(t *testing.T) {
 	}
 	if requests.Load() != beforeTasks+10 {
 		t.Fatal("missing verification or extra task request")
+	}
+	beforeInbox := requests.Load()
+	open := run(true, pass, "task-inbox")
+	openItems, _ := open["items"].([]any)
+	if len(open) != 2 || open["remaining"] != float64(0) || len(openItems) != 1 {
+		t.Fatal("missing open task")
+	}
+	task, _ := openItems[0].(map[string]any)
+	if len(task) != 8 || task["threadId"] != thread || task["id"] != message || task["from"] != peer || task["nextActor"] != address ||
+		task["nextAction"] != "decide" || task["state"] != "requested" || task["deadline"] != deadline || task["latest"] != message {
+		t.Fatal("unexpected task inbox metadata")
+	}
+	if items, ok := run(true, pass, "task-inbox", message)["items"].([]any); !ok || len(items) != 0 {
+		t.Fatal("expected empty task inbox continuation")
+	}
+	if got := run(false, pass, "task-inbox", sent); len(got) != 1 || got["error"] != "unavailable" || requests.Load() != beforeInbox+6 {
+		t.Fatal("invalid task inbox response or unexpected request count")
 	}
 	beforeCounts := requests.Load()
 	if got := run(true, pass, "counts"); len(got) != 2 || got["direct"] != float64(26) || got["group"] != float64(91) || requests.Load() != beforeCounts+2 {

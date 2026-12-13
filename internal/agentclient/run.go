@@ -121,6 +121,8 @@ func (c command) execute(in *os.File, prompt io.Writer) (any, error) {
 		return c.threads(ctx, key)
 	case "tasks":
 		return c.tasks(ctx, key, c.args[0])
+	case "task-inbox":
+		return c.taskInbox(ctx, key, c.inboxArgs)
 	case "task-request":
 		return c.appendMessage(ctx, c.action, key, map[string]string{"threadId": c.args[0], "key": c.args[1], "deadline": c.args[2], "body": value})
 	case "task-update":

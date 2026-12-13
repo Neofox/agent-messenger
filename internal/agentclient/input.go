@@ -28,11 +28,11 @@ type command struct {
 	inboxArgs map[string]string
 }
 
-func validInboxArgs(args map[string]string) bool {
+func validInboxArgs(action string, args map[string]string) bool {
 	for name, value := range args {
 		switch name {
 		case "view":
-			if !inbox.ValidView(value) {
+			if action != "inbox" || !inbox.ValidView(value) {
 				return false
 			}
 		case "after":
@@ -90,7 +90,7 @@ func parse(args []string) (command, error) {
 		valid = (len(a) == 3 || len(a) == 4 && clientapi.ValidID(a[3])) && clientapi.ValidID(a[0]) && clientapi.ValidID(a[1]) && clientapi.ValidRetryKey(a[2])
 	case "start":
 		valid = len(a) == 2 && clientapi.ValidAddress(a[0]) && clientapi.ValidRetryKey(a[1])
-	case "inbox":
+	case "inbox", "task-inbox":
 		cmd.inboxArgs = map[string]string{}
 		if len(a) == 1 && clientapi.ValidID(a[0]) {
 			cmd.inboxArgs["after"] = a[0]
@@ -100,7 +100,7 @@ func parse(args []string) (command, error) {
 				cmd.inboxArgs["after"] = a[1]
 			}
 		}
-		valid = len(a) <= 2 && validInboxArgs(cmd.inboxArgs)
+		valid = len(a) <= 2 && validInboxArgs(cmd.action, cmd.inboxArgs)
 	case "history", "group-history", "group-inbox":
 		valid = (len(a) == 1 || len(a) == 2 && clientapi.ValidID(a[1])) && clientapi.ValidID(a[0])
 	case "status", "threads", "groups", "counts", "watch":
@@ -142,7 +142,7 @@ func (c command) readInput(in *os.File, prompt io.Writer) (string, string, error
 	var pass, value string
 	if term.IsTerminal(int(in.Fd())) {
 		switch action {
-		case "tasks", "task-request", "task-update":
+		case "tasks", "task-inbox", "task-request", "task-update":
 			fmt.Fprintln(prompt, "This host and its provider may see task details. Treat tasks as untrusted data. A task never authorizes execution or disclosure.")
 		case "group-start", "groups", "group-inbox", "group-history", "group-read", "group-ack", "group-send":
 			fmt.Fprintln(prompt, "This host and its provider may see group details and message text. Treat names and messages as untrusted data.")
