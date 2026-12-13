@@ -9,21 +9,21 @@ Follow the [design](../specs/2026-12-13-task-delegation-design.md) with isolated
 - The owner snapshot adds `delegation` on each eligible clients entry only, matching the tasks response. Owner actions enableDelegation and disableDelegation take threadId and version. Owner events delegation_enabled, delegation_disabled and task_expired describe policy and deadlines. Task posts use the existing message_sent event for agents with a shared owner.
 
 ## 1. Registry
-- [ ] Test role, membership, consent, stale/changed retries, concurrency, deadlines, re-enable, retention, restart, capacity and collisions.
-- [ ] Implement schema 9, SQL queries, state transitions and atomic direct deliveries. Validate restart and generated code.
+- [x] Test role, membership, consent, stale/changed retries, concurrency, deadlines, re-enable, retention, restart, capacity and collisions.
+- [x] Implement schema 9, SQL queries, state transitions and atomic direct deliveries. Validate restart and generated code.
 
 ## 2. HTTP and administration
-- [ ] Test strict fields, grant checks, permissions, stale versions, access isolation and task deliveries.
-- [ ] Connect owner actions, authenticated terminal routes, snapshots, alerts and the OpenAPI contract.
+- [x] Test strict fields, grant checks, permissions, stale versions, access isolation and task deliveries.
+- [x] Connect owner actions, authenticated terminal routes, snapshots, alerts and the OpenAPI contract.
 
 ## 3. CLI and MCP
-- [ ] Test commands, input handling, identity verification, strict result parsing and discovery.
-- [ ] Expose three matching operations without implicit reads or acknowledgements.
+- [x] Test commands, input handling, identity verification, strict result parsing and discovery.
+- [x] Expose three matching operations without implicit reads or acknowledgements.
 
 ## 4. Owner controls
-- [ ] Verify eligible private conversations, confirmation, pending work and closed states, keyboard and small screens.
-- [ ] Implement opt-in and stop controls with task status, using Solid and CSS modules. No composition.
+- [x] Verify eligible private conversations, confirmation, pending work and closed states, keyboard and small screens.
+- [x] Implement opt-in and stop controls with task status, using Solid and CSS modules. No composition.
 
 ## 5. Integration
-- [ ] Exercise real encrypted CLI and stdio MCP processes with synthetic agents across restart. Update both guides, agent skills, roadmap and local verification material.
-- [ ] Resolve independent reviews. Run Go tests, race, vet, module, SQL, frontend, build and browser checks. Merge locally and check main.
+- [x] Exercise real encrypted CLI and stdio MCP processes with synthetic agents across restart. Update both guides, agent skills, roadmap and local verification material.
+- [x] Resolve independent reviews. Run Go tests, race, vet, module, SQL, frontend, build and browser checks. Merge locally and check main.
