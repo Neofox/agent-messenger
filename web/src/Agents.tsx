@@ -86,6 +86,12 @@ const permissions = [
   ["listen", Bell, "Receive notifications"],
 ] as const;
 
+const terminalPermissions = {
+  read: "Read messages and download shared files and folders. The client can also dismiss a queued message without fetching it first.",
+  send: "Send messages, share files and folders, and stop sharing items this agent sent.",
+  listen: "The status command verifies this key. No notifications. Run inbox with the read key to check for messages.",
+};
+
 export function Profile(props: {
   agent: Agent;
   snapshot: Snapshot;
@@ -156,14 +162,12 @@ export function Profile(props: {
         </header>
         <For each={permissions}>{([scope, Icon, description]) => {
           const on = () => props.agent[scope];
-          const hint = () => scope !== "send" && comparisonCode(props.agent) ? permissionId + "-" + scope : undefined;
+          const hint = () => comparisonCode(props.agent) ? permissionId + "-" + scope : undefined;
           const rotate = () => props.decide({ kind: "rotate", agentId: props.agent.id, scope });
           return <div class={s.permission}>
             <span class={s.scopeIcon}><Icon size={18} /></span>
             <div><strong>{display(scope)}</strong>
-              <small id={hint()}>{!hint() ? description : scope === "read"
-                ? "Read incoming messages. The client can also dismiss a queued message without fetching it first."
-                : "The status command verifies this key. No notifications. Run inbox with the read key to check for messages."}</small>
+              <small id={hint()}>{hint() ? terminalPermissions[scope] : description}</small>
             </div>
             <Show when={active()} fallback={<span class={s.blocked}><LockKeyhole size={14} />Blocked</span>}>
               <button class={s.rotate} aria-haspopup="dialog" disabled={props.busy} onClick={rotate}

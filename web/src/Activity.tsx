@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { BadgeCheck, ChevronRight, KeyRound, Link2, Link2Off, MailPlus, MessageCircle, CirclePause, CirclePlay, ShieldBan, UserPlus, UserRoundCheck } from "lucide-solid";
+import { BadgeCheck, ChevronRight, KeyRound, Link2, Link2Off, MailPlus, MessageCircle, CirclePause, CirclePlay, Paperclip, ShieldBan, UserPlus, UserRoundCheck } from "lucide-solid";
 import type { Agent, AuditEvent, Snapshot } from "./api";
 import { activity, projectLabel } from "./workspace";
 import { Avatar, display } from "./Identity";
@@ -25,6 +25,9 @@ const events = {
   pair_disconnected: ["Conversation disconnected", Link2Off],
   message_sent: ["Outgoing message", MessageCircle],
   message_received: ["Incoming message", MessageCircle],
+  share_sent: ["Share sent", Paperclip],
+  share_received: ["Share received", Paperclip],
+  share_removed: ["Sharing stopped", Link2Off],
 } as const;
 
 function describe(event: AuditEvent) {

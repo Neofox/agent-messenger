@@ -399,7 +399,7 @@ const account = { ...emptyAccount, agents: [registeredMuse], version: 3 };
 const revokeKey = { ...revoke, agentId: registeredMuse.id };
 const revoked = { ...account, version: 4, agents: [{ ...registeredMuse, send: false }] };
 
-function ownerTransport(initial: Snapshot = account) {
+function ownerTransport(initial: unknown = account) {
   const requests = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(initial))
     .mockResolvedValueOnce(Response.json(signedIn));
   vi.stubGlobal("fetch", requests);
@@ -545,6 +545,69 @@ function bound() {
 const received = { id: "first", from: "@sam/muse", at: "2026-12-13T00:00:00Z", replyTo: "", body: "Hello" };
 const pair = { ...idle, id: "pair", state: "active" as const, messages: [received], ownerUnread: 1 };
 const client = { local: "@alex/nova", peer: "@sam/muse", thread: { ...pair, id: "client", agentUnread: 1 } };
+
+const file = { ...received, id: "second", from: registeredMuse.address, attachment: "file", body: "Shared a file." } as const;
+const unshare = { kind: "unshare", threadId: pair.id, messageId: file.id } as const;
+function withFile(message: unknown = file) {
+  return { ...account, clients: [{ local: registeredMuse.address, peer: received.from,
+    thread: { ...pair, messages: [received, message] } }] };
+}
+
+it("rejects attachment details, mismatched bodies, replies and attachments on first notes or demo messages", async () => {
+  for (const change of [
+    { attachment: "bundle" }, { attachment: "folder" }, { attachment: "" }, { attachment: null },
+    { body: "private.txt" }, { attachment: "removed", body: "private.txt" }, { replyTo: received.id },
+    { name: "private.txt" }, { data: "data" }, { id: received.id }, { id: "" },
+  ]) {
+    ownerTransport(withFile({ ...file, ...change }));
+    const { app } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+  }
+  ownerTransport({ ...account, clients: [{ local: registeredMuse.address, peer: received.from,
+    thread: { ...pair, messages: [file] } }] });
+  const { app } = bound();
+  await app.refresh();
+  expect(app.snapshot()).toBeUndefined();
+
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(
+    Response.json({ ...alex, thread: { ...pair, messages: [received, file] } })));
+  const demo = createWorkspace("alex");
+  await demo.refresh();
+  expect(demo.snapshot()).toBeUndefined();
+});
+
+it("never submits removal for another owner's share, a regular note or an outdated view", async () => {
+  const removed = withFile({ ...file, attachment: "removed" });
+  const requests = ownerTransport(withFile({ ...file, from: received.from }))
+    .mockResolvedValueOnce(Response.json(withFile())).mockResolvedValueOnce(Response.json(signedIn))
+    .mockResolvedValueOnce(Response.json(removed)).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  await app.submit(app.snapshot()!, unshare);
+  await app.refresh();
+  const before = app.snapshot()!;
+  expect(before).toEqual(withFile());
+  await app.submit(before, { ...unshare, messageId: received.id });
+  await app.refresh();
+  expect(app.snapshot()).toEqual(removed);
+  await app.submit(before, unshare);
+  await app.submit(app.snapshot()!, unshare);
+  expect(requests.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
+
+it("directs the sender to Messages after a lost removal result without repeating the write", async () => {
+  const requests = ownerTransport(withFile()).mockRejectedValueOnce(new Error("lost response"));
+  const { app, auth } = bound();
+  await app.refresh();
+  const before = app.snapshot()!;
+  await app.submit(before, unshare);
+  await app.submit(before, unshare);
+  expect(auth.error()).toMatch(/check Messages .*before/i);
+  const writes = requests.mock.calls.filter(([, init]) => init?.method === "POST");
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ ...unshare, version: before.version });
+});
 
 it("counts each incoming decision once and separates terminal backlog from owner attention", () => {
   expect(attention(alex)).toEqual({ requests: 0, messages: 0, needsYou: 0, agents: 0 });

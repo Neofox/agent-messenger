@@ -183,7 +183,7 @@ function Dashboard(props: {
     if (saved && page() === "Agents" && "agentId" in action) setSelected(action.agentId);
     if (handoff()) return;
     const currentFocus = document.activeElement;
-    const restored = action.kind === "markRead" && currentFocus?.id === "conversation-title";
+    const restored = (action.kind === "markRead" || action.kind === "unshare") && currentFocus?.id === "conversation-title";
     const focusMoved = !restored && currentFocus !== document.body && currentFocus !== previousFocus;
     if (focusMoved) return saved;
     if (app.error()) {
@@ -205,6 +205,7 @@ function Dashboard(props: {
         if (action.kind === "accept") setMessage("Request accepted.");
         if (action.kind === "decline") setMessage("Request declined.");
         if (action.kind === "withdraw") setMessage("Request withdrawn.");
+        if (action.kind === "unshare") setMessage("Sharing stopped.");
         focus("#conversation-title");
       }
     } else if (action.kind === "invite") {

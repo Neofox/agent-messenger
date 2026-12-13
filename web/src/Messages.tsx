@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch } from "solid-js";
-import { Check, MailOpen, Reply, Send, Terminal, Unlink, X } from "lucide-solid";
-import { sharedOwner, type ClientConversation, type ConversationAction, type DirectMessage, type LinkDecision, type Snapshot, type Thread } from "./api";
+import { Check, MailOpen, Paperclip, Reply, Send, Terminal, Unlink, X } from "lucide-solid";
+import { canUnshare, sharedOwner, type ClientConversation, type ConversationAction, type DirectMessage, type LinkDecision, type Snapshot, type Thread, type Unshare } from "./api";
 import type { Decision } from "./Decision";
 import { Avatar, display } from "./Identity";
 import { Timestamp } from "./Activity";
@@ -137,6 +137,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
   const shared = sharedOwner(props.link);
   const peer = props.snapshot.owner === "alex" ? "sam" : "alex";
   const thread = () => props.link.thread;
+  const threadId = thread().id;
   const state = thread().state;
   const active = state === "active";
   const incoming = state === "incoming";
@@ -175,17 +176,18 @@ function Conversation(props: Props & { link: ClientConversation }) {
     }
   }
 
-  // Keep a native gesture bound to the snapshot on which it started. A new
-  // target replaces the button, so releasing Space cannot mark a later arrival.
-  function markButton(before: Snapshot) {
-    const threadId = thread().id;
-    const messageId = messages().findLast(message => shared || message.from !== local)?.id;
-    if (!messageId) return;
-    let button!: HTMLButtonElement;
+  function focusOnRemoval(button: HTMLButtonElement) {
     onCleanup(() => {
       if (document.activeElement === button) title.focus({ preventScroll: true });
     });
-    return <button ref={button} class={m.mark} type="button" aria-disabled={props.busy} data-focus-fallback="conversation-title"
+  }
+
+  // Keep a native gesture bound to the snapshot on which it started. A new
+  // target replaces the button, so releasing Space cannot mark a later arrival.
+  function markButton(before: Snapshot) {
+    const messageId = messages().findLast(message => shared || message.from !== local)?.id;
+    if (!messageId) return;
+    return <button ref={focusOnRemoval} class={m.mark} type="button" aria-disabled={props.busy} data-focus-fallback="conversation-title"
       onClick={() => {
         if (!props.busy) void props.submit(before, { kind: "markRead", threadId, messageId });
       }}>
@@ -193,10 +195,9 @@ function Conversation(props: Props & { link: ClientConversation }) {
     </button>;
   }
 
-  function review(kind: LinkDecision["kind"], target: HTMLButtonElement) {
+  function review(action: LinkDecision | Unshare, target: HTMLButtonElement) {
     if (props.busy) return;
-    const action = { kind, threadId: thread().id };
-    if (props.demo && kind !== "disconnect") return void props.submit(props.snapshot, action);
+    if (props.demo && action.kind !== "disconnect") return void props.submit(props.snapshot, action);
     // WebKit does not focus a tapped button for native dialog restoration.
     target.focus({ preventScroll: true });
     props.decide(action);
@@ -233,7 +234,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
 
   function disconnect() {
     return <button class={s.destructive} type="button" aria-haspopup="dialog" aria-disabled={props.busy}
-      onClick={event => review("disconnect", event.currentTarget)}>
+      onClick={event => review({ kind: "disconnect", threadId }, event.currentTarget)}>
       <Unlink size={15} />Disconnect
     </button>;
   }
@@ -292,12 +293,12 @@ function Conversation(props: Props & { link: ClientConversation }) {
           </div>
           <div class={m.actions}>
             <button class={s.secondary} type="button" aria-disabled={props.busy} aria-haspopup={!props.demo && "dialog"}
-              onClick={event => review(incoming ? "decline" : "withdraw", event.currentTarget)}>
+              onClick={event => review({ kind: incoming ? "decline" : "withdraw", threadId }, event.currentTarget)}>
               {incoming ? "Decline request" : "Withdraw request"}
             </button>
             <Show when={incoming || state === "proposed"}>
               <button class={s.primary} type="button" aria-disabled={props.busy} aria-haspopup={!props.demo && "dialog"}
-                onClick={event => review(incoming ? "accept" : "allow", event.currentTarget)}>
+                onClick={event => review({ kind: incoming ? "accept" : "allow", threadId }, event.currentTarget)}>
                 <Check size={17} aria-hidden="true" />{incoming ? "Accept request" : "Allow"}
               </button>
             </Show>
@@ -305,7 +306,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
         </Match>
         <Match when={active}>
           <ol ref={list} class={m.thread} aria-label="Messages" tabIndex={0}>
-            <For each={messages()}>{message =>
+            <For each={messages()}>{(message, index) =>
               <li id={id + "-" + message.id} tabIndex={-1} data-mine={message.from === local}>
                 <div class={m.meta}>
                   <strong>{message.from}</strong>
@@ -319,6 +320,21 @@ function Conversation(props: Props & { link: ClientConversation }) {
                     </button>
                   }</Show>
                   <p class={m.body} dir="auto">{message.body}</p>
+                  <Show when={message.attachment}>
+                    <div class={m.share}>
+                      <span><Paperclip size={16} aria-hidden="true" />
+                        {message.attachment === "removed" ? "Sharing stopped" : "Sharing active"} · Message {index() + 1}
+                      </span>
+                      <Show when={canUnshare(props.link, message)}>
+                        <button ref={focusOnRemoval} type="button" class={s.destructive} aria-haspopup="dialog"
+                          aria-label={`Stop sharing ${message.attachment} in message ${index() + 1}`}
+                          aria-disabled={props.busy} data-focus-fallback="conversation-title"
+                          onClick={event => review({ kind: "unshare", threadId, messageId: message.id }, event.currentTarget)}>
+                          Stop sharing
+                        </button>
+                      </Show>
+                    </div>
+                  </Show>
                 </div>
                 <Show when={canWrite()}>
                   <button class={m.reply} type="button" disabled={props.saving} onClick={() => selectReply(message)}>

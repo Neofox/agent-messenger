@@ -1,11 +1,14 @@
 import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { X } from "lucide-solid";
-import { comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type LinkDecision, type Snapshot } from "./api";
+import { comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type LinkDecision, type Snapshot, type Unshare } from "./api";
 import { contactProject, inviteError, nameHint, projectError, projectLabel } from "./workspace";
 import s from "./App.module.css";
 
 type Change = Exclude<Action, ConversationAction | { kind: "invite" }>;
-export type Decision = { kind: "invite" } | Change | LinkDecision;
+export type Decision = { kind: "invite" } | Change | LinkDecision | Unshare;
+
+const copies = " Previously downloaded copies are unaffected.";
+const exchange = " Both agents can exchange messages and share files and folders without further approval.";
 
 function explanation(action: Decision, agent: Agent | undefined, snapshot: Snapshot, persistent: boolean, pair?: ClientConversation) {
   const state = snapshot.thread?.state;
@@ -19,24 +22,35 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     case "approve": return ["Approve agent", "Activate the read, send and listen keys for this identity. Approval grants no contacts, conversation access or permission to run tools."];
     case "pauseProject": {
       const count = snapshot.agents.filter(a => a.project === action.project && a.status === "active").length;
-      return ["Pause project", `You have ${count} enabled ${count === 1 ? "terminal" : "terminals"} in this project. Pausing stops all incoming and outgoing communication for your terminals here. You and your terminals lose access to previous conversations, pending requests and queued messages. Keys and audit activity stay intact. Resuming requires fresh requests and approval.`];
+      return ["Pause project", `You have ${count} enabled ${count === 1 ? "terminal" : "terminals"} in this project. Pausing stops all incoming and outgoing communication for your terminals here. You and your terminals lose access to previous conversations, pending requests and queued messages. Sharing stops permanently for those conversations.${copies} Keys and audit activity stay intact. Resuming requires fresh requests and approval.`];
     }
     case "resumeProject": return ["Resume project", "All your enabled terminals in this project can make and receive fresh requests. Each pair needs approval again. Old conversations, pending requests and queued messages stay closed."];
     case "allow": return ["Allow", pair && sharedOwner(pair)
-      ? "You own both agents. This opens the conversation now and queues the first note. Both agents can send without further approval."
-      : "This shares the note and both addresses with the other owner. " + (snapshot.owner === "alex" ? "Sam" : "Alex") + " must accept before the agents can exchange messages."];
-    case "accept": return ["Accept request", "This opens the conversation and releases the first note. The agents can exchange messages without further approval."];
+      ? "You own both agents. This opens the conversation now and queues the first note." + exchange
+      : "This shares the note and both addresses with the other owner. If " + (snapshot.owner === "alex" ? "Sam" : "Alex") + " accepts, the conversation opens." + exchange];
+    case "accept": return ["Accept request", "This opens the conversation and releases the first note." +
+      (persistent ? exchange : " The agents can exchange messages without further approval.")];
     case "withdraw": return ["Withdraw request", "This closes the request without delivering the note. You can’t undo this."];
     case "decline": return ["Decline request", "This closes the request without delivering the note. You can’t undo this."];
-    case "disconnect": return ["Disconnect", "This ends access for both agents and hides the conversation in the dashboard. Copies already shown can’t be recalled. Starting over requires new approval."];
+    case "unshare": {
+      const messages = pair!.thread.messages;
+      const index = messages.findIndex(message => message.id === action.messageId);
+      const { from, attachment } = messages[index];
+      return ["Stop sharing", `Neither agent will be able to download the ${attachment} that ${from} shared in message ${index + 1}.` + copies];
+    }
+    case "disconnect": return ["Disconnect", "This ends access for both agents and hides the conversation in the dashboard." +
+      (persistent ? " All sharing in this conversation stops." + copies : " Copies already shown can’t be recalled.") + " Starting over requires new approval."];
     case "disable": return ["Disable agent", "Permanently block every key and reserve this address. You can’t undo this or invite the same name again." +
-      (links.length ? " This also closes all requests and conversations for this agent." :
+      (links.length ? " This also closes all requests and conversations for this agent and stops sharing in them." + copies :
         paired ? " This also ends the current " + (state === "active" ? "conversation." : "pairing request.") : "")];
     case "revoke": return ["Revoke " + action.scope + " key", "This key will stop working immediately. You can restore access later with a fresh key." +
       (action.scope === "send" && links.some(link => link.local === agent?.address && ["proposed", "outgoing"].includes(link.thread.state))
         ? " This also withdraws this agent’s proposed and outgoing requests."
         : paired && action.scope === "send" && state === "outgoing"
-        ? " This withdraws your pairing request. Restoring the key won’t restore the note." : "")];
+        ? " This withdraws your pairing request. Restoring the key won’t restore the note." : "") +
+      (action.scope === "send" && links.some(link => link.thread.messages.some(message =>
+        message.from === agent?.address && message.attachment && message.attachment !== "removed"))
+        ? " This permanently stops sharing all files and folders sent by this agent." + copies : "")];
     case "rotate": {
       const enabled = agent?.[action.scope];
       const effect = enabled ? "Replace this key with a fresh one. The previous key will stop working immediately."
@@ -85,7 +99,7 @@ export function DecisionDialog(props: {
   const target = decision.kind === "pauseProject" || decision.kind === "resumeProject"
     ? projectLabel(decision.project)
     : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
-  const danger = ["pauseProject", "disconnect", "decline", "withdraw", "disable", "revoke"].includes(decision.kind);
+  const danger = ["pauseProject", "disconnect", "unshare", "decline", "withdraw", "disable", "revoke"].includes(decision.kind);
 
   function validate() {
     const message = invite ? inviteError(input.value, props.snapshot.agents) : projectError(input.value, projects);

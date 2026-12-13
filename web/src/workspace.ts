@@ -1,6 +1,6 @@
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
-import { validName, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot, type Thread } from "./api";
+import { canUnshare, validName, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type Owner, type Snapshot, type Thread } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -67,7 +67,11 @@ export function attention(snapshot: Snapshot) {
 }
 
 function sameThread(a: Thread, b?: Thread) {
-  return a.id === b?.id && a.state === b.state && a.note === b.note && a.messages.length === b.messages.length;
+  return a.id === b?.id && a.state === b.state && a.note === b.note && a.messages.length === b.messages.length &&
+    a.messages.every((message, index) => {
+      const old = b.messages[index];
+      return message.id === old.id && message.from === old.from && message.attachment === old.attachment;
+    });
 }
 
 function unread({ ownerUnread, agentUnread }: Thread) {
@@ -75,7 +79,7 @@ function unread({ ownerUnread, agentUnread }: Thread) {
 }
 
 function checkMessages(kind: Action["kind"]) {
-  return ["send", "request", "allow", "accept", "withdraw", "decline", "disconnect", "markRead"].includes(kind);
+  return ["send", "request", "allow", "accept", "withdraw", "decline", "disconnect", "markRead", "unshare"].includes(kind);
 }
 
 export function compose(snapshot: Snapshot, body: string, replyTo: string) {
@@ -354,6 +358,11 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     // Bind the decision to the exact snapshot shown at confirmation time.
     if (!before || before !== snapshot()) return;
     if (binding && (action.kind === "request" || action.kind === "send")) return;
+    if (action.kind === "unshare") {
+      const link = before.clients?.find(pair => pair.thread.id === action.threadId);
+      const message = link?.thread.messages.find(item => item.id === action.messageId);
+      if (!link || !message || !canUnshare(link, message)) return;
+    }
     return load({ ...action, version: before.version }, reveal);
   }
 

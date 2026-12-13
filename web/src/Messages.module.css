@@ -69,6 +69,9 @@
 .thread [data-mine=true] { margin-inline-start: auto; }
 .thread [data-mine=true] .bubble { background: var(--soft); border-radius: 16px 4px 16px 16px; }
 .body { font-size: .9375rem; line-height: 1.6; white-space: pre-wrap; text-wrap: wrap; }
+.share, .share span { display: flex; align-items: center; gap: 6px; }
+.share { flex-wrap: wrap; margin-block-start: 6px; color: var(--muted); font-size: .8125rem; }
+.share button { padding-inline: 8px; font-weight: 620; }
 .reply { display: flex; color: var(--muted); font-size: .8125rem; padding: 0 7px; gap: 5px; }
 .thread [data-mine=true] .reply { margin-inline-start: auto; }
 .reply:hover { color: var(--violet); background: var(--soft); }

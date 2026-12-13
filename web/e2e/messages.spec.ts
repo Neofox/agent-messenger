@@ -199,6 +199,50 @@ for (const [focused, overlap] of [["mark", false], ["disconnect", false], ["mark
   });
 }
 
+test("a shared owner can review either agent’s shares and a refresh invalidates a stale decision", async ({ page }) => {
+  const agents = ["muse", "nova"].map((name, i) => ({
+    id: "cli_" + String(i).repeat(64), name, address: "@alex/" + name, project: "garden",
+    projectPaused: false, status: "active", read: true, send: true, listen: true,
+  }));
+  const local = agents[0].address, peer = agents[1].address;
+  const first = { id: "one", from: local, body: "Shared a file.", replyTo: "", at: "2026-12-13T00:00:00Z" };
+  const file = { ...first, id: "two", attachment: "file", from: peer };
+  const folder = { ...first, id: "three", attachment: "folder", body: "Shared a folder." };
+  const thread = { id: "pair", state: "active", note: "", messages: [first, file, folder], ownerUnread: 0, agentUnread: 0 };
+  const snapshot = { owner: "alex", agents, events: [], version: 5, clients: [{ local, peer, thread }] };
+  const writes: unknown[] = [];
+  await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
+  await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));
+  await page.route("**/api/owners/alex/actions", route => {
+    writes.push(route.request().postDataJSON());
+    file.attachment = "removed";
+    snapshot.version++;
+    return route.fulfill({ json: snapshot });
+  });
+  await page.reload();
+  await button(page, "Messages").click();
+  const stop = page.getByRole("button", { name: /^Stop sharing/ });
+  await expect(stop).toHaveCount(2);
+  await expect(items(page).first().getByRole("button")).toHaveCount(0);
+  const dialog = page.getByRole("dialog");
+  await stop.last().press("Enter");
+  await expect(dialog).toContainText(/folder.*message 3/i);
+  folder.attachment = "removed";
+  snapshot.version++;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Messages" })).toBeFocused();
+  await expect(items(page).last()).toContainText("Sharing stopped");
+  await stop.press("Enter");
+  await expect(dialog).toContainText(/file.*message 2/i);
+  await expect(dialog).toContainText(/@alex\/nova/);
+  await dialog.getByRole("button", { name: "Stop sharing" }).press("Enter");
+  await expect(stop).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Conversation", exact: true })).toBeFocused();
+  await expect(page.getByRole("status")).toContainText("Sharing stopped");
+  expect(writes).toEqual([{ version: 6, kind: "unshare", threadId: "pair", messageId: "two" }]);
+});
+
 test("the owner can mark a conversation when sending is off", async ({ page }) => {
   await request(page, "A drawing");
   await accept(page, "Sam");

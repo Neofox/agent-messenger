@@ -2,7 +2,7 @@
 // line numbers. Browser errors can contain input values and full page text.
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -390,6 +390,13 @@ async function clientsFlow(setup: string) {
   await expect(profile.getByText(dismissal)).toBeVisible();
   await expect(profile.getByRole("switch", { name: "Read key" })).toHaveAccessibleDescription(dismissal);
   await expect(button(page, "Rotate read key")).toHaveAccessibleDescription(dismissal);
+  for (const [scope, effect] of [
+    ["read", /download shared files and folders/i],
+    ["send", /share files and folders.*stop sharing/i],
+  ] as const) {
+    await expect(profile.getByRole("switch", { name: new RegExp(scope + " key", "i") })).toHaveAccessibleDescription(effect);
+    await expect(button(page, "Rotate " + scope + " key")).toHaveAccessibleDescription(effect);
+  }
   stage = "terminal permission layout";
   await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
   await page.setViewportSize({ width: 390, height: 780 });
@@ -460,6 +467,7 @@ async function clientsFlow(setup: string) {
   await enter("Accept request");
   await expect(dialog).toContainText(address);
   await expect(dialog).toContainText(peer);
+  await expect(dialog).toContainText(/share files and folders without further approval/i);
   await expect(dialog).toContainText("Household");
   await expect(button(page, "Cancel")).toBeFocused();
   await page.keyboard.press("Escape");
@@ -479,6 +487,7 @@ async function clientsFlow(setup: string) {
   await expect(dialog).toContainText(address);
   await expect(dialog).toContainText("@sam/other");
   await expect(dialog).toContainText(/Sam.*accept/i);
+  await expect(dialog).toContainText(/share files and folders without further approval/i);
   await checkLayout();
   let writes = 0;
   await page.route("**/api/owners/alex/actions", route => {
@@ -795,6 +804,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   await expect(dialog).toContainText("@alex/nova");
   await expect(dialog).toContainText("@alex/orbit");
   await expect(dialog).toContainText(/opens.*now/i);
+  await expect(dialog).toContainText(/share files and folders without further approval/i);
   await dialog.getByRole("button", { name: "Allow", exact: true }).press("Enter");
   await expect(list(alex).locator("p")).toHaveText([seed]);
   await counts(1, 1);
@@ -985,12 +995,54 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   expect(run(["inbox"])).toEqual(inbox);
 
   // A periodic session check can land in the shutdown window. Reopen
-  // both dashboards from the restarted service before disconnecting.
-  stage = "client disconnect";
+  // both dashboards from the restarted service before sharing.
+  stage = "terminal folder share";
   await sam.reload();
   await button(sam, "Messages").tap();
   await expect(list(sam).locator("p")).toHaveText([note, reply, next]);
   await sam.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  const source = mkdtempSync(join(profiles, "handoff-"));
+  const contents = Buffer.from("synthetic contents\0");
+  writeFileSync(join(source, "private-fixture.bin"), contents);
+  const { id } = sender.run(["share", item.threadId, crypto.randomUUID(), source]);
+  const copy = join(profiles, "copy");
+  expect(run(["fetch", item.threadId, id, copy])).toMatchObject({ id, files: 1 });
+  const stopSharing = (page: Page) => list(page).getByRole("button", { name: /^Stop sharing/ });
+  for (const page of [alex, sam]) {
+    await refreshData(page);
+    await expect(list(page).locator("p").last()).toHaveText("Shared a folder.");
+    await expect(list(page)).toContainText("Sharing active");
+    await expect(page.locator("body")).not.toContainText(/handoff-|private-fixture|synthetic contents/);
+    await expect(page.locator("a[download], input[type=file], textarea")).toHaveCount(0);
+    await expect(stopSharing(page)).toHaveCount(page === sam ? 1 : 0);
+  }
+  stage = "cancel folder removal";
+  await accessibleLayout(sam);
+  await stopSharing(sam).tap();
+  await expect(button(sam, "Cancel")).toBeFocused();
+  await expect(sam.getByRole("dialog")).toContainText(/previously downloaded copies/i);
+  await accessibleLayout(sam);
+  await sam.keyboard.press("Escape");
+  await expect(stopSharing(sam)).toBeFocused();
+  expect(run(["shares", item.threadId]).items).toMatchObject([{ id, kind: "folder" }]);
+
+  stage = "owner stops sharing";
+  await stopSharing(sam).tap();
+  await sam.getByRole("dialog").getByRole("button", { name: "Stop sharing" }).tap();
+  await expect(list(sam)).toContainText("Sharing stopped");
+  await expect(stopSharing(sam)).toHaveCount(0);
+  await refreshData(alex);
+  await expect(list(alex)).toContainText("Sharing stopped");
+  const later = join(profiles, "after-removal");
+  expect(run(["fetch", item.threadId, id, later], undefined, false)).toEqual({ error: "denied" });
+  expect(existsSync(later)).toBe(false);
+  expect(readFileSync(join(copy, "private-fixture.bin"))).toEqual(contents);
+  await button(sam, "Activity").tap();
+  await expect(sam.getByRole("listitem").filter({ hasText: "Share sent" })).toBeVisible();
+  await expect(sam.getByRole("listitem").filter({ hasText: "Sharing stopped" })).toBeVisible();
+  await button(sam, "Messages").tap();
+
+  stage = "client disconnect";
   await button(sam, "Disconnect").tap();
   await sam.getByRole("dialog").getByRole("button", { name: "Disconnect" }).tap();
   await cleared(sam, alex);

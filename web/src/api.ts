@@ -15,7 +15,8 @@ export interface AuditEvent {
   kind: "owner_created" | "invited" | "claimed" | "approved" | "disabled" | "rotated" | "revoked"
     | "project_paused" | "project_resumed"
     | "pair_proposed" | "pair_allowed" | "pair_requested" | "pair_received" | "pair_withdrawn" | "pair_declined" | "pair_accepted"
-    | "pair_disconnected" | "message_sent" | "message_received";
+    | "pair_disconnected" | "message_sent" | "message_received"
+    | "share_sent" | "share_received" | "share_removed";
   agentId: string;
   name: string;
   scope: string; // A key permission, a project name, or empty.
@@ -25,6 +26,7 @@ export interface DirectMessage {
   id: string;
   from: string;
   body: string;
+  attachment?: "file" | "folder" | "removed";
   replyTo: string;
   at: string;
 }
@@ -69,10 +71,12 @@ export type Snapshot = {
 );
 
 export type LinkDecision = { kind: "allow" | "accept" | "decline" | "withdraw" | "disconnect"; threadId: string };
+export type Unshare = { kind: "unshare"; threadId: string; messageId: string };
 
 export type ConversationAction =
   | { kind: "request"; agentId: string; key: string; body: string }
   | LinkDecision
+  | Unshare
   | { kind: "markRead"; threadId: string; messageId: string }
   | { kind: "send"; threadId: string; key: string; body: string; replyTo?: string };
 
@@ -117,14 +121,27 @@ export async function json(path: string, body?: object, { sessionId, flowId, sig
   return response.json();
 }
 
-function validThread(thread: Thread, local: string, peer: string) {
+function validThread(thread: Thread, local: string, peer: string, persistent: boolean) {
   if (!Array.isArray(thread?.messages) || typeof thread.id !== "string" || typeof thread.note !== "string") return false;
   const { messages, state, note, id } = thread;
   const active = state === "active";
   if (![thread.ownerUnread, thread.agentUnread].every(count =>
     Number.isInteger(count) && count >= 0 && count <= (active ? messages.length : 0))) return false;
-  if (active) return !!id && !note && messages.length > 0 && messages.length <= 50 &&
-    messages.every(message => message.from === local || message.from === peer);
+  if (active) {
+    const ids = new Set<string>();
+    return !!id && !note && messages.length > 0 && messages.length <= 50 && messages.every((message, index) => {
+      if (typeof message.id !== "string" || !message.id || ids.has(message.id)) return false;
+      ids.add(message.id);
+      if (message.from !== local && message.from !== peer) return false;
+      if (message.attachment === undefined) return true;
+      // Only the generic note and a marker belong in an owner snapshot.
+      if (!persistent || !index || message.replyTo !== "" ||
+          Object.keys(message).some(key => !["id", "from", "body", "attachment", "replyTo", "at"].includes(key))) return false;
+      const { attachment, body } = message;
+      return (attachment === "file" || attachment === "removed") && body === "Shared a file." ||
+        (attachment === "folder" || attachment === "removed") && body === "Shared a folder.";
+    });
+  }
   if (messages.length) return false;
   if (state === "idle" || state === "unavailable") return !id && !note;
   return !!id && !!note && ["proposed", "incoming", "outgoing"].includes(state);
@@ -136,13 +153,18 @@ export function sharedOwner(link: ClientConversation) {
   return link.local.split("/")[0] === link.peer.split("/")[0];
 }
 
+export function canUnshare(link: ClientConversation, message: DirectMessage) {
+  return (message.attachment === "file" || message.attachment === "folder") &&
+    (message.from === link.local || sharedOwner(link));
+}
+
 function validConversations(snapshot: Snapshot, persistent: boolean) {
   const { owner, thread, clients, agents } = snapshot;
   if (!persistent) {
     const local = "@" + owner + "/muse";
     const peer = owner === "alex" ? "@sam/muse" : "@alex/muse";
     return clients === undefined && !!thread && thread.state !== "proposed" &&
-      agents.some(agent => agent.name === "muse" && agent.address === local) && validThread(thread, local, peer);
+      agents.some(agent => agent.name === "muse" && agent.address === local) && validThread(thread, local, peer, persistent);
   }
 
   if (thread !== undefined || !Array.isArray(clients)) return false;
@@ -162,7 +184,7 @@ function validConversations(snapshot: Snapshot, persistent: boolean) {
     const { local, peer, thread } = link;
     const project = projects.get(local);
     if (!project || !agentAddress.test(peer) || local === peer ||
-        !validThread(thread, local, peer) || !thread.id || threadIds.has(thread.id)) return false;
+        !validThread(thread, local, peer, persistent) || !thread.id || threadIds.has(thread.id)) return false;
     threadIds.add(thread.id);
     return sharedOwner(link)
       ? projects.get(peer) === project && (thread.state === "proposed" || thread.state === "active")
