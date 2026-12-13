@@ -113,6 +113,7 @@ func TestRefusedStartup(t *testing.T) {
 		{"wrong port", passphrase, append(args, "-port", "7374")},
 		{"unknown flag", passphrase, append(args, "-unknown", marker)},
 		{"duplicate", passphrase, append(args, "-profile", args[1])},
+		{"duplicate alerts", passphrase, append(args, "-alerts", "-alerts")},
 		{"positional", passphrase, append(args, marker)},
 		{"stall", "stall", args},
 	} {
@@ -391,7 +392,7 @@ func TestDiscovery(t *testing.T) {
 	}
 	h.request("tools/list", "{}", &list)
 	want := map[string]string{
-		"identity": "scope", "threads": "", "inbox": "", "start": "body key peer", "send": "body key threadId",
+		"identity": "scope", "threads": "", "counts": "", "inbox": "", "start": "body key peer", "send": "body key threadId",
 		"ack": "id threadId", "read": "id threadId", "share": "files key kind name threadId",
 		"shares": "threadId", "fetch": "id path threadId", "unshare": "id threadId",
 		"history": "threadId", "sent": "id threadId",
@@ -540,6 +541,7 @@ func TestCalls(t *testing.T) {
 		`{"name":"identity","arguments":{"scope":"PRIVATE_CANARY","scope":"send"}}`,
 		`{"name":"send","arguments":{"body":"PRIVATE_CANARY"}}`,
 		`{"name":"inbox","arguments":null}`,
+		`{"name":"counts","arguments":{"cursor":"PRIVATE_CANARY"}}`,
 		`{"name":"inbox","arguments":{"after":"PRIVATE_CANARY"}}`,
 		`{"name":"inbox","arguments":{"after":null}}`,
 		`{"name":"inbox","arguments":{"view":null}}`,
