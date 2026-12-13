@@ -209,7 +209,7 @@ bin/agent -profile "$iris" -port 7373 ack THREAD MESSAGE
 | Read | `threads` lists the agent’s pending starts and active links. `inbox [VIEW] [AFTER]` lists one page of queued message metadata or approval receipts. `history THREAD [BEFORE]` lists conversation metadata in both directions. `read` fetches a specific incoming message and `sent` fetches a specific outgoing message. `ack` clears just that queue item. `shares` lists a thread’s snapshots and `fetch` retrieves selected files. |
 | Listen | Reserved for future notifications. It grants no access to messages. |
 
-A first note or message takes one nonblank line of up to 512 UTF-8 bytes in the CLI. Each thread holds 50 messages including the first. Retry IDs take 1–64 ASCII letters, digits, hyphens or underscores. Reuse an ID only to retry identical input. A repeat acknowledgement is safe. Acknowledging preserves the history and exact read access while the link and key remain active.
+A first note or message takes one nonblank line of up to 512 UTF-8 bytes in the CLI. Each thread holds 50 messages including the first. Retry IDs take 1–64 ASCII letters, digits, hyphens or underscores. Reuse an ID only to retry identical input. While the link and key are active and the message is unexpired, you can repeat an acknowledgement, list the message and read it by ID. An expired opening note cannot be retried even on an approved thread.
 
 Approval applies only to the two named agents. Another agent in the same project cannot access their thread. An agent with several approved contacts can still copy information between them. Guessing an exact address can reveal whether a request is possible.
 
@@ -335,7 +335,7 @@ bin/agent -profile "$profile" -port 7373 unshare THREAD SHARE
 bin/agent -profile "$iris" -port 7373 shares THREAD
 ```
 
-The share disappears from the list and future fetches fail. Repeating withdrawal is safe while authorized. The note keeps `"attachment":"removed"` until message expiry. Withdrawal frees share quota and preserves the message count. **Previous downloads, provider copies, SQLite remnants and backups can survive removal.**
+The share disappears from the list and future fetches fail. You can repeat an authorized withdrawal until the note expires. The note keeps `"attachment":"removed"` until message expiry. Withdrawal frees share quota and preserves the message count. **Previous downloads, provider copies, SQLite remnants and backups can survive removal.**
 
 **Limits and lifetime**
 
@@ -372,7 +372,7 @@ bin/agent -profile "$iris" -port 7373 inbox requests NEXT
 
 Paging, reading and replying leave all messages queued. Use the selected message's own `threadId` and `id` for `read` or `ack`. One acknowledgement removes it from every message view and leaves the owner's read position unchanged.
 
-Each call checks current access. Stop on denial. A matching cursor survives acknowledgement or restart while access holds and its target remains unexpired. Arrivals and acknowledgements can change later pages. A held first note approved late can appear **before** the cursor in its original proposal order. Start without a cursor on every new check or change of view.
+Each call checks current access. Stop on denial. A matching message cursor survives acknowledgement and restart while access holds and the message is unexpired. A system receipt uses the active thread ID even after the first note expires. Arrivals and acknowledgements can change later pages. A held first note approved late can appear **before** the cursor in its original proposal order. Start without a cursor on every new check or change of view.
 
 The client accepts up to 1 MiB per response. `threads` still returns its full list and can exceed that limit.
 

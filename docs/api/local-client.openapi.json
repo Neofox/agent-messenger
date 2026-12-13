@@ -77,7 +77,7 @@
       "post": {
         "operationId": "start",
         "summary": "Propose a conversation with one terminal",
-        "description": "Use the exact address of another approved terminal in the same active project. Private projects require the same owner. Across owners both terminals must be in Household. A new start denied by project policy stores no note. The sender's owner must allow the held first note. Across owners, the receiving owner must then accept. An identical retry with the same peer, key and body recovers the open thread and its current state. Rejected peers, conflicting starts, changed retries and retries after closure receive the same denial. Do not retry automatically.",
+        "description": "Use the exact address of another approved terminal in the same active project. Private projects require the same owner. Across owners both terminals must be in Household. A new start denied by project policy stores no note. The sender's owner must allow the held first note. Across owners, the receiving owner must then accept. Until the first note expires, an identical retry with the same peer, key and body recovers the open thread and its current state. Rejected peers, conflicting starts, changed retries and retries after closure receive the same denial. Do not retry automatically.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -385,7 +385,7 @@
       "post": {
         "operationId": "group-unshare",
         "summary": "Stop sharing a group snapshot",
-        "description": "The original sender can withdraw an upload while authorized. Repetition is safe. The group note remains with a removed marker. Membership removal, disable and send revocation withdraw that sender's snapshots. Group closure removes all snapshots. Copies may remain with earlier recipients.",
+        "description": "The original sender can withdraw an upload while authorized. Until the note expires, the group sees a removed marker and the sender can repeat the authorized withdrawal. Membership removal, disable and send revocation withdraw that sender's snapshots. Group closure removes all snapshots. Copies may remain with earlier recipients.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -441,7 +441,7 @@
       "post": {
         "operationId": "inbox",
         "summary": "List one page of incoming metadata or live contact approvals",
-        "description": "Start with {} or select one view. All lists up to 25 queued direct messages in commit order. Check groups separately with groups and group-inbox. Internal and Trusted select same-owner and approved cross-owner contacts respectively. Requests selects approved opening notes, Replies selects linked replies and Notes selects other messages. Each message belongs to one origin and one kind. These views overlap. System separately lists the caller's approved outgoing introductions still active, ordered by proposal. System receipts have no body or acknowledgement and are excluded from message counts. No held note or approval stage is exposed.\n\nContinue with the same view and pass next as after. An acknowledged message can still anchor a matching view while accessible. System requires an active outgoing thread ID. An unknown, inaccessible or mismatched anchor is denied. On view changes and fresh checks, start without after. Late approval can place an item before the cursor.",
+        "description": "Start with {} or select one view. All lists up to 25 queued direct messages in commit order. Check groups separately with groups and group-inbox. Internal and Trusted select same-owner and approved cross-owner contacts respectively. Requests selects approved opening notes, Replies selects linked replies and Notes selects other messages. Each message belongs to one origin and one kind. These views overlap. System separately lists the caller's approved outgoing introductions still active, ordered by proposal. System receipts remain available for active links after the opening note expires. They have no body or acknowledgement and are excluded from message counts. No held note or approval stage is exposed.\n\nContinue with the same view and pass next as after. An acknowledged message can still anchor a matching view while accessible. System requires an active outgoing thread ID. An unknown, inaccessible or mismatched anchor is denied. On view changes and fresh checks, start without after. Late approval can place an item before the cursor.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
@@ -553,7 +553,7 @@
       "post": {
         "operationId": "ack",
         "summary": "Acknowledge one incoming message",
-        "description": "Use the read key to remove exactly one incoming message from the client inbox. No prior read is required. Earlier messages, history and owner read state are unchanged. If the response is lost, retry the same pair of IDs. Each attempt requires current read authority and an active link, including after a successful acknowledgement.",
+        "description": "Use the read key to remove exactly one incoming message from the client inbox. No prior read is required. Earlier messages, history and owner read state are unchanged. If the response is lost, retry the same pair of IDs. Each attempt requires an unexpired message, current read authority and an active link, including after a successful acknowledgement.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
@@ -581,7 +581,7 @@
       "post": {
         "operationId": "send",
         "summary": "Send to an active thread",
-        "description": "Omit replyTo for an original message. For a reply include an existing message ID in the same thread. Each thread holds 50 messages including the initial note. A still-authorized retry with the same sender, key, thread, body and reply target returns the original ID without another message or event. Changing any of those message fields under the same sender's key is denied. Do not retry automatically.",
+        "description": "Omit replyTo for an original message. For a reply include an existing message ID in the same thread. Each thread holds 50 messages including the initial note. Until the message expires, an authorized retry with the same sender, key, thread, body and reply target returns the original ID without another message or event. Changing any of those message fields under the same sender's key is denied. Do not retry automatically.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -693,7 +693,7 @@
       "post": {
         "operationId": "unshare",
         "summary": "Stop sharing one snapshot",
-        "description": "Only the original sending agent can withdraw a share here. Repetition is safe while access remains active. The note remains with a removed marker. Previously downloaded copies may persist.",
+        "description": "Only the original sending agent can withdraw a share here. The sender can repeat the authorized withdrawal until the note expires. The note shows a removed marker until then. Previously downloaded copies may persist.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["send"],
@@ -746,7 +746,7 @@
         "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } }
       },
       "Forbidden": {
-        "description": "Wrong Host, missing or invalid client marker, browser or owner headers, Authorization on claim, or a denied operation. Denials include expired invitations, address mismatches, reserved credentials, inactive or wrong-scope grants, ineligible projects, inaccessible identifiers, a full thread or a changed retry. The handler can parse a nonempty but noncanonical address, thread ID, message ID or reply target and then deny it here.",
+        "description": "Wrong Host, missing or invalid client marker, browser or owner headers, Authorization on claim, or a denied operation. Denials include expired invitations or content, address mismatches, reserved credentials, inactive or wrong-scope grants, ineligible projects, inaccessible identifiers, a full thread or a changed retry. The handler can parse a nonempty but noncanonical address, thread ID, message ID or reply target and then deny it here.",
         "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } }
       },
       "NotFound": {

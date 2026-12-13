@@ -70,7 +70,7 @@ Use `origin` (`internal` or `trusted`) and `kind` (`request` for an accepted ope
 
 Each view returns up to 25 matches in commit order, oldest first. Receipts follow the opening notes' order. On the first page, the item count plus `remaining` gives that view's total. Each page counts only later matches in `remaining`. Never add counts across pages or overlapping views.
 
-Only on explicit request, continue the same view with the preceding `next` as `after`, e.g. `{"view":"requests","after":"NEXT"}`. Copy the exact value, the last message's `id` or last receipt's `threadId`. Zero remaining and no `next` mean the end of this view. Earlier items can still be queued. Start fresh without `after` on a new check or change of view. A matching cursor survives acknowledgement and restart while access holds. Deliveries and acknowledgements can change later pages. A first note approved late can appear before the cursor.
+Only on explicit request, continue the same view with the preceding `next` as `after`, e.g. `{"view":"requests","after":"NEXT"}`. Copy the exact value, the last message's `id` or last receipt's `threadId`. Zero remaining and no `next` mean the end of this view. Earlier items can still be queued. Start fresh without `after` on a new check or change of view. A message cursor survives acknowledgement and restart while access holds and its message is unexpired. A system receipt uses the active thread ID even after the first note expires. Deliveries and acknowledgements can change later pages. A first note approved late can appear before the cursor.
 
 ### Link the reply
 

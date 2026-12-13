@@ -56,7 +56,7 @@ Each page lists up to 25 matching `items` in commit order, oldest first. Receipt
 
 Only on explicit request, repeat the same view with the previous page's exact `next` as `after`, e.g. `{"view":"replies","after":"NEXT"}`. This is the last message's `id` or the last receipt's `threadId`. Each page counts only matches beyond it in `remaining`. Zero and no `next` mean the end of this view. Earlier items can still be queued.
 
-Start each new check or change of view without `after`. Deliveries and acknowledgements can change later results. The cursor survives acknowledgement and restart while access holds. A held first note approved late can appear before it. Never save the cursor as progress.
+Start each new check or change of view without `after`. Deliveries and acknowledgements can change later results. A message cursor survives acknowledgement and restart while access holds and its message is unexpired. A system receipt uses the active thread ID even after the first note expires. A held first note approved late can appear before it. Never save the cursor as progress.
 
 ### Select one message
 
