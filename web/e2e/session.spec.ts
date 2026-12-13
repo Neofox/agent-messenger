@@ -41,6 +41,24 @@ test("a failed visible check clears a message draft, including on return to the 
   await expect(page.getByLabel("First note")).toHaveValue("");
 });
 
+test("missing secure cookie clears the setup code and focuses browser guidance", async ({ page, demo }) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.route("**/api/session", route => route.fulfill({ json: anonymous }));
+  await page.route("**/api/auth/begin", route => route.fulfill({ status: 428 }));
+  await page.goto(demo);
+  await page.getByRole("button", { name: "Set up a passkey" }).click();
+  await page.getByLabel("Owner name").fill("alex");
+  const code = page.getByLabel("Setup code", { exact: true });
+  await code.fill("fixture");
+  await code.press("Enter");
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeFocused();
+  await expect(alert).toContainText(/secure localhost cookie.*Chromium/i);
+  await expect(code).toHaveValue("");
+  await expect(page.getByLabel("New recovery code")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test("keyboard recovery on a narrow screen can cancel without creating a passkey", async ({ page, demo }) => {
   await page.setViewportSize({ width: 320, height: 680 });
   await page.emulateMedia({ colorScheme: "dark" });

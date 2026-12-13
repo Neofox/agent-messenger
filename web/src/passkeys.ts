@@ -14,7 +14,7 @@ function expired(registration: boolean) {
 const different = "Use a different authenticator or one that no longer holds the original passkey.";
 
 function guidance(error: unknown, verifying: boolean, registration: boolean) {
-  if (error === 428) return "Allow secure cookies on localhost and reload. If that fails, open this address in Chromium.";
+  if (error === 428) return "This browser didn’t return the secure localhost cookie. Reload with cookies enabled or open this address in Chromium.";
   if (error === 429) return "Too many requests. Wait five minutes and try again.";
   if (error === 401 || error === 400) {
     if (verifying) return expired(registration);
