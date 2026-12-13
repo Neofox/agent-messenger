@@ -59,6 +59,7 @@ test("a changed proposal invalidates the dialog before another decision", async 
   await button(page, "Approve group").press("Enter");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText(group.project);
+  await expect(dialog).toContainText(/share files and folders without further approval/i);
   for (const member of group.members) await expect(dialog).toContainText(member);
   await expect(button(page, "Cancel")).toBeFocused();
   group.members = [codex, deepseek, gemini];
@@ -96,7 +97,7 @@ test("review, membership and owner reading work on a narrow screen without a com
   await choice.selectOption(deepseek);
   await button(page, "Add member").press("Enter");
   await expect(dialog).toContainText(deepseek);
-  await expect(dialog).toContainText(/future|after joining/i);
+  await expect(dialog).toContainText(/future messages, files and folders/i);
   group.members = [codex, deepseek, gemini];
   await dialog.getByRole("button", { name: "Add member" }).press("Enter");
   await expect(title).toBeFocused();
@@ -116,6 +117,7 @@ test("review, membership and owner reading work on a narrow screen without a com
   await expect(page.getByText("Unread by agents 2", { exact: true })).toBeVisible();
   await button(page, "Remove " + codex).press("Enter");
   await expect(dialog).toContainText(codex);
+  await expect(dialog).toContainText(/sharing stops.*files and folders.*previously downloaded/i);
   group.members = [deepseek, gemini];
   await dialog.getByRole("button", { name: "Remove member" }).press("Enter");
   await expect(title).toBeFocused();
@@ -126,6 +128,7 @@ test("review, membership and owner reading work on a narrow screen without a com
   await page.keyboard.press("Escape");
   await expect(button(page, "Remove " + gemini)).toBeFocused();
   await button(page, "Close group").press("Enter");
+  await expect(dialog).toContainText(/stops all sharing.*previously downloaded/i);
   snapshot.groups!.pop();
   await dialog.getByRole("button", { name: "Close group" }).press("Enter");
   await expect(page.getByRole("heading", { name: "No groups yet" })).toBeFocused();
@@ -182,5 +185,97 @@ test("a proposal disappearing in another tab leaves focus on Groups", async ({ p
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByRole("heading", { name: "No groups yet" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Groups", exact: true })).toBeFocused();
+  expect(writes).toEqual([]);
+});
+
+async function sharedGroup(page: Page, demo: string) {
+  const fixture = await dashboard(page, demo);
+  const { group, snapshot } = fixture;
+  group.state = "active";
+  group.messages = [
+    { ...post, body: "Shared a file.", attachment: "file" },
+    { ...post, id: "C".repeat(21) + "A", body: "Shared a folder." },
+    { ...post, id: "D".repeat(21) + "g", from: gemini, body: "Shared a folder.", attachment: "folder" },
+  ];
+  snapshot.version++;
+  snapshot.events.push({ sequence: 5, at: post.at, kind: "group_share_sent", agentId: snapshot.agents[2].id, name: "gemini", scope: group.name });
+  await button(page, "Refresh").press("Enter");
+  const list = page.getByRole("list", { name: "Group messages" });
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  return { ...fixture, list, stop: button(page, "Stop sharing folder in message 3") };
+}
+
+test("an owner can stop an exact group share with only a generic note on a narrow screen", async ({ page, demo }) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const { group, snapshot, writes, list, stop } = await sharedGroup(page, demo);
+  await expect(list.locator("p")).toHaveText(["Shared a file.", "Shared a folder.", "Shared a folder."]);
+  await expect(list.getByText(/Sharing active/)).toHaveCount(2);
+  await expect(list.getByRole("listitem").nth(1).getByRole("button")).toHaveCount(0);
+  await expect(page.locator("a[download], input[type=file], textarea")).toHaveCount(0);
+  await checkLayout(page);
+  await stop.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Stop sharing?" });
+  await expect(button(page, "Cancel")).toBeFocused();
+  await expect(dialog).toContainText(group.project);
+  await expect(dialog).toContainText(group.name);
+  await expect(dialog).toContainText(/folder.*@alex\/gemini.*message 3.*previously downloaded copies/i);
+  await checkLayout(page);
+  await page.keyboard.press("Escape");
+  await expect(stop).toBeFocused();
+  expect(writes).toEqual([]);
+  await stop.press("Space");
+  group.messages[2].attachment = "removed";
+  snapshot.events.push({ ...snapshot.events[0], sequence: 6, kind: "group_share_removed" });
+  await dialog.getByRole("button", { name: "Stop sharing", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: group.name, exact: true })).toBeFocused();
+  await expect(page.getByRole("status")).toHaveText("Sharing stopped.");
+  await expect(list).toContainText("Sharing stopped · Message 3");
+  await expect(stop).toHaveCount(0);
+  await expect(button(page, "Stop sharing file in message 1")).toBeVisible();
+  expect(writes).toEqual([{ kind: "unshareGroup", groupId, messageId: group.messages[2].id, version: 5 }]);
+  await button(page, "Activity").press("Enter");
+  for (const event of ["Group share sent", "Group sharing stopped"]) {
+    await expect(page.getByRole("listitem").filter({ hasText: event + " · launch" })).toContainText(gemini);
+  }
+});
+
+test("a changed group note cancels an open withdrawal and a pending keyboard gesture", async ({ page, demo }) => {
+  const { group, writes, list, stop } = await sharedGroup(page, demo);
+  await stop.press("Enter");
+  await expect(button(page, "Cancel")).toBeFocused();
+  group.messages[2].from = codex;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("changed");
+  await expect(page.getByRole("heading", { name: "Groups", exact: true })).toBeFocused();
+  await stop.focus();
+  await page.keyboard.down("Space");
+  group.messages[2].attachment = "removed";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(list).toContainText("Sharing stopped · Message 3");
+  await page.keyboard.up("Space");
+  await expect(page.getByRole("heading", { name: group.name, exact: true })).toBeFocused();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test("send revocation warns about a group upload even without a direct conversation", async ({ page, demo }) => {
+  const { writes } = await sharedGroup(page, demo);
+  await button(page, "Agents").press("Enter");
+  const send = page.getByRole("switch", { name: "Send key" });
+  await expect(send).toHaveAccessibleDescription(/share files and folders.*groups.*stop sharing/i);
+  const read = page.getByRole("switch", { name: "Read key" });
+  await expect(read).toHaveAccessibleDescription(/download shared files and folders.*groups/i);
+  await send.press("Space");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(codex);
+  await expect(dialog).toContainText(/permanently stops sharing.*previously downloaded/i);
+  await page.keyboard.press("Escape");
+  await read.press("Space");
+  await expect(dialog).toContainText(/download.*until.*restore/i);
+  await page.keyboard.press("Escape");
+  await button(page, "Rotate send key").press("Enter");
+  await expect(dialog).toContainText(/existing shares stay available/i);
   expect(writes).toEqual([]);
 });

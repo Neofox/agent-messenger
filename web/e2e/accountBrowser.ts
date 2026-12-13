@@ -710,12 +710,30 @@ async function groupsFlow(setup: string) {
   await refreshData(page);
   await expect(page.getByText("Check the heading.", { exact: true })).toBeVisible();
 
+  stage = "group folder transfer";
+  const source = mkdtempSync(join(profiles, "private-folder-"));
+  const contents = Buffer.from("synthetic group contents\0");
+  writeFileSync(join(source, "internal.bin"), contents);
+  const share = codex(["group-share", id, audience, "handoff", source]);
+  const copy = join(profiles, "group-copy");
+  expect(gemini(["group-fetch", id, share.id, copy])).toMatchObject({ id: share.id, files: 1 });
+  expect(readFileSync(join(copy, "internal.bin"))).toEqual(contents);
+  await refreshData(page);
+  const history = page.getByRole("list", { name: "Group messages" });
+  await expect(history.locator("p").last()).toHaveText("Shared a folder.");
+  await expect(history).toContainText("Sharing active · Message 2");
+  await expect(page.locator("body")).not.toContainText(/private-folder-|internal\.bin|synthetic group contents/);
+
   stage = "membership change";
   await choice.selectOption("@alex/deepseek");
   await decide(page, "Add member");
   await expect(button(page, "Remove @alex/deepseek")).toBeVisible();
   expect(deepseek(["group-history", id]).items).toEqual([]);
   expect(deepseek(["group-read", id, first.id], undefined, false)).toEqual({ error: "denied" });
+  expect(deepseek(["group-shares", id]).items).toEqual([]);
+  const denied = join(profiles, "group-denied");
+  expect(deepseek(["group-fetch", id, share.id, denied], undefined, false)).toEqual({ error: "denied" });
+  expect(existsSync(denied)).toBe(false);
   expect(codex(["group-send", id, audience, "second"], "Old roster.", false)).toEqual({ error: "denied" });
   const current = gemini(["groups"]).items[0];
   expect(current.members).toEqual(["@alex/codex", "@alex/deepseek", "@alex/gemini"]);
@@ -729,6 +747,25 @@ async function groupsFlow(setup: string) {
   await mark.press("Enter");
   await expect(mark).toHaveCount(0);
   expect(deepseek(["group-inbox", id]).items.map((row: { id: string }) => row.id)).toEqual([post.id]);
+  expect(gemini(["group-shares", id]).items).toMatchObject([{ id: share.id, kind: "folder" }]);
+
+  stage = "owner stops group sharing";
+  const withdraw = button(page, "Stop sharing folder in message 2");
+  await withdraw.tap();
+  const dialog = page.getByRole("dialog", { name: "Stop sharing?" });
+  await expect(button(page, "Cancel")).toBeFocused();
+  await expect(dialog).toContainText(/release.*kite.*@alex\/codex.*message 2.*previously downloaded copies/i);
+  await expect(dialog).not.toContainText(/private-folder-|internal\.bin|synthetic group contents/);
+  await accessibleLayout(page);
+  await dialog.getByRole("button", { name: "Stop sharing", exact: true }).tap();
+  await expect(history).toContainText("Sharing stopped · Message 2");
+  await expect(withdraw).toHaveCount(0);
+  expect(gemini(["group-shares", id]).items).toEqual([]);
+  expect(gemini(["group-fetch", id, share.id, denied], undefined, false)).toEqual({ error: "denied" });
+  expect(existsSync(denied)).toBe(false);
+  expect(readFileSync(join(copy, "internal.bin"))).toEqual(contents);
+
+  stage = "group removal";
   await button(page, "Remove @alex/deepseek").press("Enter");
   await page.getByRole("dialog").getByRole("button", { name: "Remove member", exact: true }).press("Enter");
   await expect(choice).toBeVisible();

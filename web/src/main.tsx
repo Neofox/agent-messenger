@@ -207,7 +207,7 @@ function Dashboard(props: {
       setMessage({
         approveGroup: "Group approved.", declineGroup: "Group declined.", closeGroup: "Group closed.",
         addMember: "Member added.", removeMember: closed ? "Member removed and group closed." : "Member removed.",
-        markGroupRead: "Marked as read for you.",
+        markGroupRead: "Marked as read for you.", unshareGroup: "Sharing stopped.",
       }[action.kind]);
       focus("#group-title");
     } else if (page() === "Messages") {

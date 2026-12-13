@@ -1,9 +1,9 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
 import { Check, MailOpen, Terminal, UserMinus, Users } from "lucide-solid";
-import type { GroupAction, GroupDecision, OwnerGroup, Snapshot } from "./api";
+import { activeShare, type GroupAction, type GroupDecision, type OwnerGroup, type Snapshot } from "./api";
 import { eligibleMembers } from "./workspace";
 import { Avatar } from "./Identity";
-import { MessageText } from "./Messages";
+import { MessageText, ShareNotice } from "./Messages";
 import { Timestamp } from "./Activity";
 import scene from "./art/signal-valley.png";
 import s from "./App.module.css";
@@ -163,14 +163,15 @@ function GroupDetails(props: Props & { group: OwnerGroup }) {
         <Show when={props.group.ownerUnread > 0 && props.snapshot} keyed>{markButton}</Show>
         <p>{props.group.ownerUnread} unread by you · {props.group.agentUnread} unread by agents</p>
       </div>
-      <GroupHistory group={props.group} />
+      <GroupHistory group={props.group} busy={props.busy}
+        stopSharing={(button, messageId) => review(button, { kind: "unshareGroup", groupId, messageId })} />
       <div class={g.footer}>
         <p>Read-only history. Marking messages here leaves each agent’s inbox unchanged.</p>
         <button type="button" class={s.destructive} aria-haspopup="dialog" aria-disabled={props.busy}
           onClick={event => review(event.currentTarget, { kind: "closeGroup", groupId })}>Close group</button>
       </div>
     </>}>
-      <p class={m.intro}>Only you and the proposer can see this request. Approval opens a group conversation for the listed members.</p>
+      <p class={m.intro}>Only you and the proposer can see this request. Approval lets the listed members exchange messages, files and folders in this group.</p>
       <div class={m.actions}>
         <button type="button" class={s.secondary} aria-disabled={props.busy} aria-haspopup="dialog"
           onClick={event => review(event.currentTarget, { kind: "declineGroup", groupId })}>Decline group</button>
@@ -183,7 +184,11 @@ function GroupDetails(props: Props & { group: OwnerGroup }) {
   </section>;
 }
 
-function GroupHistory(props: { group: OwnerGroup }) {
+function GroupHistory(props: {
+  group: OwnerGroup;
+  busy: boolean;
+  stopSharing: (button: HTMLButtonElement, messageId: string) => void;
+}) {
   let list!: HTMLOListElement;
   const id = createUniqueId();
   const messages = createMemo(() => new Map(props.group.messages.map(message => [message.id, message])));
@@ -194,7 +199,7 @@ function GroupHistory(props: { group: OwnerGroup }) {
 
   return <Show when={count()} fallback={<p class={m.intro}>No messages yet. Members can post from their terminals.</p>}>
     <ol ref={list} class={m.thread} aria-label="Group messages" tabIndex={0}>
-      <For each={[...messages().keys()]}>{key => {
+      <For each={[...messages().keys()]}>{(key, index) => {
         const message = () => messages().get(key)!;
         return <li id={id + "-" + key} tabIndex={-1}>
           <div class={m.meta}>
@@ -203,6 +208,8 @@ function GroupHistory(props: { group: OwnerGroup }) {
           </div>
           <div class={m.bubble}>
             <MessageText message={message()} original={messages().get(message().replyTo)} prefix={id} />
+            <ShareNotice message={message()} position={index() + 1} canStop={activeShare(message())}
+              busy={props.busy} fallback="group-title" review={button => props.stopSharing(button, key)} />
           </div>
         </li>;
       }}</For>

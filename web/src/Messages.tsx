@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch } from "solid-js";
-import { Check, MailOpen, Paperclip, Reply, Send, Terminal, Unlink, X } from "lucide-solid";
+import { Check, Link2Off, MailOpen, Paperclip, Reply, Send, Terminal, Unlink, X } from "lucide-solid";
 import { canUnshare, sharedOwner, type ClientConversation, type ConversationAction, type DirectMessage, type LinkDecision, type Snapshot, type Thread, type Unshare } from "./api";
 import type { Decision } from "./Decision";
 import { Avatar, display } from "./Identity";
@@ -142,6 +142,41 @@ export function MessageText(props: { message: DirectMessage; original?: DirectMe
     }</Show>
     <p class={m.body} dir="auto">{props.message.body}</p>
   </>;
+}
+
+export function ShareNotice(props: {
+  message: DirectMessage;
+  position: number;
+  canStop: boolean;
+  busy: boolean;
+  fallback: string;
+  review: (button: HTMLButtonElement) => void;
+}) {
+  function focusOnRemoval(button: HTMLButtonElement) {
+    const fallback = props.fallback;
+    onCleanup(() => {
+      if (document.activeElement === button) document.getElementById(fallback)?.focus();
+    });
+  }
+
+  // Replace the control on a new snapshot so a held Space key cannot act
+  // on a changed post. Read progress alone keeps the message object intact.
+  return <Show when={props.message.attachment && props.message} keyed>{message =>
+    <div class={m.share}>
+      <span data-active={message.attachment !== "removed"}>
+        {message.attachment === "removed" ? <Link2Off size={16} aria-hidden="true" /> : <Paperclip size={16} aria-hidden="true" />}
+        {message.attachment === "removed" ? "Sharing stopped" : "Sharing active"} · Message {props.position}
+      </span>
+      <Show when={props.canStop}>
+        <button ref={focusOnRemoval} type="button" class={s.destructive} aria-haspopup="dialog"
+          aria-label={`Stop sharing ${message.attachment} in message ${props.position}`}
+          aria-disabled={props.busy} data-focus-fallback={props.fallback}
+          onClick={event => props.review(event.currentTarget)}>
+          Stop sharing
+        </button>
+      </Show>
+    </div>
+  }</Show>;
 }
 
 function Conversation(props: Props & { link: ClientConversation }) {
@@ -327,21 +362,9 @@ function Conversation(props: Props & { link: ClientConversation }) {
                 </div>
                 <div class={m.bubble}>
                   <MessageText message={message} original={find(message.replyTo)} prefix={id} />
-                  <Show when={message.attachment}>
-                    <div class={m.share}>
-                      <span><Paperclip size={16} aria-hidden="true" />
-                        {message.attachment === "removed" ? "Sharing stopped" : "Sharing active"} · Message {index() + 1}
-                      </span>
-                      <Show when={canUnshare(props.link, message)}>
-                        <button ref={focusOnRemoval} type="button" class={s.destructive} aria-haspopup="dialog"
-                          aria-label={`Stop sharing ${message.attachment} in message ${index() + 1}`}
-                          aria-disabled={props.busy} data-focus-fallback="conversation-title"
-                          onClick={event => review({ kind: "unshare", threadId, messageId: message.id }, event.currentTarget)}>
-                          Stop sharing
-                        </button>
-                      </Show>
-                    </div>
-                  </Show>
+                  <ShareNotice message={message} position={index() + 1} canStop={canUnshare(props.link, message)}
+                    busy={props.busy} fallback="conversation-title"
+                    review={button => review({ kind: "unshare", threadId, messageId: message.id }, button)} />
                 </div>
                 <Show when={canWrite()}>
                   <button class={m.reply} type="button" disabled={props.saving} onClick={() => selectReply(message)}>

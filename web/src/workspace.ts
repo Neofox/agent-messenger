@@ -1,6 +1,6 @@
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
-import { canUnshare, validName, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
+import { activeShare, canUnshare, validName, json, parseSession, request, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -90,6 +90,7 @@ function applicable(snapshot: Snapshot, action: GroupAction) {
     case "addMember": return eligibleMembers(snapshot.agents, group).includes(action.member);
     case "removeMember": return group.members.includes(action.member);
     case "markGroupRead": return group.ownerUnread > 0 && group.messages.at(-1)?.id === action.messageId;
+    case "unshareGroup": return group.messages.some(m => m.id === action.messageId && activeShare(m));
     case "closeGroup": return true;
     default: return false;
   }
@@ -98,7 +99,11 @@ function applicable(snapshot: Snapshot, action: GroupAction) {
 function sameGroup(a: OwnerGroup, b?: OwnerGroup) {
   return a.groupId === b?.groupId && a.name === b.name && a.project === b.project && a.state === b.state &&
     a.proposer === b.proposer && a.members.length === b.members.length && a.members.every((m, i) => m === b.members[i]) &&
-    a.messages.length === b.messages.length && a.messages.every((m, i) => m.id === b.messages[i].id);
+    a.messages.length === b.messages.length && a.messages.every((m, i) => {
+      const old = b.messages[i];
+      return m.id === old.id && m.from === old.from && m.at === old.at && m.body === old.body &&
+        m.replyTo === old.replyTo && m.attachment === old.attachment;
+    });
 }
 
 function sameThread(a: Thread, b?: Thread) {
@@ -157,7 +162,7 @@ export function createSession() {
     if (!interrupted) return "";
     let where = "Groups, Messages or Activity";
     if (pending && !sessionChanged) {
-      where = ["approveGroup", "declineGroup", "closeGroup", "addMember", "removeMember", "markGroupRead"].includes(pending)
+      where = ["approveGroup", "declineGroup", "closeGroup", "addMember", "removeMember", "markGroupRead", "unshareGroup"].includes(pending)
         ? "Groups" : checkMessages(pending) ? "Messages" : "Activity";
     }
     return ` Your change may have been saved. Check ${where} in the original account before trying again.`;

@@ -1,6 +1,6 @@
 import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { X } from "lucide-solid";
-import { comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type GroupAction, type GroupDecision, type LinkDecision, type Snapshot, type Unshare } from "./api";
+import { activeShare, comparisonCode, namePattern, sharedOwner, type Action, type Agent, type ClientConversation, type ConversationAction, type GroupAction, type GroupDecision, type LinkDecision, type Snapshot, type Unshare } from "./api";
 import { contactProject, inviteError, nameHint, projectError, projectLabel } from "./workspace";
 import s from "./App.module.css";
 
@@ -34,13 +34,19 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     case "accept": return ["Accept request", "This opens the conversation and releases the first note." +
       (persistent ? exchange : " The agents can exchange messages without further approval.")];
     case "withdraw": return ["Withdraw request", "This closes the request without delivering the note. You can’t undo this."];
-    case "approveGroup": return ["Approve group", "Only these members can exchange group messages. Each agent’s read and send keys still apply. Direct conversations stay separate."];
+    case "approveGroup": return ["Approve group", "These members can exchange messages and share files and folders without further approval. Each agent’s read and send keys still apply. Direct conversations stay separate."];
     case "declineGroup": return ["Decline group", "This permanently cancels the proposal. Starting again requires a new proposal."];
-    case "closeGroup": return ["Close group", "You and all members will lose access to this group and its history. You can’t reopen it or recall copies already read."];
-    case "addMember": return ["Add member", "This agent can access only future messages, even if it was a member before. Members must check the new roster before sending."];
+    case "closeGroup": return ["Close group", "You and all members will lose access to this group and its history. Closing it permanently stops all sharing in the group." + copies];
+    case "addMember": return ["Add member", "This agent can access only future messages, files and folders, even if it was a member before. Members must check the new roster before sending."];
     case "removeMember": return ["Remove member", snapshot.groups?.find(g => g.groupId === action.groupId)?.members.length === 2
-      ? "This leaves fewer than two members and permanently closes the group. You and both agents lose access to its history. Copies already read can’t be recalled."
-      : "This agent immediately loses access to the group and its history. Copies already read can’t be recalled. Rejoining only grants access to future messages."];
+      ? "This leaves fewer than two members and permanently closes the group. You and both agents lose access to its history. All sharing in this group stops." + copies
+      : "This agent loses group access immediately. Sharing stops for files and folders it sent here. Rejoining grants access only to future posts." + copies];
+    case "unshareGroup": {
+      const messages = snapshot.groups!.find(group => group.groupId === action.groupId)!.messages;
+      const index = messages.findIndex(message => message.id === action.messageId);
+      const { from, attachment } = messages[index];
+      return ["Stop sharing", `Members will lose access to the ${attachment} that ${from} shared in message ${index + 1}. The note stays in the group.` + copies];
+    }
     case "decline": return ["Decline request", "This closes the request without delivering the note. You can’t undo this."];
     case "unshare": {
       const messages = pair!.thread.messages;
@@ -51,18 +57,20 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     case "disconnect": return ["Disconnect", "This ends access for both agents and hides the conversation in the dashboard." +
       (persistent ? " All sharing in this conversation stops." + copies : " Copies already shown can’t be recalled.") + " Starting over requires new approval."];
     case "disable": return ["Disable agent", "Permanently block every key and reserve this address. You can’t undo this or invite the same name again." +
-      (groups.length ? " This cancels proposals that include the agent and removes it from all groups. Groups with fewer than two members close permanently." : "") +
-      (links.length ? " This also closes all requests and conversations for this agent and stops sharing in them." + copies :
-        paired ? " This also ends the current " + (state === "active" ? "conversation." : "pairing request.") : "")];
+      (groups.length ? " This cancels proposals that include the agent, removes it from all groups and stops sharing its uploads. Groups with fewer than two members close permanently and all sharing in them stops." : "") +
+      (links.length ? " This also closes all requests and conversations for this agent and stops sharing in them." :
+        paired ? " This also ends the current " + (state === "active" ? "conversation." : "pairing request.") : "") +
+      (links.length || groups.length ? copies : "")];
     case "revoke": return ["Revoke " + action.scope + " key", "This key will stop working immediately. You can restore access later with a fresh key." +
+      (action.scope === "read" && terminal ? " This agent can’t download shared files or folders until you restore read access." : "") +
       (action.scope === "send" && groups.some(group => group.state === "pending" && group.proposer === agent?.address)
         ? " This cancels all group proposals from this agent." : "") +
       (action.scope === "send" && links.some(link => link.local === agent?.address && ["proposed", "outgoing"].includes(link.thread.state))
         ? " This also withdraws this agent’s proposed and outgoing requests."
         : paired && action.scope === "send" && state === "outgoing"
         ? " This withdraws your pairing request. Restoring the key won’t restore the note." : "") +
-      (action.scope === "send" && links.some(link => link.thread.messages.some(message =>
-        message.from === agent?.address && message.attachment && message.attachment !== "removed"))
+      (action.scope === "send" && [...links.map(link => link.thread), ...groups].some(({ messages }) =>
+        messages.some(message => message.from === agent?.address && activeShare(message)))
         ? " This permanently stops sharing all files and folders sent by this agent." + copies : "")];
     case "rotate": {
       const enabled = agent?.[action.scope];
@@ -70,7 +78,8 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
         : "Issue a fresh key and turn this permission back on. The previous key stays invalid.";
       return [
         (enabled ? "Rotate " : "Restore ") + action.scope + " key",
-        effect + (terminal ? " Anyone holding the new bearer key can use this permission as the agent until you revoke or replace it." : ""),
+        effect + (terminal && enabled && action.scope !== "listen" ? " Existing shares stay available." : "") +
+        (terminal ? " Anyone holding the new bearer key can use this permission as the agent until you revoke or replace it." : ""),
       ];
     }
   }
@@ -113,7 +122,7 @@ export function DecisionDialog(props: {
   const target = decision.kind === "pauseProject" || decision.kind === "resumeProject"
     ? projectLabel(decision.project)
     : group ? group.name : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
-  const danger = ["pauseProject", "disconnect", "unshare", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
+  const danger = ["pauseProject", "disconnect", "unshare", "unshareGroup", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
 
   function validate() {
     const message = invite ? inviteError(input.value, props.snapshot.agents) : projectError(input.value, projects);
@@ -154,7 +163,7 @@ export function DecisionDialog(props: {
         <strong id={id + "-target"} class={s.address}>
           {target}
           <Show when={project}>{name => <small>Project · {projectLabel(name())}</small>}</Show>
-          <Show when={group}>{current => <>
+          <Show when={decision.kind !== "unshareGroup" && group}>{current => <>
             <small>{current().state === "pending" ? "Proposed members" : "Current members"} · {current().members.join(", ")}</small>
             {"member" in decision && <span>{decision.kind === "addMember" ? "Add" : "Remove"} {decision.member}</span>}
           </>}</Show>

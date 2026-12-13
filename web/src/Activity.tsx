@@ -35,6 +35,8 @@ const events = {
   group_joined: ["Member added", UserPlus],
   group_removed: ["Member removed", Link2Off],
   group_message: ["Group message", MessageCircle],
+  group_share_sent: ["Group share sent", Paperclip],
+  group_share_removed: ["Group sharing stopped", Link2Off],
   group_read: ["Owner marked group as read", MessageCircle],
 } as const;
 
@@ -52,8 +54,8 @@ const format = new Intl.DateTimeFormat("en", {
 });
 
 export function Timestamp(props: { at: string }) {
-  const date = new Date(props.at);
-  return <time dateTime={props.at} title={date.toLocaleString()}>{format.format(date)}</time>;
+  const date = () => new Date(props.at);
+  return <time dateTime={props.at} title={date().toLocaleString()}>{format.format(date())}</time>;
 }
 
 export function Recent(props: { snapshot: Snapshot; agent: Agent }) {

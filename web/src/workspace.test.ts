@@ -963,15 +963,96 @@ const activeGroup: OwnerGroup = {
   messages: [post], ownerUnread: 1, agentUnread: 2,
 };
 const teamAccount = { ...account, agents: [...team, registeredMuse], groups: [pending] };
+const groupFile = { ...post, attachment: "file", body: "Shared a file." } as const;
+const stopGroupShare = { kind: "unshareGroup", groupId, messageId: groupFile.id } as const;
+function withGroupMessages(...messages: unknown[]) {
+  return { ...teamAccount, groups: [{ ...activeGroup, messages }] };
+}
 
 it("rejects groups in the demo and never submits group decisions there", async () => {
   const requests = transport().mockResolvedValueOnce(Response.json({ ...alex, groups: [] }));
   const app = createWorkspace("alex");
   await app.refresh();
   await app.submit(app.snapshot()!, { kind: "approveGroup", groupId });
+  await app.submit(app.snapshot()!, stopGroupShare);
   expect(requests).toHaveBeenCalledTimes(1);
   await app.refresh();
   expect(app.snapshot()).toBeUndefined();
+});
+
+it("accepts only generic, standalone group attachment notes, including a first post and a removed sender", async () => {
+  const folder = { ...groupFile, id: "C".repeat(21) + "A", attachment: "folder", body: "Shared a folder." };
+  const live = withGroupMessages(groupFile, folder);
+  const departed = withGroupMessages({ ...groupFile, attachment: "removed" }, { ...folder, attachment: "removed" });
+  departed.groups[0].members = [deepseekTeam, gemini];
+  ownerTransport(live).mockResolvedValueOnce(Response.json(departed)).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  expect(app.snapshot()).toEqual(live);
+  await app.refresh();
+  expect(app.snapshot()).toEqual(departed);
+
+  for (const change of [
+    { name: "private.txt" }, { data: "data" }, { files: [] }, { path: "file" }, { sha256: "x" },
+    { attachment: "" }, { attachment: null }, { attachment: "bundle" }, { attachment: "folder" },
+    { body: "private.txt" }, { attachment: "removed", body: "private.txt" }, { replyTo: groupFile.id },
+  ]) {
+    ownerTransport(withGroupMessages(groupFile, { ...groupFile, id: folder.id, ...change }));
+    const { app } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+  }
+});
+
+it.each([
+  { attachment: "removed" }, { from: gemini }, { at: "2026-12-13T02:00:00Z" },
+  { attachment: undefined }, { attachment: "folder", body: "Shared a folder." },
+])("invalidates group withdrawal on a same-version change to the post (#%#)", async change => {
+  const requests = ownerTransport(withGroupMessages(groupFile))
+    .mockResolvedValueOnce(Response.json(withGroupMessages({ ...groupFile, ...change })))
+    .mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  const before = app.snapshot()!;
+  expect(before).toBeDefined();
+  await app.refresh();
+  expect(app.snapshot()).toBeDefined();
+  expect(app.snapshot()).not.toBe(before);
+  await app.submit(before, stopGroupShare);
+  expect(requests).toHaveBeenCalledTimes(4);
+});
+
+it("rejects a live group share after its sender leaves or loses send permission", async () => {
+  const departed = withGroupMessages(groupFile);
+  departed.groups[0].members = [deepseekTeam, gemini];
+  const revoked = withGroupMessages(groupFile);
+  revoked.agents = revoked.agents.map(a => a.address === codex ? { ...a, send: false } : a);
+  for (const invalid of [departed, revoked]) {
+    ownerTransport(invalid);
+    const { app } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+  }
+});
+
+it("only submits an exact, live group withdrawal once and directs the owner to Groups on a lost response", async () => {
+  const text = { ...post, id: "C".repeat(21) + "A", body: groupFile.body };
+  const stopped = { ...groupFile, id: "D".repeat(21) + "g", attachment: "removed" };
+  const requests = ownerTransport(withGroupMessages(groupFile, text, stopped))
+    .mockRejectedValueOnce(new Error("lost response"));
+  const { app, auth } = bound();
+  await app.refresh();
+  const before = app.snapshot()!;
+  await app.submit(before, { ...stopGroupShare, groupId: text.id });
+  for (const messageId of [groupId, text.id, stopped.id]) {
+    await app.submit(before, { ...stopGroupShare, messageId });
+  }
+  expect(requests).toHaveBeenCalledTimes(2);
+  await app.submit(before, stopGroupShare);
+  await app.submit(before, stopGroupShare);
+  expect(auth.error()).toMatch(/check Groups .*before/i);
+  expect(requests).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(String(requests.mock.calls[2][1]?.body))).toEqual({ ...stopGroupShare, version: before.version });
 });
 
 it("requires a closed, unambiguous private group roster and valid message history", async () => {

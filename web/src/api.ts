@@ -18,7 +18,8 @@ export interface AuditEvent {
     | "pair_disconnected" | "message_sent" | "message_received"
     | "share_sent" | "share_received" | "share_removed"
     | "group_proposed" | "group_approved" | "group_declined" | "group_closed"
-    | "group_joined" | "group_removed" | "group_message" | "group_read";
+    | "group_joined" | "group_removed" | "group_message" | "group_read"
+    | "group_share_sent" | "group_share_removed";
   agentId: string;
   name: string;
   scope: string; // A key permission, project name, group name, or empty.
@@ -48,7 +49,7 @@ export interface ClientConversation {
   thread: Thread;
 }
 
-export type GroupMessage = Omit<DirectMessage, "attachment"> & { groupId: string };
+export type GroupMessage = DirectMessage & { groupId: string };
 
 export interface OwnerGroup {
   groupId: string;
@@ -98,6 +99,7 @@ export type ConversationAction =
 
 export type GroupDecision =
   | { kind: "approveGroup" | "declineGroup" | "closeGroup"; groupId: string }
+  | { kind: "unshareGroup"; groupId: string; messageId: string }
   | { kind: "addMember" | "removeMember"; groupId: string; member: string };
 
 export type GroupAction = GroupDecision | { kind: "markGroupRead"; groupId: string; messageId: string };
@@ -144,6 +146,15 @@ export async function json(path: string, body?: object, { sessionId, flowId, sig
   return response.json();
 }
 
+// A note can have the same text without being an attachment. Only trust the
+// explicit marker, paired with its generic body and no reply or file details.
+function validShareNote({ attachment, body, replyTo }: DirectMessage) {
+  return replyTo === "" && (
+    (attachment === "file" || attachment === "removed") && body === "Shared a file." ||
+    (attachment === "folder" || attachment === "removed") && body === "Shared a folder."
+  );
+}
+
 function validThread(thread: Thread, local: string, peer: string, persistent: boolean) {
   if (!Array.isArray(thread?.messages) || typeof thread.id !== "string" || typeof thread.note !== "string") return false;
   const { messages, state, note, id } = thread;
@@ -157,12 +168,8 @@ function validThread(thread: Thread, local: string, peer: string, persistent: bo
       ids.add(message.id);
       if (message.from !== local && message.from !== peer) return false;
       if (message.attachment === undefined) return true;
-      // Only the generic note and a marker belong in an owner snapshot.
-      if (!persistent || !index || message.replyTo !== "" ||
-          Object.keys(message).some(key => !["id", "from", "body", "attachment", "replyTo", "at"].includes(key))) return false;
-      const { attachment, body } = message;
-      return (attachment === "file" || attachment === "removed") && body === "Shared a file." ||
-        (attachment === "folder" || attachment === "removed") && body === "Shared a folder.";
+      return persistent && index > 0 && validShareNote(message) &&
+        Object.keys(message).every(key => ["id", "from", "body", "attachment", "replyTo", "at"].includes(key));
     });
   }
   if (messages.length) return false;
@@ -176,9 +183,12 @@ export function sharedOwner(link: ClientConversation) {
   return link.local.split("/")[0] === link.peer.split("/")[0];
 }
 
+export function activeShare(message: DirectMessage) {
+  return message.attachment === "file" || message.attachment === "folder";
+}
+
 export function canUnshare(link: ClientConversation, message: DirectMessage) {
-  return (message.attachment === "file" || message.attachment === "folder") &&
-    (message.from === link.local || sharedOwner(link));
+  return activeShare(message) && (message.from === link.local || sharedOwner(link));
 }
 
 const recordId = /^[A-Za-z0-9_-]{21}[AQgw]$/;
@@ -189,13 +199,13 @@ function validGroups(groups: OwnerGroup[], agents: Agent[], projects: Map<string
   const ids = new Set<string>();
   const names = new Map<string, Set<string>>();
   // A disabled or removed member can still be the original proposer or author.
-  const history = new Map(agents.filter(a => a.status !== "pending").map(a => [a.address, a.project]));
+  const history = new Map(agents.filter(a => a.status !== "pending").map(a => [a.address, a]));
   return groups.every(group => {
     const { groupId, name, project, state, proposer, members, messages, ownerUnread, agentUnread } = group;
     const used = names.get(project) ?? new Set<string>();
     if (Object.keys(group).length !== 9 || typeof groupId !== "string" || !recordId.test(groupId) || ids.has(groupId) ||
         typeof name !== "string" || !validName.test(name) || used.has(name) || used.size >= 8 ||
-        typeof project !== "string" || !validName.test(project) || project === "household" || history.get(proposer) !== project ||
+        typeof project !== "string" || !validName.test(project) || project === "household" || history.get(proposer)?.project !== project ||
         !Array.isArray(members) || members.length < 2 || members.length > 8 ||
         members.some((address, i) => projects.get(address) !== project || (i > 0 && address <= members[i - 1])) ||
         !Array.isArray(messages) || messages.length > 50 ||
@@ -209,8 +219,11 @@ function validGroups(groups: OwnerGroup[], agents: Agent[], projects: Map<string
     let deliveries = 0;
     for (const message of messages) {
       const { id, from, body, at, replyTo } = message;
-      if (Object.keys(message).length !== 6 || message.groupId !== groupId || typeof id !== "string" ||
-          !recordId.test(id) || seen.has(id) || history.get(from) !== project ||
+      const attached = message.attachment !== undefined;
+      const author = history.get(from);
+      if (Object.keys(message).length !== (attached ? 7 : 6) || (attached && !validShareNote(message)) ||
+          message.groupId !== groupId || typeof id !== "string" || !recordId.test(id) || seen.has(id) ||
+          author?.project !== project || (activeShare(message) && (!members.includes(from) || !author.send)) ||
           typeof at !== "string" || !Number.isFinite(Date.parse(at)) || (replyTo !== "" && !seen.has(replyTo)) ||
           typeof body !== "string" || !body.isWellFormed() || !/\P{White_Space}/u.test(body) || encoder.encode(body).length > 512) return false;
       seen.add(id);
