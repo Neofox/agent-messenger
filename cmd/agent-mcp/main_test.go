@@ -1,0 +1,413 @@
+//go:build (linux && !android) || (darwin && !ios)
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+)
+
+// Re-exec the test binary to exercise main with real descriptors (and, under
+// go test -race, with the same instrumentation as the parent).
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "run-adapter" {
+		os.Args = os.Args[1:]
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+const passphrase = "private fixture phrase"
+const publicID = "cli_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const address = "@alex/nova"
+const marker = "PRIVATE_CANARY"
+
+func fixture(t *testing.T, port int) []string {
+	t.Helper()
+	dir := t.TempDir()
+	if os.Chmod(dir, 0700) != nil {
+		t.Fatal("private directory")
+	}
+	path := filepath.Join(dir, "test.age")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal("creating fixture")
+	}
+	recipient, err := age.NewScryptRecipient(passphrase)
+	if err != nil {
+		t.Fatal("creating recipient")
+	}
+	recipient.SetWorkFactor(10)
+	enc, err := age.Encrypt(f, recipient)
+	if err != nil {
+		t.Fatal("encrypting fixture")
+	}
+	keys := map[string]string{}
+	for i, scope := range []string{"read", "send", "listen"} {
+		keys[scope] = strings.Repeat(string(rune('A'+i)), 42) + "A"
+	}
+	profile := map[string]any{"id": publicID, "address": address, "version": 1, "port": port, "keys": keys}
+	if json.NewEncoder(enc).Encode(profile) != nil || enc.Close() != nil || f.Close() != nil {
+		t.Fatal("writing fixture")
+	}
+	return []string{"-profile", path, "-address", address}
+}
+
+func adapter(t *testing.T, args []string, pass string) *exec.Cmd {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"run-adapter"}, args...)...)
+	cmd.Env = append(os.Environ(), "GORACE=atexit_sleep_ms=0")
+	if pass != "" {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal("creating pipe")
+		}
+		t.Cleanup(func() { r.Close(); w.Close() })
+		if _, err = w.WriteString(pass + "\n"); err != nil {
+			t.Fatal("writing passphrase")
+		}
+		if pass != "stall" {
+			w.Close()
+		}
+		cmd.ExtraFiles = []*os.File{r}
+	}
+	return cmd
+}
+
+func TestRefusedStartup(t *testing.T) {
+	args := fixture(t, 7373)
+	for _, test := range []struct {
+		name, pass string
+		args       []string
+	}{
+		{"missing FD", "", args},
+		{"shared stdin", passphrase, args},
+		{"regular file", "", args},
+		{"missing address", passphrase, args[:2]},
+		{"missing profile", passphrase, args[2:]},
+		{"bad passphrase", "other private phrase", args},
+		{"wrong address", passphrase, []string{"-profile", args[1], "-address", "@sam/nova"}},
+		{"wrong port", passphrase, append(args, "-port", "7374")},
+		{"unknown flag", passphrase, append(args, "-unknown", marker)},
+		{"duplicate", passphrase, append(args, "-profile", args[1])},
+		{"positional", passphrase, append(args, marker)},
+		{"stall", "stall", args},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cmd := adapter(t, test.args, test.pass)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			cmd.Stdin = strings.NewReader(passphrase + "\n")
+			if test.name == "shared stdin" {
+				cmd.Stdin = cmd.ExtraFiles[0]
+			}
+			if test.name == "regular file" {
+				f, err := os.Open(args[1])
+				if err != nil {
+					t.Fatal("opening fixture")
+				}
+				defer f.Close()
+				cmd.ExtraFiles = []*os.File{f}
+			}
+			if cmd.Run() == nil || cmd.ProcessState.ExitCode() != 1 || stdout.Len() != 0 || stderr.String() != "agent-mcp unavailable\n" {
+				t.Errorf("expected a bounded failure with a single generic diagnostic (exit %d, stderr bytes %d)", cmd.ProcessState.ExitCode(), stderr.Len())
+			}
+		})
+	}
+}
+
+func TestOversizedFrame(t *testing.T) {
+	cmd := adapter(t, fixture(t, 7373), passphrase)
+	cmd.Stdin = strings.NewReader(`{"jsonrpc":"2.0","method":"initialize","id":1,"params":{"private":"` + strings.Repeat(marker, 10000) + `"}}` + "\n")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if cmd.Run() == nil || cmd.ProcessState.ExitCode() != 1 || stdout.Len() != 0 || stderr.String() != "agent-mcp unavailable\n" {
+		t.Fatal("oversized frame did not fail closed")
+	}
+}
+
+type host struct {
+	t   *testing.T
+	in  io.WriteCloser
+	out *bufio.Scanner
+	id  int
+}
+
+func connect(t *testing.T, args []string, version string) *host {
+	t.Helper()
+	cmd := adapter(t, args, passphrase)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal("opening stdin")
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		t.Fatal("launching adapter")
+	}
+	h := &host{t, in, bufio.NewScanner(out), 0}
+	t.Cleanup(func() {
+		in.Close()
+		if h.out.Scan() || h.out.Err() != nil {
+			t.Error("unexpected protocol output or read error")
+		}
+		if cmd.Wait() != nil || stderr.Len() != 0 {
+			t.Error("unclean exit or diagnostic")
+		}
+	})
+	var init struct {
+		ProtocolVersion string
+		Capabilities    map[string]json.RawMessage
+	}
+	h.request("initialize", fmt.Sprintf(`{"protocolVersion":%q,"clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}`, version), &init)
+	if init.ProtocolVersion != version || len(init.Capabilities) != 1 || init.Capabilities["tools"] == nil {
+		t.Fatal("unexpected protocol or capabilities")
+	}
+	h.write(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	return h
+}
+
+func (h *host) write(frame string) {
+	h.t.Helper()
+	if _, err := fmt.Fprintln(h.in, frame); err != nil {
+		h.t.Fatal("sending request")
+	}
+}
+
+func (h *host) request(method, params string, result any) {
+	h.t.Helper()
+	h.id++
+	h.write(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q,"params":%s}`, h.id, method, params))
+	h.response(h.id, result)
+}
+
+func (h *host) response(id int, result any) {
+	h.t.Helper()
+	if !h.out.Scan() {
+		h.t.Fatal("missing response")
+	}
+	line := h.out.Text()
+	for _, secret := range []string{marker, passphrase, strings.Repeat("A", 42), strings.Repeat("B", 42), strings.Repeat("C", 42), "json:", "unknown tool", "unsupported"} {
+		if strings.Contains(line, secret) {
+			h.t.Fatal("private input or raw diagnostic in response")
+		}
+	}
+	var reply struct {
+		JSONRPC string
+		ID      int
+		Result  json.RawMessage
+		Error   *struct {
+			Code    int
+			Message string
+			Data    json.RawMessage
+		}
+	}
+	if json.Unmarshal([]byte(line), &reply) != nil || reply.JSONRPC != "2.0" || reply.ID != id {
+		h.t.Fatal("bad protocol frame")
+	}
+	if reply.Error != nil {
+		if result != nil || reply.Result != nil || reply.Error.Data != nil || reply.Error.Message == "" || len(reply.Error.Message) > 60 {
+			h.t.Fatal("unexpected protocol error")
+		}
+		return
+	}
+	if result == nil {
+		var failure struct {
+			IsError           bool
+			Content           []struct{ Text string }
+			StructuredContent json.RawMessage
+		}
+		if json.Unmarshal(reply.Result, &failure) != nil || !failure.IsError || failure.StructuredContent != nil || len(failure.Content) != 1 || len(failure.Content[0].Text) > 60 || failure.Content[0].Text == "" {
+			h.t.Fatal("expected controlled tool failure")
+		}
+		return
+	}
+	if json.Unmarshal(reply.Result, result) != nil {
+		h.t.Fatal("bad result")
+	}
+}
+
+func TestLegacyBatch(t *testing.T) {
+	h := connect(t, fixture(t, 7373), "2025-03-26")
+	h.write(`[{"jsonrpc":"2.0","method":"ping","id":2},{"jsonrpc":"2.0","method":"tools/call","id":3,"params":{"name":"PRIVATE_CANARY"}}]`)
+	var replies []struct {
+		ID     int
+		Result json.RawMessage
+		Error  *struct{ Code int }
+	}
+	if !h.out.Scan() || strings.Contains(h.out.Text(), marker) || json.Unmarshal(h.out.Bytes(), &replies) != nil || len(replies) != 2 ||
+		replies[0].ID != 2 || replies[0].Result == nil || replies[1].ID != 3 || replies[1].Error == nil || replies[1].Error.Code != -32602 {
+		t.Fatal("incorrect or unsanitized legacy batch response")
+	}
+}
+
+func TestDiscovery(t *testing.T) {
+	h := connect(t, fixture(t, 7373), "2025-06-18")
+	// A success containing the literal string "error" stays a single frame.
+	h.write(`{"jsonrpc":"2.0","method":"ping","id":"error"}`)
+	var pong struct {
+		ID     string
+		Result json.RawMessage
+	}
+	if !h.out.Scan() || json.Unmarshal(h.out.Bytes(), &pong) != nil || pong.ID != "error" || pong.Result == nil {
+		t.Fatal("invalid ping response")
+	}
+	var list struct {
+		Tools []struct {
+			Name, Description string
+			Annotations       struct{ ReadOnlyHint, DestructiveHint, IdempotentHint *bool }
+			InputSchema       struct {
+				Type                 string
+				AdditionalProperties *bool
+				Properties           map[string]struct {
+					Type      string
+					Enum      []string
+					Pattern   string
+					MaxLength int
+				}
+				Required []string
+			}
+		}
+	}
+	h.request("tools/list", "{}", &list)
+	want := map[string]string{"identity": "scope", "threads": "", "inbox": "", "start": "body key peer", "send": "body key threadId", "ack": "id threadId", "read": "id threadId"}
+	for _, tool := range list.Tools {
+		fields, ok := want[tool.Name]
+		delete(want, tool.Name)
+		s, a := tool.InputSchema, tool.Annotations
+		readOnly := tool.Name != "ack" && tool.Name != "start" && tool.Name != "send"
+		if !ok || tool.Description == "" || s.Type != "object" || s.AdditionalProperties == nil || *s.AdditionalProperties || s.Properties == nil {
+			t.Fatal("missing or open schema")
+		}
+		if a.ReadOnlyHint == nil || *a.ReadOnlyHint != readOnly || a.DestructiveHint == nil || *a.DestructiveHint != (tool.Name == "ack") || !readOnly && (a.IdempotentHint == nil || !*a.IdempotentHint) {
+			t.Fatal("incorrect effect hints")
+		}
+		if tool.Name == "read" && !strings.Contains(strings.ToLower(tool.Description), "untrusted") {
+			t.Fatal("missing read warning")
+		}
+		slices.Sort(s.Required)
+		if strings.Join(s.Required, " ") != fields {
+			t.Fatal("wrong required arguments")
+		}
+		names := strings.Fields(fields)
+		if tool.Name == "send" {
+			names = append(names, "replyTo")
+		}
+		if len(names) != len(s.Properties) {
+			t.Fatal("extra property")
+		}
+		for _, name := range names {
+			p := s.Properties[name]
+			if p.Type != "string" || name == "scope" && !slices.Equal(p.Enum, []string{"read", "send"}) || name == "body" && p.MaxLength != 512 || name != "scope" && name != "body" && p.Pattern == "" {
+				t.Fatal("missing property constraint")
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Fatal("missing tools")
+	}
+}
+
+func TestCalls(t *testing.T) {
+	var count atomic.Int32
+	waiting, canceled := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		if r.URL.Path != "/api/client/identity" {
+			t.Error("unexpected write")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		switch count.Add(1) {
+		case 1:
+			json.NewEncoder(w).Encode(map[string]string{"id": publicID, "address": address})
+		case 2:
+			w.WriteHeader(403)
+			io.WriteString(w, marker)
+		case 3:
+			io.WriteString(w, marker)
+		case 4:
+			close(waiting)
+			<-r.Context().Done()
+			close(canceled)
+		default:
+			t.Error("unexpected extra request")
+		}
+	}))
+	t.Cleanup(server.Close)
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	h := connect(t, append(fixture(t, port), "-port", strconv.Itoa(port)), "2025-06-18")
+	h.request("tools/list", "{}", &struct{}{})
+	h.request("ping", "{}", &struct{}{})
+	h.request(marker, "{}", nil)
+	for _, params := range []string{
+		`{"name":"PRIVATE_CANARY"}`,
+		`{"name":"start","arguments":{"peer":"@sam/peer","key":"attempt","body":"\ud800"}}`,
+		`{"name":"identity","arguments":{"scope":"PRIVATE_CANARY"},"arguments":{"scope":"read"}}`,
+		`{"name":"read","name":"ack","arguments":{"threadId":"-AAAAAAAAAAAAAAAAAAAAA","id":"--AAAAAAAAAAAAAAAAAAAA"}}`,
+		`{"name":"identity","arguments":{"scope":"PRIVATE_CANARY","scope":"send"}}`,
+		`{"name":"identity","arguments":{"scope":"read","key":"PRIVATE_CANARY"}}`,
+		`{"name":"send","arguments":{"body":"PRIVATE_CANARY"}}`,
+		`{"name":"inbox","arguments":null}`,
+		`{"name":"inbox","arguments":["PRIVATE_CANARY"]}`,
+		`{"name":{"PRIVATE_CANARY":1}}`,
+	} {
+		h.request("tools/call", params, nil)
+	}
+	if count.Load() != 0 {
+		t.Fatal("unexpected dashboard call on startup, discovery or invalid input")
+	}
+	var result struct {
+		Content           []struct{ Type, Text string }
+		StructuredContent map[string]string
+	}
+	h.request("tools/call", `{"name":"identity","arguments":{"scope":"read"}}`, &result)
+	var decoded map[string]string
+	if len(result.Content) != 1 || result.Content[0].Type != "text" || json.Unmarshal([]byte(result.Content[0].Text), &decoded) != nil || !reflect.DeepEqual(decoded, result.StructuredContent) || !reflect.DeepEqual(decoded, map[string]string{"id": publicID, "address": address}) {
+		t.Fatal("inconsistent public identity result")
+	}
+	h.request("tools/call", `{"name":"threads"}`, nil)
+	h.request("tools/call", `{"name":"inbox","arguments":{}}`, nil)
+	h.write(`{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"start","arguments":{"peer":"@sam/peer","key":"attempt","body":"PRIVATE_CANARY"}}}`)
+	select {
+	case <-waiting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("identity check never started")
+	}
+	h.write(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":100}}`)
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("identity check not canceled")
+	}
+	// This negotiated version still responds to canceled calls.
+	h.response(100, nil)
+	h.request("ping", "{}", &struct{}{})
+	if count.Load() != 4 {
+		t.Fatal("missing verification or unexpected retry")
+	}
+}
