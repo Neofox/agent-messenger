@@ -137,6 +137,7 @@ for (const [focused, overlap] of [["mark", false], ["disconnect", false], ["mark
     const message = { id: "one", from: "@alex/muse", at: "2026-12-13T00:00:00Z", replyTo: "", body: "A sketch" };
     const thread = { id: "pair", state: "active", note: "", messages: [message], ownerUnread: 1, agentUnread: 0 };
     const snapshot = { owner: "sam", agents: [agent], events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" },
+      automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
       clients: [{ local: agent.address, peer: message.from, thread }] };
     const context = page.context();
     await context.route("**/api/session", route => route.fulfill({ json: session }));
@@ -210,6 +211,7 @@ test("a shared owner can review either agent’s shares and a refresh invalidate
   const folder = { ...first, id: "three", attachment: "folder", body: "Shared a folder." };
   const thread = { id: "pair", state: "active", note: "", messages: [first, file, folder], ownerUnread: 0, agentUnread: 0 };
   const snapshot = { owner: "alex", agents, events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" },
+    automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
     clients: [{ local, peer, thread, delegation: { enabled: false, items: [] } }] };
   const writes: unknown[] = [];
   await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
@@ -260,6 +262,7 @@ async function taskDashboard(page: Page) {
   const delegation = { enabled: true, items: [task] };
   const events = [{ sequence: 5, at: note.at, kind: "delegation_enabled", agentId: agents[0].id, name: "writer", scope: "reviewer" }];
   const snapshot = { owner: "alex", agents, events, groups: [], version: 5, retention: { messages: "30d", files: "7d" },
+    automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
     clients: [{ local, peer, thread, delegation }] };
   const writes: unknown[] = [];
   await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));

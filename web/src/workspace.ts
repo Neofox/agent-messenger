@@ -1,3 +1,4 @@
+import { limitFields, validLimits } from "./automation";
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
 import { activeShare, canUnshare, validName, json, openTask, parseSession, request, type Delegation, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
@@ -419,6 +420,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
       // A restarted demo may have the same event count but different identities.
       const current = snapshot();
       if ((action && action.kind !== "markRead" && action.kind !== "markGroupRead") || next.version !== current?.version ||
+          (next.automation && limitFields.some(([key]) => next.automation!.limits[key] !== current.automation?.limits[key])) ||
           next.retention?.messages !== current.retention?.messages || next.retention?.files !== current.retention?.files ||
           (next.thread && !sameThread(next.thread, current.thread)) ||
           next.groups?.length !== current.groups?.length ||
@@ -436,6 +438,8 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
         // Read progress can change without an audit event. Keep the snapshot
         // that binds pending decisions and handoffs, and the focused message.
         batch(() => {
+          // Rolling counters and other owners' stops can change without our own audit event.
+          if (next.automation) setData("snapshot", "automation", "targets", next.automation.targets);
           if (next.thread) setData("snapshot", "thread", unread(next.thread));
           next.groups?.forEach((group, i) => setData("snapshot", "groups", i, unread(group)));
           next.clients?.forEach(({ thread }, i) => setData("snapshot", "clients", i, "thread", unread(thread)));
@@ -470,6 +474,11 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
   function submit(before: Snapshot, action: Action, reveal?: (value: Handoff) => void) {
     // Bind the decision to the exact snapshot shown at confirmation time.
     if (!before || before !== snapshot()) return;
+    if (action.kind === "setAutomationLimits" && (!binding || !validLimits(action.limits))) return;
+    if (action.kind === "stopAutomation" || action.kind === "resumeAutomation") {
+      const row = before.automation?.targets.find(item => item.scope === action.scope && item.target === action.target);
+      if (!binding || !row || row.stopped === (action.kind === "stopAutomation")) return;
+    }
     if (action.kind === "setRetention" && !binding) return;
     if (binding && (action.kind === "request" || action.kind === "send")) return;
     if ("groupId" in action && (!binding || !applicable(before, action))) return;

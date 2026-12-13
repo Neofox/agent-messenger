@@ -86,9 +86,13 @@ func (r *Registry) deliverGroup(ctx context.Context, sendKey, groupID, audience,
 			}
 		}
 		id = newID()
+		now := r.now().UnixNano()
+		if err := allowPost(ctx, q, "group", groupID, access.agent, now, false); err != nil {
+			return err
+		}
 		if err := q.CreateGroupMessage(ctx, dbgen.CreateGroupMessageParams{
 			GroupID: groupID, Position: g.Posts + 1, ID: id, SenderID: access.agent, RequestKey: key,
-			Audience: audience, Body: body, ReplyTo: replyTo, Attachment: attachment, AtNs: r.now().UnixNano(),
+			Audience: audience, Body: body, ReplyTo: replyTo, Attachment: attachment, AtNs: now,
 		}); err != nil {
 			return err
 		}

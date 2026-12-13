@@ -370,7 +370,7 @@ div.record { padding-right: 53px; }
   .record .avatar { width: 36px; height: 36px; }
   .modal { padding: 19px; }
 }
-/* Keep four account destinations and both counters reachable at phone widths. */
+/* Keep account destinations and both counters reachable at phone widths. */
 @media (max-width: 64em) {
   .top .container:has(nav.persistent) { container-type: inline-size; padding-block-start: 10px; }
   .top nav.persistent { margin: 8px 0 0; order: 4; width: 100%; gap: 0; }
@@ -380,8 +380,8 @@ div.record { padding-right: 53px; }
   .top nav.persistent button { padding-inline: 3px; gap: 4px; font-size: .8125rem; }
   .top nav.persistent svg { display: none; }
 }
-@container (max-width: 23rem) {
-  .top nav.persistent { display: grid; grid-template-columns: .9fr 1.25fr 1fr .9fr; }
+@container (max-width: 28rem) {
+  .top nav.persistent { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .top nav.persistent button { flex-direction: column; gap: 2px; overflow-wrap: anywhere; padding-block: 4px; }
   .top nav.persistent:has(.unread) button { justify-content: flex-start; }
 }

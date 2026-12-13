@@ -30,6 +30,47 @@ type AuditEvent struct {
 	Scope    string
 }
 
+type AutomationLimit struct {
+	OwnerID    string
+	Messages   int64
+	Turns      int64
+	Burst      int64
+	Executions int64
+}
+
+type AutomationMember struct {
+	Scope   string
+	Room    string
+	AgentID string
+}
+
+type AutomationPost struct {
+	SenderID string
+	AtNs     int64
+	Scope    string
+	Room     string
+	Position int64
+}
+
+type AutomationRetry struct {
+	SenderID   string
+	RequestKey string
+	Retries    int64
+}
+
+type AutomationStop struct {
+	OwnerID string
+	Scope   string
+	Target  string
+}
+
+type AutomationTarget struct {
+	OwnerID string
+	Scope   string
+	Target  string
+	Label   string
+}
+
 type ClientAck struct {
 	ClientID  string
 	MessageID string
@@ -117,6 +158,7 @@ type LiveGroup struct {
 	Project      string
 	Name         string
 	ProposerID   string
+	ProposedNs   int64
 	RequestKey   string
 	State        string
 	Audience     string
@@ -219,6 +261,7 @@ type ProjectGroup struct {
 	Project    string
 	Name       string
 	ProposerID string
+	ProposedNs int64
 	RequestKey string
 	State      string
 	Audience   string
@@ -264,6 +307,7 @@ type SenderRequest struct {
 	SenderID   string
 	RequestKey string
 	ID         string
+	Room       string
 	Kind       string
 }
 
@@ -281,6 +325,12 @@ type ShareFile struct {
 	Path    string
 	Data    []byte
 	Sha256  string
+}
+
+type StoppedRoom struct {
+	Scope   string
+	Room    string
+	OwnerID string
 }
 
 type Task struct {

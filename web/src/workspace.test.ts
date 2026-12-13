@@ -388,6 +388,7 @@ it("clears on logout before the server responds and ignores a late session check
 
 const emptyAccount: Snapshot = {
   owner: "alex", version: 1, agents: [], clients: [], groups: [], retention: { messages: "30d", files: "7d" },
+  automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
   events: [{ sequence: 1, at: "2026-12-13T00:00:00Z", agentId: "", name: "", kind: "owner_created", scope: "" }],
 };
 function terminal(name: string, hex: string, project = "household") {
@@ -1371,4 +1372,39 @@ it("lets a confirmed change supersede a quiet read and discards its delayed resp
   await quiet;
   expect(app.snapshot()).toEqual(saved);
   expect(requests).toHaveBeenCalledTimes(5);
+});
+
+const automationLimits = { messages: 500, turns: 200, burst: 12, executions: 10 };
+const automationTarget = { scope: "agent", target: registeredMuse.id, label: registeredMuse.address,
+  used: 2, stopped: false, blocked: false } as const;
+const safetyAccount = { ...account, automation: { limits: automationLimits, targets: [automationTarget] } };
+
+it("requires well-formed limits and distinct targets on persistent accounts", async () => {
+  for (const automation of [undefined, {}, { limits: { ...automationLimits, burst: 0 }, targets: [] },
+    { limits: automationLimits, targets: [automationTarget, automationTarget] },
+    { limits: automationLimits, targets: [{ ...automationTarget, scope: "owner" }] },
+    { limits: automationLimits, targets: [{ ...automationTarget, stopped: null }] }]) {
+    ownerTransport({ ...account, automation });
+    const { app } = bound();
+    await app.refresh();
+    expect(app.snapshot()).toBeUndefined();
+  }
+});
+
+it("only lets an owner stop a known target and refreshes rolling usage at the same version", async () => {
+  const next = { ...safetyAccount, automation: { limits: automationLimits, targets: [{ ...automationTarget, used: 0 }] } };
+  const requests = ownerTransport(safetyAccount).mockResolvedValueOnce(Response.json(next)).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  const action = { kind: "stopAutomation", scope: "agent", target: registeredMuse.id } as const;
+  await app.refresh();
+  await app.submit(app.snapshot()!, { ...action, target: "unknown" });
+  await app.submit(app.snapshot()!, { ...action, kind: "resumeAutomation" });
+  expect(requests).toHaveBeenCalledTimes(2);
+  await app.refresh();
+  expect(app.snapshot()).toEqual(next);
+  const demo = createWorkspace("alex");
+  const demoRequests = transport();
+  await demo.refresh();
+  await demo.submit(demo.snapshot()!, action);
+  expect(demoRequests).toHaveBeenCalledTimes(1);
 });

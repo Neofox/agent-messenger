@@ -1,3 +1,5 @@
+import { Safety } from "./Safety";
+import { ShieldCheck } from "lucide-solid";
 import { batch, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { render } from "solid-js/web";
 import { ArrowLeft, Bot, Check, ChevronDown, History, LogOut, MessageCircle, Plus, RefreshCw, Users } from "lucide-solid";
@@ -15,7 +17,7 @@ import { DecisionDialog, type Decision } from "./Decision";
 import logo from "./art/messenger.svg";
 import s from "./App.module.css";
 
-type Page = "Agents" | "Messages" | "Groups" | "Activity";
+type Page = "Agents" | "Messages" | "Groups" | "Activity" | "Safety";
 
 function App() {
   const auth = createSession();
@@ -295,6 +297,11 @@ function Dashboard(props: {
           <button aria-current={page() === "Activity" ? "page" : undefined} onClick={() => navigate("Activity")}>
             <History size={17} />Activity
           </button>
+          <Show when={account}>
+            <button aria-current={page() === "Safety" ? "page" : undefined} onClick={() => navigate("Safety")}>
+              <ShieldCheck size={17} aria-hidden="true" />Safety
+            </button>
+          </Show>
         </nav>
         <Show when={account} fallback={<>
           <span class={s.demo}>Local demo</span>
@@ -361,6 +368,9 @@ function Dashboard(props: {
           <Match when={account && page() === "Groups"}>
             <Groups snapshot={snapshot()} busy={app.busy()} submit={submit} decide={decide}
               leaveView={leaveView} showAgents={() => navigate("Agents")} />
+          </Match>
+          <Match when={account && page() === "Safety"}>
+            <Safety snapshot={snapshot()} busy={app.busy()} submit={submit} decide={decide} />
           </Match>
           <Match when={page() === "Activity"}>
             <Show when={snapshot().retention}>{current =>

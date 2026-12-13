@@ -1,3 +1,5 @@
+import { validAutomation, type Automation, type AutomationAction } from "./automation";
+
 export type Owner = "alex" | "sam";
 export type Scope = "read" | "send" | "listen";
 export type Agent = {
@@ -13,6 +15,7 @@ export interface AuditEvent {
   sequence: number;
   at: string;
   kind: "owner_created" | "invited" | "claimed" | "approved" | "disabled" | "rotated" | "revoked"
+    | "automation_stopped" | "automation_resumed" | "automation_limits_changed" | "simulation_executed"
     | "project_paused" | "project_resumed" | "retention_changed" | "content_expired"
     | "pair_proposed" | "pair_allowed" | "pair_requested" | "pair_received" | "pair_withdrawn" | "pair_declined" | "pair_accepted"
     | "pair_disconnected" | "message_sent" | "message_received"
@@ -114,8 +117,8 @@ export type Snapshot = {
   agents: Agent[];
   events: AuditEvent[];
 } & (
-  | { clients: ClientConversation[]; groups: OwnerGroup[]; retention: Retention; thread?: never }
-  | { thread: Thread; clients?: never; groups?: never; retention?: never }
+  | { clients: ClientConversation[]; groups: OwnerGroup[]; retention: Retention; automation: Automation; thread?: never }
+  | { thread: Thread; clients?: never; groups?: never; retention?: never; automation?: never }
 );
 
 export type LinkDecision = {
@@ -139,6 +142,7 @@ export type GroupDecision =
 export type GroupAction = GroupDecision | { kind: "markGroupRead"; groupId: string; messageId: string };
 
 export type Action =
+  | AutomationAction
   | SetRetention
   | GroupAction
   | ConversationAction
@@ -320,11 +324,11 @@ function validConversations(snapshot: Snapshot, persistent: boolean) {
   if (!persistent) {
     const local = "@" + owner + "/muse";
     const peer = owner === "alex" ? "@sam/muse" : "@alex/muse";
-    return snapshot.retention === undefined && snapshot.groups === undefined && clients === undefined && !!thread && thread.state !== "proposed" &&
+    return snapshot.automation === undefined && snapshot.retention === undefined && snapshot.groups === undefined && clients === undefined && !!thread && thread.state !== "proposed" &&
       agents.some(agent => agent.name === "muse" && agent.address === local) && validThread(thread, local, peer, persistent);
   }
 
-  if (!validRetention(snapshot.retention) || thread !== undefined || !Array.isArray(clients) || !Array.isArray(snapshot.groups)) return false;
+  if (!snapshot.automation || !validAutomation(snapshot.automation) || !validRetention(snapshot.retention) || thread !== undefined || !Array.isArray(clients) || !Array.isArray(snapshot.groups)) return false;
   const projects = new Map<string, string | undefined>();
   const agentIds = new Set<string>();
   for (const agent of agents) {

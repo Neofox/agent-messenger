@@ -92,8 +92,12 @@ func (r *Registry) GroupStart(ctx context.Context, sendKey, name, key string, pe
 		}
 
 		id = newID()
+		now := r.now().UnixNano()
+		if err := allowSender(ctx, q, sender, now, false); err != nil {
+			return err
+		}
 		if err := q.CreateGroup(ctx, dbgen.CreateGroupParams{
-			ID: id, OwnerID: from.OwnerID, Project: from.Project, Name: name, ProposerID: sender, RequestKey: key,
+			ID: id, OwnerID: from.OwnerID, Project: from.Project, Name: name, ProposerID: sender, RequestKey: key, ProposedNs: now,
 		}); err != nil {
 			return err
 		}
@@ -101,6 +105,9 @@ func (r *Registry) GroupStart(ctx context.Context, sendKey, name, key string, pe
 			if _, err := q.JoinGroup(ctx, dbgen.JoinGroupParams{GroupID: id, AgentID: agent, Original: true}); err != nil {
 				return err
 			}
+		}
+		if _, err := runningRoom(ctx, q, "group", id); err != nil {
+			return err
 		}
 		return r.groupEvent(ctx, q, "group_proposed", name, sender)
 	})
