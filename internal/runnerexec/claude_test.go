@@ -147,6 +147,12 @@ func TestParseClaudeResult(t *testing.T) {
 		{"other tool", `"web_fetch_requests":0`, `"web_fetch_requests":0,"other":1`},
 		{"missing usage", `"web_fetch_requests":0`, `"other":0`},
 		{"subagent", `"spawned":0`, `"spawned":1`},
+		{"denied before spawn", `"spawned":0`, `"spawned":0,"requested":{"foreground":1},"refused":{"depth_limit":1}`},
+		{"request only", `"spawned":0`, `"spawned":0,"requested":{"background":1}`},
+		{"refusal only", `"spawned":0`, `"spawned":0,"refused":{"budget":1}`},
+		{"null requests", `"spawned":0`, `"spawned":0,"requested":null`},
+		{"null counter", `"spawned":0`, `"spawned":0,"requested":{"foreground":null}`},
+		{"malformed refusal", `"spawned":0`, `"spawned":0,"refused":{"depth_limit":"0"}`},
 		{"missing subagent", `"spawned":0`, ""},
 		{"structured output", "{", `{"structured_output":{},`},
 		{"null structured output", "{", `{"structured_output":null,`},
@@ -154,6 +160,11 @@ func TestParseClaudeResult(t *testing.T) {
 		{"queued turn", "{", `{"queued_turn_count":1,`},
 		{"second result", "{", `{"result_index":1,`},
 		{"model tool", "{", `{"modelUsage":{"test":{"webSearchRequests":1}},`},
+		{"null model usage", "{", `{"modelUsage":null,`},
+		{"null model", "{", `{"modelUsage":{"test":null},`},
+		{"null search", "{", `{"modelUsage":{"test":{"webSearchRequests":null}},`},
+		{"null fetch", "{", `{"modelUsage":{"test":{"webSearchRequests":0,"webFetchRequests":null}},`},
+		{"model fetch", "{", `{"modelUsage":{"test":{"webSearchRequests":0,"webFetchRequests":1}},`},
 		{"duplicate key", "{", `{"is_error":true,`},
 		{"trailing output", claudeSuccess, claudeSuccess + "\n{}"},
 		{"missing result", `,"result":` + text, ""},
@@ -174,8 +185,25 @@ func TestParseClaudeResult(t *testing.T) {
 	if got, err := parseClaudeResult([]byte(refusal)); err != nil || got != "" {
 		t.Fatal("explicit refusal lost")
 	}
-	metadata := `{"duration_ms":23,"ttft_ms":3,"uuid":"fixture","session_id":"test","modelUsage":{"test":{"webSearchRequests":0}},"queued_turn_count":0,"result_index":0,` + claudeSuccess[1:]
-	if got, err := parseClaudeResult([]byte(metadata)); err != nil || got != "네！" {
+}
+
+func TestClaudeNativeResult(t *testing.T) {
+	const response = `{
+		"type":"result","subtype":"success","is_error":false,"num_turns":1,
+		"stop_reason":"end_turn","permission_denials":[],"terminal_reason":"completed",
+		"api_error_status":null,"safety_stops":0,"queued_turn_count":0,"result_index":0,
+		"usage":{"input_tokens":32,"output_tokens":10,"iterations":[],
+			"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0}},
+		"modelUsage":{"test":{"inputTokens":32,"outputTokens":10,"webSearchRequests":0}},
+		"subagent_stats":{"spawned":0,"requested":{"background":0,"foreground":0,"unset":0},
+			"started_in_background":0,"max_depth":0,"spawned_by_subagents":0,"completed":0,"failed":0,
+			"killed":{"parent":0,"user":0,"system":0},"by_type":{},
+			"refused":{"depth_limit":0,"concurrency_limit":0,"budget":0}},
+		"duration_ms":23,"duration_api_ms":6,"ttft_ms":3,"total_cost_usd":0,
+		"uuid":"fixture","session_id":"test","fast_mode_state":"off",
+		"result":"{\"refused\":false,\"text\":\"Test draft\"}"
+	}`
+	if got, err := parseClaudeResult([]byte(response)); err != nil || got != "Test draft" {
 		t.Fatal("valid result with CLI metadata lost")
 	}
 }

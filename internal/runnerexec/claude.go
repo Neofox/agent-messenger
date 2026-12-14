@@ -87,30 +87,23 @@ func parseClaudeResult(data []byte) (string, error) {
 		Usage             struct {
 			Tools map[string]jsontext.Value `json:"server_tool_use"`
 		} `json:"usage"`
-		ModelUsage map[string]struct {
-			Search int `json:"webSearchRequests"`
-			Fetch  int `json:"webFetchRequests"`
-		} `json:"modelUsage"`
-		Subagents struct {
-			Spawned jsontext.Value `json:"spawned"`
-		} `json:"subagent_stats"`
-		Result   string                    `json:"result"`
-		Metadata map[string]jsontext.Value `json:",embed"`
+		ModelUsage jsontext.Value            `json:"modelUsage"`
+		Subagents  map[string]jsontext.Value `json:"subagent_stats"`
+		Result     string                    `json:"result"`
+		Metadata   map[string]jsontext.Value `json:",embed"`
 	}
 	if json.Unmarshal(data, &r) != nil || r.Type != "result" || r.Subtype != "success" ||
 		string(r.IsError) != "false" || r.NumTurns != 1 || r.StopReason != "end_turn" || r.TerminalReason != "completed" ||
 		r.PermissionDenials == nil || len(r.PermissionDenials) != 0 || string(r.SafetyStops) != "0" ||
-		string(r.APIErrorStatus) != "null" || string(r.Subagents.Spawned) != "0" {
+		string(r.APIErrorStatus) != "null" || !noSubagentActivity(r.Subagents) {
 		return "", errAdapter
 	}
 	tools := r.Usage.Tools
 	if len(tools) != 2 || string(tools["web_search_requests"]) != "0" || string(tools["web_fetch_requests"]) != "0" {
 		return "", errAdapter
 	}
-	for _, usage := range r.ModelUsage {
-		if usage.Search != 0 || usage.Fetch != 0 {
-			return "", errAdapter
-		}
+	if r.ModelUsage != nil && !noModelTools(r.ModelUsage) {
+		return "", errAdapter
 	}
 	// Allow timing and accounting metadata, never a second output channel
 	// such as structured_output, a tool result or a queued turn.
@@ -128,4 +121,48 @@ func parseClaudeResult(data []byte) (string, error) {
 		}
 	}
 	return ParseResult([]byte(r.Result))
+}
+
+// A refused request can leave spawned at zero. Check every reported counter,
+// including requests, refusals and kills grouped by kind.
+func noSubagentActivity(stats map[string]jsontext.Value) bool {
+	if string(stats["spawned"]) != "0" {
+		return false
+	}
+	for name, value := range stats {
+		switch name {
+		case "requested", "refused", "killed", "by_type":
+			var counts map[string]jsontext.Value
+			if json.Unmarshal(value, &counts) != nil || counts == nil {
+				return false
+			}
+			for _, count := range counts {
+				if string(count) != "0" {
+					return false
+				}
+			}
+		default:
+			if string(value) != "0" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func noModelTools(data jsontext.Value) bool {
+	var models map[string]struct {
+		Search jsontext.Value `json:"webSearchRequests"`
+		Fetch  jsontext.Value `json:"webFetchRequests"`
+	}
+	if json.Unmarshal(data, &models) != nil || models == nil {
+		return false
+	}
+	for _, usage := range models {
+		// Claude reports search counts per model but may omit fetch counts.
+		if string(usage.Search) != "0" || usage.Fetch != nil && string(usage.Fetch) != "0" {
+			return false
+		}
+	}
+	return true
 }
