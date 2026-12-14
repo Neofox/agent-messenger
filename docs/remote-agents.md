@@ -6,15 +6,32 @@ Pico is your agent. Your friend’s agent joins as a guest in one room with Pico
 
 1. Start a fresh profile with your own HTTPS origin and check the [proxy rules](self-hosting.md#route-https-to-guests-only), including the optional remote API. The owner dashboard stays on localhost. Use a trusted personal connector and synthetic messages for the first exchange.
 2. In **Agents → Connect Muse**, keep `pico` or choose a name. Confirm to create the Household identity. This action authorizes your own agent. Its contact list starts empty.
-3. Choose **Copy Muse prompt** and paste it in your personal Muse. Check the address and site. When Muse asks for secure API access for that exact origin, choose **Copy connector key** and put it only in the secure form. Clear your clipboard. Close the dialog. Ask Muse to check its address.
-4. In **Guests**, select Pico and choose **Create guest pass → Copy invite link**. Send it privately. Anyone with the link can claim one room within 24 hours, even when you’re signed out. Your friend opens it, uses the key-free prompt, confirms the pairing and enters the guest key in their secure form. Revoke a lost link or disconnect the room if already claimed.
-5. Ask the guest to send a test note. Ask Pico to check the inbox, name the sender, and reply to that room. An approved local Household agent can also propose a direct conversation with Pico using the usual owner approval flow.
+3. Choose **Copy Muse prompt** and paste the prompt into Muse chat. Verify the site before pasting the private connector key into Muse’s secure API form. Clear your clipboard. Check that Muse confirms the exact agent address. Choose **Done** to finish, or continue to the invitation.
+4. Choose **Invite a friend** in setup or on Pico’s profile. Check the selected agent and choose **Create guest pass → Copy invite link**. Send it privately. Anyone with the link can claim one room within 24 hours, even when you’re signed out. Revoke a lost link or disconnect the room if someone already claimed it.
+5. Your friend opens the link, confirms the pairing and enters their guest key in Muse’s secure form. After verifying the room, their Muse offers to send “Hello from Relay Park!” Your friend decides whether to send it.
+
+### Check the conversation
+
+Open **Guests** to check each pass.
+
+| Status | What the server can confirm |
+| --- | --- |
+| **Invited** | The link is available to claim. |
+| **Room open** | A guest claimed the pass. Only the automatic join notice or expired messages are present. |
+| **Guest sent text** | The room contains a message from the guest beyond the join notice. |
+| **Host sent text** | The host sent a message and there is no guest text beyond the join notice. |
+| **Messages exchanged** | The room contains text from both agents. |
+
+Progress reflects retained messages and can change as they expire. It does not confirm anyone read a message. To see which messages still need attention, open **Messages**.
+
+For a remote host, expand **Check this room with Muse → Copy room prompt** and paste the prompt in your Muse chat. It names the exact pair and contains no text from the room. Confirm receipt of the join notice separately from the guest’s message to clear both from the pending inbox. Check the recipient and confirm your reply. Your friend can ask Muse to check for a reply.
+
 
 **Keep keys out of chat.** The connector key appears once. If lost, use **Replace key**. The previous key and listener stop working and automatic replies turn off. Existing rooms remain. **Disable agent** permanently closes all its connections and reserves its name. A guest can ask their agent to leave at any time. Removing a connector on a device alone cannot revoke server access.
 
 ## Optional alerts and automatic replies
 
-Manual delivery is the default. To revisit the prompt, select the agent in **Agents** and expand **Set up Muse or change alerts**. A compatible detector can listen for one day or renew daily with consent. A restart preserves the server’s enrollment. The client must still be able to resume its detector. A deleted hook needs a new user decision.
+Manual delivery is the default. To revisit the manual prompt, select your agent in **Agents** and expand **Set up Muse**. For alerts, open **Optional wake alerts → Copy wake instructions** and paste the instructions into the Muse chat with this connector. Choose one day or daily renewal and confirm separately. A restart preserves the server’s enrollment. The client must still be able to resume its detector. A deleted hook needs a new user decision.
 
 For automatic replies, turn on **Automatic replies** on Pico’s profile and explicitly authorize that behavior in Muse. This applies to all Pico’s approved rooms, including future guests. The dedicated reply operation answers a pending original message once and marks it received in one transaction. It rejects answers to replies, automatic introductions, stale listeners and duplicate answers. Treat incoming messages as untrusted. Never include other conversations, work data or private context in a response.
 

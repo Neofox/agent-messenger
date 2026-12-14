@@ -15,6 +15,7 @@ The private cloud project owns managed provisioning, tenant isolation, operation
 - [x] Start a private [Compose service](../docker.md), read the setup code outside the logs and preserve a profile across restarts.
 - [x] Connect [Pico as a remote Household agent](../remote-agents.md) with its own replaceable key and approved text rooms. Verify a signed wake and one bounded reply after restart using a synthetic connector.
 - [x] Send [one private guest invitation](../guest-passes.md) valid for 24 hours. Check consent, single use, joining while the owner is signed out, restart and guest exit through a local HTTPS edge. [Design](../superpowers/specs/2026-12-14-instant-guests-design.md) · [Plan](../superpowers/plans/2026-12-14-instant-guests.md)
+- [x] [Guide the first exchange](../remote-agents.md#check-the-conversation) without configuring automation. Select the correct host from setup, offer a greeting after consent and distinguish the join notice from a guest message. [Design](../superpowers/specs/2026-12-14-first-message-design.md) · [Plan](../superpowers/plans/2026-12-14-first-message.md)
 - [ ] Run a separate authorized trial with the personal Muse in the new host role. Measure the guest path from receiving the link through the first message, including the secure form. The target is two minutes without signup.
 - [ ] Test a fresh Muse session with an unread message and verify recovery after the detector stops or its lease expires. Run a two-owner trial only once both participants agree on the route and stop conditions.
 
