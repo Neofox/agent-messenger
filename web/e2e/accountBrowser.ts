@@ -14,7 +14,7 @@ import { chromium, expect, type Page } from "@playwright/test";
 const [, , binary, scenario, agent] = process.argv;
 const dir = mkdtempSync(join(tmpdir(), "owner-browser-"));
 const profiles = mkdtempSync(join(tmpdir(), "terminal-browser-"));
-const proxy = scenario === "https" ? await guestProxy(profiles) : undefined;
+const proxy = scenario === "https" || scenario === "remote" ? await guestProxy(profiles) : undefined;
 const browser = await chromium.launch({
   executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, args: proxy?.browserArgs,
 });
@@ -1536,6 +1536,108 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   expect(run(["threads"])).toEqual({ items: [] });
 }
 
+async function remoteFlow(setup: string) {
+  if (!proxy) throw new Error("missing proxy");
+  const edge = proxy;
+  stage = "remote setup";
+  const { page } = await device(true);
+  const dialog = page.getByRole("dialog");
+  expect(await begin(page, "alex", setup)).toBe(200);
+  await register(page);
+  await button(page, "Connect Muse").press("Enter");
+  await expect(dialog.getByLabel("Agent name", { exact: false })).toHaveValue("pico");
+  await dialog.getByRole("button", { name: "Connect Muse" }).press("Enter");
+  const field = dialog.getByLabel("Private connector key");
+  await expect(field).toBeVisible();
+  await expect(field).toHaveAttribute("type", "password");
+  const key = await field.inputValue();
+  expect(key).toMatch(/^[a-zA-Z0-9_-]{43}$/);
+  const prompt = await dialog.getByLabel("Muse setup prompt").inputValue();
+  expect(prompt).toContain(edge.origin + "/api/remote/");
+  expect(prompt).not.toContain(key);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  await button(page, "Copy Muse prompt").press("Enter");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
+  await button(page, "Copy connector key").press("Enter");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(key);
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await accessibleLayout(page);
+  await button(page, "Done").press("Enter");
+  await expect(field).toHaveCount(0);
+  await expect(page.locator("#profile-name")).toBeFocused();
+  await expect(page.getByText(/Invitation expired/)).toHaveCount(0);
+  await expect(page.getByText("Terminal client · Comparison code")).toHaveCount(0);
+  await accessibleLayout(page);
+  const auto = page.getByRole("switch", { name: "Automatic replies" });
+  await expect(auto).not.toBeChecked();
+  await auto.click();
+  await button(page, "Allow automatic replies").click();
+  await expect(auto).toBeChecked();
+
+  async function post(api: "remote" | "guest", route: string, bearer: string, body = {}, status = 200) {
+    const req = edge.post(route, bearer, api);
+    const response = once(req, "response");
+    req.end(JSON.stringify(body));
+    const [res] = await response;
+    let data = "";
+    for await (const chunk of res) data += chunk;
+    if (res.statusCode !== status) stage = api + " " + route + " " + res.statusCode;
+    expect(res.statusCode).toBe(status);
+    return status === 200 && JSON.parse(data);
+  }
+  stage = "remote guest pass";
+  const remote = (route: string, body = {}) => post("remote", route, key, body);
+  expect(await remote("status")).toMatchObject({ address: "@alex/pico", autoReply: true, threads: [] });
+  await page.getByRole("article").getByRole("button", { name: "Guests" }).click();
+  await button(page, "Create guest pass").press("Enter");
+  const url = new URL(await dialog.getByLabel("Private invite link").inputValue());
+  await button(page, "Done").click();
+  const friend = await browser.newPage();
+  await friend.goto(url.href);
+  await expect(friend).toHaveURL(edge.origin + "/guest");
+  await friend.getByRole("checkbox").check();
+  await button(friend, "Get guest key").click();
+  await expect(friend.getByLabel("Private guest key")).toBeVisible();
+  const guest = await friend.getByLabel("Private guest key").inputValue();
+  const waiting = await post("guest", "status", guest);
+  await refreshData(page);
+  await button(page, "Review guest").click();
+  await expect(dialog.locator("code")).toHaveText(waiting.code);
+  await dialog.getByRole("checkbox").check();
+  await button(page, "Approve guest").click();
+  await expect(button(page, "Disconnect guest")).toBeVisible();
+
+  stage = "remote listener";
+  const lease = await remote("listen", { consent: true, autoReconnect: true });
+  const { publicKey } = lease;
+  for (const item of (await remote("inbox")).items) await remote("ack", { threadId: item.threadId, id: item.id });
+  const { id } = await post("guest", "send", guest, { key: "first", body: "Hello Pico" });
+  await restart();
+  expect(await remote("listener")).toEqual(lease);
+  await expect.poll(async () => {
+    const req = edge.wake();
+    const response = once(req, "response");
+    req.end();
+    const [res] = await response;
+    let body = "";
+    for await (const chunk of res) body += chunk;
+    const proof = spawnSync(process.execPath, ["../scripts/guest-wake.mjs"], {
+      input: JSON.stringify({ ...lease, board: JSON.parse(body), state: {} }), encoding: "utf8",
+    });
+    return JSON.parse(proof.stdout).decision;
+  }, { timeout: 12_000 }).toBe("wake");
+  stage = "remote exchange";
+  const { items } = await remote("check", { publicKey });
+  expect(items).toMatchObject([{ id, body: "Hello Pico", from: waiting.address }]);
+  await remote("reply", { publicKey, id, threadId: items[0].threadId, body: "Hello friend" });
+  expect((await post("guest", "inbox", guest)).items).toMatchObject([{ replyTo: id, body: "Hello friend" }]);
+  await post("guest", "leave", guest);
+  expect((await remote("status")).threads).toEqual([]);
+  await remote("unlisten", { publicKey });
+  await post("remote", "check", key, { publicKey }, 403);
+  await friend.close();
+}
+
 async function cleanup() {
   try {
     await stop();
@@ -1559,6 +1661,7 @@ try {
   if (scenario === "restart") await restartFlow(codes);
   else if (scenario === "passkeys") await passkeysFlow(codes.solo!);
   else if (scenario === "recovery") await recoveryFlow(codes.alex);
+  else if (scenario === "remote") await remoteFlow(codes.alex);
   else if (scenario === "guests" || proxy) await guestFlow(codes.alex);
   else if (scenario === "clients") await clientsFlow(codes.alex);
   else if (scenario === "groups") await groupsFlow(codes.alex);

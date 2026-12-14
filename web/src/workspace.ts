@@ -43,6 +43,11 @@ export function currentHandoff(value: Handoff, before?: Snapshot, next?: Snapsho
     return !agent && !changes.some(event => (event.kind === "invited" || event.kind === "claimed") &&
       "@" + next.owner + "/" + event.name === value.address);
   }
+  if (value.kind !== "rotate") {
+    return agent?.status === "active" && !!agent.remote && next.guestOrigin === before.guestOrigin &&
+      before.agents.some(a => a.id === agent.id && a.remote) &&
+      !changes.some(event => event.agentId === agent.id && event.kind === "remote_rotated");
+  }
   return agent?.status === "active" && agent[value.scope] &&
     before.agents.some(a => a.address === value.address && a.id === agent.id) &&
     !changes.some(event => event.agentId === agent.id && (event.kind === "disabled" ||
@@ -395,14 +400,17 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
           setRequestKind("rejected");
         }
         const deniedGuest = failure === 403 && ["guestPass", "approveGuest", "revokeGuest"].includes(action.kind);
-        if (binding && failure !== 409 && !deniedGuest) throw failure;
+        const deniedRemote = failure === 403 && ["createRemote", "rotateRemote", "enableRemoteReplies", "disableRemoteReplies"].includes(action.kind);
+        if (binding && failure !== 409 && !deniedGuest && !deniedRemote) throw failure;
         // A failed command can still have committed. Never repeat the POST.
         next = (await request(target, undefined, binding?.sessionId)).snapshot;
         if (stale()) return;
         const destination = checkMessages(action.kind)
           ? "Messages"
           : "the latest activity";
-        if (origin === view) setError(deniedGuest
+        if (origin === view) setError(deniedRemote
+          ? "Couldn’t change this connection. Check the agent name, Household access and delivery stops."
+          : deniedGuest
           ? "Guest access could not be changed. Check the pass expiry, the agent’s permissions and any stops in Safety."
           : failure === 409
           ? "Another tab changed this account. Review the latest details before deciding again."
@@ -475,6 +483,12 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
   function submit(before: Snapshot, action: Action, reveal?: (value: Handoff) => void) {
     // Bind the decision to the exact snapshot shown at confirmation time.
     if (!before || before !== snapshot()) return;
+    if (action.kind === "createRemote" && (!binding || !before.guestOrigin || inviteError(action.name, before.agents))) return;
+    if (action.kind === "rotateRemote" || action.kind === "enableRemoteReplies" || action.kind === "disableRemoteReplies") {
+      const target = before.agents.find(agent => agent.id === action.agentId);
+      if (!binding || !before.guestOrigin || !target?.remote || target.status !== "active" ||
+          (action.kind !== "rotateRemote" && !!target.autoReply !== (action.kind === "disableRemoteReplies"))) return;
+    }
     if (action.kind === "guestPass") {
       const host = before.agents.find(agent => agent.id === action.agentId);
       if (!binding || !host || host.status !== "active" || host.project !== "household" ||

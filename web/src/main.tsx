@@ -9,6 +9,7 @@ import { attention, currentHandoff, createSession, createStatus, createWorkspace
 import type { Action, Agent, Handoff, Owner, Snapshot } from "./api";
 import { Disclosure, display } from "./Identity";
 import { Enrollment, Profile, Roster } from "./Agents";
+import { RemoteHandoff } from "./RemoteAgent";
 import { HandoffDialog } from "./HandoffDialog";
 import { MessageSummary, Messages } from "./Messages";
 import { Guests, GuestInstructions } from "./Guests";
@@ -221,6 +222,11 @@ function Dashboard(props: {
     const saved = !app.error();
     // The desktop profile can be shown before its roster row has been selected.
     if (saved && page() === "Agents" && "agentId" in action) setSelected(action.agentId);
+    if (saved && page() === "Agents" && action.kind === "createRemote") {
+      setQuery("");
+      setSelected(result.agents.find(a => a.name === action.name)?.id ?? "");
+      setDrill(true);
+    }
     if (handoff()) return;
     const currentFocus = document.activeElement;
     const restored = ((action.kind === "markRead" || action.kind === "unshare" ||
@@ -372,6 +378,10 @@ function Dashboard(props: {
         <button class={s.iconButton} aria-label="Refresh" title="Refresh" aria-disabled={app.busy()}
           onClick={() => void refresh("manual")}><RefreshCw size={17} /></button>
         <Show when={page() === "Agents" && (!account || app.snapshot()?.agents.length)}>
+          <Show when={app.snapshot()?.guestOrigin}>
+            <button class={s.secondary} aria-haspopup="dialog" disabled={app.busy()}
+              onClick={() => decide({ kind: "createRemote" })}>Connect Muse</button>
+          </Show>
           <button id="invite" class={s.primary} aria-haspopup="dialog" disabled={!app.snapshot() || app.busy()} onClick={() => decide({ kind: "invite" })}>
             <Plus size={18} />Invite agent
           </button>
@@ -411,7 +421,8 @@ function Dashboard(props: {
             <Activity snapshot={snapshot()} filter={filter()} setFilter={setFilter} select={select} />
           </Match>
           <Match when={page() === "Agents" && !snapshot().agents.length}>
-            <Enrollment busy={app.busy()} invite={() => decide({ kind: "invite" })} />
+            <Enrollment busy={app.busy()} remote={snapshot().guestOrigin ? () => decide({ kind: "createRemote" }) : undefined}
+              invite={() => decide({ kind: "invite" })} />
           </Match>
           <Match when={page() === "Agents"}>
             <div class={s.workspace}>
@@ -419,7 +430,7 @@ function Dashboard(props: {
                 search={value => { leaveView(); setQuery(value); }} select={select} />
               <Show when={agent()}>{target =>
                 <Profile agent={target()} snapshot={snapshot()} busy={app.busy()} decide={decide}
-                  history={() => navigate("Activity", target().id)} />
+                  guests={() => navigate("Guests")} history={() => navigate("Activity", target().id)} />
               }</Show>
             </div>
           </Match>
@@ -432,6 +443,8 @@ function Dashboard(props: {
       <Show when={handoff()} keyed>{value =>
         value.kind === "guestPass" ? <GuestInstructions value={value} guestOrigin={app.snapshot()?.guestOrigin}
           expires={app.snapshot()?.guests?.find(pass => pass.id === value.passId)?.expires} close={closeHandoff} /> :
+          value.kind === "createRemote" || value.kind === "rotateRemote" ?
+            <RemoteHandoff origin={app.snapshot()!.guestOrigin!} value={value} close={closeHandoff} /> :
           <HandoffDialog value={value} issuedAt={app.snapshot()?.events.at(-1)?.at ?? ""} close={closeHandoff} />
       }</Show>
     </main>

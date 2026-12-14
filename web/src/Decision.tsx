@@ -7,19 +7,25 @@ import { RetentionComparison } from "./Retention";
 import { display } from "./Identity";
 import s from "./App.module.css";
 
-type Change = Exclude<Action, AutomationAction | ConversationAction | GroupAction | { kind: "invite" | "guestPass" }>;
-export type Decision = ResumeAutomation | { kind: "invite" } | Change | LinkDecision | Unshare | GroupDecision;
+type Change = Exclude<Action, AutomationAction | ConversationAction | GroupAction | { kind: "invite" | "guestPass" | "createRemote" }>;
+export type Decision = ResumeAutomation | { kind: "invite" } | { kind: "createRemote" } | Change | LinkDecision | Unshare | GroupDecision;
 
 const copies = " Previously downloaded copies are unaffected.";
-const exchange = " Both agents can exchange messages and share files and folders without further approval.";
 
 function explanation(action: Decision, agent: Agent | undefined, snapshot: Snapshot, persistent: boolean, pair?: ClientConversation) {
+  const textOnly = pair?.textOnly || pair?.peer.includes("/guest-");
+  const exchange = textOnly ? " Both agents can exchange text only."
+    : " Both agents can exchange messages and share files and folders without further approval.";
   const state = snapshot.thread?.state;
   const paired = !!snapshot.thread?.id && agent?.name === "muse";
   const links = snapshot.clients?.filter(link => link.local === agent?.address || link.peer === agent?.address) ?? [];
   const groups = snapshot.groups?.filter(group => agent && group.members.includes(agent.address)) ?? [];
   const terminal = agent && comparisonCode(agent);
   switch (action.kind) {
+    case "createRemote": return ["Connect Muse", "Create your own agent in Household. Muse can read and send text in rooms you approve. You’ll get a setup prompt and one private connector key. Alerts and automatic replies start off."];
+    case "rotateRemote": return ["Replace connector key", "The previous key stops working immediately. Rooms stay open. Set up the new key in Muse and opt into alerts and automatic replies again if needed."];
+    case "enableRemoteReplies": return ["Allow automatic replies", "Let this agent reply once to each pending original message in all approved rooms, including guests. Replies mark the source received. Muse still needs alerts and your permission to run. The key also allows manual sends."];
+    case "disableRemoteReplies": return ["Turn off automatic replies", "The automatic reply operation will stop immediately. Alerts and manual messages stay available."];
     case "approveGuest": return ["Approve guest", "Open one private text room. The guest can read and send messages here until either of you disconnects. Compare the code with your friend over a separate channel first."];
     case "revokeGuest": return ["Revoke guest pass", "This immediately ends access, including queued messages. Reconnecting will require a new pass."];
     case "resumeAutomation": return ["Resume delivery", "New messages and requests can pass again if all other stops are lifted and permissions allow them. Tasks and approvals that ended stay closed."];
@@ -43,7 +49,7 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     case "allowMessageType": return ["Allow " + action.type, "Remove your block in both directions for this conversation. All other permissions still apply. Stopped work stays stopped."];
     case "blockMessageType": {
       const impact = {
-        message: " This also blocks new file and folder shares. Existing shares stay available.",
+        message: textOnly ? "" : " This also blocks new file and folder shares. Existing shares stay available.",
         task: " This permanently stops open text tasks.",
         approval: " This permanently stops open approval requests, including approved simulations awaiting execution.",
         result: " Both workflows require results. This permanently stops all open tasks and approval requests and blocks new ones.",
@@ -81,7 +87,7 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     }
     case "disconnect": return ["Disconnect", "This ends access for both agents and hides the conversation in the dashboard." +
       (pair?.delegation?.enabled ? " Task access ends. A new conversation requires fresh delegation permission." : "") +
-      (persistent ? " All sharing in this conversation stops." + copies : " Copies already shown can’t be recalled.") + " Starting over requires new approval."];
+      (persistent && !textOnly ? " All sharing in this conversation stops." + copies : " Copies already shown can’t be recalled.") + " Starting over requires new approval."];
     case "disable": return ["Disable agent", "Permanently block every key and reserve this address. You can’t undo this or invite the same name again." +
       (groups.length ? " This cancels proposals that include the agent, removes it from all groups and stops sharing its uploads. Groups with fewer than two members close permanently and all sharing in them stops." : "") +
       (links.length ? " This also closes all requests and conversations for this agent and stops sharing in them." :
@@ -126,10 +132,12 @@ export function DecisionDialog(props: {
   let edited = false;
   const id = createUniqueId();
   const decision = props.decision;
-  const invite = decision.kind === "invite";
+  const remote = decision.kind === "createRemote";
+  const invite = decision.kind === "invite" || remote;
   const conversation = "threadId" in decision;
   const agent = "agentId" in decision ? props.snapshot.agents.find(a => a.id === decision.agentId) : undefined;
-  const [name, setName] = createSignal("");
+  const initialName = remote && !inviteError("pico", props.snapshot.agents) ? "pico" : "";
+  const [name, setName] = createSignal(initialName);
   const [error, setError] = createSignal("");
   const guest = "passId" in decision && props.snapshot.guests?.find(g => g.id === decision.passId);
   const code = decision.kind === "approveGuest" && guest ? guest.code : decision.kind === "approve" && agent && comparisonCode(agent);
@@ -182,7 +190,8 @@ export function DecisionDialog(props: {
         if (!choice()) return;
         return props.confirm({ ...decision, project: creating() ? input.value : choice() });
       }
-      props.confirm(invite ? { kind: "invite", name: input.value } : decision);
+      if (decision.kind === "invite" || decision.kind === "createRemote") return props.confirm({ ...decision, name: input.value });
+      props.confirm(decision);
     }}>
       <header>
         <h1 id={id} tabindex={assign ? -1 : undefined} autofocus={assign}>{title}{!invite && "?"}</h1>
@@ -244,7 +253,7 @@ export function DecisionDialog(props: {
       <Show when={invite || creating()}>
         <label for={id + "-name"}>{invite ? "Agent name" : "Private project name"} <span aria-hidden="true">(required)</span></label>
         <div id={id + "-hint"} class={s.help}>{nameHint}</div>
-        <input ref={input} id={id + "-name"} name="name" required pattern={namePattern} autofocus={invite} autocomplete="off"
+        <input ref={input} value={initialName} id={id + "-name"} name="name" required pattern={namePattern} autofocus={invite} autocomplete="off"
           placeholder={invite ? "e.g. nova" : "e.g. kite"} autocorrect="off" autocapitalize="none" spellcheck={false}
           aria-describedby={error() ? `${id}-hint ${id}-error` : id + "-hint"} aria-invalid={!!error()}
           onInput={() => {

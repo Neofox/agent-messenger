@@ -8,6 +8,8 @@ export type Agent = {
   address: string;
   project?: string;
   projectPaused?: boolean;
+  remote?: true;
+  autoReply?: true;
   status: "pending" | "active" | "disabled";
 } & Record<Scope, boolean>;
 
@@ -15,6 +17,7 @@ export interface AuditEvent {
   sequence: number;
   at: string;
   kind: "guest_invited" | "guest_claimed" | "guest_approved" | "guest_left" | "guest_revoked" | "guest_transfer" | "guest_transferred"
+    | "remote_created" | "remote_rotated" | "remote_replies_enabled" | "remote_replies_disabled"
     | "owner_created" | "invited" | "claimed" | "approved" | "disabled" | "rotated" | "revoked"
     | "automation_stopped" | "automation_resumed" | "automation_limits_changed" | "simulation_executed"
     | "project_paused" | "project_resumed" | "retention_changed" | "content_expired"
@@ -35,7 +38,7 @@ const allTypes = [...textTypes, "task", "approval", "result"] as const;
 export type MessageType = typeof allTypes[number];
 
 export function messageTypes(link: ClientConversation): readonly MessageType[] {
-  if (link.peer.includes("/guest-")) return ["message"];
+  if (link.textOnly || link.peer.includes("/guest-")) return ["message"];
   return link.delegation ? allTypes : textTypes;
 }
 
@@ -60,6 +63,7 @@ export interface Thread {
 }
 
 export interface ClientConversation {
+  textOnly?: true;
   local: string;
   peer: string;
   thread: Thread;
@@ -107,6 +111,7 @@ export type GuestPass = {
 };
 
 export type Handoff = { address: string; secret: string } & (
+  | { kind: "createRemote" | "rotateRemote"; scope: "" }
   | { kind: "guestPass"; passId: string; scope: "" }
   | { kind: "invite"; scope: "" }
   | { kind: "rotate"; scope: Scope }
@@ -170,6 +175,8 @@ export type Action =
   | SetRetention
   | GroupAction
   | ConversationAction
+  | { kind: "createRemote"; name: string }
+  | { kind: "rotateRemote" | "enableRemoteReplies" | "disableRemoteReplies"; agentId: string }
   | { kind: "guestPass"; agentId: string }
   | { kind: "approveGuest" | "revokeGuest"; passId: string }
   | { kind: "invite"; name: string }
@@ -400,6 +407,9 @@ function validConversations(snapshot: Snapshot, persistent: boolean) {
     const active = agent.status === "active";
     if (typeof agent.project !== "string" || typeof agent.projectPaused !== "boolean" ||
         (active && !validName.test(agent.project))) return false;
+    if (agent.remote !== undefined && (agent.remote !== true || !snapshot.guestOrigin ||
+        agent.name.startsWith("guest-") || agent.status === "pending" || active && agent.project !== "household")) return false;
+    if (agent.autoReply !== undefined && (agent.autoReply !== true || !agent.remote || !active)) return false;
     agentIds.add(agent.id);
     projects.set(agent.address, active && !agent.projectPaused ? agent.project : undefined);
   }
@@ -435,12 +445,14 @@ export async function request(owner: Owner, action?: Action & { version: number 
   }
 
   // Only a matching persistent action can deliver a secret, never a read.
-  const rotated = (action?.kind === "rotate" || action?.kind === "guestPass") && snapshot.agents.find(a => a.id === action.agentId);
-  const address = sessionId && (action?.kind === "invite" ? "@" + owner + "/" + action.name :
+  const rotated = (action?.kind === "rotate" || action?.kind === "rotateRemote" || action?.kind === "guestPass") && snapshot.agents.find(a => a.id === action.agentId);
+  const address = sessionId && (action?.kind === "invite" || action?.kind === "createRemote" ? "@" + owner + "/" + action.name :
     rotated && comparisonCode(rotated) && rotated.address);
   if (address || handoff) {
     if (!address || !new RegExp("^@" + owner + "/" + namePattern + "$").test(address) ||
         handoff?.kind !== action?.kind || handoff?.address !== address ||
+        ((handoff.kind === "createRemote" || handoff.kind === "rotateRemote") && !snapshot.agents.some(a =>
+          a.remote && a.status === "active" && a.address === address)) ||
         (handoff.kind === "guestPass" && !snapshot.guests?.some(pass =>
           pass.id === handoff.passId && pass.state === "issued" && pass.host === address)) ||
         handoff.scope !== (action?.kind === "rotate" ? action.scope : "") ||

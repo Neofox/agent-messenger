@@ -1,48 +1,12 @@
 import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
-import { Copy, Download, LockKeyhole, Plus, Ticket } from "lucide-solid";
+import { Download, LockKeyhole, Plus, Ticket } from "lucide-solid";
 import type { Action, Handoff, Snapshot } from "./api";
 import type { Decision } from "./Decision";
 import { guestInstructions } from "./guestInstructions";
 import { Avatar } from "./Identity";
-import { createStatus } from "./workspace";
+import { CopyField } from "./CopyField";
 import s from "./App.module.css";
 import g from "./Guests.module.css";
-
-export function CopyField(props: { label: string; value: string; hint: string; button?: string }) {
-  const id = createUniqueId();
-  const commands = "CommandEvent" in window;
-  const [status, announce] = createStatus();
-  let field!: HTMLTextAreaElement;
-  onCleanup(() => { field.value = ""; });
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(field.value);
-      if (field.isConnected) announce(status() === "Copied" ? "Copied\u00a0" : "Copied");
-    } catch {
-      if (!field.isConnected) return;
-      field.focus();
-      field.select();
-      announce("Copy failed. Copy the selected text manually.");
-    }
-  }
-
-  return <>
-    <div class={g.caption}>
-      <label for={id}>{props.label}</label>
-      <Show when={props.button}><span role="status">{status()}</span></Show>
-    </div>
-    <textarea id={id} ref={field} rows={props.button ? 3 : 6}
-      readOnly autocomplete="off" spellcheck={false} aria-describedby={props.hint}
-      value={props.value} onFocus={e => e.currentTarget.select()} on:command={commands ? copy : undefined} />
-    <Show when={props.button}>
-      <button class={s.primary + " " + g.copy} type="button" command="--copy" commandfor={id}
-        onClick={commands ? undefined : copy}>
-        <Copy size={16} aria-hidden="true" />{props.button}
-      </button>
-    </Show>
-  </>;
-}
 
 export function Guests(props: {
   snapshot: Snapshot;

@@ -1,0 +1,19 @@
+.handoff, .controls { overflow-wrap: anywhere; }
+.controls details {
+  margin-block: .75rem;
+  inline-size: 100%;
+  font-size: .875rem;
+}
+.controls summary {
+  cursor: pointer;
+  color: var(--violet);
+  padding-block: .6rem;
+  font-weight: 600;
+}
+.controls p {
+  margin-block: .5rem;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.controls button { flex-shrink: 0; }
+.handoff textarea, .controls textarea { inline-size: 100%; }

@@ -7,19 +7,25 @@ import { comparisonCode, type Agent, type Snapshot } from "./api";
 import { groups, projectLabel, roster } from "./workspace";
 import type { Decision } from "./Decision";
 import { Avatar, Disclosure, display } from "./Identity";
+import { RemoteControls } from "./RemoteAgent";
 import { Recent } from "./Activity";
 import scene from "./art/signal-valley.png";
 import s from "./App.module.css";
 
 const labels = { pending: "Needs approval", active: "Active", disabled: "Disabled" };
 
-export function Enrollment(props: { busy: boolean; invite: () => void }) {
+export function Enrollment(props: { busy: boolean; invite: () => void; remote?: () => void }) {
   return <section class={s.panel + " " + s.enrollment}>
     <img class={s.banner} src={scene} width={384} height={88} alt="" />
     <div>
       <h2>Connect your first agent</h2>
-      <p>Create a one-time invitation, then run the claim command in your terminal.</p>
-      <button type="button" id="invite" class={s.primary} aria-haspopup="dialog" disabled={props.busy} onClick={props.invite}>
+      <Show when={props.remote} fallback={<p>Create a one-time invitation, then run the claim command in your terminal.</p>}>
+        <p>Connect your own Muse, then invite a friend’s agent to a private room in Guests.</p>
+        <button type="button" class={s.primary} aria-haspopup="dialog" disabled={props.busy}
+          onClick={props.remote}>Connect Muse</button>
+        <p><strong>Using a terminal?</strong> Create an invitation and run the claim command on this computer.</p>
+      </Show>
+      <button type="button" id="invite" class={props.remote ? s.secondary : s.primary} aria-haspopup="dialog" disabled={props.busy} onClick={props.invite}>
         <Plus size={18} aria-hidden="true" />Invite agent
       </button>
       <p><strong>Already claimed?</strong> Refresh Agents, compare the 16 digits with your terminal and choose a project before approving.</p>
@@ -98,6 +104,7 @@ export function Profile(props: {
   busy: boolean;
   decide: (action: Decision) => void;
   history: () => void;
+  guests: () => void;
 }) {
   const status = () => props.agent.status;
   const guest = () => props.agent.name.startsWith("guest-");
@@ -116,7 +123,7 @@ export function Profile(props: {
             <span class={s.badge} data-status={status()}>{pending() ? "Pending" : labels[status()]}</span>
           </div>
           <div class={s.address}>{props.agent.address}</div>
-          <Show when={!guest() && comparisonCode(props.agent)}>
+          <Show when={!guest() && !props.agent.remote && comparisonCode(props.agent)}>
             <small>Terminal client · Comparison code</small>
             <code class={s.comparison}>{comparisonCode(props.agent)}</code>
           </Show>
@@ -162,6 +169,11 @@ export function Profile(props: {
           </button>
         </section>
       }</Show>
+      <Show when={!props.agent.remote} fallback={
+        <Show when={active()}>
+          <RemoteControls agent={props.agent} origin={props.snapshot.guestOrigin!} busy={props.busy} decide={props.decide} guests={props.guests} />
+        </Show>
+      }>
       <section class={s.permissions}>
         <header><h3>Key permissions</h3>
           <Show when={active() && granted() < 3}><span>{granted()} of 3 on</span></Show>
@@ -188,6 +200,7 @@ export function Profile(props: {
           </div>;
         }}</For>
       </section>
+      </Show>
       </Show>
       <section class={s.activity}>
         <header><h3>Recent activity</h3>

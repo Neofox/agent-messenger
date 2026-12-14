@@ -55,10 +55,10 @@ export async function guestProxy(dir: string) {
         path: "/guest/wake", headers: { Host: host + ":" + port },
       });
     },
-    post(route: string, key: string) {
+    post(route: string, key: string, api: "guest" | "remote" = "guest") {
       return httpsRequest({
         host: "127.0.0.1", servername: host, port, ca: cert, method: "POST",
-        path: "/api/guest/" + route, headers: { Host: host + ":" + port,
+        path: "/api/" + api + "/" + route, headers: { Host: host + ":" + port,
           "X-Agent-Client": "1", Authorization: "Bearer " + key, "Content-Type": "application/json" },
       });
     },

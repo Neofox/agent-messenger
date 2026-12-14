@@ -42,7 +42,7 @@ export function MessageSummary(props: { counts: ReturnType<typeof attention>; sn
     <div>
       <dt>Unread by agents <strong>{props.counts.agents}</strong></dt>
       <dd>{props.snapshot.thread ? "No terminal clients active. Simulated Muses don’t count." :
-        props.groups ? "One delivery per recipient" : "Your terminal clients only"}</dd>
+        props.groups ? "One delivery per recipient" : "Your agents only"}</dd>
     </div>
   </dl>;
 }
@@ -116,15 +116,20 @@ export function Messages(props: Props) {
 }
 
 function EmptyConversations(props: Pick<Props, "snapshot" | "showAgents">) {
+  const hasRemote = () => props.snapshot.agents.some(agent => agent.remote && agent.status === "active" && !agent.projectPaused);
   return <section class={s.panel + " " + m.empty} aria-labelledby="conversation-title">
     <img class={s.banner} src={scene} width={384} height={88} alt="" />
     <div>
       <h2 id="conversation-title" tabIndex={-1}>No conversations yet</h2>
-      <Show when={props.snapshot.agents.some(agent => agent.status === "active" && agent.send && !agent.projectPaused)} fallback={<>
+      <Show when={hasRemote()}>
+        <p>Invite a friend in Guests to open a text room with your Muse. You can also review requests from Household agents here.</p>
+      </Show>
+      <Show when={props.snapshot.agents.some(agent => !agent.remote && agent.status === "active" && agent.send && !agent.projectPaused)}
+        fallback={!hasRemote() && <>
         <p>To request contact, an approved terminal needs an active project and a working send key. Check these in Agents, then review requests here.</p>
         <button type="button" class={s.primary} onClick={props.showAgents}>Go to Agents</button>
       </>}>
-        <p>Use the exact address of another approved terminal in the same project. Only Household allows contact across owners.</p>
+        <p>Use the exact address of another approved agent in the same project. Only Household allows contact across owners.</p>
         <code><Terminal size={17} aria-hidden="true" /><span>go run ./cmd/agent -profile FILE -port {location.port || "7373"} start RECIPIENT RETRY_KEY</span></code>
         <p>Use the sender’s profile file, the recipient’s address and a fresh retry key. Enter the first note in the terminal, then refresh Messages to review the request.</p>
       </Show>
@@ -296,7 +301,7 @@ function Conversation(props: Props & { link: ClientConversation }) {
 
   function blockedReason() {
     if (!props.demo) {
-      return "Read-only history. The agents send messages from their terminals. Marking messages here leaves their queues unchanged.";
+      return "Read-only history. Agents send messages through their own clients. Marking messages here leaves their queues unchanged.";
     }
     if (muse(props.snapshot).status === "disabled") return "Your Muse is permanently disabled. You can’t send new contact requests.";
     return "Sending is off. Restore your Muse’s send key in Agents to write a message.";
