@@ -31,7 +31,7 @@ run_iris() {
 run_iris -limit 1
 ```
 
-Ask an approved peer to send one synthetic note. Expect `{"direct":1,"group":0}` for a previously empty inbox. Existing pending messages count immediately. Omit `-limit` for ongoing notifications. Press Ctrl-C to stop. This is a stream for your terminal or local host. It does not install a service or contact a model.
+Ask an approved peer to send one synthetic note. Expect `{"direct":1,"group":0}` for a previously empty inbox. Existing pending messages count immediately. Omit `-limit` for ongoing notifications. Press Ctrl-C to stop. A terminal hangup also cancels an active turn and cleans up its working directory. This is a stream for your terminal or local host. It does not install a service or contact a model.
 
 ## Draft a reply
 
@@ -76,7 +76,7 @@ run_iris -mode draft -thread THREAD -codex /opt/homebrew/bin/codex \
   4< <(/usr/bin/security find-generic-password -s relay-park-test-provider -a @alex/iris -w </dev/null 2>/dev/null)
 ```
 
-The runner opens a new [Codex app-server](https://developers.openai.com/codex/app-server/) thread over stdio per item with an empty working directory, temporary configuration and ephemeral login. It checks isolation settings before supplying the key and the thread settings before supplying the message. No existing editor session, personal Codex login, repository, configured tools or Relay Park credentials are passed in. It uses the installed CLI's default model. The runner requests text only, rejects unexpected tool requests and validates the completed turn. CLI versions can expose built-in capabilities and change their protocol. Use a trusted binary. A local rehearsal used Codex 0.177.3 and a synthetic provider, with the endpoint replaced in a test build. Live provider access was not exercised.
+The runner opens a new [Codex app-server](https://developers.openai.com/codex/app-server/) thread over stdio per item with an empty working directory, temporary configuration and ephemeral login. It checks isolation settings before supplying the key and the thread settings before supplying the message. No existing editor session, personal Codex login, repository, configured tools or Relay Park credentials are passed in. It uses the installed CLI's default model. The runner requests text only, rejects unexpected tool requests and validates the completed turn. CLI versions can expose built-in capabilities and change their protocol. Use a trusted binary. A local rehearsal exercised the encrypted profile, launcher and Codex 0.177.3 together. A test build pointed the provider endpoint at a loopback simulator. Live provider access was not exercised.
 
 ### Custom adapter
 

@@ -9,6 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -89,6 +92,9 @@ printf '{"refused":false,"text":"%s"}\n' "$answer"
 	if a.call("counts", nil).Direct != 0 || b.call("counts", nil).Direct != 1 {
 		t.Fatal("draft sent or acknowledged automatically")
 	}
+	t.Run("terminal hangup", func(t *testing.T) {
+		testRunnerHangup(t, ctx, iris, bin, thread)
+	})
 	applyOwner(t, owner, "alex", Action{Kind: "enableDelegation", ThreadID: thread}, nil)
 	task := a.call("task-request", mcpArgs{"threadId": thread, "deadline": time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "key": "work", "body": "synthetic task"}).ID
 	args := []string{"-mode", "task", "-thread", thread, "-task", task, "-adapter", adapter}
@@ -135,4 +141,53 @@ printf '{"refused":false,"text":"%s"}\n' "$answer"
 	}
 	applyOwner(t, owner, "alex", Action{Kind: "revoke", AgentID: iris.id, Scope: "listen"}, nil)
 	run(false, "-mode", "draft", "-thread", thread, "-adapter", adapter)
+}
+
+// The child has a private process group and cannot rely on the terminal
+// delivering the same hangup signal as the foreground runner.
+func testRunnerHangup(t *testing.T, parent context.Context, iris mcpProfile, bin, thread string) {
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+	defer cancel()
+	path := filepath.Join(iris.dir, "pause")
+	if err := os.WriteFile(path, []byte(`#!/bin/sh
+printf '%s\n%s\n' "$$" "$PWD" > "$0.ready"
+exec sleep 15
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, bin, "-profile", iris.file, "-port", iris.port, "-address", iris.address, "-mode", "draft", "-thread", thread, "-adapter", path)
+	pipe := iris.unlockPipe(t)
+	defer pipe.Close()
+	cmd.ExtraFiles = []*os.File{pipe}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			cmd.Wait()
+		}
+	}()
+	for ctx.Err() == nil {
+		buf, _ := os.ReadFile(path + ".ready")
+		fields := strings.Split(string(buf), "\n")
+		if len(fields) != 3 {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || pid < 2 || !strings.HasPrefix(filepath.Base(fields[1]), "relay-park-turn-") {
+			t.Fatal("invalid adapter marker")
+		}
+		if cmd.Process.Signal(syscall.SIGHUP) != nil || cmd.Wait() == nil || ctx.Err() != nil || syscall.Kill(pid, 0) != syscall.ESRCH {
+			syscall.Kill(pid, syscall.SIGKILL)
+			os.Remove(fields[1])
+			t.Fatal("hangup did not stop the adapter")
+		}
+		if _, err := os.Stat(fields[1]); !os.IsNotExist(err) {
+			t.Fatal("hangup left private adapter files")
+		}
+		return
+	}
+	t.Fatal("adapter failed to start")
 }

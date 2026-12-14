@@ -199,7 +199,7 @@ func run(args []string) error {
 			return runnerexec.Turn(ctx, cfg.adapter, mode, body)
 		}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	return runner.Run(ctx, cfg.policy, session, turn, os.Stdout)
 }
