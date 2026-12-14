@@ -361,14 +361,24 @@ func (c client) send(ctx context.Context, key, thread, retry, text, replyTo, kin
 }
 
 func (c client) appendMessage(ctx context.Context, route, key string, in any) (any, error) {
+	id, err := c.linkedReceipt(ctx, route, key, "", in)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		ID string `json:"id"`
+	}{id}, nil
+}
+
+func (c client) linkedReceipt(ctx context.Context, route, key, sourceID string, in any) (string, error) {
 	var out struct {
 		ID string `json:"id"`
 	}
 	if err := c.post(ctx, route, key, in, &out); err != nil {
-		return nil, err
+		return "", err
 	}
-	if !clientapi.ValidID(out.ID) {
-		return nil, errUnavailable
+	if !clientapi.ValidID(out.ID) || out.ID == sourceID {
+		return "", errUnavailable
 	}
-	return out, nil
+	return out.ID, nil
 }

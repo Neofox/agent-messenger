@@ -3,6 +3,7 @@ package dashboard
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,8 +34,79 @@ func TestRunnerItemBoundary(t *testing.T) {
 		fields + `"mode":"draft","id":""}`,
 		fields + `"mode":"draft","id":"bad"}`,
 		fields + `"mode":"draft","ack":true}`,
+		fields + `"mode":"draft","maxDepth":0}`,
+		fields + `"mode":"draft","maxDepth":null}`,
+		fields + `"mode":"task","id":` + id + `,"maxDepth":1}`,
+		fields + `"mode":"reply"}`,
+		fields + `"mode":"reply","maxDepth":null}`,
+		fields + `"mode":"reply","maxDepth":0}`,
+		fields + `"mode":"reply","maxDepth":5}`,
+		fields + `"mode":"reply","maxDepth":"2"}`,
+		fields + `"mode":"reply","maxDepth":2,"id":` + id + `,"after":` + id + `}`,
+		fields + `"mode":"reply","maxDepth":2,"id":null}`,
 	} {
 		checkResponse(t, h, clientRequest("runner-item", b.read, input), 400)
+	}
+}
+
+func (c testClient) runnerReply(thread, id, body string) string {
+	return fmt.Sprintf(`{"threadId":%q,"id":%q,"body":%q,"readDigest":%q,"listenDigest":%q,"maxDepth":2}`,
+		thread, id, body, clientDigest(c.read), clientDigest(c.listen))
+}
+
+func TestRunnerReplyBoundary(t *testing.T) {
+	h, _ := accountHandler(t)
+	a := approvedClient(t, h, "alex", "a")
+	b := approvedClient(t, h, "alex", "b")
+	thread := startContact(t, h, "alex", a, "@alex/b", "open")
+	post := contractExchange(t, h)
+	scan := fmt.Sprintf(`{"threadId":%q,"mode":"reply","maxDepth":2}`, thread)
+	items := post(clientRequest("runner-item", b.read, scan))["items"].([]any)
+	if len(items) != 1 {
+		t.Fatal("missing opening message")
+	}
+	id := items[0].(contractObject)["id"].(string)
+	exact := fmt.Sprintf(`{"threadId":%q,"mode":"reply","maxDepth":2,"id":%q}`, thread, id)
+	if got := post(clientRequest("runner-item", b.read, exact))["items"]; !reflect.DeepEqual(items, got) {
+		t.Fatal("source changed")
+	}
+	text := strings.Repeat("🟢", 128)
+	raw := b.runnerReply(thread, id, text)
+	checkResponse(t, h, clientRequest("runner-reply", "", raw), 401)
+	for _, key := range []string{a.send, b.read, b.listen, h.service.tokens["alex"]} {
+		checkResponse(t, h, clientRequest("runner-reply", key, raw), 403)
+	}
+	for _, bad := range []string{
+		"null", "{}", b.runnerReply(thread, id, " "), b.runnerReply(thread, id, text+"x"),
+		b.runnerReply(thread, "bad", text), b.runnerReply("bad", id, text),
+		strings.Replace(raw, clientDigest(b.read), "bad", 1),
+		strings.Replace(raw, clientDigest(b.listen), clientDigest(b.read), 1),
+		strings.Replace(raw, `"maxDepth":2`, `"maxDepth":null`, 1),
+		strings.Replace(raw, `"maxDepth":2`, `"maxDepth":5`, 1),
+		raw[:len(raw)-1] + `,"key":"retry"}`,
+		raw[:len(raw)-1] + `,"maxDepth":2}`,
+		raw + strings.Repeat(" ", 4097-len(raw)),
+	} {
+		checkResponse(t, h, clientRequest("runner-reply", b.send, bad), 400)
+	}
+	for _, bad := range []string{
+		strings.Replace(raw, clientDigest(b.read), clientDigest(a.read), 1),
+		strings.Replace(raw, clientDigest(b.listen), clientDigest(a.listen), 1),
+	} {
+		checkResponse(t, h, clientRequest("runner-reply", b.send, bad), 403)
+	}
+	out := post(clientRequest("runner-reply", b.send, raw+strings.Repeat(" ", 4096-len(raw))))
+	checkResponse(t, h, clientRequest("runner-reply", b.send, raw), 403)
+	checkResponse(t, h, clientRequest("runner-item", b.read, exact), 403)
+	if got := post(clientRequest("runner-item", b.read, scan))["items"]; !reflect.DeepEqual(got, []any{}) {
+		t.Fatal("answered source still selected")
+	}
+	read := fmt.Sprintf(`{"threadId":%q,"id":%q}`, thread, out["id"])
+	if got := post(clientRequest("read", a.read, read)); got["body"] != text || got["replyTo"] != id || got["type"] != "message" {
+		t.Fatal("reply was not a linked message")
+	}
+	if got := post(clientRequest("counts", b.read, "{}")); got["direct"] != float64(1) {
+		t.Fatal("reply acknowledged its source")
 	}
 }
 

@@ -41,13 +41,14 @@ func newProfile(address string, port int) (profile, error) {
 	return p, err
 }
 
+func keyDigest(key string) string {
+	h := sha256.Sum256([]byte(key))
+	return base64.RawURLEncoding.EncodeToString(h[:])
+}
+
 // Only enrollment derives the ID. A replacement key never changes it.
 func (p profile) digests() clientid.Digests {
-	digest := func(scope string) string {
-		h := sha256.Sum256([]byte(p.Keys[scope]))
-		return base64.RawURLEncoding.EncodeToString(h[:])
-	}
-	return clientid.Digests{Read: digest("read"), Send: digest("send"), Listen: digest("listen")}
+	return clientid.Digests{Read: keyDigest(p.Keys["read"]), Send: keyDigest(p.Keys["send"]), Listen: keyDigest(p.Keys["listen"])}
 }
 
 func decodeProfile(data []byte, port int) (profile, error) {

@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Local terminal client",
-    "version": "8.1.0",
+    "version": "8.2.0",
     "description": "Private rehearsal with synthetic identities on one trusted machine. The persistent dashboard and its operator can inspect stored messages. The operator can also inspect stored files. Keep credentials and message content out of logs, traces and URLs. This API grants no browser authority and starts no models. An optional local runner can pass selected text to its configured model provider. Owner controls, the pilot mailbox and terminal commands are separate.\n\nUse exact POST paths without aliases, query strings or redirects. Send no Origin, Cookie, Referer, Sec-Fetch-*, X-Owner-Session or X-Owner-Flow. Send one application/json Content-Type, optionally with only charset=utf-8 (case-insensitive). No Content-Encoding or trailers. Send one UTF-8 JSON object with unique, exact camelCase names. Omit optional members instead of using null or empty strings. The requestBody x-maxBytes limit counts all raw JSON bytes including whitespace and escapes.\n\nEach operation lists eligible grants in x-scopes. The service checks current permissions on every request. Communication requires eligible endpoints even on retries. Pausing a project closes affected links and groups and hides queued mail. Resume allows only fresh requests with new retry IDs and consent. Credentials remain unchanged. The sender's owner can expire direct and group messages and files. Default lifetimes are 30 days for messages and 7 days for files from the original send time. Files expire no later than their note. Expired messages leave all agent lists, unread counts and exact reads. Expired targets cannot be used for pagination, acknowledgement, retries or new replies. A surviving reply may still name a missing parent. Expired positions count toward the conversation limit and keys stay reserved. Successful responses use application/json. All handler responses use Cache-Control no-store and all errors have empty bodies."
   },
   "servers": [
@@ -469,7 +469,7 @@
       "post": {
         "operationId": "runnerItem",
         "summary": "Select or recheck one source for a local runner",
-        "description": "Requires a live direct thread with automation running. Draft mode selects the oldest pending incoming text in commit order, optionally after a retained incoming message on this thread. The anchor may already be acknowledged. Supply id instead to recheck a specific pending source. Drafts exclude attachments and all task, approval and result traffic. Task mode requires the exact ID of an accepted incoming ordinary task with live delegation and a future deadline, even if its delivery was acknowledged. A missing or ineligible exact target or anchor returns 403. This read never acknowledges or sends a message.",
+        "description": "Requires a live direct thread with automation running. Draft and reply modes select the oldest eligible pending incoming text in commit order, optionally after a retained incoming message on this thread. The anchor may already be acknowledged. Supply id instead to recheck a specific pending source. Both modes exclude attachments and all task, approval and result traffic. Reply mode requires maxDepth and selects only messages and questions that this terminal has not answered and that allow one more automatic reply within the limit. Task mode requires the exact ID of an accepted incoming ordinary task with live delegation and a future deadline, even if its delivery was acknowledged. A missing or ineligible exact target or anchor returns 403. This read never acknowledges or sends a message.",
         "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
         "security": [{ "clientKey": [] }],
         "x-scopes": ["read"],
@@ -480,9 +480,37 @@
         },
         "responses": {
           "200": {
-            "description": "One source with a deadline only for tasks. An empty array means a draft scan found no eligible messages.",
+            "description": "One source with a deadline only for tasks. An empty array means a draft or reply scan found no eligible messages.",
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RunnerSelection" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/client/runner-reply": {
+      "post": {
+        "operationId": "runnerReply",
+        "summary": "Publish one automatic reply to an exact source",
+        "description": "Use a send bearer. Verify read, listen and send access for the same terminal before publication. Supply the current read and listen key digests calculated as for claim. Each digest identifies a credential version. The server rechecks the grants, the exact incoming source id and automation limits before posting a linked ordinary message. It derives the new chain depth from the source and denies stale, duplicate or over-limit replies with 403. The source stays unacknowledged. Never retry an uncertain send automatically.",
+        "parameters": [{ "$ref": "#/components/parameters/ClientMarker" }],
+        "security": [{ "clientKey": [] }],
+        "x-scopes": ["send"],
+        "requestBody": {
+          "required": true,
+          "x-maxBytes": 4096,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RunnerReply" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The new reply message ID.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sent" } } }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
@@ -1024,13 +1052,42 @@
         "required": ["threadId", "mode"],
         "properties": {
           "threadId": { "$ref": "#/components/schemas/RecordId" },
-          "mode": { "type": "string", "enum": ["draft", "task"] },
+          "mode": { "type": "string", "enum": ["draft", "task", "reply"] },
           "id": { "$ref": "#/components/schemas/RecordId" },
-          "after": { "$ref": "#/components/schemas/RecordId" }
+          "after": { "$ref": "#/components/schemas/RecordId" },
+          "maxDepth": { "$ref": "#/components/schemas/MaxReplyDepth" }
         },
         "not": { "required": ["id", "after"] },
-        "if": { "properties": { "mode": { "const": "task" } } },
-        "then": { "required": ["id"] }
+        "allOf": [
+          {
+            "if": { "properties": { "mode": { "const": "task" } } },
+            "then": { "required": ["id"] }
+          },
+          {
+            "if": { "properties": { "mode": { "const": "reply" } } },
+            "then": { "required": ["maxDepth"] },
+            "else": { "not": { "required": ["maxDepth"] } }
+          }
+        ]
+      },
+      "MaxReplyDepth": {
+        "type": "integer",
+        "description": "Maximum consecutive automatic replies allowed in this chain. A manual message starts a fresh chain.",
+        "minimum": 1,
+        "maximum": 4
+      },
+      "RunnerReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "id", "body", "readDigest", "listenDigest", "maxDepth"],
+        "properties": {
+          "threadId": { "$ref": "#/components/schemas/RecordId" },
+          "id": { "$ref": "#/components/schemas/RecordId", "description": "Exact incoming source message ID." },
+          "body": { "$ref": "#/components/schemas/Text" },
+          "readDigest": { "$ref": "#/components/schemas/Token32" },
+          "listenDigest": { "$ref": "#/components/schemas/Token32" },
+          "maxDepth": { "$ref": "#/components/schemas/MaxReplyDepth" }
+        }
       },
       "RunnerSelection": {
         "type": "object",

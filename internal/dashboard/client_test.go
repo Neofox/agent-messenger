@@ -127,12 +127,13 @@ func clientFixture() testClient {
 	return testClient{read, send, listen}
 }
 
+func clientDigest(key string) string {
+	d := sha256.Sum256([]byte(key))
+	return encodeID(d[:])
+}
+
 func (c testClient) claim(address, invitation string) *http.Request {
-	digest := func(s string) string {
-		d := sha256.Sum256([]byte(s))
-		return encodeID(d[:])
-	}
-	return clientRequest("claim", "", fmt.Sprintf(`{"address":%q,"invitation":%q,"readDigest":%q,"sendDigest":%q,"listenDigest":%q}`, address, invitation, digest(c.read), digest(c.send), digest(c.listen)))
+	return clientRequest("claim", "", fmt.Sprintf(`{"address":%q,"invitation":%q,"readDigest":%q,"sendDigest":%q,"listenDigest":%q}`, address, invitation, clientDigest(c.read), clientDigest(c.send), clientDigest(c.listen)))
 }
 
 func responseFields(t *testing.T, w *httptest.ResponseRecorder, count int) map[string]string {

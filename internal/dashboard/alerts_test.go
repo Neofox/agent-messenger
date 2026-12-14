@@ -120,6 +120,16 @@ func TestInboxAlertWait(t *testing.T) {
 		if signal["pending"] != false {
 			t.Fatal("last acknowledgement did not clear signal")
 		}
+		source := post(clientRequest("send", reader.send, fmt.Sprintf(`{"threadId":%q,"key":"question","body":"hello"}`, thread)))["id"].(string)
+		onReply := wait(t.Context())
+		reply := post(clientRequest("runner-reply", writer.send, writer.runnerReply(thread, source, "answer")))
+		finish(onReply, 200)
+		if signal["pending"] != true {
+			t.Fatal("automatic reply did not wake listener")
+		}
+		onAck := wait(t.Context())
+		post(clientRequest("ack", reader.read, fmt.Sprintf(`{"threadId":%q,"id":%q}`, thread, reply["id"])))
+		finish(onAck, 200)
 		group := post(clientRequest("group-start", writer.send, `{"name":"review","key":"group","peers":["@alex/reader"]}`))["id"].(string)
 		applyOwner(t, h.service, "alex", Action{Kind: "approveGroup", GroupID: group}, nil)
 		audience := post(clientRequest("groups", writer.read, "{}"))["items"].([]any)[0].(contractObject)["audience"]

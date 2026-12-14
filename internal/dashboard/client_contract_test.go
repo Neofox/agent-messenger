@@ -53,14 +53,14 @@ func TestClientContract(t *testing.T) {
 		"approval-request": {"send"}, "approval-execute": {"send"},
 		"group-share": {"send"}, "group-shares": {"read"}, "group-fetch": {"read"}, "group-unshare": {"send"},
 		"share": {"send"}, "shares": {"read"}, "fetch": {"read"}, "unshare": {"send"},
-		"history": {"read"}, "sent": {"read"}, "runner-item": {"read"},
+		"history": {"read"}, "sent": {"read"}, "runner-item": {"read"}, "runner-reply": {"send"},
 		"groups": {"read"}, "group-start": {"send"}, "group-send": {"send"},
 		"group-inbox": {"read"}, "group-history": {"read"}, "group-read": {"read"}, "group-ack": {"read"},
 		"start": {"send"}, "threads": {"read"}, "counts": {"read"}, "wait": {"listen"},
 		"claim": {}, "identity": {"read", "send", "listen"},
 		"inbox": {"read"}, "read": {"read"}, "ack": {"read"}, "send": {"send"},
 	}
-	if contractAt(t, doc, "info")["version"] != "8.1.0" || len(paths) != len(scopes) {
+	if contractAt(t, doc, "info")["version"] != "8.2.0" || len(paths) != len(scopes) {
 		t.Fatal("unexpected client version or route count")
 	}
 	if clientapi.Scope("unknown") != "" {
@@ -279,6 +279,12 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			if _, ok := value.(bool); !ok || field["type"] != "boolean" {
 				t.Fatal("expected pending indicator")
 			}
+		case name == "maxDepth":
+			n, ok := value.(float64)
+			if !ok || n < 1 || n > clientapi.MaxReplyDepth || float64(int(n)) != n || field["type"] != "integer" ||
+				field["minimum"] != float64(1) || field["maximum"] != float64(clientapi.MaxReplyDepth) {
+				t.Fatal("expected bounded reply depth")
+			}
 		case name == "remaining" || name == "unread" || name == "direct" || name == "group":
 			n, ok := value.(float64)
 			if !ok || n < 0 || float64(int(n)) != n || field["type"] != "integer" || field["minimum"] != float64(0) {
@@ -380,7 +386,7 @@ func contractExchange(t *testing.T, h handler) func(*http.Request) contractObjec
 		var optionalRequest, optionalResponse []string
 		switch r.URL.Path {
 		case "/api/client/runner-item":
-			optionalRequest = []string{"id", "after"}
+			optionalRequest = []string{"id", "after", "maxDepth"}
 		case "/api/client/task-update":
 			optionalRequest = []string{"result"}
 		case "/api/client/wait":

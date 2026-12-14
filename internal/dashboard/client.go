@@ -96,6 +96,7 @@ type clientCommand struct {
 	group    groupCommand
 	task     taskCommand
 	runner   clientapi.RunnerRequest
+	reply    clientapi.RunnerReply
 	approval struct {
 		ThreadID string `json:"threadId"`
 		TaskID   string `json:"taskId"`
@@ -155,6 +156,14 @@ type clientCommand struct {
 	}
 }
 
+// Only an omitted maxDepth may decode to zero in draft and task modes.
+var runnerFields = json.WithUnmarshalers(json.JoinUnmarshalers(stringField, json.UnmarshalFunc(func(data []byte, dst *int) error {
+	if json.Unmarshal(data, dst) != nil || *dst == 0 {
+		return ErrInvalidAction
+	}
+	return nil
+})))
+
 func (c *clientCommand) decode(route string, data []byte) bool {
 	decode := func(dst any) bool {
 		return json.Unmarshal(data, dst, json.RejectUnknownMembers(true), nonEmptyStrings) == nil
@@ -189,7 +198,9 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 	case "task-inbox":
 		return decode(&c.taskInbox) && c.taskInbox != nil && (c.taskInbox.After == "" || clientapi.ValidID(c.taskInbox.After))
 	case "runner-item":
-		return decode(&c.runner) && c.runner.Valid()
+		return json.Unmarshal(data, &c.runner, json.RejectUnknownMembers(true), runnerFields) == nil && c.runner.Valid()
+	case "runner-reply":
+		return decode(&c.reply) && c.reply.Valid()
 	case "approval-request", "approval-execute":
 		a := &c.approval
 		if !decode(a) || !clientapi.ValidID(a.ThreadID) || !clientapi.ValidRetryKey(a.Key) {
@@ -317,7 +328,7 @@ func (s *Service) runClient(ctx context.Context, token string, c clientCommand) 
 	result, err := s.runClientLocked(ctx, token, c)
 	if err == nil {
 		switch c.route {
-		case "approval-request", "approval-execute", "task-request", "task-update", "send", "share", "ack", "group-send", "group-share", "group-ack":
+		case "approval-request", "approval-execute", "task-request", "task-update", "runner-reply", "send", "share", "ack", "group-send", "group-share", "group-ack":
 			s.notifyInboxLocked()
 		}
 	}
@@ -357,6 +368,12 @@ func (s *Service) runClientLocked(ctx context.Context, token string, c clientCom
 			return nil, err
 		}
 		return map[string][]clientapi.RunnerItem{"items": items}, nil
+	case "runner-reply":
+		id, err := s.registry.ClientRunnerReply(ctx, token, c.reply)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": id}, nil
 	case "approval-request", "approval-execute":
 		a := c.approval
 		var id string

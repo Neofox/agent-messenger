@@ -33,7 +33,7 @@ func (s *Session) RunnerItem(ctx context.Context, req clientapi.RunnerRequest) (
 	if err := s.client.post(ctx, "runner-item", key, req, &page); err != nil {
 		return zero, err
 	}
-	if page.Items != nil && len(page.Items) == 0 && req.ID == "" && req.Mode == "draft" {
+	if page.Items != nil && len(page.Items) == 0 && req.ID == "" && (req.Mode == "draft" || req.Mode == "reply") {
 		return zero, nil
 	}
 	if len(page.Items) != 1 {
@@ -60,8 +60,34 @@ func (s *Session) CheckSend(ctx context.Context) error {
 	return err
 }
 
-// Complete is the only write exposed to a runner. The server rechecks the
-// assignee, state, deadline, delegation and automation limits on commit.
+// Reply verifies all three grants and binds this one publication to the
+// terminal's current read and listen keys without including them in the body.
+func (s *Session) Reply(ctx context.Context, threadID, sourceID, text string, maxDepth int) (string, error) {
+	if s.readKey == "" || s.listenKey == "" || s.sendKey == "" {
+		return "", errDenied
+	}
+	req := clientapi.RunnerReply{
+		ThreadID: threadID, ID: sourceID, Body: text, MaxDepth: maxDepth,
+		ReadDigest: keyDigest(s.readKey), ListenDigest: keyDigest(s.listenKey),
+	}
+	if !req.Valid() {
+		return "", errInput
+	}
+	if _, err := s.authorize(ctx, "read"); err != nil {
+		return "", err
+	}
+	if _, err := s.authorize(ctx, "listen"); err != nil {
+		return "", err
+	}
+	key, err := s.authorize(ctx, "send")
+	if err != nil {
+		return "", err
+	}
+	return s.client.linkedReceipt(ctx, "runner-reply", key, sourceID, req)
+}
+
+// Complete submits a task result. The server rechecks the assignee, state,
+// deadline, delegation and automation limits on commit.
 func (s *Session) Complete(ctx context.Context, thread, task, retryKey, result string) (string, error) {
 	if !validTaskUpdate(thread, task, retryKey, "complete") || !clientapi.ValidText(result) {
 		return "", errInput
@@ -70,5 +96,5 @@ func (s *Session) Complete(ctx context.Context, thread, task, retryKey, result s
 	if err != nil {
 		return "", err
 	}
-	return s.client.taskReceipt(ctx, "task-update", key, map[string]string{"threadId": thread, "taskId": task, "key": retryKey, "action": "complete", "result": result})
+	return s.client.linkedReceipt(ctx, "task-update", key, task, map[string]string{"threadId": thread, "taskId": task, "key": retryKey, "action": "complete", "result": result})
 }
