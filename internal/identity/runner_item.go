@@ -23,7 +23,14 @@ func (r *Registry) ClientRunnerItem(ctx context.Context, readKey string, req cli
 		if err != nil {
 			return err
 		}
-		if _, err := runningRoom(ctx, q, "thread", req.ThreadID); err != nil {
+		if req.Mode == "reply" {
+			if _, err := runnerReplyGrants(ctx, q, req.ThreadID, thread.ClientID, thread.PeerID); err != nil {
+				return err
+			}
+			if err := allowPost(ctx, q, "thread", req.ThreadID, thread.ClientID, r.now().UnixNano(), false); err != nil {
+				return err
+			}
+		} else if _, err := runningRoom(ctx, q, "thread", req.ThreadID); err != nil {
 			return err
 		}
 		if req.Mode == "task" {
@@ -39,7 +46,8 @@ func (r *Registry) ClientRunnerItem(ctx context.Context, readKey string, req cli
 			})
 			return nil
 		}
-		params := dbgen.RunnerDraftParams{
+		params := dbgen.RunnerTextParams{
+			MaxDepth: int64(req.MaxDepth),
 			ThreadID: req.ThreadID, PeerID: thread.PeerID, ClientID: thread.ClientID, MessageID: req.ID,
 		}
 		if req.After != "" {
@@ -52,14 +60,14 @@ func (r *Registry) ClientRunnerItem(ctx context.Context, readKey string, req cli
 			}
 			params.AfterSequence = anchor.Sequence
 		}
-		draft, err := q.RunnerDraft(ctx, params)
+		source, err := q.RunnerText(ctx, params)
 		if req.ID == "" && errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return requiredRow(err)
 		}
-		items = append(items, clientapi.RunnerItem{ThreadID: req.ThreadID, ID: draft.ID, Body: draft.Body})
+		items = append(items, clientapi.RunnerItem{ThreadID: req.ThreadID, ID: source.ID, Body: source.Body})
 		return nil
 	})
 	if err != nil {

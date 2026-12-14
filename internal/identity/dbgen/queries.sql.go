@@ -3703,43 +3703,31 @@ func (q *Queries) RotateCredential(ctx context.Context, arg RotateCredentialPara
 	return err
 }
 
-const runnerDraft = `-- name: RunnerDraft :one
-SELECT d.id, d.body FROM typed_direct_messages d
-WHERE d.thread_id = ?1 AND d.sender_id = ?2
-    AND d.sequence > ?3 AND d.body <> ''
-    AND (d.id = ?4 OR ?4 = '')
-    AND d.attachment = '' AND d.message_type = d.kind
-    AND NOT EXISTS (
-        SELECT 1 FROM client_acks a WHERE a.client_id = ?5 AND a.message_id = d.id
-    )
-ORDER BY d.sequence LIMIT 1
+const runnerGrants = `-- name: RunnerGrants :one
+SELECT r.token_digest AS read_digest, l.token_digest AS listen_digest
+FROM credentials r
+JOIN credentials l ON l.agent_id = r.agent_id AND l.scope = 'listen'
+JOIN credentials s ON s.agent_id = r.agent_id AND s.scope = 'send'
+WHERE r.agent_id = ?1 AND r.scope = 'read'
+    AND NOT EXISTS (SELECT 1 FROM guest_passes g WHERE g.agent_id IN (?1,?2))
 `
 
-type RunnerDraftParams struct {
-	ThreadID      string
-	PeerID        string
-	AfterSequence int64
-	MessageID     string
-	ClientID      string
+type RunnerGrantsParams struct {
+	ClientID string
+	PeerID   string
 }
 
-type RunnerDraftRow struct {
-	ID   string
-	Body string
+type RunnerGrantsRow struct {
+	ReadDigest   []byte
+	ListenDigest []byte
 }
 
-// The transaction authorizes this peer and thread first. Only ordinary
-// text retains its original kind in typed_direct_messages.
-func (q *Queries) RunnerDraft(ctx context.Context, arg RunnerDraftParams) (RunnerDraftRow, error) {
-	row := q.db.QueryRowContext(ctx, runnerDraft,
-		arg.ThreadID,
-		arg.PeerID,
-		arg.AfterSequence,
-		arg.MessageID,
-		arg.ClientID,
-	)
-	var i RunnerDraftRow
-	err := row.Scan(&i.ID, &i.Body)
+// The caller has already authenticated one grant and checked the live pair.
+// Require all three scopes on that same terminal, with no guest at either end.
+func (q *Queries) RunnerGrants(ctx context.Context, arg RunnerGrantsParams) (RunnerGrantsRow, error) {
+	row := q.db.QueryRowContext(ctx, runnerGrants, arg.ClientID, arg.PeerID)
+	var i RunnerGrantsRow
+	err := row.Scan(&i.ReadDigest, &i.ListenDigest)
 	return i, err
 }
 
@@ -3774,6 +3762,69 @@ func (q *Queries) RunnerTask(ctx context.Context, arg RunnerTaskParams) (RunnerT
 	)
 	var i RunnerTaskRow
 	err := row.Scan(&i.Body, &i.DeadlineNs)
+	return i, err
+}
+
+const runnerText = `-- name: RunnerText :one
+WITH pending AS (
+    SELECT d.id, d.body, d.kind, d.sequence,
+        CAST(CASE WHEN d.request_key GLOB 'auto:*' THEN substr(d.request_key,6,1) ELSE 0 END AS INTEGER) AS depth
+    FROM typed_direct_messages d
+    WHERE d.thread_id = ?2 AND d.sender_id = ?4
+        AND d.sequence > ?5 AND d.body <> ''
+        AND (d.id = ?6 OR ?6 = '')
+        AND d.attachment = '' AND d.message_type = d.kind
+        AND NOT EXISTS (
+            SELECT 1 FROM client_acks a WHERE a.client_id = ?3 AND a.message_id = d.id
+        )
+), candidates AS (
+    SELECT p.id, p.body, p.kind, p.sequence, p.depth, CAST('auto:' || (p.depth+1) || ':' || p.id AS TEXT) AS reply_key
+    FROM pending p
+)
+SELECT p.id, p.body, p.reply_key FROM candidates p
+WHERE CAST(?1 AS INTEGER) = 0 OR (
+    p.kind IN ('message','question') AND p.depth < ?1
+    AND p.id NOT IN (
+        SELECT ans.reply_to FROM direct_messages ans
+        WHERE ans.thread_id = ?2 AND ans.sender_id = ?3 AND ans.reply_to <> ''
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM direct_messages m WHERE m.sender_id = ?3
+            AND m.request_key = p.reply_key
+    )
+)
+ORDER BY p.sequence LIMIT 1
+`
+
+type RunnerTextParams struct {
+	MaxDepth      int64
+	ThreadID      string
+	ClientID      string
+	PeerID        string
+	AfterSequence int64
+	MessageID     string
+}
+
+type RunnerTextRow struct {
+	ID       string
+	Body     string
+	ReplyKey string
+}
+
+// Only ordinary text retains its original kind in typed_direct_messages.
+// Manual keys cannot contain a colon. Automatic keys survive expiry of
+// the reply and its ancestors, even when reply_to is cleared.
+func (q *Queries) RunnerText(ctx context.Context, arg RunnerTextParams) (RunnerTextRow, error) {
+	row := q.db.QueryRowContext(ctx, runnerText,
+		arg.MaxDepth,
+		arg.ThreadID,
+		arg.ClientID,
+		arg.PeerID,
+		arg.AfterSequence,
+		arg.MessageID,
+	)
+	var i RunnerTextRow
+	err := row.Scan(&i.ID, &i.Body, &i.ReplyKey)
 	return i, err
 }
 

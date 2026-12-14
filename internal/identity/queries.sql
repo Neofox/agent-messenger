@@ -725,18 +725,48 @@ JOIN agents sender ON sender.id = d.sender_id
 JOIN owners o ON o.id = sender.owner_id
 ORDER BY d.sequence;
 
--- name: RunnerDraft :one
--- The transaction authorizes this peer and thread first. Only ordinary
--- text retains its original kind in typed_direct_messages.
-SELECT d.id, d.body FROM typed_direct_messages d
-WHERE d.thread_id = sqlc.arg(thread_id) AND d.sender_id = sqlc.arg(peer_id)
-    AND d.sequence > sqlc.arg(after_sequence) AND d.body <> ''
-    AND (d.id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
-    AND d.attachment = '' AND d.message_type = d.kind
-    AND NOT EXISTS (
-        SELECT 1 FROM client_acks a WHERE a.client_id = sqlc.arg(client_id) AND a.message_id = d.id
+-- name: RunnerGrants :one
+-- The caller has already authenticated one grant and checked the live pair.
+-- Require all three scopes on that same terminal, with no guest at either end.
+SELECT r.token_digest AS read_digest, l.token_digest AS listen_digest
+FROM credentials r
+JOIN credentials l ON l.agent_id = r.agent_id AND l.scope = 'listen'
+JOIN credentials s ON s.agent_id = r.agent_id AND s.scope = 'send'
+WHERE r.agent_id = sqlc.arg(client_id) AND r.scope = 'read'
+    AND NOT EXISTS (SELECT 1 FROM guest_passes g WHERE g.agent_id IN (sqlc.arg(client_id),sqlc.arg(peer_id)));
+
+-- name: RunnerText :one
+-- Only ordinary text retains its original kind in typed_direct_messages.
+-- Manual keys cannot contain a colon. Automatic keys survive expiry of
+-- the reply and its ancestors, even when reply_to is cleared.
+WITH pending AS (
+    SELECT d.id, d.body, d.kind, d.sequence,
+        CAST(CASE WHEN d.request_key GLOB 'auto:*' THEN substr(d.request_key,6,1) ELSE 0 END AS INTEGER) AS depth
+    FROM typed_direct_messages d
+    WHERE d.thread_id = sqlc.arg(thread_id) AND d.sender_id = sqlc.arg(peer_id)
+        AND d.sequence > sqlc.arg(after_sequence) AND d.body <> ''
+        AND (d.id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
+        AND d.attachment = '' AND d.message_type = d.kind
+        AND NOT EXISTS (
+            SELECT 1 FROM client_acks a WHERE a.client_id = sqlc.arg(client_id) AND a.message_id = d.id
+        )
+), candidates AS (
+    SELECT p.*, CAST('auto:' || (p.depth+1) || ':' || p.id AS TEXT) AS reply_key
+    FROM pending p
+)
+SELECT p.id, p.body, p.reply_key FROM candidates p
+WHERE CAST(sqlc.arg(max_depth) AS INTEGER) = 0 OR (
+    p.kind IN ('message','question') AND p.depth < sqlc.arg(max_depth)
+    AND p.id NOT IN (
+        SELECT ans.reply_to FROM direct_messages ans
+        WHERE ans.thread_id = sqlc.arg(thread_id) AND ans.sender_id = sqlc.arg(client_id) AND ans.reply_to <> ''
     )
-ORDER BY d.sequence LIMIT 1;
+    AND NOT EXISTS (
+        SELECT 1 FROM direct_messages m WHERE m.sender_id = sqlc.arg(client_id)
+            AND m.request_key = p.reply_key
+    )
+)
+ORDER BY p.sequence LIMIT 1;
 
 -- name: RunnerTask :one
 -- Acknowledgement does not close a task. Recheck live delegation instead.
