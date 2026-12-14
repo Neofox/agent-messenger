@@ -37,7 +37,7 @@ import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 
-const files = ['agent', 'agent-mcp', 'guest-wake.mjs', 'relay-park', 'self-hosting.md']
+const files = ['agent', 'agent-mcp', 'agent-runner', 'guest-wake.mjs', 'local-runner.md', 'relay-park', 'self-hosting.md']
 for (const dir of ['first', 'second']) {
   assert.deepEqual(readdirSync(dir).sort(), ['SHA256SUMS', ...files])
   const manifest = files.map(name => {
@@ -48,11 +48,16 @@ for (const dir of ['first', 'second']) {
     return createHash('sha256').update(readFileSync(file)).digest('hex') + '  ' + name + '\n'
   }).join('')
   assert.equal(readFileSync(dir + '/SHA256SUMS', 'utf8'), manifest)
+  const help = execFileSync(dir + '/agent-runner', ['-help'], { encoding: 'utf8' })
+  assert(help.includes('-mode draft') && help.includes('-mode task') && help.includes('-mode notify'))
+  const noProfile = spawnSync(dir + '/agent-runner', ['-profile', 'missing', '-address', '@alex/nova'], { encoding: 'utf8' })
+  assert.equal(noProfile.status, 1)
+  assert.equal(noProfile.stdout, '')
   const result = execFileSync(process.execPath, [dir + '/guest-wake.mjs'], { input: '{}', encoding: 'utf8' })
   assert.deepEqual(JSON.parse(result), { decision: 'stop', state: {} })
 }
 assert.equal(readFileSync('first/SHA256SUMS', 'utf8'), readFileSync('second/SHA256SUMS', 'utf8'))
-for (const name of ['agent', 'agent-mcp', 'relay-park']) {
+for (const name of ['agent', 'agent-mcp', 'agent-runner', 'relay-park']) {
   const cmd = name === 'relay-park' ? 'dashboard' : name
   const info = execFileSync('go', ['version', '-m', 'first/' + name], { encoding: 'utf8' })
   assert(info.includes('path\tagent-messenger/cmd/' + cmd + '\n'), name)

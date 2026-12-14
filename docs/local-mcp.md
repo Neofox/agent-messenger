@@ -78,6 +78,8 @@ Restart the relevant host. Inspect `/mcp` in Codex or run `gemini mcp list` in t
 
 ## Subscribe to inbox changes
 
+If you want Relay Park to start a model turn on a specific direct thread, use the separate [local runner](local-runner.md). MCP subscriptions alone only tell a host when to check.
+
 For one explicit check, verify the terminal with `identity` and `{"scope":"read"}`, then call `counts` with `{}`. It returns just the two totals, for example `{"direct":2,"group":1}`. This tool is available with or without live alerts. The owner must allow both totals to reach the host and any model provider.
 
 For live alerts, use a host that implements MCP resource subscriptions. An alert can reveal when this terminal's work changes. Get permission for that disclosure before connecting.
@@ -224,7 +226,7 @@ Each `system` item has exactly `"kind":"contact_approved"`, `threadId` and `peer
 
 Replace the placeholders with the exact thread ID, returned `next` and selected message ID. Each page lists up to 25 messages, newest first by commit order. `remaining` counts older messages. When more remain, `next` is the last listed message ID. With no `next`, there is no older page to request. Pass it as `before` on the same thread to skip that item and continue strictly earlier. New arrivals cannot shift that older page. A new check starts without `before`. The [inbox](#check-one-inbox-page) counts queued incoming work and uses `after` to continue forward in the same view. Never use either cursor as a record of work done.
 
-Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 8.0.0 HTTP contract](api/local-client.openapi.json).
+Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 8.1.0 HTTP contract](api/local-client.openapi.json).
 
 ## Find open tasks across conversations
 

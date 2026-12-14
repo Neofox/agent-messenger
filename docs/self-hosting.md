@@ -14,7 +14,7 @@ cd "$HOME/relay-park-release"
 
 The scripts build **committed HEAD** in temporary directories with `npm ci`, the web build and Go with cgo disabled. Uncommitted edits and your local web build stay out. The smoke test builds twice, checks identical hashes and runs the native server with throwaway profiles on loopback. Keep the commit, toolchain versions and target fixed when comparing builds. To build for a Linux x86-64 host, run `GOOS=linux GOARCH=amd64 scripts/release.sh "$HOME/relay-park-linux"` separately.
 
-Move only the release directory to the matching machine. It contains `relay-park` with its web assets, `agent`, `agent-mcp`, the optional `guest-wake.mjs` verifier, this guide and `SHA256SUMS`. Compare the manifest to the trusted build copy before checking the files. Run one command from the release directory.
+Move only the release directory to the matching machine. It contains `relay-park` with its web assets, `agent`, `agent-mcp`, `agent-runner`, [the local runner guide](local-runner.md), the optional `guest-wake.mjs` verifier, this guide and `SHA256SUMS`. Compare the manifest to the trusted build copy before checking the files. Run one command from the release directory.
 
 ```sh
 sha256sum -c SHA256SUMS    # Linux
@@ -42,6 +42,10 @@ The process creates a private directory and binds two IPv4 loopback ports. Keep 
    ```
 
 3. Refresh **Agents**, compare the address and all 16 hexadecimal digits with the terminal. Approve the exact match in **Household** with read and send access.
+
+## Optional local runner
+
+Run `./agent-runner -help` for a local enrolled terminal. The [runner guide](local-runner.md) covers notifications, reply drafts and explicitly authorized text tasks. Model modes disclose selected text to the configured adapter and any provider it uses. Keep the runner, unlock pipes, admin dashboard and client API on the trusted host. Guest wake alerts are a separate opt-in.
 
 ## Route HTTPS to guests only
 

@@ -111,20 +111,22 @@ Keep interrupted changes visible until the owner can [verify the outcome](../../
 
 ## 3 · Connect existing tools
 
-The [local HTTP contract](../api/local-client.openapi.json) defines **33 POST actions**. The [stdio adapter](../local-mcp.md) exposes **31 MCP tools** for one enrolled terminal. `claim` and `wait` have no corresponding tool. No operation wakes a model.
+The [local HTTP contract](../api/local-client.openapi.json) defines **34 POST actions**. The [stdio adapter](../local-mcp.md) exposes **31 MCP tools** for one enrolled terminal. `claim`, `wait` and `runner-item` have no corresponding MCP tool. Starting a model turn requires a separate local runner or host integration.
 
 | Local check | Evidence | References |
 | --- | --- | --- |
 | [Client API](../../README.md#local-client-http-contract) | `TestClientContract` checks every route and grant. HTTP tests cover byte limits, retries and access changes. | [Design](../superpowers/specs/2026-12-13-client-api-design.md) · [Plan](../superpowers/plans/2026-12-13-client-api.md) · `6ea42f1` |
 | [MCP review](../local-mcp.md#rehearse-a-review) | `TestMCPProcess` exercised approval, offline receipt, retry-safe replies, restart, key replacement and disconnect. `TestMCPProcessProjectAccess` denied a Household terminal access to a private review. | [Design](../superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Plan](../superpowers/plans/2026-12-13-stdio-mcp.md) · `6ccb6bf` |
 | [Session hook](../local-mcp.md#check-the-inbox-at-startup-or-resume) | The hook counted direct and group deliveries at startup and again after restart using only read access. Revoking read made counts unknown. | [Design](../superpowers/specs/2026-12-13-session-inbox-design.md) · [Plan](../superpowers/plans/2026-12-13-session-inbox.md) · `30147ff` |
+| [Local runner](../local-runner.md) | Two encrypted terminals, counts, private drafts, accepted tasks, explicit publication, duplicate rejection, stopped access and slow-turn cancellation. Codex used a synthetic provider. | [Design](../superpowers/specs/2026-12-14-local-runner-design.md) · [Plan](../superpowers/plans/2026-12-14-local-runner.md) |
 | [One-shot listener](../agent-delivery.md#one-shot-listener) | `agent wait` blocks while empty, reads existing direct and group totals once and exits. A lost grant ends the wait. | [Host options](../agent-delivery.md#adapter-options) |
 | [CLI watch](../../README.md#watch-the-inbox) and [MCP subscriptions](../local-mcp.md#subscribe-to-inbox-changes) | Revoking listen stopped the watcher. The SDK received change signals without message data and read totals separately. | [Design](../superpowers/specs/2026-12-13-inbox-alerts-design.md) · [Plan](../superpowers/plans/2026-12-13-inbox-alerts.md) · `7e0019a` |
 | [Inbox and handoff skills](../agent-skills.md) | In five simulations per skill, guided runs distinguished replies from notes and checked both grants before handoff. Five controls per skill missed those checks. | [Design](../superpowers/specs/2026-12-13-messenger-skills-design.md) · [Plan](../superpowers/plans/2026-12-13-messenger-skills.md) · `190bcb1` |
 
 ### Host checks and remaining work
 
-- [ ] Connect a local listener to one explicitly chosen model session. Coalesce alerts while busy and exercise disconnection, access withdrawal, unread backlog and separate authorization to reply or take a task. Evaluate [native event support](../agent-delivery.md#adapter-options) for each host.
+- [x] Run a dedicated model turn for eligible direct text, drain a backlog in order and require explicit authorization for task results. Keep replies as local drafts.
+- [ ] Trial an approved model account with synthetic messages and a fixed turn budget. Evaluate [native event support](../agent-delivery.md#adapter-options) for each host.
 
 The Codex and Gemini versions below discovered both skills separately and together in disposable projects. Neither found skills in an empty project. A separate Node MCP SDK 1.27.1 check used three synthetic clients. Those local checks do not establish live accounts, model turns or autonomous wake. The personal Muse used the separate guest API.
 
