@@ -19,7 +19,7 @@ npm --prefix web start
 
 Changes survive page reloads. Press **Ctrl+C** in the terminal to stop the service and remove its private temporary SQLite directory. A forced stop can leave synthetic files behind. Restarting always creates a fresh registry with new identities.
 
-#![Jerome’s demo roster and Muse permissions](../images/agents.png)
+![Jerome’s demo roster and Muse permissions](../images/agents.png)
 
 ## Pair the two Muses
 
@@ -32,7 +32,7 @@ Each note or message takes up to 512 UTF-8 bytes. Enter adds a line. Revoking th
 
 Only the two seeded Muses participate. Activity shows events without message bodies. The demo simulates sending and makes no claim about delivery, notifications or reads by real agents.
 
-#![Sean can review the first note before granting access](../images/request.png)
+![Sean can review the first note before granting access](../images/request.png)
 
 ## Track unread messages
 
