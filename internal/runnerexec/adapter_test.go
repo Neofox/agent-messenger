@@ -5,7 +5,9 @@ package runnerexec
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -59,5 +61,37 @@ func TestCustomAdapter(t *testing.T) {
 	start := time.Now()
 	if _, err := Turn(ctx, program("sleep 6 & wait"), "draft", body); err == nil || time.Since(start) > 3*time.Second {
 		t.Fatal("adapter did not stop")
+	}
+}
+
+func TestAdapterReapsHelpers(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/adapter"
+	for _, status := range []string{"0", "1"} {
+		// This helper has no output pipe to keep Wait blocked.
+		if os.WriteFile(path, []byte(`#!/bin/sh
+sleep 15 >/dev/null 2>&1 &
+printf '{"refused":false,"text":"%s"}\n' "$!"
+echo "$!" > "$0.pid"
+exit `+status+"\n"), 0700) != nil {
+			t.Fatal("fixture")
+		}
+		_, err := Turn(t.Context(), path, "draft", "test")
+		if (status == "0") != (err == nil) {
+			t.Fatal("unexpected status")
+		}
+		b, err := os.ReadFile(path + ".pid")
+		pid, convErr := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil || convErr != nil || pid <= 1 {
+			t.Fatal("bad child record")
+		}
+		deadline := time.Now().Add(time.Second)
+		for syscall.Kill(pid, 0) == nil {
+			if time.Now().After(deadline) {
+				syscall.Kill(pid, syscall.SIGKILL)
+				t.Fatal("child survived adapter")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"strconv"
-	"syscall"
 	"time"
 
 	"agent-messenger/internal/agentclient"
@@ -77,20 +76,10 @@ func parseFlags(args []string, allowAlerts bool) *startup {
 	}
 
 	cfg := &startup{profile: profile, address: address, port: int(n), alerts: alerts}
-	// A missing FD can be reused by the runtime (e.g. for kqueue).
-	// Never take ownership of it or read a duplicate of a protocol stream.
-	var fd syscall.Stat_t
-	if syscall.Fstat(3, &fd) != nil || fd.Mode&syscall.S_IFMT != syscall.S_IFIFO && fd.Mode&syscall.S_IFMT != syscall.S_IFSOCK {
-		return cfg
+	cfg.hasUnlock, err = agentclient.PrivatePipe(3)
+	if err != nil {
+		return nil
 	}
-	for i := range 3 {
-		var stream syscall.Stat_t
-		if syscall.Fstat(i, &stream) != nil || stream.Dev == fd.Dev && stream.Ino == fd.Ino {
-			return nil
-		}
-	}
-
-	cfg.hasUnlock = true
 	return cfg
 }
 
@@ -98,28 +87,7 @@ func (cfg *startup) unlock() *agentclient.Session {
 	if !cfg.hasUnlock {
 		return nil
 	}
-	// A blocking descriptor inherited from the launcher may not support
-	// read deadlines. Bound the whole unlock and exit on a stalled launcher.
-	ready := make(chan *agentclient.Session, 1)
-	go func() {
-		pipe := os.NewFile(3, "unlock")
-		if pipe == nil {
-			ready <- nil
-			return
-		}
-		s, err := agentclient.OpenSession(cfg.profile, cfg.address, cfg.port, pipe)
-		if pipe.Close() != nil || err != nil {
-			ready <- nil
-			return
-		}
-		ready <- s
-	}()
-	select {
-	case s := <-ready:
-		return s
-	case <-time.After(5 * time.Second):
-		return nil
-	}
+	return agentclient.Unlock(cfg.profile, cfg.address, cfg.port)
 }
 
 func serve(s *agentclient.Session, alerts bool) bool {

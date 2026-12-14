@@ -81,12 +81,19 @@ func Turn(ctx context.Context, path, mode, body string) (string, error) {
 	if cmd.Start() != nil {
 		return "", errAdapter
 	}
+	// A descendant may keep stdout open even after its leader exits.
+	stop := context.AfterFunc(ctx, func() { stdout.Close() })
+	defer stop()
 	data, readErr := io.ReadAll(io.LimitReader(stdout, 4097))
 	if readErr != nil || len(data) > 4096 {
 		cancel()
 		stdout.Close()
 	}
-	if cmd.Wait() != nil || ctx.Err() != nil || readErr != nil {
+	waitErr := cmd.Wait()
+	// Context cancellation alone does not clean up descendants when the
+	// adapter returns normally (including an invalid result).
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	if waitErr != nil || ctx.Err() != nil || readErr != nil {
 		return "", errAdapter
 	}
 	return ParseResult(data)
