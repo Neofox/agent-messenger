@@ -14,36 +14,49 @@ import (
 // The guest protocol intentionally has no arbitrary address, room selector,
 // grant, action or directory lookup. Even reads require a non-browser POST.
 func (h handler) guest(w http.ResponseWriter, r *http.Request) {
+	if connectorRequest(w, r) {
+		h.guestOperation(w, r, strings.TrimPrefix(r.URL.Path, "/api/guest/"))
+	}
+}
+
+func connectorRequest(w http.ResponseWriter, r *http.Request) bool {
 	if r.RequestURI != r.URL.Path {
 		w.WriteHeader(http.StatusNotFound)
-		return
+		return false
 	}
 	if !requireMethod(w, r, "POST") {
-		return
+		return false
 	}
 	if !clientHeaders(r) {
 		w.WriteHeader(http.StatusForbidden)
-		return
+		return false
 	}
-	h.guestOperation(w, r, strings.TrimPrefix(r.URL.Path, "/api/guest/"))
+	return true
 }
 
-// Each transport selects its allowed operation before entering the common
-// bearer and body checks. The consent form can only invoke join.
-func (h handler) guestOperation(w http.ResponseWriter, r *http.Request, route string) {
+func readConnector(w http.ResponseWriter, r *http.Request) (string, []byte) {
 	auth := r.Header.Values("Authorization")
 	if len(auth) != 1 {
 		w.WriteHeader(http.StatusUnauthorized)
-		return
+		return "", nil
 	}
 	token, ok := strings.CutPrefix(auth[0], "Bearer ")
 	if !ok || !clientapi.ValidToken(token) {
 		w.WriteHeader(http.StatusUnauthorized)
-		return
+		return "", nil
 	}
 	data, status := readJSON(w, r, 4<<10)
 	if status != 0 || len(r.Trailer) != 0 {
 		w.WriteHeader(http.StatusBadRequest)
+		return "", nil
+	}
+	return token, data
+}
+
+// Only the guest transport and the browser consent form can select join.
+func (h handler) guestOperation(w http.ResponseWriter, r *http.Request, route string) {
+	token, data := readConnector(w, r)
+	if token == "" {
 		return
 	}
 	var op guestCommand
@@ -63,6 +76,10 @@ func (h handler) guestOperation(w http.ResponseWriter, r *http.Request, route st
 		return
 	}
 	result, err := h.service.runGuest(r.Context(), route, token, op)
+	writeConnector(w, result, err)
+}
+
+func writeConnector(w http.ResponseWriter, result any, err error) {
 	switch {
 	case errors.Is(err, identity.ErrDenied):
 		w.WriteHeader(http.StatusForbidden)

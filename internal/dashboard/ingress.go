@@ -45,12 +45,12 @@ func validGuestOrigin(origin string) bool {
 	return err == nil && canonical == name && !numericTLD.MatchString(labels[len(labels)-1])
 }
 
-// This listener can reach only the guest protocol. Every connection shares
+// Only the isolated guest page and two connector protocols run here. They share
 // one budget, regardless of any forwarded client or authority headers.
 func newGuestIngress(host string, service *Service) http.Handler {
 	limit := rate.NewLimiter(10, 30)
 	active := make(chan struct{}, 8)
-	guest := handler{service: service}.guest
+	h := handler{service: service}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		responseHeaders(w)
 		if !limit.Allow() {
@@ -77,10 +77,16 @@ func newGuestIngress(host string, service *Service) http.Handler {
 			serveGuestPage(w, r, service)
 			return
 		}
+		if route, ok := strings.CutPrefix(r.URL.Path, "/api/remote/"); ok {
+			if connectorRequest(w, r) {
+				h.remoteOperation(w, r, route)
+			}
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/api/guest/") {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		guest(w, r)
+		h.guest(w, r)
 	})
 }

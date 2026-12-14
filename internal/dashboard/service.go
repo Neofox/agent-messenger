@@ -44,13 +44,15 @@ type Handoff struct {
 }
 
 type Agent struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Address string `json:"address"`
-	Status  string `json:"status"`
-	Read    bool   `json:"read"`
-	Send    bool   `json:"send"`
-	Listen  bool   `json:"listen"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Address   string `json:"address"`
+	Status    string `json:"status"`
+	Read      bool   `json:"read"`
+	Send      bool   `json:"send"`
+	Listen    bool   `json:"listen"`
+	Remote    bool   `json:"remote,omitzero"`
+	AutoReply bool   `json:"autoReply,omitzero"`
 	*ProjectState
 }
 
@@ -101,6 +103,12 @@ func (a Action) valid(persistent bool) bool {
 	want := Action{Kind: a.Kind, Version: a.Version}
 	var valid bool
 	switch a.Kind {
+	case "createRemote":
+		want.Name = a.Name
+		valid = persistent && clientapi.ValidName(a.Name)
+	case "rotateRemote", "enableRemoteReplies", "disableRemoteReplies":
+		want.AgentID = a.AgentID
+		valid = persistent && clientid.Valid(a.AgentID)
 	case "guestPass":
 		want.AgentID = a.AgentID
 		valid = persistent && a.AgentID != ""
@@ -294,6 +302,7 @@ func (s *Service) snapshotLocked(ctx context.Context, owner string) (Snapshot, e
 		snap.Agents[i] = Agent{
 			ID: agent.ID, Name: agent.Name, Address: agent.Address, Status: agent.Status,
 			Read: agent.Read, Send: agent.Send, Listen: agent.Listen,
+			Remote: agent.Remote, AutoReply: agent.AutoReply,
 		}
 		if s.persistent {
 			snap.Agents[i].ProjectState = &ProjectState{Project: agent.Project, ProjectPaused: agent.ProjectPaused}
@@ -357,6 +366,19 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 	var replacement string
 	var handoff *Handoff
 	switch action.Kind {
+	case "createRemote", "rotateRemote", "enableRemoteReplies", "disableRemoteReplies":
+		if s.guestOrigin == "" {
+			return Snapshot{}, ErrInvalidAction
+		}
+		switch action.Kind {
+		case "createRemote":
+			handoff = &Handoff{Kind: action.Kind, Address: "@" + owner + "/" + action.Name}
+			_, handoff.Secret, err = s.registry.CreateRemote(ctx, token, action.Name)
+		case "rotateRemote":
+			replacement, err = s.registry.RotateRemote(ctx, token, action.AgentID)
+		default:
+			err = s.registry.SetRemoteReplies(ctx, token, action.AgentID, action.Kind == "enableRemoteReplies")
+		}
 	case "guestPass":
 		var g identity.GuestPass
 		g, err = s.registry.IssueGuest(ctx, token, action.AgentID)
@@ -417,10 +439,10 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if s.persistent && action.Kind == "rotate" {
+	if s.persistent && (action.Kind == "rotate" || action.Kind == "rotateRemote") {
 		for _, agent := range snap.Agents {
 			if agent.ID == action.AgentID {
-				handoff = &Handoff{Kind: "rotate", Address: agent.Address, Scope: action.Scope, Secret: replacement}
+				handoff = &Handoff{Kind: action.Kind, Address: agent.Address, Scope: action.Scope, Secret: replacement}
 				break
 			}
 		}
