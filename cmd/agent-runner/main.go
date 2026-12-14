@@ -36,17 +36,21 @@ const usage = `agent-runner -profile FILE -address @owner/agent [-port 7373] [op
 
 Draft and task require exactly one trusted executable:
   -adapter /absolute/path       local JSON adapter, one process per item
-  -codex /absolute/path         isolated Codex app-server, needs API key on FD 4
+  -codex /absolute/path         isolated Codex app-server, OpenAI API key on FD 4
+  -claude /absolute/path        isolated Claude Code, Anthropic API key on FD 4
 
 Supply the profile passphrase on FD 3. Use separate private pipes with one
 line and EOF. Model modes disclose selected text to the chosen provider.
 Output is untrusted JSON Lines. No automatic acknowledgements.
 `
 
+type nativeTurn func(ctx context.Context, path, key, mode, body string) (string, error)
+
 type config struct {
-	profile, address, adapter, codex string
-	port                             int
-	policy                           runner.Config
+	profile, address, path string
+	native                 nativeTurn
+	port                   int
+	policy                 runner.Config
 }
 
 func parse(args []string) *config {
@@ -57,13 +61,24 @@ func parse(args []string) *config {
 	for name, target := range map[string]*string{
 		"profile": &c.profile, "address": &c.address, "port": &port, "mode": &c.policy.Mode,
 		"thread": &c.policy.ThreadID, "task": &c.policy.TaskID, "complete-key": &c.policy.CompleteKey,
-		"adapter": &c.adapter, "codex": &c.codex, "limit": &limit,
+		"limit": &limit,
 	} {
 		f.Func(name, "", func(v string) error {
 			if *target != "" || v == "" {
 				return flag.ErrHelp
 			}
 			*target = v
+			return nil
+		})
+	}
+	for name, turn := range map[string]nativeTurn{
+		"adapter": nil, "codex": codexrunner.Turn, "claude": runnerexec.ClaudeTurn,
+	} {
+		f.Func(name, "", func(path string) error {
+			if c.path != "" || !filepath.IsAbs(path) {
+				return flag.ErrHelp
+			}
+			c.path, c.native = path, turn
 			return nil
 		})
 	}
@@ -82,11 +97,11 @@ func parse(args []string) *config {
 		c.policy.Mode = "notify"
 	}
 	if c.policy.Mode == "notify" {
-		if c.adapter != "" || c.codex != "" {
+		if c.path != "" {
 			return nil
 		}
 	} else {
-		if (c.adapter == "") == (c.codex == "") || c.adapter != "" && !filepath.IsAbs(c.adapter) || c.codex != "" && !filepath.IsAbs(c.codex) {
+		if c.path == "" {
 			return nil
 		}
 		c.policy.Limit = 1
@@ -173,7 +188,7 @@ func run(args []string) error {
 	if ok, _ := agentclient.PrivatePipe(3); !ok {
 		return denied
 	}
-	if cfg.codex != "" {
+	if cfg.native != nil {
 		if ok, _ := agentclient.PrivatePipe(4); !ok {
 			return denied
 		}
@@ -186,17 +201,17 @@ func run(args []string) error {
 		return denied
 	}
 	var turn runner.Turn
-	if cfg.codex != "" {
+	if cfg.native != nil {
 		key := providerKey()
 		if key == "" {
 			return denied
 		}
 		turn = func(ctx context.Context, mode, body string) (string, error) {
-			return codexrunner.Turn(ctx, cfg.codex, key, mode, body)
+			return cfg.native(ctx, cfg.path, key, mode, body)
 		}
-	} else if cfg.adapter != "" {
+	} else if cfg.path != "" {
 		turn = func(ctx context.Context, mode, body string) (string, error) {
-			return runnerexec.Turn(ctx, cfg.adapter, mode, body)
+			return runnerexec.Turn(ctx, cfg.path, mode, body)
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)

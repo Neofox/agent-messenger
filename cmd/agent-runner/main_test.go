@@ -18,6 +18,8 @@ func TestPolicyArguments(t *testing.T) {
 		"-mode notify -limit 1",
 		"-mode draft -thread " + id + " -adapter /opt/answer",
 		"-mode draft -thread " + id + " -codex /bin/codex -limit 2",
+		"-mode draft -thread " + id + " -claude /bin/claude",
+		"-mode task -thread " + id + " -task " + id + " -claude /bin/claude -complete-key test",
 		"-mode task -thread " + id + " -task " + id + " -adapter /opt/answer -complete-key test",
 	} {
 		if parse(append(base, strings.Fields(args)...)) == nil {
@@ -27,6 +29,10 @@ func TestPolicyArguments(t *testing.T) {
 	for _, args := range []string{
 		"-address @alex/iris", "-port 80", "-port 70000", "-limit 0", "-limit -1", "-adapter /bin/process", "-codex /opt/codex",
 		"-mode draft", "-mode draft -thread " + id + " -adapter relative", "-mode draft -thread " + id + " -adapter /opt/x -codex /opt/y",
+		"-claude /bin/claude", "-mode draft -thread " + id, "-mode draft -thread " + id + " -claude relative",
+		"-mode draft -thread " + id + " -claude /opt/x -claude /opt/y",
+		"-mode draft -thread " + id + " -claude /opt/x -adapter /opt/y",
+		"-mode draft -thread " + id + " -codex /opt/x -claude /opt/y",
 		"-mode draft -thread " + id + " -adapter /opt/x -complete-key bad", "-mode task -thread " + id + " -adapter /opt/x",
 		"-mode task -thread " + id + " -task " + id + " -adapter /opt/x -limit 2", "-mode notify -thread " + id, "-limit 1 -limit 2", "-mode notify stray",
 	} {

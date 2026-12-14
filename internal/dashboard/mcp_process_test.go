@@ -50,14 +50,19 @@ type mcpHost struct {
 
 func (p mcpProfile) unlockPipe(t *testing.T) *os.File {
 	t.Helper()
+	return credentialPipe(t, p.pass)
+}
+
+func credentialPipe(t *testing.T, line string) *os.File {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
-		t.Fatal("create unlock pipe")
+		t.Fatal("create credential pipe")
 	}
-	_, err = w.WriteString(p.pass + "\n")
+	_, err = w.WriteString(line + "\n")
 	if w.Close() != nil || err != nil {
 		r.Close()
-		t.Fatal("supply unlock input")
+		t.Fatal("supply credential input")
 	}
 	return r
 }
