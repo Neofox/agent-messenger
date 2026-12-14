@@ -1,0 +1,32 @@
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      RELAY_OWNERS: "${RELAY_OWNERS:-owner}"
+      RELAY_ORIGIN: "${RELAY_ORIGIN:-}"
+      RELAY_PORT: "${RELAY_PORT:-7373}"
+      RELAY_GUEST_PORT: "${RELAY_GUEST_PORT:-7374}"
+    ports:
+      - host_ip: 127.0.0.1
+        published: "${RELAY_PORT:-7373}"
+        target: ${RELAY_PORT:-7373}
+      # Reserved for a trusted HTTPS proxy. No listener without RELAY_ORIGIN.
+      - host_ip: 127.0.0.1
+        published: "${RELAY_GUEST_PORT:-7374}"
+        target: ${RELAY_GUEST_PORT:-7374}
+    volumes:
+      - relay-data:/var/lib/relay
+    tmpfs:
+      - /run/relay:uid=10001,gid=10001,mode=0700,noexec,nosuid,nodev,size=1m
+    healthcheck:
+      test: ["CMD-SHELL", 'wget -q -O /dev/null "http://localhost:$$RELAY_PORT/api/session"']
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  relay-data:

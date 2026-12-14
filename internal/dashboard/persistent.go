@@ -54,7 +54,7 @@ func startPersistent(assets fs.FS, dir string, port int, origin string, guestPor
 	var err error
 	started := false
 	if origin != "" {
-		upstream, err = net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(guestPort))
+		upstream, err = net.Listen("tcp4", persistentBind+strconv.Itoa(guestPort))
 		if err != nil {
 			return nil, nil, errors.New("guest listen failed")
 		}
@@ -64,7 +64,7 @@ func startPersistent(assets fs.FS, dir string, port int, origin string, guestPor
 			}
 		}()
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
+	listener, err := net.Listen("tcp4", persistentBind+strconv.Itoa(port))
 	if err != nil {
 		return nil, nil, errors.New("dashboard listen failed")
 	}
