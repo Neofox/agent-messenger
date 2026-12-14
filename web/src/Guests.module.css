@@ -6,7 +6,7 @@
   overflow-wrap: anywhere;
 }
 .intro, .list { padding: clamp(1rem, 3vw, 1.75rem); }
-.grid p, .grid small { color: var(--muted); line-height: 1.6; margin-block-start: .45rem; }
+.grid p { color: var(--muted); line-height: 1.6; margin-block-start: .45rem; }
 .ticket {
   display: grid;
   place-items: center;
@@ -21,7 +21,8 @@
 .grid label { font-weight: 600; }
 .grid select { inline-size: 100%; }
 .intro button { margin-block-start: .5rem; min-block-size: 44px; }
-.grid small { margin: 0; font-size: .8rem; text-align: center; }
+.terms { font-size: .84rem; }
+.terms strong { color: var(--text); }
 .scope, .empty { border-radius: .75rem; background: var(--subtle); padding: 1rem; font-size: .84rem; }
 .scope { margin-block-start: 1.5rem; }
 .scope strong, .who, .buttons, .download { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
@@ -34,7 +35,6 @@
 .who p { margin: 0; }
 .who div { flex: 1 1 12rem; min-inline-size: 0; }
 .buttons { margin-block-start: .9rem; }
-.grid code { font-weight: 650; font-size: 1rem; color: var(--text); margin-inline-start: .25rem; letter-spacing: .05em; }
 .download { font-weight: 600; color: var(--violet); text-underline-offset: .2em; min-block-size: 44px; }
 @media (max-width: 48em) {
   .grid { grid-template-columns: minmax(0, 1fr); }

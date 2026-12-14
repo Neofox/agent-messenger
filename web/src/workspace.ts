@@ -108,6 +108,20 @@ export function groupAttention(snapshot: Snapshot) {
   return { requests, messages, needsYou: requests + messages, agents };
 }
 
+export function guestAttention(snapshot: Snapshot) {
+  const active = snapshot.guests?.filter(pass => pass.state === "active") ?? [];
+  const joined = active.filter(pass => {
+    const room = snapshot.clients?.find(link => link.local === pass.host && link.peer === pass.address)?.thread;
+    // The first message is the join notice. In a guest room the owner’s read
+    // cursor covers both senders, so an unread intro means every live text is unread.
+    return room && room.ownerUnread > 0 && !room.messages[0].expired &&
+      room.ownerUnread === room.messages.filter(message => !message.expired).length;
+  });
+  const notice = joined.length === 1 ? `Guest joined ${joined[0].host}. See Messages.`
+    : joined.length ? `${joined.length} guests joined. See Messages.` : "";
+  return { active: active.length, notice };
+}
+
 export function eligibleMembers(agents: Agent[], group: OwnerGroup) {
   if (group.state !== "active" || group.members.length >= 8) return [];
   return agents.filter(a => a.status === "active" && !a.projectPaused && a.project === group.project &&
@@ -399,7 +413,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
         if (typeof failure === "number" && [400, 401, 403, 404, 405, 409, 413, 415].includes(failure)) {
           setRequestKind("rejected");
         }
-        const deniedGuest = failure === 403 && ["guestPass", "approveGuest", "revokeGuest"].includes(action.kind);
+        const deniedGuest = failure === 403 && ["guestPass", "revokeGuest"].includes(action.kind);
         const deniedRemote = failure === 403 && ["createRemote", "rotateRemote", "enableRemoteReplies", "disableRemoteReplies"].includes(action.kind);
         if (binding && failure !== 409 && !deniedGuest && !deniedRemote) throw failure;
         // A failed command can still have committed. Never repeat the POST.
@@ -494,10 +508,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
       if (!binding || !host || host.status !== "active" || host.project !== "household" ||
           host.projectPaused || !host.read || !host.send || host.name.startsWith("guest-")) return;
     }
-    if (action.kind === "approveGuest" || action.kind === "revokeGuest") {
-      const pass = before.guests?.find(item => item.id === action.passId);
-      if (!binding || !pass || (action.kind === "approveGuest" && pass.state !== "waiting")) return;
-    }
+    if (action.kind === "revokeGuest" && (!binding || !before.guests?.some(item => item.id === action.passId))) return;
     if (action.kind === "setAutomationLimits" && (!binding || !validLimits(action.limits))) return;
     if (action.kind === "stopAutomation" || action.kind === "resumeAutomation") {
       const row = before.automation?.targets.find(item => item.scope === action.scope && item.target === action.target);

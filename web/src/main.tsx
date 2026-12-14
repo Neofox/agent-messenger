@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import { ArrowLeft, Bot, Check, ChevronDown, History, LogOut, MessageCircle, Plus, RefreshCw, Users } from "lucide-solid";
 import { PasskeyDialog } from "./PasskeyDialog";
 import { Account, SessionCheck } from "./Account";
-import { attention, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, initialOwner, watchSession, type SessionBinding } from "./workspace";
+import { attention, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, guestAttention, initialOwner, watchSession, type SessionBinding } from "./workspace";
 import type { Action, Agent, Handoff, Owner, Snapshot } from "./api";
 import { Disclosure, display } from "./Identity";
 import { Enrollment, Profile, Roster } from "./Agents";
@@ -85,6 +85,11 @@ function Dashboard(props: {
     return snapshot && groupAttention(snapshot);
   });
   const groupsNeedYou = () => groupCounts()?.needsYou ?? 0;
+  const guests = createMemo(() => {
+    const snapshot = app.snapshot();
+    return snapshot && guestAttention(snapshot);
+  });
+  const activeGuests = () => guests()?.active ?? 0;
   const agent = createMemo(() => {
     const agents = app.snapshot()?.agents ?? [];
     return agents.find(agent => agent.id === selected()) ??
@@ -173,7 +178,8 @@ function Dashboard(props: {
     const shown = handoff();
     if (shown && before !== result && !currentHandoff(shown, before, result)) {
       closeHandoff();
-      setMessage("Account changed. Review the latest details.");
+      const joined = shown.kind === "guestPass" && result?.guests?.some(pass => pass.id === shown.passId && pass.state === "active");
+      setMessage(joined ? "" : "Account changed. Review the latest details.");
       return;
     }
     const pending = dialog();
@@ -184,7 +190,7 @@ function Dashboard(props: {
         focus(pending.decision.kind === "invite" || page() !== "Agents" ? "h1" : "#profile-name");
       }
     } else if (result && mode === "manual") {
-      setMessage("Data refreshed.");
+      setMessage(guests()?.notice ? "" : "Data refreshed.");
       if (!before) focus(drill() ? "#profile-name" : "h1");
     } else if (before !== app.snapshot()) {
       setMessage("");
@@ -239,8 +245,8 @@ function Dashboard(props: {
       focus('[role="alert"]');
       return;
     }
-    if (action.kind === "approveGuest" || action.kind === "revokeGuest") {
-      setMessage(action.kind === "approveGuest" ? "Guest connected." : "Guest pass revoked.");
+    if (action.kind === "revokeGuest") {
+      setMessage("Guest pass revoked.");
       focus("#passes");
     } else if (action.kind === "setRetention") {
       setMessage("Retention updated.");
@@ -314,11 +320,11 @@ function Dashboard(props: {
               <Users size={17} aria-hidden="true" />Groups
               <Show when={groupsNeedYou()}><span class={s.unread} aria-hidden="true">{groupsNeedYou()}</span></Show>
             </button>
-            <button aria-current={page() === "Guests" ? "page" : undefined} onClick={() => navigate("Guests")}>
-              <Ticket size={17} />Guests
-              <Show when={app.snapshot()?.guests?.filter(g => g.state === "waiting").length}>{n =>
-                <span class={s.unread}>{n()}</span>
-              }</Show>
+            <button aria-current={page() === "Guests" ? "page" : undefined}
+              aria-description={activeGuests() ? activeGuests() + (activeGuests() === 1 ? " active guest" : " active guests") : undefined}
+              onClick={() => navigate("Guests")}>
+              <Ticket size={17} aria-hidden="true" />Guests
+              <Show when={activeGuests()}><span class={s.unread} aria-hidden="true">{activeGuests()}</span></Show>
             </button>
           </Show>
           <button aria-current={page() === "Activity" ? "page" : undefined} onClick={() => navigate("Activity")}>
@@ -388,7 +394,7 @@ function Dashboard(props: {
         </Show>
       </div>
       <div class={s.feedback}>
-        <span role="status">{app.error() ? "" : message()}</span>
+        <span role="status">{app.error() ? "" : message() || guests()?.notice}</span>
         <Show when={app.saving()}>
           <label>Saving changes <progress /></label>
         </Show>

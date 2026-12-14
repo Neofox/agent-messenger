@@ -2,7 +2,7 @@ import { createRoot } from "solid-js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { guestInstructions } from "./guestInstructions";
 import {
-  activity, attention, compose, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
+  activity, attention, compose, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, guestAttention, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
 } from "./workspace";
 import { comparisonCode, parseSession, request as requestOwner, type Agent, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
@@ -1415,9 +1415,51 @@ it("rejects unsafe or ambiguous guest origins even before any pass exists", asyn
   }
 });
 
-const issuedPass = { id: "A".repeat(22), address: "@alex/guest-12456789abcd", host: registeredMuse.address,
-  state: "issued", expires: "2026-12-13T00:15:00Z" } as const;
+const guest = terminal("guest-12456789abcd", "2");
+const issuedPass = { id: "A".repeat(22), address: guest.address, host: registeredMuse.address,
+  state: "issued", expires: "2026-12-14T00:00:00Z" } as const;
+const activePass = { id: issuedPass.id, address: guest.address, host: registeredMuse.address, state: "active" } as const;
+const guestRoom = { local: registeredMuse.address, peer: guest.address, textOnly: true as const,
+  thread: { ...pair, messages: [{ ...received, from: guest.address, body: "A guest joined this private room." }] } };
+const joined = { ...account, agents: [registeredMuse, guest], guests: [activePass], clients: [guestRoom] };
 const guestHandoff = { kind: "guestPass", passId: issuedPass.id, scope: "", address: issuedPass.host, secret: "A".repeat(43) } as const;
+
+it("shows a new guest on return until the room introduction is read, independent of agent reads", async () => {
+  ownerTransport(joined);
+  const { app } = bound();
+  await app.refresh();
+  expect(guestAttention(app.snapshot()!)).toMatchObject({ active: 1, notice: expect.stringMatching(/guest joined @alex\/muse/i) });
+  expect(guestAttention({ ...account, guests: [issuedPass] })).toEqual({ active: 0, notice: "" });
+  const later = { ...received, id: "second", from: guest.address };
+  const thread = { ...guestRoom.thread, messages: [...guestRoom.thread.messages, later], ownerUnread: 2 };
+  expect(guestAttention({ ...joined, clients: [{ ...guestRoom, thread }] }).notice).toMatch(/guest joined/i);
+  const read = { ...thread, ownerUnread: 1 };
+  expect(guestAttention({ ...joined, clients: [{ ...guestRoom, thread: read }] })).toEqual({ active: 1, notice: "" });
+  const expired = { ...read, messages: [{ ...guestRoom.thread.messages[0], body: "", expired: true as const }, later] };
+  expect(guestAttention({ ...joined, clients: [{ ...guestRoom, thread: expired }] }).notice).toBe("");
+});
+
+it("counts simultaneous guest joins without counting other unread conversations", () => {
+  const second = { ...activePass, id: "Q".repeat(22), address: "@alex/guest-000000000000" };
+  const snapshot = { ...joined, guests: [activePass, second], clients: [client, guestRoom, { ...guestRoom, peer: second.address }] };
+  expect(guestAttention(snapshot)).toEqual({ active: 2, notice: expect.stringMatching(/2 guests joined/i) });
+});
+
+it("accepts only expiring invitations and connected guests with a matching room", async () => {
+  ownerTransport(joined);
+  expect((await requestOwner("alex", undefined, "session")).snapshot).toEqual(joined);
+  for (const invalid of [
+    { ...joined, clients: [] },
+    { ...joined, guests: [{ ...activePass, expires: "" }] },
+    { ...joined, guests: [{ ...activePass, code: "" }] },
+    { ...account, guests: [{ ...issuedPass, expires: undefined }] },
+    { ...account, guests: [{ ...issuedPass, expires: [issuedPass.expires] }] },
+    { ...account, guests: [{ ...issuedPass, state: "waiting", code: "ba567890" }] },
+  ]) {
+    ownerTransport(invalid);
+    await expect(requestOwner("alex", undefined, "session")).rejects.toThrow("Invalid owner snapshot");
+  }
+});
 
 it("shares one private invite with both host and credential confined to the fragment", () => {
   const origin = "https://relay.example:8443";
@@ -1437,7 +1479,8 @@ it("keeps the native client handoff local when HTTPS guests are off", () => {
   expect(content).toContain(issuedPass.expires);
   expect(content.split(guestHandoff.secret)).toHaveLength(2);
   expect(content).toMatch(/explicit consent/i);
-  expect(content).toMatch(/comparison code/i);
+  expect(content).not.toMatch(/comparison code|approval|waiting/i);
+  expect(content).toMatch(/active immediately/i);
   expect(content).toMatch(/call status/i);
   expect(content).toContain("X-Agent-Client: 1");
   expect(content).toContain("Authorization: Bearer <credential>");
@@ -1462,7 +1505,7 @@ it("withholds the pass if the origin differs from the one shown before creation"
   }
 });
 
-it.each([undefined, "https://relay.example"])("binds each guest instruction file to one fresh pass and hides it after claim (#%#)", async guestOrigin => {
+it.each([undefined, "https://relay.example"])("binds each guest handoff to one fresh pass and hides it after join (#%#)", async guestOrigin => {
   const before = { ...account, guestOrigin };
   const next = { ...before, version: 4, guests: [issuedPass] };
   ownerTransport(before).mockResolvedValueOnce(Response.json({ ...next, handoff: guestHandoff })).mockResolvedValueOnce(Response.json(signedIn));
@@ -1473,7 +1516,7 @@ it.each([undefined, "https://relay.example"])("binds each guest instruction file
   expect(reveal).toHaveBeenCalledExactlyOnceWith(guestHandoff);
   expect(JSON.stringify(app.snapshot())).not.toContain(guestHandoff.secret);
   expect(currentHandoff(guestHandoff, next, next)).toBe(true);
-  expect(currentHandoff(guestHandoff, next, { ...next, guests: [{ ...issuedPass, state: "waiting", code: "ba567890" }] })).toBe(false);
+  expect(currentHandoff(guestHandoff, next, { ...next, guests: [activePass] })).toBe(false);
   expect(currentHandoff(guestHandoff, next, { ...next, guests: [] })).toBe(false);
   expect(inviteError("guest-abc", [])).toMatch(/reserved/i);
 });
@@ -1546,17 +1589,25 @@ it("only lets an owner stop a known target and refreshes rolling usage at the sa
   expect(demoRequests).toHaveBeenCalledTimes(1);
 });
 
-it("rechecks the owner and explains a refused guest approval without resubmitting", async () => {
-  const pass = { id: "A".repeat(22), address: "@alex/guest-12456789abcd", host: registeredMuse.address,
-    state: "waiting", code: "a7a7a7a7", expires: "2026-12-13T00:15:00Z" } as const;
-  const snapshot = { ...account, guests: [pass] };
-  const requests = ownerTransport(snapshot).mockResolvedValueOnce(new Response(null, { status: 403 }))
-    .mockResolvedValueOnce(Response.json(snapshot)).mockResolvedValueOnce(Response.json(signedIn));
+it("rechecks the owner and explains a refused guest pass without resubmitting", async () => {
+  const requests = ownerTransport(account).mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(Response.json(account)).mockResolvedValueOnce(Response.json(signedIn));
   const { auth, app } = bound();
   await app.refresh();
-  await app.submit(app.snapshot()!, { kind: "approveGuest", passId: pass.id });
+  await app.submit(app.snapshot()!, { kind: "guestPass", agentId: registeredMuse.id });
   expect(auth.session()).toEqual(signedIn);
-  expect(app.snapshot()?.guests?.[0]).toEqual(pass);
+  expect(app.snapshot()).toEqual(account);
   expect(app.error()).toMatch(/guest.*Safety/i);
   expect(requests.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+});
+
+it.each([{ ...account, guests: [issuedPass] }, joined])("revokes an unused or active pass for the current owner only (#%#)", async snapshot => {
+  const requests = ownerTransport(snapshot)
+    .mockResolvedValueOnce(Response.json({ ...account, version: 4 })).mockResolvedValueOnce(Response.json(signedIn));
+  const { app } = bound();
+  await app.refresh();
+  await app.submit(app.snapshot()!, { kind: "revokeGuest", passId: "Q".repeat(22) });
+  await app.submit(app.snapshot()!, { kind: "revokeGuest", passId: issuedPass.id });
+  expect(JSON.parse(String(requests.mock.calls[2][1]?.body))).toEqual({ kind: "revokeGuest", passId: issuedPass.id, version: 3 });
+  expect(app.snapshot()?.guests).toBeUndefined();
 });

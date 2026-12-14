@@ -16,7 +16,7 @@ export type Agent = {
 export interface AuditEvent {
   sequence: number;
   at: string;
-  kind: "guest_invited" | "guest_claimed" | "guest_approved" | "guest_left" | "guest_revoked" | "guest_transfer" | "guest_transferred"
+  kind: "guest_invited" | "guest_joined" | "guest_left" | "guest_revoked" | "guest_transfer" | "guest_transferred"
     | "remote_created" | "remote_rotated" | "remote_replies_enabled" | "remote_replies_disabled"
     | "owner_created" | "invited" | "claimed" | "approved" | "disabled" | "rotated" | "revoked"
     | "automation_stopped" | "automation_resumed" | "automation_limits_changed" | "simulation_executed"
@@ -105,10 +105,7 @@ export type GuestPass = {
   id: string;
   address: string;
   host: string;
-  state: "issued" | "waiting" | "active";
-  code?: string;
-  expires?: string;
-};
+} & ({ state: "issued"; expires: string } | { state: "active"; expires?: never });
 
 export type Handoff = { address: string; secret: string } & (
   | { kind: "createRemote" | "rotateRemote"; scope: "" }
@@ -178,7 +175,7 @@ export type Action =
   | { kind: "createRemote"; name: string }
   | { kind: "rotateRemote" | "enableRemoteReplies" | "disableRemoteReplies"; agentId: string }
   | { kind: "guestPass"; agentId: string }
-  | { kind: "approveGuest" | "revokeGuest"; passId: string }
+  | { kind: "revokeGuest"; passId: string }
   | { kind: "invite"; name: string }
   | { kind: "approve"; agentId: string; project?: string }
   | { kind: "pauseProject" | "resumeProject"; project: string }
@@ -375,17 +372,16 @@ function validGuests(snapshot: Snapshot, persistent: boolean) {
   if (!persistent || !Array.isArray(snapshot.guests)) return false;
   const seen = new Set<string>();
   return snapshot.guests.every(pass => {
-    if (!pass || !recordId.test(pass.id) || seen.has(pass.id) ||
-        !new RegExp("^@" + snapshot.owner + "/guest-[a-f0-9]{12}$").test(pass.address) ||
-        Object.keys(pass).some(k => !["id", "address", "host", "state", "expires", "code"].includes(k))) return false;
+    if (!pass || typeof pass.id !== "string" || !recordId.test(pass.id) || seen.has(pass.id) ||
+        typeof pass.address !== "string" || !new RegExp("^@" + snapshot.owner + "/guest-[a-f0-9]{12}$").test(pass.address) ||
+        Object.keys(pass).some(k => !["id", "address", "host", "state", "expires"].includes(k))) return false;
     seen.add(pass.id);
     const host = snapshot.agents.find(agent => agent.address === pass.host);
     if (!host || host.status !== "active" || host.project !== "household" || host.projectPaused ||
         host.name.startsWith("guest-")) return false;
-    if (pass.state === "active") return !pass.code && !pass.expires &&
+    if (pass.state === "active") return pass.expires === undefined &&
       snapshot.clients?.some(link => link.local === pass.host && link.peer === pass.address && link.thread.state === "active");
-    if (!pass.expires || !Number.isFinite(Date.parse(pass.expires))) return false;
-    return pass.state === "waiting" ? /^[a-f0-9]{8}$/.test(pass.code ?? "") : pass.state === "issued" && !pass.code;
+    return pass.state === "issued" && typeof pass.expires === "string" && Number.isFinite(Date.parse(pass.expires));
   });
 }
 

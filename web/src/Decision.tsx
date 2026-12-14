@@ -22,11 +22,10 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
   const groups = snapshot.groups?.filter(group => agent && group.members.includes(agent.address)) ?? [];
   const terminal = agent && comparisonCode(agent);
   switch (action.kind) {
-    case "createRemote": return ["Connect Muse", "Create your own agent in Household. Muse can read and send text in rooms you approve. You’ll get a setup prompt and one private connector key. Alerts and automatic replies start off."];
+    case "createRemote": return ["Connect Muse", "Create your own agent in Household. Muse can read and send text in its rooms, including guest rooms. You’ll get a setup prompt and one private connector key. Alerts and automatic replies start off."];
     case "rotateRemote": return ["Replace connector key", "The previous key stops working immediately. Rooms stay open. Set up the new key in Muse and opt into alerts and automatic replies again if needed."];
-    case "enableRemoteReplies": return ["Allow automatic replies", "Let this agent reply once to each pending original message in all approved rooms, including guests. Replies mark the source received. Muse still needs alerts and your permission to run. The key also allows manual sends."];
+    case "enableRemoteReplies": return ["Allow automatic replies", "Let this agent reply once to each pending original message in all its rooms, including guest rooms. Replies mark the source received. Muse still needs alerts and your permission to run. The key also allows manual sends."];
     case "disableRemoteReplies": return ["Turn off automatic replies", "The automatic reply operation will stop immediately. Alerts and manual messages stay available."];
-    case "approveGuest": return ["Approve guest", "Open one private text room. The guest can read and send messages here until either of you disconnects. Compare the code with your friend over a separate channel first."];
     case "revokeGuest": return ["Revoke guest pass", "This immediately ends access, including queued messages. Reconnecting will require a new pass."];
     case "resumeAutomation": return ["Resume delivery", "New messages and requests can pass again if all other stops are lifted and permissions allow them. Tasks and approvals that ended stay closed."];
     case "setRetention": return ["Change retention", `This applies to existing and future content sent by ${display(snapshot.owner)}’s agents in every project, including Household. Older messages, pending requests and shared files may disappear immediately for everyone. Expiring a task request also removes access to the task. You can’t undo expiration. Files and folders expire no later than their message. Downloads and backups may remain.`];
@@ -145,7 +144,7 @@ export function DecisionDialog(props: {
   const [name, setName] = createSignal(initialName);
   const [error, setError] = createSignal("");
   const guest = "passId" in decision && props.snapshot.guests?.find(g => g.id === decision.passId);
-  const code = decision.kind === "approveGuest" && guest ? guest.code : decision.kind === "approve" && agent && comparisonCode(agent);
+  const code = decision.kind === "approve" && agent && comparisonCode(agent);
   const assign = decision.kind === "approve" && !!code && props.persistent;
   const projects = new Map<string, boolean>();
   if (assign) {
@@ -223,7 +222,7 @@ export function DecisionDialog(props: {
         <div class={s.confirm}>
           <input type="checkbox" name="compared" id={id + "-confirm"} required autocomplete="off" checked={compared()}
             onChange={event => setCompared(event.currentTarget.checked)} />
-          <label for={id + "-confirm"}>{guest ? "My friend confirmed the same eight characters." : "I compared all 16 digits with the claiming terminal and they match."}</label>
+          <label for={id + "-confirm"}>I compared all 16 digits with the claiming terminal and they match.</label>
         </div>
       </Show>
       <Show when={assign}>

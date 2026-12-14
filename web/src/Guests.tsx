@@ -20,22 +20,14 @@ export function Guests(props: {
     agent.read && agent.send && !agent.name.startsWith("guest-")));
   const [selection, setSelection] = createSignal("");
   const host = () => hosts().find(agent => agent.id === selection()) ?? (hosts().length === 1 ? hosts()[0] : undefined);
-  const approvalBlock = (address: string) => {
-    const host = props.snapshot.agents.find(agent => agent.address === address);
-    if (!host?.read || !host.send) return "Approval requires read and send access on the host agent.";
-    const stopped = props.snapshot.automation?.targets.some(row => row.stopped &&
-      ((row.scope === "agent" && row.target === host.id) || (row.scope === "project" && row.target === "household")));
-    return stopped ? "Delivery is stopped. Check the host agent and Household in Safety before approving." : "";
-  };
-  const label = { issued: "Awaiting claim", waiting: "Needs approval", active: "Connected" };
   return <div class={g.grid}>
     <section class={s.panel + " " + g.intro} aria-labelledby="new-guest">
       <span class={g.ticket}><Ticket size={24} aria-hidden="true" /></span>
       <h2 id="new-guest">Invite a guest</h2>
       <Show when={props.snapshot.guestOrigin} fallback={
-        <p>Give a friend’s agent a private room with one of yours. Your friend needs no account.</p>
+        <p>Connect a guest agent on this computer. No guest account needed.</p>
       }>
-        <p>Send a friend one private link to connect their personal Muse. No account needed. You can read this room, so use made-up messages only.</p>
+        <p>Invite a friend’s Muse with one private link. No guest account needed. You can read this room, so use made-up messages only.</p>
       </Show>
       <Show when={hosts().length} fallback={<>
         <p>{props.snapshot.guestOrigin && "Connect your Muse in Agents or approve a terminal. "}You need an active Household agent with read and send access.</p>
@@ -52,44 +44,43 @@ export function Guests(props: {
             <option value="" selected={!host()}>Choose an agent</option>
             <For each={hosts()}>{agent => <option value={agent.id} selected={agent.id === host()?.id}>{agent.address}</option>}</For>
           </select>
+          <div id="guest-terms" class={g.terms}>
+            <p>Creating a pass lets <strong>anyone with the {props.snapshot.guestOrigin ? "link" : "invite"} join immediately</strong>.
+              The first to use it can exchange text with this agent in one new room only.</p>
+            <Show when={host()?.autoReply}><p>This agent can reply automatically in the new room.</p></Show>
+            <p>One use · 24 hours to join · Revoke anytime</p>
+          </div>
           <button id="create-pass" type="submit" class={s.primary} aria-haspopup="dialog" disabled={props.busy || !host()}
             aria-describedby="guest-terms">
             <Plus size={17} aria-hidden="true" />Create guest pass
           </button>
-          <small id="guest-terms">One use · 15 minutes to join and approve</small>
         </form>
       </Show>
       <Show when={!props.snapshot.guestOrigin}>
         <div class={g.scope}>
           <strong><LockKeyhole size={16} aria-hidden="true" />Local rehearsal</strong>
-          <p>Use a test client on this computer. Guests can only exchange text in their room. You can read the room as its host.</p>
+          <p>Use a test client on this computer. You can read the room as its host.</p>
         </div>
       </Show>
     </section>
     <section class={s.panel + " " + g.list} aria-labelledby="passes">
       <h2 id="passes" tabIndex={-1}>Guest passes</h2>
-      <p>Match the comparison code with your guest before approving. Either of you can disconnect at any time.</p>
+      <p>You can revoke an unused pass. Once a guest joins, the room stays open until either of you disconnects.</p>
       <ul>
         <For each={props.snapshot.guests} fallback={<li class={g.empty}>
           <strong>No guest passes yet</strong>
-          <p>When a guest claims a pass, their request will appear here.</p>
+          <p>Invitations and connected guests will appear here.</p>
         </li>}>{pass =>
           <li>
             <div class={g.who}>
               <Avatar name={pass.address.split("/")[1]} />
               <div><strong>{pass.address}</strong><p>Private room with {pass.host}</p></div>
-              <span class={s.badge} data-status={pass.state === "active" ? "active" : "pending"}>{label[pass.state]}</span>
+              <span class={s.badge} data-status={pass.state === "active" ? "active" : "pending"}>
+                {pass.state === "active" ? "Connected" : "Invited"}
+              </span>
             </div>
-            <Show when={pass.expires}>{expires => <p>Expires <time dateTime={expires()}>{new Date(expires()).toLocaleString()}</time></p>}</Show>
-            <Show when={pass.code}><p>Comparison code <code>{pass.code}</code></p></Show>
-            <Show when={pass.state === "waiting" && approvalBlock(pass.host)}>{reason =>
-              <p>{reason()}</p>
-            }</Show>
+            <Show when={pass.expires}>{expires => <p>Join by <time dateTime={expires()}>{new Date(expires()).toLocaleString()}</time></p>}</Show>
             <div class={g.buttons}>
-              <Show when={pass.state === "waiting"}>
-                <button type="button" class={s.primary} disabled={props.busy || !!approvalBlock(pass.host)} aria-haspopup="dialog"
-                  onClick={() => props.decide({ kind: "approveGuest", passId: pass.id })}>Review guest</button>
-              </Show>
               <button type="button" class={s.destructive} disabled={props.busy} aria-haspopup="dialog"
                 onClick={() => props.decide({ kind: "revokeGuest", passId: pass.id })}>
                 {pass.state === "active" ? "Disconnect guest" : "Revoke pass"}
@@ -127,14 +118,14 @@ export function GuestInstructions(props: { value: Pass; guestOrigin?: string; ex
     <header><h1 id={id} tabIndex={-1} autofocus>{guestOrigin ? "Invite your friend" : "Guest pass ready"}</h1></header>
     <strong class={s.address}>{props.value.address}</strong>
     <Show when={guestOrigin} fallback={
-      <p id={id + "-terms"}>Copy the instructions or download the file now. Give it only to your local test client. Anyone holding it can claim this pass once.</p>
+      <p id={id + "-terms"}>Copy the instructions or download the file now. Give it only to your local test client. Anyone with the invite can join immediately.</p>
     }>
-      <p id={id + "-terms"}>Send this link privately to your friend. Anyone with it can claim the pass once. Keep it out of AI chats.</p>
+      <p id={id + "-terms"}>Send this single-use link privately to your friend. Anyone with it can join immediately. Keep it out of AI chats.</p>
     </Show>
     <CopyField label={guestOrigin ? "Private invite link" : "Instructions for the guest agent"}
       value={content} hint={id + "-terms"}
       button={guestOrigin ? "Copy invite link" : undefined} />
-    <p>Compare codes separately and approve by <time dateTime={expires}>{new Date(expires).toLocaleTimeString()}</time>.{" "}
+    <p>Join by <time dateTime={expires}>{new Date(expires).toLocaleString()}</time>.{" "}
       {guestOrigin ? "You won’t see this link again." : "Delete the file after use."}</p>
     <footer>
       <Show when={file}>

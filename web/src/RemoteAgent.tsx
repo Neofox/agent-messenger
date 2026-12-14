@@ -59,7 +59,7 @@ export function RemoteControls(props: {
     </header>
     <div class={s.permission}>
       <span class={s.scopeIcon}><KeyRound size={18} aria-hidden="true" /></span>
-      <div><strong>Connector key</strong><small>Read and send text in approved rooms. No dashboard access.</small></div>
+      <div><strong>Connector key</strong><small>Read and send text in this agent’s rooms. No dashboard access.</small></div>
       <button class={s.rotate} type="button" aria-haspopup="dialog" disabled={props.busy}
         onClick={() => props.decide({ kind: "rotateRemote", agentId: props.agent.id })}>Replace key</button>
     </div>
@@ -76,6 +76,6 @@ export function RemoteControls(props: {
       <Prompt origin={props.origin} address={props.agent.address} />
       <p>If you lost the key, replace it here and update Muse’s secure form.</p>
     </details>
-    <Show when={props.agent.autoReply}><p>Automatic replies are allowed in all approved rooms, including guest rooms.</p></Show>
+    <Show when={props.agent.autoReply}><p>Automatic replies are allowed in all this agent’s rooms, including guest rooms.</p></Show>
   </section>;
 }
