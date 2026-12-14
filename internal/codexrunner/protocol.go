@@ -104,6 +104,7 @@ func (s *server) finish(turn object) (string, error) {
 	}
 
 	active := map[string]string{}
+	seen := map[string]bool{}
 	var finalID, text string
 	for {
 		msg := s.next()
@@ -136,14 +137,15 @@ func (s *server) finish(turn object) (string, error) {
 			item := asObject(p["item"])
 			itemID, _ := item["id"].(string)
 			kind, _ := item["type"].(string)
-			if itemID == "" || finalID != "" || item["questions"] != nil || item["memoryCitation"] != nil ||
+			if itemID == "" || finalID != "" || !plainItem(item) ||
 				(kind != "userMessage" && kind != "reasoning" && kind != "agentMessage") {
 				return "", errTurn
 			}
 			if msg["method"] == "item/started" {
-				if active[itemID] != "" {
+				if seen[itemID] {
 					return "", errTurn
 				}
+				seen[itemID] = true
 				active[itemID] = kind
 				continue
 			}
@@ -176,5 +178,9 @@ func matchesSummary(turn object, id, text string) bool {
 		return true
 	}
 	item := asObject(items[0])
-	return item["type"] == "agentMessage" && item["id"] == id && item["phase"] == "final_answer" && item["text"] == text
+	return plainItem(item) && item["type"] == "agentMessage" && item["id"] == id && item["phase"] == "final_answer" && item["text"] == text
+}
+
+func plainItem(item object) bool {
+	return item["questions"] == nil && item["memoryCitation"] == nil
 }

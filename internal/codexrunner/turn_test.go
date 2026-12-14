@@ -104,6 +104,7 @@ func TestRejectInvalidTurn(t *testing.T) {
 		"request", "command", "error", "wrong-thread", "wrong-turn", "wrong-completion", "missing-final",
 		"ambiguous", "duplicate", "failed", "malformed", "truncated", "oversized", "invalid-utf8",
 		"missing-phase", "no-start", "wrong-item", "wrong-summary", "duplicate-summary", "questions", "limit", "rpc-request",
+		"summary-questions", "summary-memory", "reused-item",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			path := fixture(t, scenario)
@@ -378,6 +379,10 @@ func emitTurn(scenario string, id int) {
 		fmt.Println(`{"method":"item/started","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","id":"comment"}}}`)
 		fmt.Println(`{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","id":"comment","phase":"commentary","text":"Working on it"}}}`)
 	}
+	if scenario == "reused-item" {
+		fmt.Println(`{"method":"item/started","params":{"threadId":"thread","turnId":"turn","item":{"type":"reasoning","id":"x"}}}`)
+		fmt.Println(`{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"reasoning","id":"x"}}}`)
+	}
 	fmt.Println(`{"method":"item/started","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","id":"x"}}}`)
 	fmt.Println(`{"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","itemId":"x","delta":"not the final text"}}`)
 	threadID, turnID, completionID, status := "thread", "turn", "turn", "completed"
@@ -391,7 +396,8 @@ func emitTurn(scenario string, id int) {
 	case "rpc-request":
 		fmt.Println(`{"id":1,"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","itemId":"x","delta":"fake request"}}`)
 	case "questions":
-		fmt.Println(`{"method":"item/started","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","id":"x","questions":[{}]}}}`)
+		fmt.Println(`{"method":"item/started","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","id":"question","questions":[{}]}}}`)
+		fmt.Println(`{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","id":"question","phase":"commentary","text":"Hello?"}}}`)
 	case "limit":
 		delta := strings.Repeat("a", 1<<16)
 		for range 33 {
@@ -436,6 +442,12 @@ func emitTurn(scenario string, id int) {
 			answer = "different"
 		}
 		item := fmt.Sprintf(`{"type":"agentMessage","id":%q,"phase":%q,"text":%q}`, itemID, phase, answer)
+		if scenario == "summary-questions" {
+			item = strings.TrimSuffix(item, "}") + `,"questions":[{}]}`
+		}
+		if scenario == "summary-memory" {
+			item = strings.TrimSuffix(item, "}") + `,"memoryCitation":{}}`
+		}
 		if scenario == "duplicate-summary" {
 			item += "," + item
 		}
