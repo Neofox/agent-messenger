@@ -8,9 +8,11 @@ import (
 	"errors"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"agent-messenger/internal/clientapi"
@@ -18,9 +20,14 @@ import (
 )
 
 var (
+	// ErrTransient is a loopback transport outage. Only an idle reader
+	// may retry it. Never replay a write after a lost response.
+	ErrTransient   = errors.New("unavailable")
 	errDenied      = errors.New("denied")
 	errUnavailable = errors.New("unavailable")
 )
+
+func IsTransient(err error) bool { return errors.Is(err, ErrTransient) }
 
 type client struct {
 	port  int
@@ -59,6 +66,11 @@ func (c client) post(ctx context.Context, route, key string, input, output any) 
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		var netErr net.Error
+		if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
+			errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &netErr) && netErr.Timeout() {
+			return ErrTransient
 		}
 		return errUnavailable
 	}

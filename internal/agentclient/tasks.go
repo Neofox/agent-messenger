@@ -37,16 +37,24 @@ func validApprovalArgs(route string, a map[string]string) bool {
 }
 
 func (c client) taskReply(ctx context.Context, route, key string, args map[string]string) (any, error) {
+	id, err := c.taskReceipt(ctx, route, key, args)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"id": id}, nil
+}
+
+func (c client) taskReceipt(ctx context.Context, route, key string, args map[string]string) (string, error) {
 	var out struct {
 		ID string `json:"id"`
 	}
 	if err := c.post(ctx, route, key, args, &out); err != nil {
-		return nil, err
+		return "", err
 	}
 	if !clientapi.ValidID(out.ID) || out.ID == args["taskId"] {
-		return nil, errUnavailable
+		return "", errUnavailable
 	}
-	return out, nil
+	return out.ID, nil
 }
 
 // Absence means an ordinary task. Explicit null and empty values are invalid.

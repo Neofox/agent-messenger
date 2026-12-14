@@ -348,9 +348,22 @@ func Run(args []string, in *os.File, out, prompt io.Writer) int {
 			result = map[string]string{"error": err.Error()}
 		}
 	}
-	data, e := json.Marshal(result)
-	if e != nil {
+	line, err := JSONLine(result)
+	if err != nil {
 		return 1
+	}
+	if n, e := out.Write(line); e != nil || n != len(line) {
+		return 1
+	}
+	return code
+}
+
+// JSONLine makes one JSON record safe for line-oriented terminal output.
+// Preserve the original text for parsers but escape invisible controls.
+func JSONLine(result any) ([]byte, error) {
+	data, err := json.Marshal(result)
+	if err != nil {
+		return nil, err
 	}
 	var line strings.Builder
 	for _, r := range string(data) {
@@ -360,8 +373,6 @@ func Run(args []string, in *os.File, out, prompt io.Writer) int {
 			line.WriteRune(r)
 		}
 	}
-	if _, e = fmt.Fprintln(out, line.String()); e != nil {
-		return 1
-	}
-	return code
+	line.WriteByte('\n')
+	return []byte(line.String()), nil
 }
