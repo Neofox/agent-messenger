@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const approvalsPath = alexPath + "/approvals"
+const approvalsPath = jeromePath + "/approvals"
 
 func TestOwnerApprovalAssets(t *testing.T) {
 	demo := startDemo(t)
@@ -36,28 +36,28 @@ func TestOwnerApprovalAssets(t *testing.T) {
 
 func TestOwnerApprovalBoundary(t *testing.T) {
 	h, codes := accountHandler(t)
-	alex := ownerSession(t, h, "alex", codes["alex"])
-	sam := ownerSession(t, h, "sam", codes["sam"])
+	jerome := ownerSession(t, h, "jerome", codes["jerome"])
+	sean := ownerSession(t, h, "sean", codes["sean"])
 	const id = "AAAAAAAAAAAAAAAAAAAAAA"
 	const decision = `{"version":1,"threadId":"` + id + `","taskId":"` + id + `","decision":"approve"}`
 	for _, body := range []string{"", decision} {
-		for _, bad := range []browser{{}, {id: alex.id}, {cookie: alex.cookie}, {id: alex.id, cookie: sam.cookie}} {
+		for _, bad := range []browser{{}, {id: jerome.id}, {cookie: jerome.cookie}, {id: jerome.id, cookie: sean.cookie}} {
 			checkResponse(t, h, bad.request(approvalsPath, body), 401)
 		}
-		checkResponse(t, h, sam.request(approvalsPath, body), 403)
+		checkResponse(t, h, sean.request(approvalsPath, body), 403)
 		for _, name := range []string{"Authorization", "X-Agent-Client", "Origin"} {
-			r := alex.request(approvalsPath, body)
+			r := jerome.request(approvalsPath, body)
 			r.Header.Set(name, "http://localhost:9124")
 			checkResponse(t, h, r, 403)
 		}
-		r := alex.request(approvalsPath, body)
-		r.Header.Add("X-Owner-Session", alex.id)
+		r := jerome.request(approvalsPath, body)
+		r.Header.Add("X-Owner-Session", jerome.id)
 		checkResponse(t, h, r, 401)
 	}
-	r := alex.request(approvalsPath, decision)
+	r := jerome.request(approvalsPath, decision)
 	r.Header.Del("Origin")
 	checkResponse(t, h, r, 403)
-	r = alex.request(approvalsPath, "")
+	r = jerome.request(approvalsPath, "")
 	r.Method = http.MethodDelete
 	checkResponse(t, h, r, 405)
 	for _, invalid := range []string{
@@ -66,12 +66,12 @@ func TestOwnerApprovalBoundary(t *testing.T) {
 		strings.Replace(decision, "decision", "Decision", 1), strings.Replace(decision, "1", "null", 1),
 		`{"venue":"juniper",` + decision[1:], `{"version":1,` + decision[1:],
 	} {
-		checkResponse(t, h, alex.request(approvalsPath, invalid), 400)
+		checkResponse(t, h, jerome.request(approvalsPath, invalid), 400)
 	}
-	checkResponse(t, h, alex.request(actions, decision), 400)
-	r = alex.request(approvalsPath, decision)
+	checkResponse(t, h, jerome.request(actions, decision), 400)
+	r = jerome.request(approvalsPath, decision)
 	r.Body = &onFirstRead{ReadCloser: r.Body, run: func() {
-		checkResponse(t, h, alex.request(logoutPath, "{}"), 200)
+		checkResponse(t, h, jerome.request(logoutPath, "{}"), 200)
 	}}
 	checkResponse(t, h, r, 401)
 }
@@ -80,13 +80,13 @@ func TestOwnerApprovalDecisions(t *testing.T) {
 	for _, outcome := range []string{"withdrawn", "refused"} {
 		t.Run(outcome, func(t *testing.T) {
 			h, codes := accountHandler(t)
-			alex := ownerSession(t, h, "alex", codes["alex"])
-			sam := ownerSession(t, h, "sam", codes["sam"])
-			nova := approvedProjectClient(t, h, "alex", "nova", "kite")
-			iris := approvedProjectClient(t, h, "alex", "iris", "kite")
-			thread := startContact(t, h, "alex", nova, "@alex/iris", "intro")
+			jerome := ownerSession(t, h, "jerome", codes["jerome"])
+			sean := ownerSession(t, h, "sean", codes["sean"])
+			nova := approvedProjectClient(t, h, "jerome", "nova", "kite")
+			iris := approvedProjectClient(t, h, "jerome", "iris", "kite")
+			thread := startContact(t, h, "jerome", nova, "@jerome/iris", "intro")
 			s := h.service
-			if err := s.registry.SetDelegation(t.Context(), s.tokens["alex"], thread, true); err != nil {
+			if err := s.registry.SetDelegation(t.Context(), s.tokens["jerome"], thread, true); err != nil {
 				t.Fatal(err)
 			}
 			now := time.Now().UTC()
@@ -97,7 +97,7 @@ func TestOwnerApprovalDecisions(t *testing.T) {
 				t.Fatal(err)
 			}
 			proposal := map[string]string{
-				"threadId": thread, "taskId": task, "from": "@alex/nova", "executor": "@alex/iris",
+				"threadId": thread, "taskId": task, "from": "@jerome/nova", "executor": "@jerome/iris",
 				"project": "kite", "venue": "juniper", "slot": slot, "deadline": deadline,
 			}
 			queue := func(b browser, owner, body, status string) int64 {
@@ -121,39 +121,39 @@ func TestOwnerApprovalDecisions(t *testing.T) {
 			decision := func(version int64, action string) string {
 				return fmt.Sprintf(`{"version":%d,"threadId":%q,"taskId":%q,"decision":%q}`, version, thread, task, action)
 			}
-			before := queue(alex, "alex", "", "")
-			checkResponse(t, h, alex.request(approvalsPath, decision(before, "approve")), 403)
+			before := queue(jerome, "jerome", "", "")
+			checkResponse(t, h, jerome.request(approvalsPath, decision(before, "approve")), 403)
 			if _, err := s.registry.UpdateTask(t.Context(), iris.send, thread, task, "review", "accept", ""); err != nil {
 				t.Fatal(err)
 			}
-			checkResponse(t, h, alex.request(approvalsPath, decision(before, "approve")), 409)
-			other := queue(sam, "sam", "", "")
-			checkResponse(t, h, sam.request(samPath+"/approvals", decision(other, "approve")), 403)
-			snapshot := viewAccount(t, h, alex, alexPath, "")
-			version := queue(alex, "alex", "", "pending")
+			checkResponse(t, h, jerome.request(approvalsPath, decision(before, "approve")), 409)
+			other := queue(sean, "sean", "", "")
+			checkResponse(t, h, sean.request(seanPath+"/approvals", decision(other, "approve")), 403)
+			snapshot := viewAccount(t, h, jerome, jeromePath, "")
+			version := queue(jerome, "jerome", "", "pending")
 			if version != snapshot.Version {
 				t.Fatal("dashboard and approvals disagree on audit version")
 			}
-			checkResponse(t, h, alex.request(approvalsPath, decision(version, "withdraw")), 403)
+			checkResponse(t, h, jerome.request(approvalsPath, decision(version, "withdraw")), 403)
 			action := "refuse"
 			if outcome == "withdrawn" {
-				version = queue(alex, "alex", decision(version, "approve"), "approved")
-				checkResponse(t, h, alex.request(approvalsPath, decision(version, "refuse")), 403)
+				version = queue(jerome, "jerome", decision(version, "approve"), "approved")
+				checkResponse(t, h, jerome.request(approvalsPath, decision(version, "refuse")), 403)
 				action = "withdraw"
 			}
 			last := decision(version, action)
-			after := queue(alex, "alex", last, outcome)
-			checkResponse(t, h, alex.request(approvalsPath, last), 409)
-			checkResponse(t, h, alex.request(actions, snapshot.action(`"kind":"invite","name":"late"`)), 409)
-			if after != version+1 || queue(alex, "alex", "", outcome) != after {
+			after := queue(jerome, "jerome", last, outcome)
+			checkResponse(t, h, jerome.request(approvalsPath, last), 409)
+			checkResponse(t, h, jerome.request(actions, snapshot.action(`"kind":"invite","name":"late"`)), 409)
+			if after != version+1 || queue(jerome, "jerome", "", outcome) != after {
 				t.Fatal("stale decision changed the queue")
 			}
-			fresh := viewAccount(t, h, alex, alexPath, "")
+			fresh := viewAccount(t, h, jerome, jeromePath, "")
 			if fresh.Version != after || len(fresh.Events) != len(snapshot.Events) ||
 				fresh.Clients[0].Delegation.Items[0].State != "stopped" {
 				t.Fatal("dashboard must retain the audit version and omit unsupported decision events")
 			}
-			viewAccount(t, h, alex, actions, fresh.action(`"kind":"invite","name":"next"`))
+			viewAccount(t, h, jerome, actions, fresh.action(`"kind":"invite","name":"next"`))
 		})
 	}
 }

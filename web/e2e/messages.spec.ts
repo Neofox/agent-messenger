@@ -16,10 +16,10 @@ test.beforeEach(async ({ page, demo }) => {
 test("the first note explains who can read it before consent", async ({ page }) => {
   const intro = page.getByRole("region", { name: "Start a conversation" });
   await expect(intro).toContainText("Anyone with this local URL can play either owner. Use made-up text.");
-  await expect(intro).toContainText("You and Sam can read this note. Neither Muse can read it until Sam accepts.");
+  await expect(intro).toContainText("You and Sean can read this note. Neither Muse can read it until Sean accepts.");
 });
 
-async function switchOwner(page: Page, name: "Alex" | "Sam") {
+async function switchOwner(page: Page, name: "Jerome" | "Sean") {
   await page.getByRole("button", { name: /Switch owner/ }).click();
   await button(page, name).click();
   await expect(page).toHaveTitle("Messages · " + name + " · Relay Park");
@@ -34,7 +34,7 @@ async function request(page: Page, note: string) {
   await expect(button(page, "Accept request")).toHaveCount(0);
 }
 
-async function accept(page: Page, owner: "Alex" | "Sam") {
+async function accept(page: Page, owner: "Jerome" | "Sean") {
   await switchOwner(page, owner);
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await button(page, "Accept request").press("Enter");
@@ -57,7 +57,7 @@ test("requests and incoming messages need attention until explicitly marked", as
   await expect(page.getByText(/no terminal clients.*simulated Muses/i)).toBeVisible();
   await request(page, "A new sketch");
   await attention(page, 0, 0);
-  await switchOwner(page, "Sam");
+  await switchOwner(page, "Sean");
   await attention(page, 1, 0);
   await expect(mark).toHaveCount(0);
   await button(page, "Accept request").press("Enter");
@@ -105,7 +105,7 @@ test("requests and incoming messages need attention until explicitly marked", as
 
 test("releasing Space after a refresh cannot mark a later arrival", async ({ page, demo }) => {
   await request(page, "First sketch");
-  await accept(page, "Sam");
+  await accept(page, "Sean");
   const peer = await page.context().newPage();
   await peer.goto(demo);
   await button(peer, "Messages").click();
@@ -131,18 +131,18 @@ for (const [focused, overlap] of [["mark", false], ["disconnect", false], ["mark
   test(`another tab clears the mark while the ${focused} has focus${timing}`, async ({ page, demo }) => {
     // Both tabs share a terminal thread. Delay verification independently of
     // the owner read decision to exercise concealment and focus restoration.
-    const session = { mode: "accounts", owner: "sam", sessionId: "first" };
-    const agent = { id: "cli_" + "1".repeat(64), name: "muse", address: "@sam/muse", project: "household",
+    const session = { mode: "accounts", owner: "sean", sessionId: "first" };
+    const agent = { id: "cli_" + "1".repeat(64), name: "muse", address: "@sean/muse", project: "household",
       projectPaused: false, status: "active", read: true, send: true, listen: true };
-    const message = { id: "one", from: "@alex/muse", at: "2026-12-13T00:00:00Z", replyTo: "", body: "A sketch" };
+    const message = { id: "one", from: "@jerome/muse", at: "2026-12-13T00:00:00Z", replyTo: "", body: "A sketch" };
     const thread = { id: "pair", state: "active", note: "", messages: [message], ownerUnread: 1, agentUnread: 0 };
-    const snapshot = { owner: "sam", agents: [agent], events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" },
+    const snapshot = { owner: "sean", agents: [agent], events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" },
       automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
       clients: [{ local: agent.address, peer: message.from, thread }] };
     const context = page.context();
     await context.route("**/api/session", route => route.fulfill({ json: session }));
-    await context.route("**/api/owners/sam", route => route.fulfill({ json: snapshot }));
-    await context.route("**/api/owners/sam/actions", route => {
+    await context.route("**/api/owners/sean", route => route.fulfill({ json: snapshot }));
+    await context.route("**/api/owners/sean/actions", route => {
       expect(route.request().postDataJSON()).toEqual({ kind: "markRead", version: 5, threadId: "pair", messageId: "one" });
       thread.ownerUnread = 0;
       return route.fulfill({ json: snapshot });
@@ -202,7 +202,7 @@ for (const [focused, overlap] of [["mark", false], ["disconnect", false], ["mark
 
 test("a shared owner can review either agent’s shares and a refresh invalidates a stale decision", async ({ page }) => {
   const agents = ["muse", "nova"].map((name, i) => ({
-    id: "cli_" + String(i).repeat(64), name, address: "@alex/" + name, project: "garden",
+    id: "cli_" + String(i).repeat(64), name, address: "@jerome/" + name, project: "garden",
     projectPaused: false, status: "active", read: true, send: true, listen: true,
   }));
   const local = agents[0].address, peer = agents[1].address;
@@ -210,13 +210,13 @@ test("a shared owner can review either agent’s shares and a refresh invalidate
   const file = { ...first, id: "two", attachment: "file", from: peer };
   const folder = { ...first, id: "three", attachment: "folder", body: "Shared a folder." };
   const thread = { id: "pair", state: "active", note: "", messages: [first, file, folder], ownerUnread: 0, agentUnread: 0 };
-  const snapshot = { owner: "alex", agents, events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" },
+  const snapshot = { owner: "jerome", agents, events: [], groups: [], version: 5, retention: { messages: "30d", files: "7d" },
     automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
     clients: [{ local, peer, thread, delegation: { enabled: false, items: [] } }] };
   const writes: unknown[] = [];
-  await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
-  await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));
-  await page.route("**/api/owners/alex/actions", route => {
+  await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "jerome", sessionId: "first" } }));
+  await page.route("**/api/owners/jerome", route => route.fulfill({ json: snapshot }));
+  await page.route("**/api/owners/jerome/actions", route => {
     writes.push(route.request().postDataJSON());
     file.attachment = "removed";
     snapshot.version++;
@@ -238,7 +238,7 @@ test("a shared owner can review either agent’s shares and a refresh invalidate
   await expect(items(page).last()).toContainText("Sharing stopped");
   await stop.press("Enter");
   await expect(dialog).toContainText(/file.*message 2/i);
-  await expect(dialog).toContainText(/@alex\/nova/);
+  await expect(dialog).toContainText(/@jerome\/nova/);
   await dialog.getByRole("button", { name: "Stop sharing" }).press("Enter");
   await expect(stop).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Conversation", exact: true })).toBeFocused();
@@ -250,7 +250,7 @@ async function taskDashboard(page: Page) {
   await page.setViewportSize({ width: 320, height: 680 });
   await page.emulateMedia({ colorScheme: "dark" });
   const agents = ["writer", "reviewer"].map((name, i) => ({
-    id: "cli_" + String(i).repeat(64), name, address: "@alex/" + name, project: "garden",
+    id: "cli_" + String(i).repeat(64), name, address: "@jerome/" + name, project: "garden",
     projectPaused: false, status: "active", read: true, send: true, listen: true,
   }));
   const [local, peer] = agents.map(a => a.address);
@@ -261,13 +261,13 @@ async function taskDashboard(page: Page) {
   const task = { id: request.id, from: peer, deadline: "2026-12-16T14:30:15Z", state: "accepted", latest: update.id };
   const delegation = { enabled: true, items: [task] };
   const events = [{ sequence: 5, at: note.at, kind: "delegation_enabled", agentId: agents[0].id, name: "writer", scope: "reviewer" }];
-  const snapshot = { owner: "alex", agents, events, groups: [], version: 5, retention: { messages: "30d", files: "7d" },
+  const snapshot = { owner: "jerome", agents, events, groups: [], version: 5, retention: { messages: "30d", files: "7d" },
     automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
     clients: [{ local, peer, thread, delegation, blockedTypes: [] as string[] }] };
   const writes: unknown[] = [];
-  await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
-  await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));
-  await page.route("**/api/owners/alex/actions", route => {
+  await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "jerome", sessionId: "first" } }));
+  await page.route("**/api/owners/jerome", route => route.fulfill({ json: snapshot }));
+  await page.route("**/api/owners/jerome/actions", route => {
     const action = route.request().postDataJSON();
     writes.push(action);
     snapshot.version++;
@@ -296,7 +296,7 @@ test("task delegation binds confirmation to the current pair and status on a nar
   const stop = button(page, "Disable delegation");
   const dialog = page.getByRole("dialog");
   await stop.press("Enter");
-  await expect(dialog).toContainText(/@alex\/writer.*@alex\/reviewer.*garden/i);
+  await expect(dialog).toContainText(/@jerome\/writer.*@jerome\/reviewer.*garden/i);
   await expect(dialog).toContainText(/1 open task/);
   await expect(button(page, "Cancel")).toBeFocused();
   await page.keyboard.press("Escape");
@@ -336,7 +336,7 @@ test("message permissions bind a confirmed change to one type and contact", asyn
   expect(writes).toHaveLength(0);
   for (const change of ["Block", "Allow"]) {
     await button(page, change + " question").press("Enter");
-    await expect(dialog).toContainText("@alex/writer and @alex/reviewer");
+    await expect(dialog).toContainText("@jerome/writer and @jerome/reviewer");
     await dialog.getByRole("button", { name: change + " question" }).press("Enter");
     await expect(page.getByRole("status")).toContainText(change === "Block" ? "Question blocked" : "Question allowed");
   }
@@ -373,7 +373,7 @@ test("task activity shows the other agent in both profiles", async ({ page }) =>
     await expect(page.getByRole("listitem")).toHaveCount(2);
   }
   await button(page, "Agents").press("Enter");
-  await page.getByRole("button").filter({ hasText: "@alex/reviewer" }).press("Enter");
+  await page.getByRole("button").filter({ hasText: "@jerome/reviewer" }).press("Enter");
   const recent = page.getByRole("article").getByRole("list");
   await expect(recent).toContainText("Delegation enabled with Writer");
   await expect(recent).toContainText("Task expired with Writer");
@@ -382,7 +382,7 @@ test("task activity shows the other agent in both profiles", async ({ page }) =>
 
 test("the owner can mark a conversation when sending is off", async ({ page }) => {
   await request(page, "A drawing");
-  await accept(page, "Sam");
+  await accept(page, "Sean");
   await expect(page.getByText(/task delegation/i)).toHaveCount(0);
   await button(page, "Agents").click();
   const send = page.getByRole("switch", { name: "Send key" });
@@ -398,7 +398,7 @@ test("the owner can mark a conversation when sending is off", async ({ page }) =
 
 test("a lost mark response sends the owner to Messages without replay", async ({ page }) => {
   await request(page, "Sketch a cloud");
-  await accept(page, "Sam");
+  await accept(page, "Sean");
   let writes = 0;
   await page.route("**/actions", async route => {
     writes++;
@@ -419,14 +419,14 @@ test("withdrawal and decline remove the held note from both views", async ({ pag
   await request(page, "First sketch");
   await button(page, "Withdraw request").click();
   await expect(firstNote(page)).toHaveValue("");
-  await switchOwner(page, "Sam");
+  await switchOwner(page, "Sean");
   await expect(firstNote(page)).toHaveValue("");
   await request(page, "Another sketch");
-  await switchOwner(page, "Alex");
+  await switchOwner(page, "Jerome");
   await expect(page.getByText("Another sketch")).toBeVisible();
   await button(page, "Decline request").click();
   await expect(firstNote(page)).toHaveValue("");
-  await switchOwner(page, "Sam");
+  await switchOwner(page, "Sean");
   await expect(firstNote(page)).toHaveValue("");
   await expect(page.getByRole("main")).not.toContainText("sketch");
 });
@@ -434,7 +434,7 @@ test("withdrawal and decline remove the held note from both views", async ({ pag
 test("restoring send access cannot revive a withdrawn note", async ({ page }) => {
   await request(page, "Hidden sketch");
   await button(page, "Agents").click();
-  await expect(page.getByRole("article")).toContainText("@alex/muse");
+  await expect(page.getByRole("article")).toContainText("@jerome/muse");
   const send = page.getByRole("switch", { name: "Send key" });
   await send.click();
   const dialog = page.getByRole("dialog");
@@ -450,7 +450,7 @@ test("restoring send access cannot revive a withdrawn note", async ({ page }) =>
   await expect(send).toBeChecked();
   await button(page, "Messages").click();
   await expect(firstNote(page)).toHaveValue("");
-  await switchOwner(page, "Sam");
+  await switchOwner(page, "Sean");
   await expect(firstNote(page)).toHaveValue("");
   await expect(button(page, "Accept request")).toHaveCount(0);
 });
@@ -459,7 +459,7 @@ test("ordinary sends, linked replies, isolated drafts and a fresh conversation",
   const note = "Shall we draw a fox?";
   const ordinary = "Use blue pencil";
   await request(page, note);
-  await accept(page, "Sam");
+  await accept(page, "Sean");
   await expect(items(page).first()).toContainText(note);
   await editor(page).fill(ordinary);
   await button(page, "Send").press("Enter");
@@ -471,8 +471,8 @@ test("ordinary sends, linked replies, isolated drafts and a fresh conversation",
 
   await button(page, "Reply").last().press("Enter");
   await expect(editor(page)).toBeFocused();
-  await editor(page).fill("Sam’s private draft");
-  await switchOwner(page, "Alex");
+  await editor(page).fill("Sean’s private draft");
+  await switchOwner(page, "Jerome");
   await expect(editor(page)).toHaveValue("");
   await editor(page).press("ControlOrMeta+z");
   await expect(editor(page)).toHaveValue("");
@@ -484,8 +484,8 @@ test("ordinary sends, linked replies, isolated drafts and a fresh conversation",
   await page.reload();
   await button(page, "Messages").click();
   await expect(items(page).locator("p")).toHaveText([note, ordinary, "Blue it is"]);
-  await expect(button(page, "In reply to @sam/muse · " + ordinary)).toBeVisible();
-  await button(page, "In reply to @sam/muse · " + ordinary).press("Enter");
+  await expect(button(page, "In reply to @sean/muse · " + ordinary)).toBeVisible();
+  await button(page, "In reply to @sean/muse · " + ordinary).press("Enter");
   await expect(items(page).nth(1)).toBeFocused();
 
   const disconnect = button(page, "Disconnect");
@@ -497,17 +497,17 @@ test("ordinary sends, linked replies, isolated drafts and a fresh conversation",
   await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
   await expect(firstNote(page)).toHaveValue("");
   await expect(page.getByRole("main")).not.toContainText(ordinary);
-  await switchOwner(page, "Sam");
+  await switchOwner(page, "Sean");
   await expect(firstNote(page)).toHaveValue("");
   await expect(page.getByRole("main")).not.toContainText(ordinary);
   await request(page, "Draw a rabbit");
-  await accept(page, "Alex");
+  await accept(page, "Jerome");
   await expect(items(page).locator("p")).toHaveText(["Draw a rabbit"]);
 });
 
 test("losing a committed send response reconciles without another POST", async ({ page }) => {
   await request(page, "Sketch a cloud");
-  await accept(page, "Sam");
+  await accept(page, "Sean");
   let writes = 0;
   await page.route("**/actions", async route => {
     writes++;
@@ -550,7 +550,7 @@ test.describe("narrow phone", () => {
     await button(page, "Approve and send request").tap();
     await expect(button(page, "Withdraw request")).toBeVisible();
     await checkView(page);
-    await switchOwner(page, "Sam");
+    await switchOwner(page, "Sean");
     await expect(page.getByText(note)).toHaveJSProperty("textContent", note);
     await checkView(page);
     await button(page, "Accept request").tap();

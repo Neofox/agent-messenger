@@ -9,7 +9,7 @@ import (
 
 func TestApprovalClientBoundary(t *testing.T) {
 	h, _ := accountHandler(t)
-	c := approvedProjectClient(t, h, "alex", "nova", "kite")
+	c := approvedProjectClient(t, h, "jerome", "nova", "kite")
 	const thread = "AAAAAAAAAAAAAAAAAAAAAA"
 	const task = "BBBBBBBBBBBBBBBBBBBBBA"
 	const slot = "2032-02-29T17:00:00Z"
@@ -21,7 +21,7 @@ func TestApprovalClientBoundary(t *testing.T) {
 		{"approval-request", propose, execute}, {"approval-execute", execute, propose},
 	} {
 		checkResponse(t, h, clientRequest(tc.route, "", tc.body), 401)
-		for _, key := range []string{c.read, c.listen, h.service.tokens["alex"], c.send} {
+		for _, key := range []string{c.read, c.listen, h.service.tokens["jerome"], c.send} {
 			checkResponse(t, h, clientRequest(tc.route, key, tc.body), 403)
 		}
 		r := clientRequest(tc.route, c.send, tc.body)
@@ -56,19 +56,19 @@ func TestApprovalClientBoundary(t *testing.T) {
 func TestApprovalClientExchange(t *testing.T) {
 	h, _ := accountHandler(t)
 	s, ctx := h.service, t.Context()
-	nova := approvedProjectClient(t, h, "sam", "nova", "kite")
-	iris := approvedProjectClient(t, h, "sam", "iris", "kite")
-	thread := startContact(t, h, "sam", nova, "@sam/iris", "open")
+	nova := approvedProjectClient(t, h, "sean", "nova", "kite")
+	iris := approvedProjectClient(t, h, "sean", "iris", "kite")
+	thread := startContact(t, h, "sean", nova, "@sean/iris", "open")
 	post := contractExchange(t, h)
 	due := time.Now().UTC().Add(time.Hour).Truncate(time.Minute)
 	slot := due.Add(time.Hour).Format(time.RFC3339)
 	fields := fmt.Sprintf(`"threadId":%q,"venue":"willow","slot":%q`, thread, slot)
 	propose := fmt.Sprintf(`{%s,"key":"propose","deadline":%q}`, fields, due.Format(time.RFC3339))
 	checkResponse(t, h, clientRequest("approval-request", nova.send, propose), 403)
-	if err := s.registry.SetDelegation(ctx, s.tokens["sam"], thread, true); err != nil {
+	if err := s.registry.SetDelegation(ctx, s.tokens["sean"], thread, true); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{nova.read, nova.listen, s.tokens["sam"]} {
+	for _, key := range []string{nova.read, nova.listen, s.tokens["sean"]} {
 		checkResponse(t, h, clientRequest("approval-request", key, propose), 403)
 	}
 	task := post(clientRequest("approval-request", nova.send, propose))["id"].(string)
@@ -84,17 +84,17 @@ func TestApprovalClientExchange(t *testing.T) {
 			t.Fatal("wrong next step or unexpected reservation metadata")
 		}
 	}
-	open("review", "@sam/iris", "decide")
+	open("review", "@sean/iris", "decide")
 	review := fmt.Sprintf(`{"threadId":%q,"taskId":%q,"key":"review","action":"accept"}`, thread, task)
 	post(clientRequest("task-update", iris.send, review))
-	open("pending", "@sam", "approve")
+	open("pending", "@sean", "approve")
 	execute := fmt.Sprintf(`{%s,"taskId":%q,"key":"execute"}`, fields, task)
 	checkResponse(t, h, clientRequest("approval-execute", iris.send, execute), 403)
-	if err := s.registry.DecideApproval(ctx, s.tokens["sam"], thread, task, "approve"); err != nil {
+	if err := s.registry.DecideApproval(ctx, s.tokens["sean"], thread, task, "approve"); err != nil {
 		t.Fatal(err)
 	}
-	open("approved", "@sam/iris", "execute")
-	for _, key := range []string{nova.send, iris.read, iris.listen, s.tokens["sam"]} {
+	open("approved", "@sean/iris", "execute")
+	for _, key := range []string{nova.send, iris.read, iris.listen, s.tokens["sean"]} {
 		checkResponse(t, h, clientRequest("approval-execute", key, execute), 403)
 	}
 	receipt := post(clientRequest("approval-execute", iris.send, execute))["id"]

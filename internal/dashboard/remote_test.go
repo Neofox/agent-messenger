@@ -35,33 +35,33 @@ func proxyCall(t *testing.T, proxy http.Handler, r *http.Request, want int) stri
 
 func TestRemoteOwnerAndHTTPBoundary(t *testing.T) {
 	h, codes := accountHandler(t)
-	a := ownerSession(t, h, "alex", codes["alex"])
-	b := ownerSession(t, h, "sam", codes["sam"])
-	start := viewAccount(t, h, a, alexPath, "")
+	a := ownerSession(t, h, "jerome", codes["jerome"])
+	b := ownerSession(t, h, "sean", codes["sean"])
+	start := viewAccount(t, h, a, jeromePath, "")
 	create := start.action(`"kind":"createRemote","name":"pico"`)
 	checkResponse(t, h, a.request(actions, create), 400)
 	h.service.guestOrigin = "https://room.example"
 	checkResponse(t, h, browser{}.request(actions, create), 401)
 	checkResponse(t, h, a.request(actions, start.action(`"kind":"createRemote","name":"pico","scope":"read"`)), 400)
 	current := viewAccount(t, h, a, actions, create)
-	if current.Handoff == nil || current.Handoff.Kind != "createRemote" || current.Handoff.Address != "@alex/pico" || len(current.Agents) != 1 || !current.Agents[0].Remote || current.Agents[0].AutoReply {
+	if current.Handoff == nil || current.Handoff.Kind != "createRemote" || current.Handoff.Address != "@jerome/pico" || len(current.Agents) != 1 || !current.Agents[0].Remote || current.Agents[0].AutoReply {
 		t.Fatal("missing remote handoff or wrong default")
 	}
 	key, id := current.Handoff.Secret, current.Agents[0].ID
-	if strings.Contains(checkResponse(t, h, a.request(alexPath, ""), 200).Body.String(), key) {
+	if strings.Contains(checkResponse(t, h, a.request(jeromePath, ""), 200).Body.String(), key) {
 		t.Fatal("replayed key")
 	}
 	checkResponse(t, h, a.request(actions, create), 409)
 	rotate := `"kind":"rotateRemote","agentId":%q`
-	sam := readOwner(t, h.service, "sam")
-	checkResponse(t, h, b.request("/api/owners/sam/actions", accountView{sam}.action(rotate, id)), 403)
+	sean := readOwner(t, h.service, "sean")
+	checkResponse(t, h, b.request("/api/owners/sean/actions", accountView{sean}.action(rotate, id)), 403)
 	checkResponse(t, h, clientRequest("inbox", key, "{}"), 403)
 	checkResponse(t, h, remoteRequest("status", key, "{}"), 403)
 	proxy := newGuestIngress("room.example", h.service)
 	do := func(r *http.Request, want int) { t.Helper(); proxyCall(t, proxy, r, want) }
 	do(clientRequest("inbox", key, "{}"), 404)
 	do(guestRequest("status", key, "{}"), 403)
-	do(remoteRequest("status", h.service.tokens["alex"], "{}"), 403)
+	do(remoteRequest("status", h.service.tokens["jerome"], "{}"), 403)
 	do(remoteRequest("status", "", "{}"), 401)
 	do(remoteRequest("status?", key, "{}"), 404)
 	for _, route := range []string{"join", "threads", "start", "leave", "invite", "rotate", "history", "read", "files", "groups", "tasks", "../guest/inbox"} {
@@ -72,7 +72,7 @@ func TestRemoteOwnerAndHTTPBoundary(t *testing.T) {
 		req.Header.Add(header, "x")
 		do(req, 403)
 	}
-	for route, body := range map[string]string{"send": `{"key":"ok","body":"hi"}`, "inbox": "null", "status": `{"peer":"@sam/muse"}`, "listen": `{"consent":true}`, "check": "{}", "ack": "{}", "reply": "{}", "listener": `{"consent":true}`} {
+	for route, body := range map[string]string{"send": `{"key":"ok","body":"hi"}`, "inbox": "null", "status": `{"peer":"@sean/muse"}`, "listen": `{"consent":true}`, "check": "{}", "ack": "{}", "reply": "{}", "listener": `{"consent":true}`} {
 		do(remoteRequest(route, key, body), 400)
 	}
 }
@@ -80,17 +80,17 @@ func TestRemoteOwnerAndHTTPBoundary(t *testing.T) {
 func TestRemoteTextOnlyVisibility(t *testing.T) {
 	h, codes := accountHandler(t)
 	h.service.guestOrigin = "https://room.example"
-	a := ownerSession(t, h, "alex", codes["alex"])
-	b := ownerSession(t, h, "sam", codes["sam"])
-	alex := viewAccount(t, h, a, alexPath, "")
-	viewAccount(t, h, a, actions, alex.action(`"kind":"createRemote","name":"pico"`))
-	terminal := approvedClient(t, h, "sam", "cli")
-	thread := startContact(t, h, "sam", terminal, "@alex/pico", "hello")
+	a := ownerSession(t, h, "jerome", codes["jerome"])
+	b := ownerSession(t, h, "sean", codes["sean"])
+	jerome := viewAccount(t, h, a, jeromePath, "")
+	viewAccount(t, h, a, actions, jerome.action(`"kind":"createRemote","name":"pico"`))
+	terminal := approvedClient(t, h, "sean", "cli")
+	thread := startContact(t, h, "sean", terminal, "@jerome/pico", "hello")
 	check := func() {
 		t.Helper()
 		for _, w := range []*httptest.ResponseRecorder{
-			checkResponse(t, h, a.request(alexPath, ""), 200),
-			checkResponse(t, h, b.request(samPath, ""), 200),
+			checkResponse(t, h, a.request(jeromePath, ""), 200),
+			checkResponse(t, h, b.request(seanPath, ""), 200),
 		} {
 			var payload struct {
 				Clients []struct {
@@ -103,7 +103,7 @@ func TestRemoteTextOnlyVisibility(t *testing.T) {
 		}
 	}
 	check()
-	if err := h.service.registry.DecidePair(t.Context(), h.service.tokens["alex"], thread, "accept"); err != nil {
+	if err := h.service.registry.DecidePair(t.Context(), h.service.tokens["jerome"], thread, "accept"); err != nil {
 		t.Fatal(err)
 	}
 	check()
@@ -112,10 +112,10 @@ func TestRemoteTextOnlyVisibility(t *testing.T) {
 func TestRemoteGuestRoundTrip(t *testing.T) {
 	h, codes := accountHandler(t)
 	h.service.guestOrigin = "https://room.example"
-	a := ownerSession(t, h, "alex", codes["alex"])
+	a := ownerSession(t, h, "jerome", codes["jerome"])
 	act := func(format string, args ...any) accountView {
 		t.Helper()
-		cur := viewAccount(t, h, a, alexPath, "")
+		cur := viewAccount(t, h, a, jeromePath, "")
 		return viewAccount(t, h, a, actions, cur.action(format, args...))
 	}
 	created := act(`"kind":"createRemote","name":"pico"`)
@@ -127,7 +127,7 @@ func TestRemoteGuestRoundTrip(t *testing.T) {
 	}
 	pass := act(`"kind":"guestPass","agentId":%q`, id)
 	var g identity.GuestPass
-	claim := proxyCall(t, proxy, guestRequest("join", pass.Handoff.Secret, `{"host":"@alex/pico","consent":true}`), 200)
+	claim := proxyCall(t, proxy, guestRequest("join", pass.Handoff.Secret, `{"host":"@jerome/pico","consent":true}`), 200)
 	if json.Unmarshal([]byte(claim), &g) != nil || g.State != "active" || g.Secret == "" {
 		t.Fatal("claim")
 	}

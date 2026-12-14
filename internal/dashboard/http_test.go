@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	alexPath = "/api/owners/alex"
-	samPath  = "/api/owners/sam"
-	actions  = alexPath + "/actions"
+	jeromePath = "/api/owners/jerome"
+	seanPath   = "/api/owners/sean"
+	actions    = jeromePath + "/actions"
 )
 
 func request(t *testing.T, s *Server, method, path, body string) *http.Request {
@@ -90,40 +90,40 @@ func snapshotHTTP(t *testing.T, s *Server, r *http.Request) Snapshot {
 
 func TestHTTPActions(t *testing.T) {
 	s := startDemo(t)
-	alex := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
-	sam := snapshotHTTP(t, s, request(t, s, "GET", samPath, ""))
+	jerome := snapshotHTTP(t, s, request(t, s, "GET", jeromePath, ""))
+	sean := snapshotHTTP(t, s, request(t, s, "GET", seanPath, ""))
 	apply := func(a Action) {
 		t.Helper()
-		a.Version = alex.Version
+		a.Version = jerome.Version
 		data, err := json.Marshal(a)
 		if err != nil {
 			t.Fatal(err)
 		}
 		next := snapshotHTTP(t, s, request(t, s, "POST", actions, string(data)))
-		if next.Version <= alex.Version || !reflect.DeepEqual(next, snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))) {
+		if next.Version <= jerome.Version || !reflect.DeepEqual(next, snapshotHTTP(t, s, request(t, s, "GET", jeromePath, ""))) {
 			t.Fatal("missing committed snapshot")
 		}
 		exchange(t, request(t, s, "POST", actions, string(data)), 409)
-		alex = next
+		jerome = next
 	}
 	apply(Action{Kind: "invite", Name: "helper"})
-	id := findAgent(t, alex, "helper").ID
+	id := findAgent(t, jerome, "helper").ID
 	apply(Action{Kind: "approve", AgentID: id})
 	apply(Action{Kind: "revoke", AgentID: id, Scope: "read"})
 	apply(Action{Kind: "rotate", AgentID: id, Scope: "read"})
 	apply(Action{Kind: "disable", AgentID: id})
-	other := fmt.Sprintf(`{"kind":"disable","version":%d,"agentId":%q}`, alex.Version, sam.Agents[0].ID)
+	other := fmt.Sprintf(`{"kind":"disable","version":%d,"agentId":%q}`, jerome.Version, sean.Agents[0].ID)
 	exchange(t, request(t, s, "POST", actions, other), 403)
-	if !reflect.DeepEqual(sam, snapshotHTTP(t, s, request(t, s, "GET", samPath, ""))) {
+	if !reflect.DeepEqual(sean, snapshotHTTP(t, s, request(t, s, "GET", seanPath, ""))) {
 		t.Fatal("other owner changed")
 	}
 }
 
 func TestHTTPRejectsUntrustedRequests(t *testing.T) {
 	s := startDemo(t)
-	before := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
+	before := snapshotHTTP(t, s, request(t, s, "GET", jeromePath, ""))
 	valid := fmt.Sprintf(`{"kind":"invite","version":%d,"name":"test"}`, before.Version)
-	for _, path := range []string{"/", alexPath, actions} {
+	for _, path := range []string{"/", jeromePath, actions} {
 		method := "GET"
 		if path == actions {
 			method = "POST"
@@ -164,21 +164,21 @@ func TestHTTPRejectsUntrustedRequests(t *testing.T) {
 		method, path string
 		status       int
 	}{
-		{"GET", actions, 405}, {"PUT", actions, 405}, {"OPTIONS", actions, 405}, {"POST", alexPath, 405},
+		{"GET", actions, 405}, {"PUT", actions, 405}, {"OPTIONS", actions, 405}, {"POST", jeromePath, 405},
 		{"POST", "/", 405}, {"GET", "/api/owners/unknown", 404}, {"POST", "/api/owners/unknown/actions", 404},
-		{"POST", actions + "/", 404}, {"POST", actions + "?owner=sam", 404},
+		{"POST", actions + "/", 404}, {"POST", actions + "?owner=sean", 404},
 		{"POST", "/v1/messages", 404}, {"POST", "/missing.js", 404},
 	} {
 		exchange(t, request(t, s, tc.method, tc.path, valid), tc.status)
 	}
-	if !reflect.DeepEqual(before, snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))) {
+	if !reflect.DeepEqual(before, snapshotHTTP(t, s, request(t, s, "GET", jeromePath, ""))) {
 		t.Fatal("untrusted request changed owner")
 	}
 }
 
 func TestHTTPRejectsMalformedActions(t *testing.T) {
 	s := startDemo(t)
-	before := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
+	before := snapshotHTTP(t, s, request(t, s, "GET", jeromePath, ""))
 	base := fmt.Sprintf(`{"version":%d,"kind":"invite","name":"test"`, before.Version)
 	disable := fmt.Sprintf(`{"version":%d,"kind":"disable","agentId":%q`, before.Version, findAgent(t, before, "muse").ID)
 	for i, body := range []string{
@@ -197,7 +197,7 @@ func TestHTTPRejectsMalformedActions(t *testing.T) {
 	large := request(t, s, "POST", actions, base+"}"+strings.Repeat(" ", 4096))
 	large.ContentLength = -1
 	exchange(t, large, 413)
-	if !reflect.DeepEqual(before, snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))) {
+	if !reflect.DeepEqual(before, snapshotHTTP(t, s, request(t, s, "GET", jeromePath, ""))) {
 		t.Fatal("malformed request changed owner")
 	}
 }
@@ -205,7 +205,7 @@ func TestHTTPRejectsMalformedActions(t *testing.T) {
 func TestHTTPAssets(t *testing.T) {
 	s := startDemo(t)
 	for path, expected := range map[string]string{
-		"/": "demo", "/?owner=sam": "demo", "/index.html": "demo", "/assets/app.js": "app",
+		"/": "demo", "/?owner=sean": "demo", "/index.html": "demo", "/assets/app.js": "app",
 		"/assets/mark.png": "mark", "/assets/font.woff2": "font", "/assets/theme.css": "style",
 	} {
 		if string(exchange(t, request(t, s, "GET", path, ""), 200)) != expected {
@@ -214,7 +214,7 @@ func TestHTTPAssets(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/assets/", "/assets", "/assets/../index.html", "/assets/%2e%2e/index.html", "//index.html",
-		"/.env", "/assets/.private.js", "/registry.db", "/api/test.js", "/api/owners/sam/", "/v1/messages", "/missing",
+		"/.env", "/assets/.private.js", "/registry.db", "/api/test.js", "/api/owners/sean/", "/v1/messages", "/missing",
 	} {
 		exchange(t, request(t, s, "GET", path, ""), 404)
 	}
@@ -230,7 +230,7 @@ func TestHTTPRedactsRegistryFailure(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), "DROP TABLE agents"); err != nil {
 		t.Fatal("could not inject storage error")
 	}
-	exchange(t, request(t, s, "GET", alexPath, ""), 500)
+	exchange(t, request(t, s, "GET", jeromePath, ""), 500)
 }
 
 const (
@@ -240,21 +240,21 @@ const (
 
 func TestHTTPRequestPair(t *testing.T) {
 	s := startDemo(t)
-	alex := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
+	jerome := snapshotHTTP(t, s, request(t, s, "GET", jeromePath, ""))
 	post := func(id string, status int) {
 		t.Helper()
-		body := fmt.Sprintf(`{"kind":"request","version":%d,"agentId":%q,"key":%q,"body":"private-note"}`, alex.Version, id, noteKey)
+		body := fmt.Sprintf(`{"kind":"request","version":%d,"agentId":%q,"key":%q,"body":"private-note"}`, jerome.Version, id, noteKey)
 		exchange(t, request(t, s, "POST", actions, body), status)
 	}
-	post(findAgent(t, alex, "codex").ID, 403)
-	id := findAgent(t, alex, "muse").ID
+	post(findAgent(t, jerome, "codex").ID, 403)
+	id := findAgent(t, jerome, "muse").ID
 	post(id, 200)
 	post(id, 409)
-	pending := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
+	pending := snapshotHTTP(t, s, request(t, s, "GET", jeromePath, ""))
 	body := fmt.Sprintf(`{"kind":"withdraw","version":%d,"threadId":%q}`, pending.Version, pending.Thread.ID)
 	snapshotHTTP(t, s, request(t, s, "POST", actions, body))
-	sam := snapshotHTTP(t, s, request(t, s, "GET", samPath, ""))
-	if sam.Thread.State != "idle" || sam.Thread.Note != "" || len(sam.Thread.Messages) != 0 {
+	sean := snapshotHTTP(t, s, request(t, s, "GET", seanPath, ""))
+	if sean.Thread.State != "idle" || sean.Thread.Note != "" || len(sean.Thread.Messages) != 0 {
 		t.Fatal("withdrawn note still visible to recipient")
 	}
 }
@@ -275,71 +275,71 @@ func TestHTTPConversation(t *testing.T) {
 		}
 		return snapshotHTTP(t, s, r)
 	}
-	alex, sam := get(alexPath), get(samPath)
-	id := findAgent(t, alex, "muse").ID
+	jerome, sean := get(jeromePath), get(seanPath)
+	id := findAgent(t, jerome, "muse").ID
 	const ask = `"kind":"request","agentId":%q,"key":%q,"body":"private-note\n안녕 🙂"`
-	post(alex, 400, ask, id, "not-a-uuid")
+	post(jerome, 400, ask, id, "not-a-uuid")
 	for _, extra := range []string{`"replyTo":"x"`, `"threadId":"x"`, `"recipient":"x"`, `"from":"x"`, `"scope":"read"`, `"name":"x"`} {
-		post(alex, 400, ask+","+extra, id, noteKey)
+		post(jerome, 400, ask+","+extra, id, noteKey)
 	}
-	post(alex, 400, `"kind":"disable","agentId":%q,"body":"private-note"`, id)
-	alex = post(alex, 200, ask, id, noteKey)
-	thread := alex.Thread.ID
+	post(jerome, 400, `"kind":"disable","agentId":%q,"body":"private-note"`, id)
+	jerome = post(jerome, 200, ask, id, noteKey)
+	thread := jerome.Thread.ID
 	const accept = `"kind":"accept","threadId":%q`
-	post(sam, 409, accept, thread)
-	post(alex, 403, accept, thread)
-	sam = get(samPath)
-	if thread == "" || sam.Thread.ID != thread || sam.Thread.State != "incoming" || alex.Thread.State != "outgoing" ||
-		alex.Thread.Note != "private-note\n안녕 🙂" || sam.Thread.Note != alex.Thread.Note || len(sam.Thread.Messages)+len(alex.Thread.Messages) != 0 {
+	post(sean, 409, accept, thread)
+	post(jerome, 403, accept, thread)
+	sean = get(seanPath)
+	if thread == "" || sean.Thread.ID != thread || sean.Thread.State != "incoming" || jerome.Thread.State != "outgoing" ||
+		jerome.Thread.Note != "private-note\n안녕 🙂" || sean.Thread.Note != jerome.Thread.Note || len(sean.Thread.Messages)+len(jerome.Thread.Messages) != 0 {
 		t.Fatal("wrong pending owner views")
 	}
 	const mark = `"kind":"markRead","threadId":%q,"messageId":%q`
-	post(sam, 403, mark, thread, "held")
-	post(sam, 400, accept+`,"messageId":"x"`, thread)
-	post(sam, 400, accept+`,"agentId":%q`, thread, id)
-	post(sam, 403, accept, "wrong")
-	sam = post(sam, 200, accept, thread)
-	if sam.Thread.State != "active" || sam.Thread.Note != "" || len(sam.Thread.Messages) != 1 {
+	post(sean, 403, mark, thread, "held")
+	post(sean, 400, accept+`,"messageId":"x"`, thread)
+	post(sean, 400, accept+`,"agentId":%q`, thread, id)
+	post(sean, 403, accept, "wrong")
+	sean = post(sean, 200, accept, thread)
+	if sean.Thread.State != "active" || sean.Thread.Note != "" || len(sean.Thread.Messages) != 1 {
 		t.Fatal("accept must release one note")
 	}
-	first := sam.Thread.Messages[0]
-	if first.ID == "" || first.From != "@alex/muse" || first.Body != alex.Thread.Note || first.ReplyTo != "" || first.At.IsZero() {
+	first := sean.Thread.Messages[0]
+	if first.ID == "" || first.From != "@jerome/muse" || first.Body != jerome.Thread.Note || first.ReplyTo != "" || first.At.IsZero() {
 		t.Fatal("wrong first message")
 	}
 	const send = `"kind":"send","threadId":%q,"key":%q,"body":"private-reply","replyTo":%q`
-	post(sam, 400, send+`,"messageId":"x"`, thread, replyKey, first.ID)
-	post(sam, 400, send+`,"agentId":%q`, thread, replyKey, first.ID, id)
-	post(sam, 403, send, thread, replyKey, "wrong")
-	sam = post(sam, 200, send, thread, replyKey, first.ID)
-	alex = get(alexPath)
-	if !reflect.DeepEqual(alex.Thread, sam.Thread) || len(alex.Thread.Messages) != 2 {
+	post(sean, 400, send+`,"messageId":"x"`, thread, replyKey, first.ID)
+	post(sean, 400, send+`,"agentId":%q`, thread, replyKey, first.ID, id)
+	post(sean, 403, send, thread, replyKey, "wrong")
+	sean = post(sean, 200, send, thread, replyKey, first.ID)
+	jerome = get(jeromePath)
+	if !reflect.DeepEqual(jerome.Thread, sean.Thread) || len(jerome.Thread.Messages) != 2 {
 		t.Fatal("divergent conversations")
 	}
-	if reply := alex.Thread.Messages[1]; reply.ReplyTo != first.ID || reply.From != "@sam/muse" || reply.Body != "private-reply" || reply.ID == first.ID {
+	if reply := jerome.Thread.Messages[1]; reply.ReplyTo != first.ID || reply.From != "@sean/muse" || reply.Body != "private-reply" || reply.ID == first.ID {
 		t.Fatal("wrong reply")
 	}
-	for _, view := range []Snapshot{alex, sam} {
+	for _, view := range []Snapshot{jerome, sean} {
 		data, err := json.Marshal(view.Events)
 		if err != nil || strings.Contains(string(data), "private-") {
 			t.Fatal("message text in activity")
 		}
 	}
-	post(sam, 400, `"kind":"markRead","threadId":%q`, thread)
-	post(sam, 400, `"kind":"markRead","messageId":%q`, first.ID)
-	post(sam, 400, mark, thread, "")
+	post(sean, 400, `"kind":"markRead","threadId":%q`, thread)
+	post(sean, 400, `"kind":"markRead","messageId":%q`, first.ID)
+	post(sean, 400, mark, thread, "")
 	for _, extra := range []string{`"replyTo":"x"`, `"body":"x"`, `"agentId":"x"`, `"scope":"read"`, `"name":"x"`, `"key":"x"`, `"messageId":"x"`} {
-		post(sam, 400, mark+","+extra, thread, first.ID)
+		post(sean, 400, mark+","+extra, thread, first.ID)
 	}
-	post(alex, 403, mark, thread, first.ID)
-	post(sam, 403, mark, "other", first.ID)
-	post(sam, 403, mark, thread, "other")
-	marked := post(sam, 200, mark, thread, first.ID)
+	post(jerome, 403, mark, thread, first.ID)
+	post(sean, 403, mark, "other", first.ID)
+	post(sean, 403, mark, thread, "other")
+	marked := post(sean, 200, mark, thread, first.ID)
 	checkThreadCounts(t, marked.Thread, 0, 0)
-	checkThreadCounts(t, get(alexPath).Thread, 1, 0)
-	alex = post(alex, 200, `"kind":"disconnect","threadId":%q`, thread)
-	post(sam, 409, send, thread, replyKey, first.ID)
-	post(get(samPath), 403, mark, thread, first.ID)
-	for _, view := range []Snapshot{alex, get(samPath)} {
+	checkThreadCounts(t, get(jeromePath).Thread, 1, 0)
+	jerome = post(jerome, 200, `"kind":"disconnect","threadId":%q`, thread)
+	post(sean, 409, send, thread, replyKey, first.ID)
+	post(get(seanPath), 403, mark, thread, first.ID)
+	for _, view := range []Snapshot{jerome, get(seanPath)} {
 		if view.Thread.State != "idle" || view.Thread.ID != "" || view.Thread.Note != "" || len(view.Thread.Messages) != 0 {
 			t.Fatal("disconnect left content visible")
 		}
@@ -348,14 +348,14 @@ func TestHTTPConversation(t *testing.T) {
 
 func TestHTTPIdlePeerDisabled(t *testing.T) {
 	s := startDemo(t)
-	alex := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
-	sam := snapshotHTTP(t, s, request(t, s, "GET", samPath, ""))
-	body := fmt.Sprintf(`{"version":%d,"kind":"disable","agentId":%q}`, sam.Version, findAgent(t, sam, "muse").ID)
-	snapshotHTTP(t, s, request(t, s, "POST", samPath+"/actions", body))
-	after := snapshotHTTP(t, s, request(t, s, "GET", alexPath, ""))
-	if alex.Thread.State != "idle" || after.Version != alex.Version || after.Thread.State != "unavailable" {
+	jerome := snapshotHTTP(t, s, request(t, s, "GET", jeromePath, ""))
+	sean := snapshotHTTP(t, s, request(t, s, "GET", seanPath, ""))
+	body := fmt.Sprintf(`{"version":%d,"kind":"disable","agentId":%q}`, sean.Version, findAgent(t, sean, "muse").ID)
+	snapshotHTTP(t, s, request(t, s, "POST", seanPath+"/actions", body))
+	after := snapshotHTTP(t, s, request(t, s, "GET", jeromePath, ""))
+	if jerome.Thread.State != "idle" || after.Version != jerome.Version || after.Thread.State != "unavailable" {
 		t.Fatal("peer availability not refreshed independently of owner version")
 	}
-	body = fmt.Sprintf(`{"version":%d,"kind":"request","agentId":%q,"body":"private-note","key":%q}`, alex.Version, findAgent(t, alex, "muse").ID, noteKey)
+	body = fmt.Sprintf(`{"version":%d,"kind":"request","agentId":%q,"body":"private-note","key":%q}`, jerome.Version, findAgent(t, jerome, "muse").ID, noteKey)
 	exchange(t, request(t, s, "POST", actions, body), 403)
 }

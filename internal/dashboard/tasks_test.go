@@ -10,7 +10,7 @@ import (
 
 func TestTaskClientBoundary(t *testing.T) {
 	h, _ := accountHandler(t)
-	c := approvedProjectClient(t, h, "alex", "writer", "kite")
+	c := approvedProjectClient(t, h, "jerome", "writer", "kite")
 	const id = "AAAAAAAAAAAAAAAAAAAAAA"
 	const list = `{"threadId":"` + id + `"}`
 	const ask = `{"threadId":"` + id + `","key":"ask","body":"please review","deadline":"2030-01-10T00:00:00Z"}`
@@ -19,7 +19,7 @@ func TestTaskClientBoundary(t *testing.T) {
 		{"tasks", list, c.read, c.send}, {"task-request", ask, c.send, c.read}, {"task-update", act, c.send, c.read},
 	} {
 		checkResponse(t, h, clientRequest(tt.route, "", tt.body), 401)
-		for _, key := range []string{c.listen, tt.wrong, h.service.tokens["alex"]} {
+		for _, key := range []string{c.listen, tt.wrong, h.service.tokens["jerome"]} {
 			checkResponse(t, h, clientRequest(tt.route, key, tt.body), 403)
 		}
 		r := clientRequest(tt.route, tt.key, tt.body)
@@ -43,13 +43,13 @@ func TestTaskClientBoundary(t *testing.T) {
 
 func TestTaskOwnerAndClient(t *testing.T) {
 	h, codes := accountHandler(t)
-	alex := ownerSession(t, h, "alex", codes["alex"])
-	sam := ownerSession(t, h, "sam", codes["sam"])
-	view := func() accountView { return viewAccount(t, h, alex, alexPath, "") }
-	writer := approvedProjectClient(t, h, "alex", "writer", "kite")
-	reader := approvedProjectClient(t, h, "alex", "reader", "kite")
-	third := approvedProjectClient(t, h, "alex", "third", "kite")
-	thread := startContact(t, h, "alex", writer, "@alex/reader", "opening")
+	jerome := ownerSession(t, h, "jerome", codes["jerome"])
+	sean := ownerSession(t, h, "sean", codes["sean"])
+	view := func() accountView { return viewAccount(t, h, jerome, jeromePath, "") }
+	writer := approvedProjectClient(t, h, "jerome", "writer", "kite")
+	reader := approvedProjectClient(t, h, "jerome", "reader", "kite")
+	third := approvedProjectClient(t, h, "jerome", "third", "kite")
+	thread := startContact(t, h, "jerome", writer, "@jerome/reader", "opening")
 	post := contractExchange(t, h)
 	list := fmt.Sprintf(`{"threadId":%q}`, thread)
 	deadline := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
@@ -63,13 +63,13 @@ func TestTaskOwnerAndClient(t *testing.T) {
 		t.Fatal("unexpected default delegation")
 	}
 	checkResponse(t, h, clientRequest("task-request", writer.send, ask("first")), 403)
-	checkResponse(t, h, sam.request(samPath+"/actions", viewAccount(t, h, sam, samPath, "").action(enable, thread)), 403)
-	checkResponse(t, h, alex.request(actions, before.action(enable+`,"body":"approve"`, thread)), 400)
-	enabled := viewAccount(t, h, alex, actions, before.action(enable, thread))
+	checkResponse(t, h, sean.request(seanPath+"/actions", viewAccount(t, h, sean, seanPath, "").action(enable, thread)), 403)
+	checkResponse(t, h, jerome.request(actions, before.action(enable+`,"body":"approve"`, thread)), 400)
+	enabled := viewAccount(t, h, jerome, actions, before.action(enable, thread))
 	if enabled.Events[len(enabled.Events)-1].Kind != "delegation_enabled" {
 		t.Fatal("missing delegation event")
 	}
-	checkResponse(t, h, alex.request(actions, before.action(disable, thread)), 409)
+	checkResponse(t, h, jerome.request(actions, before.action(disable, thread)), 409)
 	checkResponse(t, h, clientRequest("tasks", third.read, list), 403)
 	checkResponse(t, h, clientRequest("task-request", third.send, ask("first")), 403)
 
@@ -88,7 +88,7 @@ func TestTaskOwnerAndClient(t *testing.T) {
 	if latest == id || post(clientRequest("task-update", reader.send, complete))["id"] != latest || counts(writer) != 2 {
 		t.Fatal("completion retry or counts")
 	}
-	want := contractObject{"enabled": true, "items": []any{contractObject{"id": id, "from": "@alex/writer", "latest": latest, "deadline": deadline, "state": "completed"}}}
+	want := contractObject{"enabled": true, "items": []any{contractObject{"id": id, "from": "@jerome/writer", "latest": latest, "deadline": deadline, "state": "completed"}}}
 	if !reflect.DeepEqual(post(clientRequest("tasks", writer.read, list)), want) || !reflect.DeepEqual(post(clientRequest("tasks", reader.read, list)), want) {
 		t.Fatal("status metadata mismatch")
 	}
@@ -98,7 +98,7 @@ func TestTaskOwnerAndClient(t *testing.T) {
 	}
 	post(clientRequest("task-request", writer.send, ask("second")))
 	now := view()
-	stop := viewAccount(t, h, alex, actions, now.action(disable, thread))
+	stop := viewAccount(t, h, jerome, actions, now.action(disable, thread))
 	if stop.Events[len(stop.Events)-1].Kind != "delegation_disabled" || counts(reader) != 3 {
 		t.Fatal("stopping delegation changed existing mail")
 	}
@@ -114,7 +114,7 @@ func TestTaskOwnerAndClient(t *testing.T) {
 	if projected.Enabled || len(projected.Items) != 2 || projected.Items[0].Latest != latest || projected.Items[1].State != "stopped" {
 		t.Fatal("unexpected task state on owner readback")
 	}
-	if strings.Contains(checkResponse(t, h, sam.request(samPath, ""), 200).Body.String(), `"delegation"`) {
+	if strings.Contains(checkResponse(t, h, sean.request(seanPath, ""), 200).Body.String(), `"delegation"`) {
 		t.Fatal("other owner saw task metadata")
 	}
 	post(clientRequest("send", writer.send, fmt.Sprintf(`{"threadId":%q,"key":"chat","body":"ordinary"}`, thread)))
@@ -122,15 +122,15 @@ func TestTaskOwnerAndClient(t *testing.T) {
 
 func TestTaskExcludesHousehold(t *testing.T) {
 	h, codes := accountHandler(t)
-	owner := ownerSession(t, h, "alex", codes["alex"])
-	a := approvedClient(t, h, "alex", "writer")
-	b := approvedClient(t, h, "alex", "reader")
-	thread := startContact(t, h, "alex", a, "@alex/reader", "opening")
+	owner := ownerSession(t, h, "jerome", codes["jerome"])
+	a := approvedClient(t, h, "jerome", "writer")
+	b := approvedClient(t, h, "jerome", "reader")
+	thread := startContact(t, h, "jerome", a, "@jerome/reader", "opening")
 	checkResponse(t, h, clientRequest("tasks", b.read, fmt.Sprintf(`{"threadId":%q}`, thread)), 403)
-	if strings.Contains(checkResponse(t, h, owner.request(alexPath, ""), 200).Body.String(), `"delegation"`) {
+	if strings.Contains(checkResponse(t, h, owner.request(jeromePath, ""), 200).Body.String(), `"delegation"`) {
 		t.Fatal("Household task permission exposed")
 	}
-	checkResponse(t, h, owner.request(actions, viewAccount(t, h, owner, alexPath, "").action(`"kind":"enableDelegation","threadId":%q`, thread)), 403)
+	checkResponse(t, h, owner.request(actions, viewAccount(t, h, owner, jeromePath, "").action(`"kind":"enableDelegation","threadId":%q`, thread)), 403)
 	if (Action{Kind: "enableDelegation", ThreadID: thread, Version: 1}).valid(false) {
 		t.Fatal("demo enabled delegation")
 	}

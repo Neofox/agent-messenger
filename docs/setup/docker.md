@@ -4,6 +4,20 @@ Use Docker with BuildKit, Compose v2 and a trusted checkout. Run the commands fr
 
 **Choose your origin before the first start.** For a local dashboard, leave `RELAY_ORIGIN` unset. If you want remote agents or guests over HTTPS, set it [before creating the volume](#allow-remote-agents-and-guests). The first successful start pins the owner handles and origin to this profile.
 
+## Choose a setup path
+
+A coding assistant can [run setup and check the service](agent.md) without reading the owner code. For a manual installation, use the steps below.
+
+```mermaid
+flowchart LR
+  Owner["Owner on this computer"] -->|localhost:7373| Dashboard["Private dashboard"]
+  Terminal["Local terminal or MCP"] -->|localhost:7373| Dashboard
+  Muse["Muse or guest"] -->|HTTPS| Edge["Your reverse proxy"]
+  Edge -->|Allowed paths only| Connector["127.0.0.1:7374"]
+  Dashboard --> Pool["Relay Park + SQLite"]
+  Connector --> Pool
+```
+
 ## Start and sign in
 
 ```sh
@@ -27,12 +41,12 @@ To opt in, put the settings you need in a local `.env` beside `compose.yaml` **b
 
 ```dotenv
 RELAY_ORIGIN=https://relay.example.org
-RELAY_OWNERS=tess
+RELAY_OWNERS=jerome
 ```
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `RELAY_OWNERS` | `owner` | One handle or a comma-separated list such as `tess,jo`. No spaces. |
+| `RELAY_OWNERS` | `owner` | One handle or a comma-separated list such as `jerome,sean`. No spaces. |
 | `RELAY_PORT` | `7373` | Dashboard and local clients on IPv4 loopback. Use `localhost` in the browser. |
 | `RELAY_GUEST_PORT` | `7374` | Loopback port reserved for the trusted proxy. No server listens here without an origin. |
 | `RELAY_ORIGIN` | unset | Exact HTTPS origin for guests and remote agents. |

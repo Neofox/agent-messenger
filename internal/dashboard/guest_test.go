@@ -24,9 +24,9 @@ func guestRequest(route, token, body string) *http.Request {
 func TestGuestJoinNotifiesHostWithoutOwner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, _ := accountHandler(t)
-		host := approvedClient(t, h, "alex", "pico")
-		id := readOwner(t, h.service, "alex").Agents[0].ID
-		pass := applyOwner(t, h.service, "alex", Action{Kind: "guestPass", AgentID: id}, nil)
+		host := approvedClient(t, h, "jerome", "pico")
+		id := readOwner(t, h.service, "jerome").Agents[0].ID
+		pass := applyOwner(t, h.service, "jerome", Action{Kind: "guestPass", AgentID: id}, nil)
 		if !pass.Guests[0].Expires.Equal(time.Now().Add(24 * time.Hour)) {
 			t.Fatal("expected one day to use invitation")
 		}
@@ -39,7 +39,7 @@ func TestGuestJoinNotifiesHostWithoutOwner(t *testing.T) {
 		if len(result) > 0 {
 			t.Fatal("invitation alone should not notify")
 		}
-		checkResponse(t, h, guestRequest("join", pass.Handoff.Secret, `{"consent":true,"host":"@alex/pico"}`), 200)
+		checkResponse(t, h, guestRequest("join", pass.Handoff.Secret, `{"consent":true,"host":"@jerome/pico"}`), 200)
 		synctest.Wait()
 		select {
 		case w := <-result:
@@ -54,25 +54,25 @@ func TestGuestJoinNotifiesHostWithoutOwner(t *testing.T) {
 
 func TestGuestHTTP(t *testing.T) {
 	h, codes := accountHandler(t)
-	a := ownerSession(t, h, "alex", codes["alex"])
-	b := ownerSession(t, h, "sam", codes["sam"])
-	pico := approvedClient(t, h, "alex", "pico")
-	before := viewAccount(t, h, a, alexPath, "")
+	a := ownerSession(t, h, "jerome", codes["jerome"])
+	b := ownerSession(t, h, "sean", codes["sean"])
+	pico := approvedClient(t, h, "jerome", "pico")
+	before := viewAccount(t, h, a, jeromePath, "")
 	issue := before.action(`"kind":"guestPass","agentId":%q`, before.Agents[0].ID)
 	checkResponse(t, h, b.request(actions, issue), 403)
 	checkResponse(t, h, browser{}.request(actions, issue), 401)
 	issued := viewAccount(t, h, a, actions, issue)
-	if len(issued.Guests) != 1 || issued.Handoff == nil || issued.Handoff.Address != "@alex/pico" || issued.Handoff.PassID != issued.Guests[0].ID {
+	if len(issued.Guests) != 1 || issued.Handoff == nil || issued.Handoff.Address != "@jerome/pico" || issued.Handoff.PassID != issued.Guests[0].ID {
 		t.Fatal("no pass")
 	}
 	secret := issued.Handoff.Secret
-	const join = `{"consent":true,"host":"@alex/pico"}`
+	const join = `{"consent":true,"host":"@jerome/pico"}`
 	for _, name := range []string{"Origin", "Cookie", "Referer", "X-Owner-Session", "Sec-Fetch-Site", "X-Agent-Client"} {
 		req := guestRequest("join", secret, join)
 		req.Header.Add(name, "bad")
 		checkResponse(t, h, req, 403)
 	}
-	for _, body := range []string{"null", "{}", `{"host":"@alex/pico"}`, `{"host":"@alex/pico","consent":false}`, `{"consent":true,"consent":true,"host":"@alex/pico"}`, join[:len(join)-1] + `,"scope":"send"}`} {
+	for _, body := range []string{"null", "{}", `{"host":"@jerome/pico"}`, `{"host":"@jerome/pico","consent":false}`, `{"consent":true,"consent":true,"host":"@jerome/pico"}`, join[:len(join)-1] + `,"scope":"send"}`} {
 		checkResponse(t, h, guestRequest("join", secret, body), 400)
 	}
 	checkResponse(t, h, guestRequest("join?secret", secret, join), 404)
@@ -88,13 +88,13 @@ func TestGuestHTTP(t *testing.T) {
 	checkResponse(t, h, guestRequest("inbox", g.Secret, "{}"), 200)
 	checkResponse(t, h, clientRequest("threads", g.Secret, "{}"), 403)
 	checkResponse(t, h, guestRequest("invite", g.Secret, "{}"), 404)
-	current := viewAccount(t, h, a, alexPath, "")
+	current := viewAccount(t, h, a, jeromePath, "")
 	if len(current.Guests) != 1 || current.Guests[0].State != "active" || !current.Guests[0].Expires.IsZero() || current.Handoff != nil || len(current.Clients) != 1 || current.Events[len(current.Events)-1].Kind != "guest_joined" {
 		t.Fatal("expected one active room and guest notification")
 	}
 	checkResponse(t, h, a.request(actions, current.action(`"kind":"approveGuest","passId":%q`, g.ID)), 400)
 	checkResponse(t, h, a.request(actions, issued.action(`"kind":"revokeGuest","passId":%q`, g.ID)), 409)
-	for _, body := range []string{`{"key":"k","peer":"@sam/muse","body":"hello"}`, `{"key":"k","body":"ok","threadId":"a"}`, `{"key":"k","body":"ok","type":"approval"}`} {
+	for _, body := range []string{`{"key":"k","peer":"@sean/muse","body":"hello"}`, `{"key":"k","body":"ok","threadId":"a"}`, `{"key":"k","body":"ok","type":"approval"}`} {
 		checkResponse(t, h, guestRequest("send", g.Secret, body), 400)
 	}
 	checkResponse(t, h, guestRequest("send", g.Secret, `{"key":"k","body":"hello"}`), 200)
@@ -102,7 +102,7 @@ func TestGuestHTTP(t *testing.T) {
 	if !strings.Contains(inbox, g.Address) || strings.Contains(inbox, "hello") {
 		t.Fatal("unexpected queue")
 	}
-	snap := checkResponse(t, h, a.request(alexPath, ""), 200).Body.String()
+	snap := checkResponse(t, h, a.request(jeromePath, ""), 200).Body.String()
 	if strings.Contains(snap, secret) || strings.Contains(snap, g.Secret) || strings.Contains(snap, `"code":`) {
 		t.Fatal("disclosed secret")
 	}
@@ -129,7 +129,7 @@ func TestGuestHTTP(t *testing.T) {
 	checkResponse(t, h, guestRequest("leave", g.Secret, "{}"), 403)
 	checkResponse(t, h, guestRequest("leave", key, "{}"), 200)
 	checkResponse(t, h, guestRequest("status", key, "{}"), 403)
-	after := viewAccount(t, h, a, alexPath, "")
+	after := viewAccount(t, h, a, jeromePath, "")
 	if len(after.Guests) != 0 || len(after.Clients) != 0 {
 		t.Fatal("orphan")
 	}

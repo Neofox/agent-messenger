@@ -672,7 +672,7 @@
         "requestBody": {
           "required": true,
           "x-maxBytes": 4096,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApprovalExecute" } } }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Approvjeromeecute" } } }
         },
         "responses": {
           "200": {
@@ -1174,7 +1174,7 @@
           "deadline": { "$ref": "#/components/schemas/TaskDeadline" }
         }
       },
-      "ApprovalExecute": {
+      "Approvjeromeecute": {
         "type": "object",
         "additionalProperties": false,
         "required": ["threadId", "taskId", "key", "venue", "slot"],
@@ -1246,8 +1246,8 @@
             "items": [{
               "threadId": "AQEBAQEBAQEBAQEBAQEBAQ",
               "id": "AgICAgICAgICAgICAgICAg",
-              "from": "@alex/writer",
-              "nextActor": "@alex/reviewer",
+              "from": "@jerome/writer",
+              "nextActor": "@jerome/reviewer",
               "nextAction": "report",
               "state": "accepted",
               "deadline": "2030-01-10T00:00:00Z",

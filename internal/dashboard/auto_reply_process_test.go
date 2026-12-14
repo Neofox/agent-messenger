@@ -18,7 +18,7 @@ import (
 // accept only the selected body. Unexpected extra turns fail the test.
 func TestAutomaticRepliesProcess(t *testing.T) {
 	ctx, server, dbDir, enroll := prepareMCPProcess(t)
-	nova, iris := enroll("alex", "nova", "kite"), enroll("alex", "iris", "kite")
+	nova, iris := enroll("jerome", "nova", "kite"), enroll("jerome", "iris", "kite")
 	bin := filepath.Join(nova.dir, "agent-runner")
 	if exec.CommandContext(ctx, "go", "build", "-o", bin, "../../cmd/agent-runner").Run() != nil {
 		t.Fatal("build runner")
@@ -40,7 +40,7 @@ printf '{"refused":false,"text":"%s"}\n' "$text"
 	}
 	a, b := nova.launch(t, ctx, ""), iris.launch(t, ctx, "")
 	thread := a.call("start", mcpArgs{"peer": iris.address, "key": "start", "body": "Which name?"}).ThreadID
-	applyOwner(t, server.http.Handler.(handler).service, "alex", Action{Kind: "allow", ThreadID: thread}, nil)
+	applyOwner(t, server.http.Handler.(handler).service, "jerome", Action{Kind: "allow", ThreadID: thread}, nil)
 	first := b.list("inbox", 1)[0].ID
 	type line struct {
 		Mode, ThreadID, ID, Text, ReceiptID string

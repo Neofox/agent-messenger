@@ -197,18 +197,18 @@ func bootstrapService(ctx context.Context, registry *identity.Registry, handles 
 }
 
 func newDemoService(ctx context.Context, registry *identity.Registry) (*Service, error) {
-	s, err := bootstrapService(ctx, registry, "alex", "sam")
+	s, err := bootstrapService(ctx, registry, "jerome", "sean")
 	if err != nil {
 		return nil, err
 	}
 	s.muses = make(map[string]*muse)
 	for _, seed := range []struct{ owner, name, status string }{
-		{"alex", "muse", "active"},
-		{"alex", "codex", "active"},
-		{"alex", "gemini", "active"},
-		{"alex", "deepseek", "pending"},
-		{"alex", "scout", "disabled"},
-		{"sam", "muse", "active"},
+		{"jerome", "muse", "active"},
+		{"jerome", "codex", "active"},
+		{"jerome", "gemini", "active"},
+		{"jerome", "deepseek", "pending"},
+		{"jerome", "scout", "disabled"},
+		{"sean", "muse", "active"},
 	} {
 		token := s.tokens[seed.owner]
 		agent, sendKey, err := s.invite(ctx, token, seed.name)

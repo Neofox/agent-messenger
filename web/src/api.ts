@@ -389,7 +389,7 @@ function validConversations(snapshot: Snapshot, persistent: boolean) {
   const { owner, thread, clients, agents } = snapshot;
   if (!persistent) {
     const local = "@" + owner + "/muse";
-    const peer = owner === "alex" ? "@sam/muse" : "@alex/muse";
+    const peer = owner === "jerome" ? "@sean/muse" : "@jerome/muse";
     return snapshot.automation === undefined && snapshot.retention === undefined && snapshot.groups === undefined && clients === undefined && !!thread && thread.state !== "proposed" &&
       agents.some(agent => agent.name === "muse" && agent.address === local) && validThread(thread, local, peer, persistent);
   }

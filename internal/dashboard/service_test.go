@@ -91,8 +91,8 @@ func TestDemoOwners(t *testing.T) {
 	}
 	ids := map[string]bool{}
 	for owner, roster := range map[string]map[string]string{
-		"alex": {"muse": "active", "codex": "active", "gemini": "active", "deepseek": "pending", "scout": "disabled"},
-		"sam":  {"muse": "active"},
+		"jerome": {"muse": "active", "codex": "active", "gemini": "active", "deepseek": "pending", "scout": "disabled"},
+		"sean":   {"muse": "active"},
 	} {
 		snap := readOwner(t, s, owner)
 		if len(snap.Agents) != len(roster) {
@@ -191,41 +191,41 @@ func checkSnapshotJSON(t *testing.T, s *Service, snap Snapshot) {
 func TestDashboardActions(t *testing.T) {
 	s, _ := demoService(t)
 	ctx := t.Context()
-	sam := readOwner(t, s, "sam")
-	alex := readOwner(t, s, "alex")
+	sean := readOwner(t, s, "sean")
+	jerome := readOwner(t, s, "jerome")
 	reject := func(action Action, want error) {
 		t.Helper()
-		action.Version = alex.Version
-		got, err := s.Apply(ctx, "alex", action)
-		if err != want || !reflect.DeepEqual(got, Snapshot{}) || !reflect.DeepEqual(alex, readOwner(t, s, "alex")) {
+		action.Version = jerome.Version
+		got, err := s.Apply(ctx, "jerome", action)
+		if err != want || !reflect.DeepEqual(got, Snapshot{}) || !reflect.DeepEqual(jerome, readOwner(t, s, "jerome")) {
 			t.Fatalf("bad %s did not fail cleanly", action.Kind)
 		}
 	}
 	for _, action := range []Action{
 		{Kind: "invite", Name: "Wrong"}, {Kind: "invite", Name: "scout"}, {Kind: "invite", Name: "muse"},
-		{Kind: "disable", AgentID: sam.Agents[0].ID},
+		{Kind: "disable", AgentID: sean.Agents[0].ID},
 	} {
 		reject(action, identity.ErrDenied)
 	}
 	for _, action := range []Action{
-		{Kind: "approve", AgentID: findAgent(t, alex, "deepseek").ID, Project: "kite"},
+		{Kind: "approve", AgentID: findAgent(t, jerome, "deepseek").ID, Project: "kite"},
 		{Kind: "claim"}, {Kind: "invite"}, {Kind: "approve"}, {Kind: "disable", Name: "muse"},
 		{Kind: "invite", Name: "test", AgentID: "other"}, {Kind: "rotate", AgentID: "id", Scope: "all"},
 		{Kind: "revoke", AgentID: "id"}, {Kind: "approve", AgentID: "id", Scope: "send"},
 	} {
 		reject(action, ErrInvalidAction)
 	}
-	if _, err := s.Apply(ctx, "alex", Action{Kind: "invite", Name: "missing"}); err != ErrInvalidAction {
+	if _, err := s.Apply(ctx, "jerome", Action{Kind: "invite", Name: "missing"}); err != ErrInvalidAction {
 		t.Fatal("missing version accepted")
 	}
 	apply := func(action Action, kind string, count int64) Agent {
 		t.Helper()
-		action.Version = alex.Version
-		got, err := s.Apply(ctx, "alex", action)
-		if err != nil || got.Version != alex.Version+count || !reflect.DeepEqual(got, readOwner(t, s, "alex")) {
+		action.Version = jerome.Version
+		got, err := s.Apply(ctx, "jerome", action)
+		if err != nil || got.Version != jerome.Version+count || !reflect.DeepEqual(got, readOwner(t, s, "jerome")) {
 			t.Fatalf("wrong readback after %s", action.Kind)
 		}
-		alex = got
+		jerome = got
 		a := findAgent(t, got, "helper")
 		last := got.Events[len(got.Events)-1]
 		if last.Kind != kind || last.Scope != action.Scope || last.Name != a.Name || last.AgentID != a.ID {
@@ -234,7 +234,7 @@ func TestDashboardActions(t *testing.T) {
 		return a
 	}
 	a := apply(Action{Kind: "invite", Name: "helper"}, "claimed", 2)
-	invite := alex.Events[len(alex.Events)-2]
+	invite := jerome.Events[len(jerome.Events)-2]
 	if invite.Kind != "invited" || invite.Name != a.Name || a.Status != "pending" || a.Read || a.Send || a.Listen {
 		t.Fatal("simulated claim must await explicit approval")
 	}
@@ -260,9 +260,9 @@ func TestDashboardActions(t *testing.T) {
 		t.Fatal("disablement must preserve identity and remove access")
 	}
 	reject(Action{Kind: "approve", AgentID: id}, identity.ErrDenied)
-	checkSnapshotJSON(t, s, alex)
-	if !reflect.DeepEqual(sam, readOwner(t, s, "sam")) {
-		t.Fatal("Alex's actions changed Sam's data")
+	checkSnapshotJSON(t, s, jerome)
+	if !reflect.DeepEqual(sean, readOwner(t, s, "sean")) {
+		t.Fatal("Jerome's actions changed Sean's data")
 	}
 }
 
@@ -278,23 +278,23 @@ func TestFailedClaimCanBeReissued(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'private failure'); END`); err != nil {
 		t.Fatal("could not inject claim failure")
 	}
-	before := readOwner(t, s, "sam")
+	before := readOwner(t, s, "sean")
 	action := Action{Kind: "invite", Name: "retry", Version: before.Version}
-	if got, err := s.Apply(ctx, "sam", action); err == nil || !reflect.DeepEqual(got, Snapshot{}) {
+	if got, err := s.Apply(ctx, "sean", action); err == nil || !reflect.DeepEqual(got, Snapshot{}) {
 		t.Fatal("failed claim returned success or data")
 	}
-	after := readOwner(t, s, "sam")
+	after := readOwner(t, s, "sean")
 	if after.Version != before.Version+1 || !reflect.DeepEqual(before.Agents, after.Agents) {
 		t.Fatal("failed claim must commit only the invitation")
 	}
 	if _, err := db.ExecContext(ctx, "DROP TRIGGER fail_claim"); err != nil {
 		t.Fatal("could not remove claim failure")
 	}
-	if _, err := s.Apply(ctx, "sam", action); err != ErrStale {
+	if _, err := s.Apply(ctx, "sean", action); err != ErrStale {
 		t.Fatal("failed claim must invalidate stale decisions")
 	}
 	action.Version = after.Version
-	if got, err := s.Apply(ctx, "sam", action); err != nil || findAgent(t, got, "retry").Status != "pending" {
+	if got, err := s.Apply(ctx, "sean", action); err != nil || findAgent(t, got, "retry").Status != "pending" {
 		t.Fatal("could not reissue an unclaimed invitation")
 	}
 }
@@ -302,7 +302,7 @@ func TestFailedClaimCanBeReissued(t *testing.T) {
 func TestStaleDecision(t *testing.T) {
 	s, _ := demoService(t)
 	ctx := t.Context()
-	before := readOwner(t, s, "alex")
+	before := readOwner(t, s, "jerome")
 	id := findAgent(t, before, "deepseek").ID
 	type result struct {
 		snapshot Snapshot
@@ -313,7 +313,7 @@ func TestStaleDecision(t *testing.T) {
 	for _, kind := range []string{"approve", "disable"} {
 		go func() {
 			<-start
-			snap, err := s.Apply(ctx, "alex", Action{Version: before.Version, Kind: kind, AgentID: id})
+			snap, err := s.Apply(ctx, "jerome", Action{Version: before.Version, Kind: kind, AgentID: id})
 			results <- result{snap, err}
 		}()
 	}
@@ -323,7 +323,7 @@ func TestStaleDecision(t *testing.T) {
 		winner, loser = loser, winner
 	}
 	if winner.err != nil || loser.err != ErrStale || !reflect.DeepEqual(loser.snapshot, Snapshot{}) ||
-		winner.snapshot.Version != before.Version+1 || !reflect.DeepEqual(winner.snapshot, readOwner(t, s, "alex")) {
+		winner.snapshot.Version != before.Version+1 || !reflect.DeepEqual(winner.snapshot, readOwner(t, s, "jerome")) {
 		t.Fatal("expected exactly one committed decision and one stale rejection")
 	}
 }
@@ -345,9 +345,9 @@ func applyOwner(t *testing.T, s *Service, owner string, action Action, want erro
 func TestLongNoteSnapshot(t *testing.T) {
 	s, _ := demoService(t)
 	note := strings.Repeat("x", 512)
-	pending := applyOwner(t, s, "alex", Action{Kind: "request", AgentID: s.muses["alex"].id, Key: noteKey, Body: note}, nil)
+	pending := applyOwner(t, s, "jerome", Action{Kind: "request", AgentID: s.muses["jerome"].id, Key: noteKey, Body: note}, nil)
 	checkSnapshotJSON(t, s, pending)
-	active := applyOwner(t, s, "sam", Action{Kind: "accept", ThreadID: pending.Thread.ID}, nil)
+	active := applyOwner(t, s, "sean", Action{Kind: "accept", ThreadID: pending.Thread.ID}, nil)
 	checkSnapshotJSON(t, s, active)
 	if pending.Thread.Note != note || len(active.Thread.Messages) != 1 || active.Thread.Messages[0].Body != note {
 		t.Fatal("long note changed during pairing")
@@ -356,44 +356,44 @@ func TestLongNoteSnapshot(t *testing.T) {
 
 func TestMuseCredentials(t *testing.T) {
 	s, _ := demoService(t)
-	sam := findAgent(t, readOwner(t, s, "sam"), "muse").ID
-	alex := findAgent(t, readOwner(t, s, "alex"), "muse").ID
-	rotate := Action{Kind: "rotate", AgentID: sam, Scope: "send"}
-	applyOwner(t, s, "sam", rotate, nil)
-	applyOwner(t, s, "sam", Action{Kind: "rotate", AgentID: alex, Scope: "send"}, identity.ErrDenied)
-	ask := Action{Kind: "request", AgentID: sam, Key: noteKey, Body: "private-note"}
-	thread := applyOwner(t, s, "sam", ask, nil).Thread.ID
-	revoke := Action{Kind: "revoke", AgentID: sam, Scope: "send"}
-	applyOwner(t, s, "sam", revoke, nil)
-	if s.muses["sam"].sendKey != "" {
+	sean := findAgent(t, readOwner(t, s, "sean"), "muse").ID
+	jerome := findAgent(t, readOwner(t, s, "jerome"), "muse").ID
+	rotate := Action{Kind: "rotate", AgentID: sean, Scope: "send"}
+	applyOwner(t, s, "sean", rotate, nil)
+	applyOwner(t, s, "sean", Action{Kind: "rotate", AgentID: jerome, Scope: "send"}, identity.ErrDenied)
+	ask := Action{Kind: "request", AgentID: sean, Key: noteKey, Body: "private-note"}
+	thread := applyOwner(t, s, "sean", ask, nil).Thread.ID
+	revoke := Action{Kind: "revoke", AgentID: sean, Scope: "send"}
+	applyOwner(t, s, "sean", revoke, nil)
+	if s.muses["sean"].sendKey != "" {
 		t.Fatal("revoked key retained")
 	}
-	applyOwner(t, s, "sam", ask, identity.ErrDenied)
-	applyOwner(t, s, "sam", rotate, nil)
-	applyOwner(t, s, "alex", Action{Kind: "accept", ThreadID: thread}, identity.ErrDenied)
+	applyOwner(t, s, "sean", ask, identity.ErrDenied)
+	applyOwner(t, s, "sean", rotate, nil)
+	applyOwner(t, s, "jerome", Action{Kind: "accept", ThreadID: thread}, identity.ErrDenied)
 	ask.Key = replyKey
-	thread = applyOwner(t, s, "sam", ask, nil).Thread.ID
-	applyOwner(t, s, "alex", Action{Kind: "revoke", AgentID: alex, Scope: "read"}, nil)
-	applyOwner(t, s, "alex", Action{Kind: "accept", ThreadID: thread}, nil)
+	thread = applyOwner(t, s, "sean", ask, nil).Thread.ID
+	applyOwner(t, s, "jerome", Action{Kind: "revoke", AgentID: jerome, Scope: "read"}, nil)
+	applyOwner(t, s, "jerome", Action{Kind: "accept", ThreadID: thread}, nil)
 	send := Action{Kind: "send", ThreadID: thread, Key: "aad1030f-cb0c-4720-8c47-a2f8ad4bfbed", Body: "second"}
-	applyOwner(t, s, "sam", revoke, nil)
-	applyOwner(t, s, "sam", send, identity.ErrDenied)
-	applyOwner(t, s, "sam", rotate, nil)
-	applyOwner(t, s, "sam", send, nil)
-	if len(readOwner(t, s, "alex").Thread.Messages) != 2 {
+	applyOwner(t, s, "sean", revoke, nil)
+	applyOwner(t, s, "sean", send, identity.ErrDenied)
+	applyOwner(t, s, "sean", rotate, nil)
+	applyOwner(t, s, "sean", send, nil)
+	if len(readOwner(t, s, "jerome").Thread.Messages) != 2 {
 		t.Fatal("agent read grant affected owner access")
 	}
-	applyOwner(t, s, "sam", Action{Kind: "disable", AgentID: sam}, nil)
-	if s.muses["sam"].sendKey != "" || readOwner(t, s, "alex").Thread.State != "unavailable" {
+	applyOwner(t, s, "sean", Action{Kind: "disable", AgentID: sean}, nil)
+	if s.muses["sean"].sendKey != "" || readOwner(t, s, "jerome").Thread.State != "unavailable" {
 		t.Fatal("disable failed to clear credential or close conversation")
 	}
 }
 
 func TestCompetingPairDecisions(t *testing.T) {
 	s, _ := demoService(t)
-	alex := findAgent(t, readOwner(t, s, "alex"), "muse").ID
-	thread := applyOwner(t, s, "alex", Action{Kind: "request", AgentID: alex, Key: noteKey, Body: "private-note"}, nil).Thread.ID
-	sam := readOwner(t, s, "sam")
+	jerome := findAgent(t, readOwner(t, s, "jerome"), "muse").ID
+	thread := applyOwner(t, s, "jerome", Action{Kind: "request", AgentID: jerome, Key: noteKey, Body: "private-note"}, nil).Thread.ID
+	sean := readOwner(t, s, "sean")
 	type result struct {
 		kind string
 		err  error
@@ -403,7 +403,7 @@ func TestCompetingPairDecisions(t *testing.T) {
 	for _, kind := range []string{"accept", "decline"} {
 		go func() {
 			<-start
-			_, err := s.Apply(t.Context(), "sam", Action{Kind: kind, Version: sam.Version, ThreadID: thread})
+			_, err := s.Apply(t.Context(), "sean", Action{Kind: kind, Version: sean.Version, ThreadID: thread})
 			results <- result{kind, err}
 		}()
 	}
@@ -412,11 +412,11 @@ func TestCompetingPairDecisions(t *testing.T) {
 	if winner.err != nil {
 		winner, loser = loser, winner
 	}
-	after := readOwner(t, s, "sam")
-	sender := readOwner(t, s, "alex").Thread
+	after := readOwner(t, s, "sean")
+	sender := readOwner(t, s, "jerome").Thread
 	wantSender := after.Thread
 	wantSender.OwnerUnread = 0
-	if winner.err != nil || loser.err != ErrStale || after.Version != sam.Version+1 || !reflect.DeepEqual(wantSender, sender) {
+	if winner.err != nil || loser.err != ErrStale || after.Version != sean.Version+1 || !reflect.DeepEqual(wantSender, sender) {
 		t.Fatal("expected one committed decision and one stale conflict")
 	}
 	if winner.kind == "accept" {
@@ -432,26 +432,26 @@ func TestCompetingPairDecisions(t *testing.T) {
 func TestRejectOtherAgentThread(t *testing.T) {
 	s, _ := demoService(t)
 	ctx := t.Context()
-	codex := findAgent(t, readOwner(t, s, "alex"), "codex").ID
-	key, err := s.registry.Rotate(ctx, s.tokens["alex"], codex, "send")
+	codex := findAgent(t, readOwner(t, s, "jerome"), "codex").ID
+	key, err := s.registry.Rotate(ctx, s.tokens["jerome"], codex, "send")
 	if err != nil {
 		t.Fatal(err)
 	}
-	thread, err := s.registry.RequestPair(ctx, s.tokens["alex"], key, s.muses["sam"].id, noteKey, "outside")
+	thread, err := s.registry.RequestPair(ctx, s.tokens["jerome"], key, s.muses["sean"].id, noteKey, "outside")
 	if err != nil {
 		t.Fatal(err)
 	}
-	applyOwner(t, s, "sam", Action{Kind: "accept", ThreadID: thread}, identity.ErrDenied)
-	if err := s.registry.DecidePair(ctx, s.tokens["sam"], thread, "accept"); err != nil {
+	applyOwner(t, s, "sean", Action{Kind: "accept", ThreadID: thread}, identity.ErrDenied)
+	if err := s.registry.DecidePair(ctx, s.tokens["sean"], thread, "accept"); err != nil {
 		t.Fatal(err)
 	}
-	applyOwner(t, s, "sam", Action{Kind: "send", ThreadID: thread, Key: replyKey, Body: "outside"}, identity.ErrDenied)
-	hidden, err := s.registry.Conversation(ctx, s.tokens["sam"], s.muses["sam"].id, codex)
+	applyOwner(t, s, "sean", Action{Kind: "send", ThreadID: thread, Key: replyKey, Body: "outside"}, identity.ErrDenied)
+	hidden, err := s.registry.Conversation(ctx, s.tokens["sean"], s.muses["sean"].id, codex)
 	if err != nil || len(hidden.Messages) != 1 {
 		t.Fatal("missing hidden conversation fixture")
 	}
-	applyOwner(t, s, "sam", Action{Kind: "markRead", ThreadID: thread, MessageID: hidden.Messages[0].ID}, identity.ErrDenied)
-	if readOwner(t, s, "sam").Thread.State != "idle" {
+	applyOwner(t, s, "sean", Action{Kind: "markRead", ThreadID: thread, MessageID: hidden.Messages[0].ID}, identity.ErrDenied)
+	if readOwner(t, s, "sean").Thread.State != "idle" {
 		t.Fatal("unrelated conversation exposed")
 	}
 }
@@ -465,24 +465,24 @@ func checkThreadCounts(t *testing.T, thread Thread, owner, agent int) {
 
 func TestOwnerMarksLongReadOnlyThread(t *testing.T) {
 	s, _ := demoService(t)
-	thread := applyOwner(t, s, "sam", Action{Kind: "request", AgentID: s.muses["sam"].id, Key: noteKey, Body: "note"}, nil).Thread.ID
-	active := applyOwner(t, s, "alex", Action{Kind: "accept", ThreadID: thread}, nil)
+	thread := applyOwner(t, s, "sean", Action{Kind: "request", AgentID: s.muses["sean"].id, Key: noteKey, Body: "note"}, nil).Thread.ID
+	active := applyOwner(t, s, "jerome", Action{Kind: "accept", ThreadID: thread}, nil)
 	mark := Action{Kind: "markRead", ThreadID: thread, MessageID: active.Thread.Messages[0].ID, Version: active.Version}
 	for i := 1; i < 80; i++ {
-		if _, err := s.registry.SendDirect(t.Context(), s.muses["sam"].sendKey, thread, fmt.Sprint(i), "fixture", ""); err != nil {
+		if _, err := s.registry.SendDirect(t.Context(), s.muses["sean"].sendKey, thread, fmt.Sprint(i), "fixture", ""); err != nil {
 			t.Fatal("could not fill conversation")
 		}
 	}
-	before := applyOwner(t, s, "alex", Action{Kind: "revoke", AgentID: s.muses["alex"].id, Scope: "send"}, nil)
-	peer := readOwner(t, s, "sam")
-	if _, err := s.Apply(t.Context(), "alex", mark); err != ErrStale {
+	before := applyOwner(t, s, "jerome", Action{Kind: "revoke", AgentID: s.muses["jerome"].id, Scope: "send"}, nil)
+	peer := readOwner(t, s, "sean")
+	if _, err := s.Apply(t.Context(), "jerome", mark); err != ErrStale {
 		t.Fatal("stale mark did not conflict")
 	}
 	checkThreadCounts(t, before.Thread, 80, 0)
 	for range 2 {
-		got := applyOwner(t, s, "alex", mark, nil)
+		got := applyOwner(t, s, "jerome", mark, nil)
 		checkThreadCounts(t, got.Thread, 79, 0)
-		if got.Version != before.Version || !reflect.DeepEqual(peer, readOwner(t, s, "sam")) {
+		if got.Version != before.Version || !reflect.DeepEqual(peer, readOwner(t, s, "sean")) {
 			t.Fatal("mark changed version or peer snapshot")
 		}
 	}

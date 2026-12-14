@@ -47,12 +47,12 @@ func accountHandler(t *testing.T) (handler, map[string]string) {
 func accountFixture(t *testing.T) (handler, map[string]string, string) {
 	t.Helper()
 	registry, path := testRegistry(t)
-	s, err := newProfileService(t.Context(), registry, "alex", "sam")
+	s, err := newProfileService(t.Context(), registry, "jerome", "sean")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a, codes, err := newAccounts(s, authHost)
-	if err != nil || len(codes) != 2 || codes["alex"] == codes["sam"] {
+	if err != nil || len(codes) != 2 || codes["jerome"] == codes["sean"] {
 		t.Fatal("account setup failed")
 	}
 	return handler{host: authHost, service: s, accounts: a}, codes, path
@@ -109,10 +109,10 @@ func TestAccountsHTTPBoundary(t *testing.T) {
 	}
 	b := browser{}
 	checkSession(t, checkResponse(t, h, b.request(sessionPath, ""), 200), "", "")
-	for _, r := range []*http.Request{b.request(alexPath, ""), b.request(actions, "{}"), b.request(logoutPath, "{}")} {
+	for _, r := range []*http.Request{b.request(jeromePath, ""), b.request(actions, "{}"), b.request(logoutPath, "{}")} {
 		checkResponse(t, h, r, 401)
 	}
-	start := setupBody(codes["alex"])
+	start := setupBody(codes["jerome"])
 	r := b.request(beginPath, start)
 	r.Host = "127.0.0.1:9123"
 	checkResponse(t, h, r, 403)
@@ -125,10 +125,10 @@ func TestAccountsHTTPBoundary(t *testing.T) {
 		r.Header.Set("Origin", value)
 		checkResponse(t, h, r, 403)
 	}
-	for _, body := range []string{start + "{}", strings.Replace(start, "owner", "Owner", 1), `{"owner":"alex","kind":"login","code":null}`, `{"kind":"setup","kind":"setup"}`, strings.Replace(start, "}", `,"sessionId":"fake"}`, 1)} {
+	for _, body := range []string{start + "{}", strings.Replace(start, "owner", "Owner", 1), `{"owner":"jerome","kind":"login","code":null}`, `{"kind":"setup","kind":"setup"}`, strings.Replace(start, "}", `,"sessionId":"fake"}`, 1)} {
 		checkResponse(t, h, b.request(beginPath, body), 400)
 	}
-	for _, body := range []string{setupBody(codes["sam"]), `{"owner":"alex","kind":"login"}`, strings.Replace(start, "setup", "recover", 1)} {
+	for _, body := range []string{setupBody(codes["sean"]), `{"owner":"jerome","kind":"login"}`, strings.Replace(start, "setup", "recover", 1)} {
 		checkResponse(t, h, b.request(beginPath, body), 401)
 	}
 	r = b.request(beginPath, start)
@@ -138,7 +138,7 @@ func TestAccountsHTTPBoundary(t *testing.T) {
 }
 
 func setupBody(code string) string {
-	return fmt.Sprintf(`{"kind":"setup","owner":"alex","code":%q}`, code)
+	return fmt.Sprintf(`{"kind":"setup","owner":"jerome","code":%q}`, code)
 }
 
 type options struct {
@@ -194,7 +194,7 @@ func finishFlow(t *testing.T, h handler, flow browser, body string) browser {
 	if json.Unmarshal(w.Body.Bytes(), &view) != nil || view.SessionID == "" || c.Value == view.SessionID || c.Name == flow.cookie.Name {
 		t.Fatal("invalid session binding")
 	}
-	checkSession(t, w, "alex", view.SessionID)
+	checkSession(t, w, "jerome", view.SessionID)
 	return browser{cookie: c, id: view.SessionID}
 }
 
@@ -264,19 +264,19 @@ func TestSecureCookiePreflight(t *testing.T) {
 	if c.Value != "1" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.Domain != "" || !strings.Contains(c.Name, "9123") {
 		t.Fatal("invalid preflight")
 	}
-	r := browser{}.request(beginPath, setupBody(codes["alex"]))
+	r := browser{}.request(beginPath, setupBody(codes["jerome"]))
 	r.Header.Del("Cookie")
 	checkResponse(t, h, r, 428)
 	r.AddCookie(c)
 	checkResponse(t, h, r, 200)
-	checkResponse(t, h, browser{cookie: c}.request(alexPath, ""), 401)
+	checkResponse(t, h, browser{cookie: c}.request(jeromePath, ""), 401)
 }
 
 func TestOneUseFlowAndSetupExpiry(t *testing.T) {
 	h, codes := accountHandler(t)
 	now := time.Now()
 	h.accounts.now = func() time.Time { return now }
-	start := setupBody(codes["alex"])
+	start := setupBody(codes["jerome"])
 	key := newKey(t)
 	for _, failure := range []string{"origin", "oversized", "badJSON", "nonResident", "wrongOperation", "cookie", "expired", "setupExpired"} {
 		if failure == "setupExpired" {
@@ -290,7 +290,7 @@ func TestOneUseFlowAndSetupExpiry(t *testing.T) {
 		case "oversized":
 			checkResponse(t, h, flow.request(finishPath, valid+strings.Repeat(" ", 64<<10)), 413)
 		case "badJSON":
-			checkResponse(t, h, flow.request(finishPath, strings.Replace(valid, "{", `{"owner":"alex",`, 1)), 401)
+			checkResponse(t, h, flow.request(finishPath, strings.Replace(valid, "{", `{"owner":"jerome",`, 1)), 401)
 		case "nonResident":
 			checkResponse(t, h, flow.request(finishPath, strings.Replace(valid, `"rk":true`, `"rk":false`, 1)), 401)
 		case "wrongOperation":
@@ -315,7 +315,7 @@ func TestBoundedFlows(t *testing.T) {
 	h, codes := accountHandler(t)
 	now := time.Now()
 	h.accounts.now = func() time.Time { return now }
-	body := setupBody(codes["alex"])
+	body := setupBody(codes["jerome"])
 	for range 128 {
 		startFlow(t, h, body)
 	}
@@ -326,11 +326,11 @@ func TestBoundedFlows(t *testing.T) {
 
 func TestOwnerSessionAndLogout(t *testing.T) {
 	h, codes := accountHandler(t)
-	start := setupBody(codes["alex"])
+	start := setupBody(codes["jerome"])
 	flow, o := startFlow(t, h, start)
 	opts := o.PublicKey
 	raw, err := base64.RawURLEncoding.DecodeString(o.RecoveryCode)
-	if err != nil || len(raw) != 32 || o.RecoveryCode == codes["alex"] || opts.User.ID == "" || opts.User.ID == encodeID([]byte("alex")) || opts.RP.ID != "localhost" || opts.Attestation != "none" ||
+	if err != nil || len(raw) != 32 || o.RecoveryCode == codes["jerome"] || opts.User.ID == "" || opts.User.ID == encodeID([]byte("jerome")) || opts.RP.ID != "localhost" || opts.Attestation != "none" ||
 		opts.AuthenticatorSelection.UserVerification != "required" || opts.AuthenticatorSelection.ResidentKey != "required" {
 		t.Fatal("missing registration protections")
 	}
@@ -338,17 +338,17 @@ func TestOwnerSessionAndLogout(t *testing.T) {
 	b := finishFlow(t, h, flow, body)
 	checkResponse(t, h, flow.request(finishPath, body), 401)
 	checkResponse(t, h, browser{}.request(beginPath, start), 401)
-	checkSession(t, checkResponse(t, h, browser{cookie: b.cookie}.request(sessionPath, ""), 200), "alex", b.id)
-	checkResponse(t, h, b.request(samPath, ""), 403)
-	checkResponse(t, h, b.request(samPath+"/actions", "{}"), 403)
+	checkSession(t, checkResponse(t, h, browser{cookie: b.cookie}.request(sessionPath, ""), 200), "jerome", b.id)
+	checkResponse(t, h, b.request(seanPath, ""), 403)
+	checkResponse(t, h, b.request(seanPath+"/actions", "{}"), 403)
 	for _, bad := range []browser{{id: b.id}, {cookie: b.cookie}, {cookie: b.cookie, id: "old"}} {
-		checkResponse(t, h, bad.request(alexPath, ""), 401)
+		checkResponse(t, h, bad.request(jeromePath, ""), 401)
 		checkResponse(t, h, bad.request(actions, "{}"), 401)
 		checkResponse(t, h, bad.request(logoutPath, "{}"), 401)
 	}
-	w := checkResponse(t, h, b.request(alexPath, ""), 200)
+	w := checkResponse(t, h, b.request(jeromePath, ""), 200)
 	var snap Snapshot
-	if json.Unmarshal(w.Body.Bytes(), &snap) != nil || snap.Owner != "alex" {
+	if json.Unmarshal(w.Body.Bytes(), &snap) != nil || snap.Owner != "jerome" {
 		t.Fatal("missing owner")
 	}
 	action := fmt.Sprintf(`{"version":%d,"kind":"invite","name":"helper"}`, snap.Version)
@@ -358,7 +358,7 @@ func TestOwnerSessionAndLogout(t *testing.T) {
 	logout := checkResponse(t, h, b.request(logoutPath, "{}"), 200)
 	checkSession(t, logout, "", "")
 	// A persisted session may outlive the browser-session preflight marker.
-	login := browser{}.request(beginPath, `{"kind":"login","owner":"alex"}`)
+	login := browser{}.request(beginPath, `{"kind":"login","owner":"jerome"}`)
 	login.Header.Del("Cookie")
 	for _, c := range logout.Result().Cookies() {
 		if c.MaxAge >= 0 {
@@ -367,17 +367,17 @@ func TestOwnerSessionAndLogout(t *testing.T) {
 	}
 	checkResponse(t, h, login, 200)
 	checkSession(t, checkResponse(t, h, b.request(sessionPath, ""), 200), "", "")
-	checkResponse(t, h, b.request(alexPath, ""), 401)
+	checkResponse(t, h, b.request(jeromePath, ""), 401)
 	checkResponse(t, h, b.request(logoutPath, "{}"), 401)
 }
 
 func TestLoginAndRecovery(t *testing.T) {
 	h, codes := accountHandler(t)
 	key := newKey(t)
-	setup, o := startFlow(t, h, setupBody(codes["alex"]))
+	setup, o := startFlow(t, h, setupBody(codes["jerome"]))
 	first := finishFlow(t, h, setup, key.credential(t, o, origin, "", 0))
 	user := o.PublicKey.User.ID
-	const login = `{"kind":"login","owner":"alex"}`
+	const login = `{"kind":"login","owner":"jerome"}`
 	auth := func(k testKey, id string, n uint32) (browser, string) {
 		t.Helper()
 		flow, opts := startFlow(t, h, login)
@@ -391,18 +391,18 @@ func TestLoginAndRecovery(t *testing.T) {
 	wrong.id = key.id
 	flow, body := auth(wrong, user, 1)
 	checkResponse(t, h, flow.request(finishPath, body), 401)
-	flow, body = auth(key, encodeID([]byte("sam")), 1)
+	flow, body = auth(key, encodeID([]byte("sean")), 1)
 	checkResponse(t, h, flow.request(finishPath, body), 401)
 	flow, body = auth(key, user, 1)
 	second := finishFlow(t, h, flow, body)
 	flow, body = auth(key, user, 1)
 	checkResponse(t, h, flow.request(finishPath, body), 401)
-	checkResponse(t, h, browser{cookie: first.cookie, id: second.id}.request(alexPath, ""), 401)
+	checkResponse(t, h, browser{cookie: first.cookie, id: second.id}.request(jeromePath, ""), 401)
 	recoverBody := strings.Replace(setupBody(o.RecoveryCode), "setup", "recover", 1)
-	checkResponse(t, h, browser{}.request(beginPath, strings.Replace(recoverBody, "alex", "sam", 1)), 401)
+	checkResponse(t, h, browser{}.request(beginPath, strings.Replace(recoverBody, "jerome", "sean", 1)), 401)
 	bad, old := startFlow(t, h, recoverBody)
 	checkResponse(t, h, bad.request(finishPath, key.credential(t, old, origin, "", 0)), 401)
-	checkResponse(t, h, first.request(alexPath, ""), 200)
+	checkResponse(t, h, first.request(jeromePath, ""), 200)
 	pending, assertion := auth(key, user, 2)
 	replace, next := startFlow(t, h, recoverBody)
 	if next.RecoveryCode == "" || next.RecoveryCode == o.RecoveryCode || next.PublicKey.User.ID != user || len(next.PublicKey.ExcludeCredentials) != 1 || next.PublicKey.ExcludeCredentials[0].ID != encodeID(key.id) {
@@ -412,18 +412,18 @@ func TestLoginAndRecovery(t *testing.T) {
 	checkResponse(t, h, pending.request(finishPath, assertion), 401)
 	checkResponse(t, h, browser{}.request(beginPath, recoverBody), 401)
 	for _, b := range []browser{first, second} {
-		checkResponse(t, h, b.request(alexPath, ""), 401)
+		checkResponse(t, h, b.request(jeromePath, ""), 401)
 	}
-	checkResponse(t, h, current.request(alexPath, ""), 200)
+	checkResponse(t, h, current.request(jeromePath, ""), 200)
 	_, fresh, err := newAccounts(h.service, authHost)
-	if err != nil || len(fresh) != 1 || fresh["sam"] == "" || fresh["sam"] == codes["sam"] {
+	if err != nil || len(fresh) != 1 || fresh["sean"] == "" || fresh["sean"] == codes["sean"] {
 		t.Fatal("wrong setup codes on restart")
 	}
 }
 
 func TestCompetingSetupsCommitOnce(t *testing.T) {
 	h, codes := accountHandler(t)
-	begin := setupBody(codes["alex"])
+	begin := setupBody(codes["jerome"])
 	var reqs []*http.Request
 	for range 2 {
 		flow, o := startFlow(t, h, begin)
@@ -457,7 +457,7 @@ func TestSetupGrantExpiresDuringCompletion(t *testing.T) {
 	h, codes := accountHandler(t)
 	now := time.Now().Add(14 * time.Minute)
 	h.accounts.now = func() time.Time { return now }
-	flow, o := startFlow(t, h, setupBody(codes["alex"]))
+	flow, o := startFlow(t, h, setupBody(codes["jerome"]))
 	r := flow.request(finishPath, newKey(t).credential(t, o, origin, "", 0))
 	r.Body = &onFirstRead{ReadCloser: r.Body, run: func() { now = now.Add(time.Minute) }}
 	checkResponse(t, h, r, 401)
@@ -478,9 +478,9 @@ func (b *onFirstRead) Read(p []byte) (int, error) {
 
 func TestLogoutOvertakesDelayedAction(t *testing.T) {
 	h, codes := accountHandler(t)
-	flow, o := startFlow(t, h, setupBody(codes["alex"]))
+	flow, o := startFlow(t, h, setupBody(codes["jerome"]))
 	b := finishFlow(t, h, flow, newKey(t).credential(t, o, origin, "", 0))
-	before := readOwner(t, h.service, "alex")
+	before := readOwner(t, h.service, "jerome")
 	r := b.request(actions, fmt.Sprintf(`{"version":%d,"kind":"invite","name":"late"}`, before.Version))
 	r.Body = &onFirstRead{ReadCloser: r.Body, run: func() {
 		done := make(chan int, 1)
@@ -499,7 +499,7 @@ func TestLogoutOvertakesDelayedAction(t *testing.T) {
 		}
 	}}
 	checkResponse(t, h, r, 401)
-	if readOwner(t, h.service, "alex").Version != before.Version {
+	if readOwner(t, h.service, "jerome").Version != before.Version {
 		t.Fatal("late action committed")
 	}
 }
@@ -507,7 +507,7 @@ func TestLogoutOvertakesDelayedAction(t *testing.T) {
 func TestSetupRemainingTime(t *testing.T) {
 	h, codes := accountHandler(t)
 	h.accounts.now = func() time.Time { return h.accounts.setupExpires.Add(-5 * time.Second) }
-	_, o := startFlow(t, h, setupBody(codes["alex"]))
+	_, o := startFlow(t, h, setupBody(codes["jerome"]))
 	if o.PublicKey.Timeout != 5000 {
 		t.Fatalf("setup prompt allowed %d ms with 5 seconds remaining", o.PublicKey.Timeout)
 	}
@@ -516,16 +516,16 @@ func TestSetupRemainingTime(t *testing.T) {
 func TestRegistryFailureIsNotSignout(t *testing.T) {
 	h, codes := accountHandler(t)
 	key := newKey(t)
-	setup, o := startFlow(t, h, setupBody(codes["alex"]))
+	setup, o := startFlow(t, h, setupBody(codes["jerome"]))
 	signedIn := finishFlow(t, h, setup, key.credential(t, o, origin, "", 0))
-	login := `{"kind":"login","owner":"alex"}`
+	login := `{"kind":"login","owner":"jerome"}`
 	flow, opts := startFlow(t, h, login)
 	valid := key.credential(t, opts, origin, o.PublicKey.User.ID, 1)
 	if err := h.accounts.registry.Close(); err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range []*http.Request{
-		signedIn.request(sessionPath, ""), signedIn.request(alexPath, ""),
+		signedIn.request(sessionPath, ""), signedIn.request(jeromePath, ""),
 		signedIn.request(actions, "{}"), signedIn.request(logoutPath, "{}"),
 		browser{}.request(beginPath, login), flow.request(finishPath, valid),
 	} {
@@ -544,7 +544,7 @@ func TestOverlappingTabsShareCookieJar(t *testing.T) {
 	// Model Chromium's secure localhost exception for this in-memory jar.
 	host := &url.URL{Scheme: "https", Host: authHost, Path: "/"}
 	begin := func(owner string) options {
-		body := strings.Replace(setupBody(codes[owner]), "alex", owner, 1)
+		body := strings.Replace(setupBody(codes[owner]), "jerome", owner, 1)
 		w := checkResponse(t, h, browser{}.request(beginPath, body), 200)
 		jar.SetCookies(host, w.Result().Cookies())
 		var o options
@@ -553,7 +553,7 @@ func TestOverlappingTabsShareCookieJar(t *testing.T) {
 		}
 		return o
 	}
-	first, second := begin("alex"), begin("sam")
+	first, second := begin("jerome"), begin("sean")
 	for _, o := range []options{first, second} {
 		r := browser{flowID: o.FlowID}.request(finishPath, newKey(t).credential(t, o, origin, "", 0))
 		for _, c := range jar.Cookies(host) {
@@ -566,8 +566,8 @@ func TestOverlappingTabsShareCookieJar(t *testing.T) {
 
 func TestFlowRequiresMatchingCookieAndSelector(t *testing.T) {
 	h, codes := accountHandler(t)
-	flow, o := startFlow(t, h, setupBody(codes["alex"]))
-	other, second := startFlow(t, h, setupBody(codes["alex"]))
+	flow, o := startFlow(t, h, setupBody(codes["jerome"]))
+	other, second := startFlow(t, h, setupBody(codes["jerome"]))
 	body := newKey(t).credential(t, o, origin, "", 0)
 	checkResponse(t, h, browser{cookie: flow.cookie}.request(finishPath, body), 401)
 	checkResponse(t, h, browser{flowID: o.FlowID}.request(finishPath, body), 401)
@@ -582,13 +582,13 @@ func TestFlowRequiresMatchingCookieAndSelector(t *testing.T) {
 func TestPasskeyManagement(t *testing.T) {
 	h, codes := accountHandler(t)
 	first, second := newKey(t), newKey(t)
-	flow, initial := startFlow(t, h, setupBody(codes["alex"]))
+	flow, initial := startFlow(t, h, setupBody(codes["jerome"]))
 	b := finishFlow(t, h, flow, first.credential(t, initial, origin, "", 0))
 	const manage = "/api/auth/passkeys"
 	const add = `{"kind":"add"}`
 	checkResponse(t, h, browser{}.request(manage, add), 401)
-	checkResponse(t, h, b.request(manage, `{"kind":"add","owner":"sam"}`), 400)
-	checkResponse(t, h, b.request(beginPath, `{"kind":"add","owner":"alex"}`), 400)
+	checkResponse(t, h, b.request(manage, `{"kind":"add","owner":"sean"}`), 400)
+	checkResponse(t, h, b.request(beginPath, `{"kind":"add","owner":"jerome"}`), 400)
 	checkResponse(t, h, b.request(manage, `{"kind":"remove","target":"1"}`), 401)
 	challenge := func(w *httptest.ResponseRecorder) (browser, options) {
 		t.Helper()
@@ -624,7 +624,7 @@ func TestPasskeyManagement(t *testing.T) {
 	verify, opts = beginAdd()
 	enroll, next = challenge(finish(b, verify, opts, first, 2, 200))
 	finish(b, enroll, next, second, 0, 200)
-	const login = `{"kind":"login","owner":"alex"}`
+	const login = `{"kind":"login","owner":"jerome"}`
 	signIn := func(k testKey, n uint32) browser {
 		t.Helper()
 		f, o := startFlow(t, h, login)
@@ -654,7 +654,7 @@ func TestPasskeyManagement(t *testing.T) {
 	finish(b, verify, opts, first, 4, 200)
 	inspect(1)
 	for _, stale := range []browser{another, backup} {
-		checkResponse(t, h, stale.request(alexPath, ""), 401)
+		checkResponse(t, h, stale.request(jeromePath, ""), 401)
 	}
 	verify, opts = beginAdd()
 	enroll, next = challenge(finish(b, verify, opts, first, 5, 200))
@@ -667,7 +667,7 @@ func TestPasskeyManagement(t *testing.T) {
 	}
 	finishFlow(t, h, f, newKey(t).credential(t, o, origin, "", 0))
 	for _, stale := range []browser{b, backup} {
-		checkResponse(t, h, stale.request(alexPath, ""), 401)
+		checkResponse(t, h, stale.request(jeromePath, ""), 401)
 	}
 	for _, k := range []testKey{first, second} {
 		f, o := startFlow(t, h, login)
@@ -688,7 +688,7 @@ func TestCustomOwnerIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, codes, err := newAccounts(service, authHost)
-	if err != nil || len(codes) != 3 || codes["alex"] != "" {
+	if err != nil || len(codes) != 3 || codes["jerome"] != "" {
 		t.Fatal("unexpected owner configuration")
 	}
 	h := handler{host: authHost, accounts: a, service: service}
@@ -716,9 +716,9 @@ func TestCustomOwnerIsolation(t *testing.T) {
 func TestPasskeyManagementRejectsChangedSession(t *testing.T) {
 	h, codes := accountHandler(t)
 	first := newKey(t)
-	f, initial := startFlow(t, h, setupBody(codes["alex"]))
+	f, initial := startFlow(t, h, setupBody(codes["jerome"]))
 	owner := finishFlow(t, h, f, first.credential(t, initial, origin, "", 0))
-	f, login := startFlow(t, h, `{"kind":"login","owner":"alex"}`)
+	f, login := startFlow(t, h, `{"kind":"login","owner":"jerome"}`)
 	other := finishFlow(t, h, f, first.credential(t, login, origin, initial.PublicKey.User.ID, 1))
 	begin := checkResponse(t, h, owner.request("/api/auth/passkeys", `{"kind":"add"}`), 200)
 	var opts options
@@ -729,7 +729,7 @@ func TestPasskeyManagementRejectsChangedSession(t *testing.T) {
 	req.Header.Set("X-Owner-Flow", opts.FlowID)
 	req.AddCookie(secureCookie(t, begin))
 	checkResponse(t, h, req, 401)
-	account, err := h.accounts.registry.Account(t.Context(), "alex")
+	account, err := h.accounts.registry.Account(t.Context(), "jerome")
 	if err != nil || account.Revision != 2 || len(account.Passkeys) != 1 {
 		t.Fatal("changed session mutated the account")
 	}

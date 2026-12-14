@@ -11,7 +11,7 @@ export function HandoffDialog(props: {
   const value = props.value;
   const invite = value.kind === "invite";
   const label = invite ? "Invitation code" : "Replacement " + value.scope + " key";
-  const dir = '"$HOME/.agent-messenger-clients"';
+  const dir = '"$HOME/.relay-park-clients"';
   // Use an unambiguous separator where an owner already contains a hyphen.
   const [owner, agent] = value.address.slice(1).split("/");
   const file = dir + "/" + owner + (owner.includes("-") ? "." : "-") + agent + ".age";

@@ -15,13 +15,13 @@ import (
 // on mail counts, contact initiation order or which adapter reads it.
 func TestMCPProcessTaskInbox(t *testing.T) {
 	ctx, s, dir, enroll := prepareMCPProcess(t)
-	nova := enroll("alex", "nova", "kite")
-	iris := enroll("alex", "iris", "kite")
-	fern := enroll("alex", "fern", "kite")
+	nova := enroll("jerome", "nova", "kite")
+	iris := enroll("jerome", "iris", "kite")
+	fern := enroll("jerome", "fern", "kite")
 	a, b, c := nova.launch(t, ctx, ""), iris.launch(t, ctx, ""), fern.launch(t, ctx, "")
 	decide := func(kind, thread string) {
 		t.Helper()
-		applyOwner(t, s.http.Handler.(handler).service, "alex", Action{Kind: kind, ThreadID: thread}, nil)
+		applyOwner(t, s.http.Handler.(handler).service, "jerome", Action{Kind: kind, ThreadID: thread}, nil)
 	}
 	contact := func(peer, key string) string {
 		t.Helper()
@@ -118,6 +118,6 @@ func TestMCPProcessTaskInbox(t *testing.T) {
 	a.list("task-inbox", 13)
 	decide("disconnect", incoming)
 	a.list("task-inbox", 0)
-	applyOwner(t, s.http.Handler.(handler).service, "alex", Action{Kind: "revoke", AgentID: nova.id, Scope: "read"}, nil)
+	applyOwner(t, s.http.Handler.(handler).service, "jerome", Action{Kind: "revoke", AgentID: nova.id, Scope: "read"}, nil)
 	a.denied("task-inbox", nil)
 }

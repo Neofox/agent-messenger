@@ -160,7 +160,7 @@ func TestClientContractLinkPeers(t *testing.T) {
 		t.Fatal("every enrolled terminal should be an eligible address")
 	}
 	pattern, _ := address["pattern"].(string)
-	for _, owner := range []string{"@alex/", "@sam/"} {
+	for _, owner := range []string{"@jerome/", "@sean/"} {
 		for _, name := range []string{"muse", "codex", "gemini", "deepseek", "scout", "reviewer"} {
 			if ok, err := regexp.MatchString(pattern, owner+name); err != nil || !ok {
 				t.Errorf("valid address excluded: %s%s", owner, name)
@@ -435,9 +435,9 @@ func TestInboxViewContract(t *testing.T) {
 func TestClientInboxPages(t *testing.T) {
 	h, _ := accountHandler(t)
 	ctx, s := t.Context(), h.service
-	a := approvedClient(t, h, "alex", "a")
-	b := approvedClient(t, h, "alex", "b")
-	thread := startContact(t, h, "alex", a, "@alex/b", "first")
+	a := approvedClient(t, h, "jerome", "a")
+	b := approvedClient(t, h, "jerome", "b")
+	thread := startContact(t, h, "jerome", a, "@jerome/b", "first")
 	var ids []string
 	for i := 1; i <= 26; i++ {
 		id, err := s.registry.SendDirect(ctx, a.send, thread, fmt.Sprint(i), "private", "")
@@ -462,7 +462,7 @@ func TestClientInboxPages(t *testing.T) {
 		items[0].(contractObject)["id"] != ids[24] || items[1].(contractObject)["id"] != ids[25] {
 		t.Fatal("last page after acknowledging the cursor")
 	}
-	if err := s.registry.DecidePair(ctx, s.tokens["alex"], thread, "disconnect"); err != nil {
+	if err := s.registry.DecidePair(ctx, s.tokens["jerome"], thread, "disconnect"); err != nil {
 		t.Fatal(err)
 	}
 	checkResponse(t, h, clientRequest("inbox", b.read, after), 403)
@@ -471,9 +471,9 @@ func TestClientInboxPages(t *testing.T) {
 func TestClientInboxViews(t *testing.T) {
 	h, _ := accountHandler(t)
 	ctx, s := t.Context(), h.service
-	a := approvedClient(t, h, "alex", "system")
-	b := approvedClient(t, h, "sam", "muse")
-	thread := startContact(t, h, "alex", a, "@sam/muse", "start")
+	a := approvedClient(t, h, "jerome", "system")
+	b := approvedClient(t, h, "sean", "muse")
+	thread := startContact(t, h, "jerome", a, "@sean/muse", "start")
 	post := contractExchange(t, h)
 	list := func(key, view string, count int) []any {
 		t.Helper()
@@ -488,17 +488,17 @@ func TestClientInboxViews(t *testing.T) {
 		list(a.read, view, 0)
 		list(b.read, view, 0)
 	}
-	if err := s.registry.DecidePair(ctx, s.tokens["sam"], thread, "accept"); err != nil {
+	if err := s.registry.DecidePair(ctx, s.tokens["sean"], thread, "accept"); err != nil {
 		t.Fatal(err)
 	}
 	notice := list(a.read, "system", 1)[0]
-	if !reflect.DeepEqual(notice, contractObject{"kind": "contact_approved", "threadId": thread, "peer": "@sam/muse"}) {
+	if !reflect.DeepEqual(notice, contractObject{"kind": "contact_approved", "threadId": thread, "peer": "@sean/muse"}) {
 		t.Fatal("unexpected system notice")
 	}
 	list(a.read, "all", 0)
 	list(b.read, "system", 0)
 	first := list(b.read, "requests", 1)[0].(contractObject)
-	if first["kind"] != "request" || first["origin"] != "trusted" || first["from"] != "@alex/system" {
+	if first["kind"] != "request" || first["origin"] != "trusted" || first["from"] != "@jerome/system" {
 		t.Fatal("ordinary peer misclassified")
 	}
 	for _, m := range []struct{ kind, view, reply string }{{"note", "notes", ""}, {"reply", "replies", first["id"].(string)}} {
@@ -519,7 +519,7 @@ func TestClientInboxViews(t *testing.T) {
 	if len(post(after("trusted"))["items"].([]any)) != 2 {
 		t.Fatal("missing later messages")
 	}
-	if err := s.registry.DecidePair(ctx, s.tokens["sam"], thread, "disconnect"); err != nil {
+	if err := s.registry.DecidePair(ctx, s.tokens["sean"], thread, "disconnect"); err != nil {
 		t.Fatal(err)
 	}
 	list(a.read, "system", 0)
@@ -529,16 +529,16 @@ func TestClientInboxViews(t *testing.T) {
 
 func TestClientContractExchange(t *testing.T) {
 	h, codes := accountHandler(t)
-	a := ownerSession(t, h, "alex", codes["alex"])
+	a := ownerSession(t, h, "jerome", codes["jerome"])
 	post := contractExchange(t, h)
 	s, ctx, c := h.service, t.Context(), clientFixture()
-	invitation, err := s.registry.Invite(ctx, s.tokens["alex"], "nova")
+	invitation, err := s.registry.Invite(ctx, s.tokens["jerome"], "nova")
 	if err != nil {
 		t.Fatal("invitation failed")
 	}
-	claim := post(c.claim("@alex/nova", invitation))
+	claim := post(c.claim("@jerome/nova", invitation))
 	id, _ := claim["id"].(string)
-	if s.registry.ApproveClient(ctx, s.tokens["alex"], id, "household") != nil {
+	if s.registry.ApproveClient(ctx, s.tokens["jerome"], id, "household") != nil {
 		t.Fatal("approval failed")
 	}
 	for scope, key := range map[string]string{"read": c.read, "listen": c.listen, "send": c.send} {
@@ -549,43 +549,43 @@ func TestClientContractExchange(t *testing.T) {
 		}
 	}
 	inbox := func() []any { return post(clientRequest("inbox", c.read, "{}"))["items"].([]any) }
-	peer := approvedClient(t, h, "alex", "reviewer")
+	peer := approvedClient(t, h, "jerome", "reviewer")
 	list := func(key string) []any { return post(clientRequest("threads", key, "{}"))["items"].([]any) }
 	start := func() contractObject {
-		return post(clientRequest("start", peer.send, `{"peer":"@alex/nova","key":"first","body":"fixture"}`))
+		return post(clientRequest("start", peer.send, `{"peer":"@jerome/nova","key":"first","body":"fixture"}`))
 	}
 	link := start()
 	pair := link["threadId"].(string)
-	if link["peer"] != "@alex/nova" || link["state"] != "pending" || !reflect.DeepEqual(list(peer.read), []any{link}) || len(list(c.read)) != 0 || len(inbox()) != 0 {
+	if link["peer"] != "@jerome/nova" || link["state"] != "pending" || !reflect.DeepEqual(list(peer.read), []any{link}) || len(list(c.read)) != 0 || len(inbox()) != 0 {
 		t.Fatal("invalid pending contact")
 	}
-	proposal := viewAccount(t, h, a, alexPath, "")
+	proposal := viewAccount(t, h, a, jeromePath, "")
 	allowed := viewAccount(t, h, a, actions, proposal.action(`"kind":"allow","threadId":%q`, pair))
-	if len(allowed.Clients) != 1 || allowed.Clients[0].Local != "@alex/reviewer" || allowed.Clients[0].Peer != "@alex/nova" || allowed.Clients[0].Thread.State != "active" {
+	if len(allowed.Clients) != 1 || allowed.Clients[0].Local != "@jerome/reviewer" || allowed.Clients[0].Peer != "@jerome/nova" || allowed.Clients[0].Thread.State != "active" {
 		t.Fatal("shared approval failed")
 	}
 	link["state"] = "active"
-	if !reflect.DeepEqual(start(), link) || !reflect.DeepEqual(list(c.read), []any{contractObject{"threadId": pair, "peer": "@alex/reviewer", "state": "active"}}) {
+	if !reflect.DeepEqual(start(), link) || !reflect.DeepEqual(list(c.read), []any{contractObject{"threadId": pair, "peer": "@jerome/reviewer", "state": "active"}}) {
 		t.Fatal("invalid active contact")
 	}
 	mail := inbox()
-	if len(mail) != 1 || mail[0].(contractObject)["from"] != "@alex/reviewer" {
+	if len(mail) != 1 || mail[0].(contractObject)["from"] != "@jerome/reviewer" {
 		t.Fatal("terminal sender missing")
 	}
 	targetID := mail[0].(contractObject)["id"]
-	if post(clientRequest("read", c.read, fmt.Sprintf(`{"threadId":%q,"id":%q}`, pair, targetID)))["from"] != "@alex/reviewer" {
+	if post(clientRequest("read", c.read, fmt.Sprintf(`{"threadId":%q,"id":%q}`, pair, targetID)))["from"] != "@jerome/reviewer" {
 		t.Fatal("wrong sender on read")
 	}
-	if s.registry.DecidePair(ctx, s.tokens["alex"], pair, "disconnect") != nil || len(list(peer.read)) != 0 {
+	if s.registry.DecidePair(ctx, s.tokens["jerome"], pair, "disconnect") != nil || len(list(peer.read)) != 0 {
 		t.Fatal("disconnect failed")
 	}
-	muse := approvedClient(t, h, "sam", "muse")
-	request := post(clientRequest("start", muse.send, `{"peer":"@alex/nova","key":"ask","body":"fixture"}`))
+	muse := approvedClient(t, h, "sean", "muse")
+	request := post(clientRequest("start", muse.send, `{"peer":"@jerome/nova","key":"ask","body":"fixture"}`))
 	thread := request["threadId"].(string)
-	if s.registry.DecidePair(ctx, s.tokens["sam"], thread, "allow") != nil || len(inbox()) != 0 || s.registry.DecidePair(ctx, s.tokens["alex"], thread, "accept") != nil {
+	if s.registry.DecidePair(ctx, s.tokens["sean"], thread, "allow") != nil || len(inbox()) != 0 || s.registry.DecidePair(ctx, s.tokens["jerome"], thread, "accept") != nil {
 		t.Fatal("unexpected consent state")
 	}
-	if !reflect.DeepEqual(list(c.read), []any{contractObject{"threadId": thread, "peer": "@sam/muse", "state": "active"}}) {
+	if !reflect.DeepEqual(list(c.read), []any{contractObject{"threadId": thread, "peer": "@sean/muse", "state": "active"}}) {
 		t.Fatal("approved cross-owner contact missing")
 	}
 	items := inbox()
@@ -653,7 +653,7 @@ func TestClientContractExchange(t *testing.T) {
 	if post(clientRequest("send", c.send, original))["id"] == linked["id"] {
 		t.Fatal("new send reused ID")
 	}
-	if s.registry.Revoke(ctx, s.tokens["alex"], id, "send") != nil {
+	if s.registry.Revoke(ctx, s.tokens["jerome"], id, "send") != nil {
 		t.Fatal("revoke failed")
 	}
 	checkResponse(t, h, send(text, 0), 403)

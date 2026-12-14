@@ -12,7 +12,7 @@ import (
 
 func TestShareBoundary(t *testing.T) {
 	h, _ := accountHandler(t)
-	c := approvedClient(t, h, "alex", "writer")
+	c := approvedClient(t, h, "jerome", "writer")
 	const thread = "AAAAAAAAAAAAAAAAAAAAAA"
 	const valid = `{"threadId":"AAAAAAAAAAAAAAAAAAAAAA","key":"k","kind":"file","name":"x","files":[{"path":"x","data":"YQ=="}]}`
 	for _, body := range []string{
@@ -21,7 +21,7 @@ func TestShareBoundary(t *testing.T) {
 		strings.Replace(valid, `"data":"YQ=="`, `"data":null`, 1),
 		strings.Replace(valid, `"data":`, `"type":"file","data":`, 1),
 		strings.Replace(valid, `"data":`, `"data":"","data":`, 1),
-		strings.Replace(valid, `"key":`, `"owner":"alex","key":`, 1),
+		strings.Replace(valid, `"key":`, `"owner":"jerome","key":`, 1),
 		strings.Replace(valid, `"path":"x"`, `"path":"../x"`, 1),
 		strings.Replace(valid, thread, "wrong", 1),
 	} {
@@ -41,12 +41,12 @@ func TestShareBoundary(t *testing.T) {
 
 func TestShareDelivery(t *testing.T) {
 	h, codes := accountHandler(t)
-	alex := ownerSession(t, h, "alex", codes["alex"])
-	sam := ownerSession(t, h, "sam", codes["sam"])
-	a := approvedClient(t, h, "alex", "writer")
-	b := approvedClient(t, h, "sam", "reader")
-	other := approvedClient(t, h, "alex", "other")
-	thread := startContact(t, h, "alex", a, "@sam/reader", "start")
+	jerome := ownerSession(t, h, "jerome", codes["jerome"])
+	sean := ownerSession(t, h, "sean", codes["sean"])
+	a := approvedClient(t, h, "jerome", "writer")
+	b := approvedClient(t, h, "sean", "reader")
+	other := approvedClient(t, h, "jerome", "other")
+	thread := startContact(t, h, "jerome", a, "@sean/reader", "start")
 	data := bytes.Repeat([]byte{128, 0, 1, 2}, sharing.MaxBytes/4)
 	u := sharing.Upload{ThreadID: thread, Key: "put", Name: "private-bundle", Kind: "folder", Files: []sharing.File{
 		{Path: "docs/private.bin", Data: data}, {Path: "empty", Data: []byte{}},
@@ -56,7 +56,7 @@ func TestShareDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkResponse(t, h, clientRequest("share", a.send, string(body)), 403)
-	if err := h.service.registry.DecidePair(t.Context(), h.service.tokens["sam"], thread, "accept"); err != nil {
+	if err := h.service.registry.DecidePair(t.Context(), h.service.tokens["sean"], thread, "accept"); err != nil {
 		t.Fatal(err)
 	}
 	checkResponse(t, h, clientRequest("share", a.read, string(body)), 403)
@@ -76,15 +76,15 @@ func TestShareDelivery(t *testing.T) {
 		var page struct {
 			Items []sharing.Manifest `json:"items"`
 		}
-		if json.Unmarshal(w.Body.Bytes(), &page, json.RejectUnknownMembers(true)) != nil || len(page.Items) != 1 || !sharing.ValidManifest(page.Items[0]) || page.Items[0].From != "@alex/writer" || page.Items[0].ID != id || page.Items[0].Files[0].SHA256 != sharing.Digest(data) {
+		if json.Unmarshal(w.Body.Bytes(), &page, json.RejectUnknownMembers(true)) != nil || len(page.Items) != 1 || !sharing.ValidManifest(page.Items[0]) || page.Items[0].From != "@jerome/writer" || page.Items[0].ID != id || page.Items[0].Files[0].SHA256 != sharing.Digest(data) {
 			t.Fatal("expected manifest only")
 		}
 	}
 	for _, raw := range []string{
 		checkResponse(t, h, clientRequest("inbox", b.read, "{}"), 200).Body.String(),
 		checkResponse(t, h, clientRequest("read", b.read, target), 200).Body.String(),
-		checkResponse(t, h, alex.request(alexPath, ""), 200).Body.String(),
-		checkResponse(t, h, sam.request(samPath, ""), 200).Body.String(),
+		checkResponse(t, h, jerome.request(jeromePath, ""), 200).Body.String(),
+		checkResponse(t, h, sean.request(seanPath, ""), 200).Body.String(),
 	} {
 		if !strings.Contains(raw, `"attachment":"folder"`) || strings.Contains(raw, "private-") || strings.Contains(raw, "private.bin") || strings.Contains(raw, `"data":`) || len(raw) > 20000 {
 			t.Fatal("unsafe attachment projection")
@@ -99,13 +99,13 @@ func TestShareDelivery(t *testing.T) {
 	}
 	checkResponse(t, h, clientRequest("unshare", b.send, target), 403)
 	fields := `"kind":"unshare","threadId":%q,"messageId":%q`
-	forbidden := viewAccount(t, h, sam, samPath, "").action(fields, thread, id)
-	checkResponse(t, h, sam.request(samPath+"/actions", forbidden), 403)
-	owner := viewAccount(t, h, alex, alexPath, "")
+	forbidden := viewAccount(t, h, sean, seanPath, "").action(fields, thread, id)
+	checkResponse(t, h, sean.request(seanPath+"/actions", forbidden), 403)
+	owner := viewAccount(t, h, jerome, jeromePath, "")
 	action := owner.action(fields, thread, id)
-	checkResponse(t, h, alex.request(actions, owner.action(fields+`,"project":"household"`, thread, id)), 400)
-	checkResponse(t, h, alex.request(actions, action), 200)
-	checkResponse(t, h, alex.request(actions, action), 409)
+	checkResponse(t, h, jerome.request(actions, owner.action(fields+`,"project":"household"`, thread, id)), 400)
+	checkResponse(t, h, jerome.request(actions, action), 200)
+	checkResponse(t, h, jerome.request(actions, action), 409)
 	checkResponse(t, h, clientRequest("unshare", a.send, target), 200)
 	checkResponse(t, h, clientRequest("fetch", b.read, get), 403)
 	checkResponse(t, h, clientRequest("share", a.send, string(body)), 403)

@@ -26,7 +26,7 @@ const solo = "tess-2_" + "w".repeat(25);
 
 async function start() {
   const port = origin ? new URL(origin).port : "0";
-  const owners = origin ? [] : ["-owners", scenario === "passkeys" ? solo : proxy ? "alex" : "alex,sam"];
+  const owners = origin ? [] : ["-owners", scenario === "passkeys" ? solo : proxy ? "jerome" : "jerome,sean"];
   const child = spawn(binary, ["-data", dir, "-port", port, ...owners, ...proxy?.flags ?? []], { stdio: ["ignore", "pipe", "ignore"] });
   const closed = once(child, "close");
   const lines = createInterface({ input: child.stdout });
@@ -50,8 +50,8 @@ async function start() {
     if (!match) throw new Error("Missing setup code");
     return match[1];
   }
-  if (scenario === "passkeys") return { solo: await setup(solo), alex: "", sam: "" };
-  return { alex: await setup("alex"), sam: proxy ? "" : await setup("sam") };
+  if (scenario === "passkeys") return { solo: await setup(solo), jerome: "", sean: "" };
+  return { jerome: await setup("jerome"), sean: proxy ? "" : await setup("sean") };
 }
 
 async function restart() {
@@ -121,125 +121,125 @@ async function freshAccount(page: Page, owner: string) {
   await expect(page.getByRole("switch")).toHaveCount(0);
 }
 
-async function restartFlow(codes: { alex: string; sam: string }) {
-  const { page: alex } = await device();
+async function restartFlow(codes: { jerome: string; sean: string }) {
+  const { page: jerome } = await device();
   stage = "owner isolation";
-  expect(await alex.evaluate(async () => (await fetch("/api/owners/alex")).status)).toBe(401);
-  await alex.context().clearCookies();
-  expect(await begin(alex, "alex", codes.alex)).toBe(428);
-  await expect(alex.getByRole("alert")).toContainText("secure localhost cookie");
-  await expect(alex.getByLabel("Setup code", { exact: true })).toHaveValue("");
-  await alex.reload();
-  await denied(alex, codes.sam, false);
+  expect(await jerome.evaluate(async () => (await fetch("/api/owners/jerome")).status)).toBe(401);
+  await jerome.context().clearCookies();
+  expect(await begin(jerome, "jerome", codes.jerome)).toBe(428);
+  await expect(jerome.getByRole("alert")).toContainText("secure localhost cookie");
+  await expect(jerome.getByLabel("Setup code", { exact: true })).toHaveValue("");
+  await jerome.reload();
+  await denied(jerome, codes.sean, false);
 
-  stage = "alex setup";
-  expect(await begin(alex, "alex", codes.alex)).toBe(200);
-  await register(alex);
-  await alex.goto(origin + "/?owner=sam");
-  await freshAccount(alex, "Alex");
-  await accessibleLayout(alex);
-  await expect(alex.getByRole("button", { name: /Switch owner/ })).toHaveCount(0);
-  expect(await alex.evaluate(async () => {
+  stage = "jerome setup";
+  expect(await begin(jerome, "jerome", codes.jerome)).toBe(200);
+  await register(jerome);
+  await jerome.goto(origin + "/?owner=sean");
+  await freshAccount(jerome, "Jerome");
+  await accessibleLayout(jerome);
+  await expect(jerome.getByRole("button", { name: /Switch owner/ })).toHaveCount(0);
+  expect(await jerome.evaluate(async () => {
     const { sessionId } = await (await fetch("/api/session")).json();
     const headers = { "X-Owner-Session": sessionId };
-    return (await fetch("/api/owners/sam", { headers })).status;
+    return (await fetch("/api/owners/sean", { headers })).status;
   })).toBe(403);
 
   stage = "phone setup";
-  const { page: sam } = await device(true);
-  expect(await begin(sam, "sam", codes.sam)).toBe(200);
-  await expect(sam.getByLabel("New recovery code")).toBeVisible();
-  await sam.evaluate(() => document.fonts.ready);
-  expect(await sam.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  expect((await new AxeBuilder({ page: sam }).analyze()).violations.map(v => v.id)).toEqual([]);
-  await register(sam);
+  const { page: sean } = await device(true);
+  expect(await begin(sean, "sean", codes.sean)).toBe(200);
+  await expect(sean.getByLabel("New recovery code")).toBeVisible();
+  await sean.evaluate(() => document.fonts.ready);
+  expect(await sean.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect((await new AxeBuilder({ page: sean }).analyze()).violations.map(v => v.id)).toEqual([]);
+  await register(sean);
 
-  await freshAccount(sam, "Sam");
-  await accessibleLayout(sam);
+  await freshAccount(sean, "Sean");
+  await accessibleLayout(sean);
   stage = "owner retention";
-  await button(alex, "Activity").press("Enter");
-  await alex.getByLabel("Messages", { exact: true }).selectOption("90d");
-  await alex.getByLabel("Files and folders").selectOption("1d");
-  await button(alex, "Review changes").press("Enter");
-  await button(alex, "Change retention").press("Enter");
-  await expect(alex.getByRole("list")).toContainText("Retention changed");
-  await button(alex, "Agents").click();
-  await button(sam, "Activity").click();
-  await refreshData(sam);
-  await expect(sam.getByLabel("Messages", { exact: true })).toHaveValue("30d");
-  await expect(sam.getByLabel("Files and folders")).toHaveValue("7d");
-  await button(sam, "Agents").click();
-  const sender = await enroll(alex, "alex", "muse");
-  const receiver = await enroll(sam, "sam", "muse");
+  await button(jerome, "Activity").press("Enter");
+  await jerome.getByLabel("Messages", { exact: true }).selectOption("90d");
+  await jerome.getByLabel("Files and folders").selectOption("1d");
+  await button(jerome, "Review changes").press("Enter");
+  await button(jerome, "Change retention").press("Enter");
+  await expect(jerome.getByRole("list")).toContainText("Retention changed");
+  await button(jerome, "Agents").click();
+  await button(sean, "Activity").click();
+  await refreshData(sean);
+  await expect(sean.getByLabel("Messages", { exact: true })).toHaveValue("30d");
+  await expect(sean.getByLabel("Files and folders")).toHaveValue("7d");
+  await button(sean, "Agents").click();
+  const sender = await enroll(jerome, "jerome", "muse");
+  const receiver = await enroll(sean, "sean", "muse");
   stage = "revoke and propose";
-  const read = alex.getByRole("switch", { name: "Read key" });
+  const read = jerome.getByRole("switch", { name: "Read key" });
   await read.click();
-  await button(alex, "Revoke read key").click();
+  await button(jerome, "Revoke read key").click();
   await expect(read).not.toBeChecked();
   const note = crypto.randomUUID();
-  const { threadId } = sender.run(["start", "@sam/muse", crypto.randomUUID()], note);
-  await button(alex, "Messages").click();
-  await refreshData(alex);
-  await expect(alex.getByText(note, { exact: true })).toBeVisible();
+  const { threadId } = sender.run(["start", "@sean/muse", crypto.randomUUID()], note);
+  await button(jerome, "Messages").click();
+  await refreshData(jerome);
+  await expect(jerome.getByText(note, { exact: true })).toBeVisible();
   stage = "session check during allow";
   let writes = 0;
   const committed = Promise.withResolvers<number>();
   const release = Promise.withResolvers<void>();
-  await alex.route("**/api/owners/alex/actions", async route => {
+  await jerome.route("**/api/owners/jerome/actions", async route => {
     writes++;
     committed.resolve((await route.fetch({ maxRetries: 0 })).status());
     await release.promise;
     await route.abort();
   });
   try {
-    await decide(alex, "Allow");
+    await decide(jerome, "Allow");
     expect(await committed.promise).toBe(200);
-    await alex.route("**/api/session", route => route.abort(), { times: 1 });
-    await alex.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(alex.getByRole("alert")).toContainText(/Retry only checks your session.*Messages/);
-    await expect(button(alex, "Retry")).toBeFocused();
-    await expect(alex.locator("dialog, textarea, article")).toHaveCount(0);
-    await expect(alex.getByText(note, { exact: true })).toHaveCount(0);
+    await jerome.route("**/api/session", route => route.abort(), { times: 1 });
+    await jerome.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(jerome.getByRole("alert")).toContainText(/Retry only checks your session.*Messages/);
+    await expect(button(jerome, "Retry")).toBeFocused();
+    await expect(jerome.locator("dialog, textarea, article")).toHaveCount(0);
+    await expect(jerome.getByText(note, { exact: true })).toHaveCount(0);
   } finally {
     release.resolve();
   }
-  await button(alex, "Retry").click();
-  await button(alex, "Messages").click();
+  await button(jerome, "Retry").click();
+  await button(jerome, "Messages").click();
   expect(writes).toBe(1);
-  await expect(button(alex, "Withdraw request")).toBeVisible();
+  await expect(button(jerome, "Withdraw request")).toBeVisible();
 
   stage = "pending restart";
   await restart();
-  await sam.reload();
-  await button(sam, "Messages").tap();
-  await expect(sam.getByText(note, { exact: true })).toBeVisible();
-  await button(sam, "Accept request").press("Enter");
-  const accept = sam.getByRole("dialog");
-  await expect(accept).toContainText("@alex/muse");
-  await expect(accept).toContainText("@sam/muse");
+  await sean.reload();
+  await button(sean, "Messages").tap();
+  await expect(sean.getByText(note, { exact: true })).toBeVisible();
+  await button(sean, "Accept request").press("Enter");
+  const accept = sean.getByRole("dialog");
+  await expect(accept).toContainText("@jerome/muse");
+  await expect(accept).toContainText("@sean/muse");
   await expect(accept).toContainText("Household");
   await expect(accept).not.toContainText(/simulated/i);
   await accept.getByRole("button", { name: "Accept request", exact: true }).press("Enter");
-  await expect(button(sam, "Disconnect")).toBeVisible();
+  await expect(button(sean, "Disconnect")).toBeVisible();
   const reply = crypto.randomUUID();
   receiver.run(["send", threadId, crypto.randomUUID()], reply);
-  await refreshData(sam);
-  await expect(sam.getByRole("listitem")).toHaveCount(2);
+  await refreshData(sean);
+  await expect(sean.getByRole("listitem")).toHaveCount(2);
 
   stage = "active restart";
   await restart();
-  await alex.reload();
+  await jerome.reload();
   await expect(read).toBeVisible();
   await expect(read).not.toBeChecked();
-  await expect(alex.getByRole("switch", { name: "Send key" })).toBeChecked();
-  await button(alex, "Messages").click();
-  await expect(alex.getByRole("listitem").locator("p")).toHaveText([note, reply]);
-  await expect(alex.getByRole("listitem").locator("strong")).toHaveText(["@alex/muse", "@sam/muse"]);
-  await expect(alex.getByText(/simulated/i)).toHaveCount(0);
-  await expect(alex.getByRole("textbox")).toHaveCount(0);
-  await button(alex, "Activity").click();
-  await expect(alex.getByLabel("Messages", { exact: true })).toHaveValue("90d");
-  await expect(alex.getByLabel("Files and folders")).toHaveValue("1d");
+  await expect(jerome.getByRole("switch", { name: "Send key" })).toBeChecked();
+  await button(jerome, "Messages").click();
+  await expect(jerome.getByRole("listitem").locator("p")).toHaveText([note, reply]);
+  await expect(jerome.getByRole("listitem").locator("strong")).toHaveText(["@jerome/muse", "@sean/muse"]);
+  await expect(jerome.getByText(/simulated/i)).toHaveCount(0);
+  await expect(jerome.getByRole("textbox")).toHaveCount(0);
+  await button(jerome, "Activity").click();
+  await expect(jerome.getByLabel("Messages", { exact: true })).toHaveValue("90d");
+  await expect(jerome.getByLabel("Files and folders")).toHaveValue("1d");
 }
 
 async function logout(page: Page) {
@@ -250,13 +250,13 @@ async function logout(page: Page) {
 }
 
 async function login(page: Page) {
-  await page.getByLabel("Owner name").fill("alex");
+  await page.getByLabel("Owner name").fill("jerome");
   await button(page, "Sign in with passkey").press("Enter");
-  await freshAccount(page, "Alex");
+  await freshAccount(page, "Jerome");
 }
 
 async function denied(page: Page, code: string, recover = true) {
-  expect(await begin(page, "alex", code, recover)).toBe(401);
+  expect(await begin(page, "jerome", code, recover)).toBe(401);
   await expect(page.getByRole("alert")).toBeFocused();
   await button(page, "Cancel").click();
 }
@@ -316,7 +316,7 @@ async function passkeysFlow(setup: string) {
 async function recoveryFlow(setup: string) {
   const { page: original } = await device();
   stage = "setup and logout";
-  expect(await begin(original, "alex", setup)).toBe(200);
+  expect(await begin(original, "jerome", setup)).toBe(200);
   const recovery = await register(original);
   await logout(original);
   await denied(original, setup, false);
@@ -324,7 +324,7 @@ async function recoveryFlow(setup: string) {
   stage = "cancel recovery";
   const { page: replacement, cdp, authenticatorId } = await device();
   await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: false });
-  expect(await begin(replacement, "alex", recovery, true)).toBe(200);
+  expect(await begin(replacement, "jerome", recovery, true)).toBe(200);
   const provisional = await save(replacement);
   await replacement.keyboard.press("Enter");
   await expect(replacement.getByRole("status")).toContainText("Waiting for your passkey");
@@ -341,12 +341,12 @@ async function recoveryFlow(setup: string) {
 
   stage = "replace credential";
   await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: true });
-  expect(await begin(replacement, "alex", recovery, true)).toBe(200);
+  expect(await begin(replacement, "jerome", recovery, true)).toBe(200);
   const next = await register(replacement, true);
   expect(next).not.toBe(recovery);
 
   stage = "stale session";
-  expect(await original.evaluate(async id => (await fetch("/api/owners/alex", {
+  expect(await original.evaluate(async id => (await fetch("/api/owners/jerome", {
     headers: { "X-Owner-Session": id },
   })).status, session)).toBe(401);
   await original.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -362,7 +362,7 @@ async function recoveryFlow(setup: string) {
       method: "POST", body: JSON.stringify(body),
       headers: { "Content-Type": "application/json", ...(flowId && { "X-Owner-Flow": flowId }) },
     });
-    const challenge = await post("begin", { kind: "login", owner: "alex" });
+    const challenge = await post("begin", { kind: "login", owner: "jerome" });
     const options = await challenge.json();
     const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options.publicKey);
     const assertion = await navigator.credentials.get({ publicKey: { ...publicKey, allowCredentials: [] } });
@@ -375,7 +375,7 @@ async function recoveryFlow(setup: string) {
   stage = "new passkey login";
   await logout(replacement);
   await login(replacement);
-  expect(await begin(original, "alex", next, true)).toBe(200);
+  expect(await begin(original, "jerome", next, true)).toBe(200);
   await button(original, "Cancel").click();
 }
 
@@ -390,11 +390,11 @@ async function accessibleLayout(page: Page) {
 async function clientsFlow(setup: string) {
   stage = "client setup";
   const { page, cdp } = await device(true);
-  expect(await begin(page, "alex", setup)).toBe(200);
+  expect(await begin(page, "jerome", setup)).toBe(200);
   await register(page);
   const open = button(page, "Invite agent");
   const name = "w".repeat(32);
-  const address = "@alex/" + name;
+  const address = "@jerome/" + name;
   const dialog = page.getByRole("dialog");
   const reveal = page.getByLabel("Invitation code", { exact: true });
   const refresh = button(page, "Refresh");
@@ -430,7 +430,7 @@ async function clientsFlow(setup: string) {
   // claims. Hold the API version steady until a simulated external change.
   const snapshot = await page.evaluate(async () => {
     const { sessionId } = await (await fetch("/api/session")).json();
-    return (await fetch("/api/owners/alex", { headers: { "X-Owner-Session": sessionId } })).json();
+    return (await fetch("/api/owners/jerome", { headers: { "X-Owner-Session": sessionId } })).json();
   });
   const client = { id: "cli_" + "0123456789abcdef".repeat(4), name, address, status: "pending",
     read: false, send: false, listen: false, project: "", projectPaused: false };
@@ -438,7 +438,7 @@ async function clientsFlow(setup: string) {
   await expect(page.getByRole("article").getByText(dismissal)).toHaveCount(0);
   snapshot.agents.push(client);
   snapshot.version++;
-  await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));
+  await page.route("**/api/owners/jerome", route => route.fulfill({ json: snapshot }));
   stage = "pending review";
   await refresh.press("Enter");
   await page.getByRole("button", { name: /Review/ }).filter({ hasText: address }).press("Enter");
@@ -485,7 +485,7 @@ async function clientsFlow(setup: string) {
   await page.setViewportSize({ width: 320, height: 680 });
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   stage = "replacement";
-  await page.route("**/api/owners/alex/actions", route => {
+  await page.route("**/api/owners/jerome/actions", route => {
     const action = route.request().postDataJSON();
     if (action.kind !== "rotate" || action.scope !== "send" || action.agentId !== client.id) return route.abort();
     snapshot.version++;
@@ -499,18 +499,18 @@ async function clientsFlow(setup: string) {
   await expect(dialog.getByText(/new filename/i)).toHaveCount(0);
   await checkLayout();
   await enter("Close");
-  await page.unroute("**/api/owners/alex/actions");
+  await page.unroute("**/api/owners/jerome/actions");
 
   stage = "client conversations";
-  const peer = "@sam/muse";
-  const remote = "@sam/" + name;
+  const peer = "@sean/muse";
+  const remote = "@sean/" + name;
   const body = crypto.randomUUID();
   const msg = { id: "a", from: peer, body, replyTo: "", at: new Date().toISOString() };
   const active = { id: "local", state: "active", note: "", messages: [msg], ownerUnread: 1, agentUnread: 0 };
-  const muse = { ...client, name: "muse", address: "@alex/muse", id: "cli_" + "1".repeat(64) };
+  const muse = { ...client, name: "muse", address: "@jerome/muse", id: "cli_" + "1".repeat(64) };
   snapshot.agents.push(muse);
   snapshot.clients = [
-    { local: "@alex/muse", peer: remote, thread: { ...active, id: "remote", messages: [{ ...msg, from: remote }] } },
+    { local: "@jerome/muse", peer: remote, thread: { ...active, id: "remote", messages: [{ ...msg, from: remote }] } },
   ];
   stage = "arrival while reading";
   const note = crypto.randomUUID();
@@ -519,11 +519,11 @@ async function clientsFlow(setup: string) {
   await refreshData(page);
   await enter("Messages");
   await button(page, "Disconnect").focus();
-  snapshot.clients.push({ local: address, peer: "@sam/other", thread: held });
+  snapshot.clients.push({ local: address, peer: "@sean/other", thread: held });
   snapshot.version++;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const picker = page.getByRole("navigation", { name: "Conversations" });
-  await expect(picker.getByRole("button").first()).toContainText("@sam/other");
+  await expect(picker.getByRole("button").first()).toContainText("@sean/other");
   await expect(button(page, "Disconnect")).toBeFocused();
   await expect(picker.locator("[aria-current]")).toContainText(remote);
   stage = "pending first on entry";
@@ -556,19 +556,19 @@ async function clientsFlow(setup: string) {
   await checkLayout();
 
   stage = "stale decision";
-  snapshot.clients.push({ local: address, peer: "@sam/other", thread: held });
+  snapshot.clients.push({ local: address, peer: "@sean/other", thread: held });
   snapshot.version++;
   await refreshData(page);
-  await pick("@sam/other");
+  await pick("@sean/other");
   await expect(page.getByText(note, { exact: true })).toBeVisible();
   await enter("Allow");
   await expect(dialog).toContainText(address);
-  await expect(dialog).toContainText("@sam/other");
-  await expect(dialog).toContainText(/Sam.*accept/i);
+  await expect(dialog).toContainText("@sean/other");
+  await expect(dialog).toContainText(/Sean.*accept/i);
   await expect(dialog).toContainText(/share files and folders without further approval/i);
   await checkLayout();
   let writes = 0;
-  await page.route("**/api/owners/alex/actions", route => {
+  await page.route("**/api/owners/jerome/actions", route => {
     writes++;
     return route.abort();
   });
@@ -580,18 +580,18 @@ async function clientsFlow(setup: string) {
   await expect(page.getByText(note, { exact: true })).toHaveCount(0);
   await expect(button(page, "Allow")).toHaveCount(0);
   expect(writes).toBe(0);
-  await page.unroute("**/api/owners/alex/actions");
+  await page.unroute("**/api/owners/jerome/actions");
 
   // Resolving a pending decision must not steal a different selection or
   // turn a repeated activation into a second write.
   for (const target of ["conversation", "messages", "other"]) {
     stage = "delayed allow " + target;
-    snapshot.clients.push({ local: address, peer: "@sam/other", thread: { ...held, id: target } });
+    snapshot.clients.push({ local: address, peer: "@sean/other", thread: { ...held, id: target } });
     snapshot.version++;
     await refreshData(page);
-    await pick("@sam/other");
+    await pick("@sean/other");
     const release = Promise.withResolvers<void>();
-    await page.route("**/api/owners/alex/actions", async route => {
+    await page.route("**/api/owners/jerome/actions", async route => {
       writes++;
       const action = route.request().postDataJSON();
       if (action.kind !== "allow" || action.threadId !== target || action.version !== snapshot.version) return route.abort();
@@ -601,12 +601,12 @@ async function clientsFlow(setup: string) {
       await route.fulfill({ json: snapshot });
     }, { times: 1 });
     await enter("Allow");
-    const saving = page.waitForRequest("**/api/owners/alex/actions");
+    const saving = page.waitForRequest("**/api/owners/jerome/actions");
     await dialog.getByRole("button", { name: "Allow", exact: true }).press("Enter");
     await saving;
     try {
       if (target === "messages") await enter("Messages");
-      else await pick(target === "other" ? remote : "@sam/other");
+      else await pick(target === "other" ? remote : "@sean/other");
       await readOnly();
     } finally {
       release.resolve();
@@ -658,7 +658,7 @@ async function clientsFlow(setup: string) {
   await expect(page.getByRole("navigation", { name: "Conversations" }).getByRole("button")).toHaveCount(1);
   await expect(page.getByText(/restore|enter the exact address/i)).toHaveCount(0);
   await readOnly();
-  await page.unroute("**/api/owners/alex");
+  await page.unroute("**/api/owners/jerome");
   await page.reload();
   await invite();
   stage = "session loss";
@@ -758,7 +758,7 @@ async function refreshData(page: Page) {
   const refresh = button(page, "Refresh");
   await expect(refresh).toBeEnabled();
   const [response] = await Promise.all([
-    page.waitForResponse(/\/api\/owners\/(alex|sam)$/),
+    page.waitForResponse(/\/api\/owners\/(jerome|sean)$/),
     refresh.press("Enter"),
   ]);
   expect(response.status()).toBe(200);
@@ -767,9 +767,9 @@ async function refreshData(page: Page) {
 
 async function guestFlow(setup: string) {
   const { page } = await device(true);
-  expect(await begin(page, "alex", setup)).toBe(200);
+  expect(await begin(page, "jerome", setup)).toBe(200);
   await register(page);
-  const { run } = await enroll(page, "alex", "pico");
+  const { run } = await enroll(page, "jerome", "pico");
   stage = "guest issue";
   await button(page, "Guests").click();
   await accessibleLayout(page);
@@ -787,7 +787,7 @@ async function guestFlow(setup: string) {
     expect(url.origin).toBe(proxy.origin);
     expect(url.pathname).toBe("/guest");
     expect(url.search).toBe("");
-    secret = /^#@alex\/pico\/([A-Za-z0-9_-]{43})$/.exec(url.hash)![1];
+    secret = /^#@jerome\/pico\/([A-Za-z0-9_-]{43})$/.exec(url.hash)![1];
     await expect(page.getByRole("link", { name: "Download instructions" })).toHaveCount(0);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
     await button(page, "Copy invite link").click();
@@ -800,7 +800,7 @@ async function guestFlow(setup: string) {
     const file = readFileSync(await download.path(), "utf8");
     expect(file).toBe(instructions);
     expect(file).toContain(origin + "/api/guest/");
-    expect(file).toContain("@alex/pico");
+    expect(file).toContain("@jerome/pico");
     expect(file).not.toMatch(/comparison code|host approval|while waiting/i);
     await download.delete();
     secret = /credential\n([A-Za-z0-9_-]{43})\n/.exec(file)![1];
@@ -824,7 +824,7 @@ async function guestFlow(setup: string) {
     if (status === 200) return JSON.parse(data);
   };
   stage = "guest consent";
-  const consent = { host: "@alex/pico", consent: true };
+  const consent = { host: "@jerome/pico", consent: true };
   await post("join", secret, { ...consent, consent: false }, 400);
   let guest;
   if (proxy) {
@@ -842,16 +842,16 @@ async function guestFlow(setup: string) {
     const checkbox = guestPage.getByRole("checkbox");
     await checkbox.check();
     // Reusing the tab for another invitation must discard the previous consent.
-    await guestPage.goto(clean + "#@sam/other/" + "A".repeat(43));
+    await guestPage.goto(clean + "#@sean/other/" + "A".repeat(43));
     await expect(guestPage).toHaveURL(clean);
-    await expect(guestPage.getByText("@sam/other", { exact: true })).toBeVisible();
+    await expect(guestPage.getByText("@sean/other", { exact: true })).toBeVisible();
     await expect(checkbox).not.toBeChecked();
     // Browser clipboard policy may require manual selection on a phone.
     await guestContext.grantPermissions([], { origin: proxy.origin });
     await button(guestPage, "Copy Muse prompt").press("Enter");
     const manual = guestPage.getByRole("textbox", { name: "Muse prompt" });
     await expect(manual).toBeFocused();
-    expect(await manual.inputValue()).toContain("@sam/other");
+    expect(await manual.inputValue()).toContain("@sean/other");
     expect(await manual.inputValue()).not.toContain("A".repeat(43));
     await guestContext.grantPermissions(["clipboard-read", "clipboard-write"], { origin: proxy.origin });
     await guestPage.goto(instructions + "?invalid");
@@ -929,15 +929,15 @@ async function guestFlow(setup: string) {
     await guestContext.grantPermissions(["clipboard-read", "clipboard-write"], { origin: proxy.origin });
     await button(guestPage, "Clear key").click();
     await expect(keyField).toHaveValue("");
-    await guestPage.goto(proxy.origin + "/guest#@sam/new");
+    await guestPage.goto(proxy.origin + "/guest#@sean/new");
     await expect(guestPage).toHaveURL(clean);
-    await expect(guestPage.getByText("@sam/new", { exact: true })).toBeVisible();
+    await expect(guestPage.getByText("@sean/new", { exact: true })).toBeVisible();
     await expect(submit).toBeHidden();
     await expect(keyField).toHaveValue("");
     await alerts.click();
     await button(guestPage, "Copy wake instructions").click();
     const renewal = await guestPage.evaluate(() => navigator.clipboard.readText());
-    expect(renewal).toContain("@sam/new");
+    expect(renewal).toContain("@sean/new");
     expect(renewal).toContain('"autoReconnect":false');
     expect(renewal).not.toContain(consent.host);
     expect(renewal).toContain('{"publicKey":');
@@ -960,7 +960,7 @@ async function guestFlow(setup: string) {
   expect((await post("inbox", guest.secret)).items).toEqual([]);
   await post("listener", guest.secret, {}, proxy ? 403 : 404);
   await refreshData(page);
-  await expect(page.locator("main [role=status]").first()).toContainText("Guest joined @alex/pico");
+  await expect(page.locator("main [role=status]").first()).toContainText("Guest joined @jerome/pico");
   await expect(button(page, "Review guest")).toHaveCount(0);
   await expect(button(page, "Guests")).toHaveAccessibleDescription("1 active guest");
   await expect(button(page, "Disconnect guest")).toBeVisible();
@@ -1040,7 +1040,7 @@ async function guestFlow(setup: string) {
   expect(run(["threads"])).toEqual({ items: [] });
   stage = "guest delivery stop";
   await button(page, "Safety").click();
-  const target = proxy ? "household" : "@alex/pico";
+  const target = proxy ? "household" : "@jerome/pico";
   await button(page, "Stop " + target).click();
   await expect(button(page, "Resume " + target)).toBeVisible();
   await button(page, "Guests").click();
@@ -1050,16 +1050,16 @@ async function guestFlow(setup: string) {
 
 async function groupsFlow(setup: string) {
   const { page } = await device(true);
-  expect(await begin(page, "alex", setup)).toBe(200);
+  expect(await begin(page, "jerome", setup)).toBe(200);
   await register(page);
-  const { run: codex } = await enroll(page, "alex", "codex", "kite", true);
+  const { run: codex } = await enroll(page, "jerome", "codex", "kite", true);
   await button(page, "Back to agents").press("Enter");
-  const { run: gemini } = await enroll(page, "alex", "gemini", "kite");
+  const { run: gemini } = await enroll(page, "jerome", "gemini", "kite");
   await button(page, "Back to agents").press("Enter");
-  const { run: deepseek } = await enroll(page, "alex", "deepseek", "kite");
+  const { run: deepseek } = await enroll(page, "jerome", "deepseek", "kite");
 
   stage = "group proposal";
-  const { id } = codex(["group-start", "release", "proposal", "@alex/gemini"]);
+  const { id } = codex(["group-start", "release", "proposal", "@jerome/gemini"]);
   expect(gemini(["groups"]).items).toEqual([]);
   await button(page, "Groups").press("Enter");
   await refreshData(page);
@@ -1086,9 +1086,9 @@ async function groupsFlow(setup: string) {
   await expect(page.locator("body")).not.toContainText(/private-folder-|internal\.bin|synthetic group contents/);
 
   stage = "membership change";
-  await choice.selectOption("@alex/deepseek");
+  await choice.selectOption("@jerome/deepseek");
   await decide(page, "Add member");
-  await expect(button(page, "Remove @alex/deepseek")).toBeVisible();
+  await expect(button(page, "Remove @jerome/deepseek")).toBeVisible();
   expect(deepseek(["group-history", id]).items).toEqual([]);
   expect(deepseek(["group-read", id, first.id], undefined, false)).toEqual({ error: "denied" });
   expect(deepseek(["group-shares", id]).items).toEqual([]);
@@ -1097,7 +1097,7 @@ async function groupsFlow(setup: string) {
   expect(existsSync(denied)).toBe(false);
   expect(codex(["group-send", id, audience, "second"], "Old roster.", false)).toEqual({ error: "denied" });
   const current = gemini(["groups"]).items[0];
-  expect(current.members).toEqual(["@alex/codex", "@alex/deepseek", "@alex/gemini"]);
+  expect(current.members).toEqual(["@jerome/codex", "@jerome/deepseek", "@jerome/gemini"]);
   const post = gemini(["group-send", id, current.audience, "review"], "Ready for review.");
   await refreshData(page);
   await expect(page.getByText("Ready for review.", { exact: true })).toBeVisible();
@@ -1115,7 +1115,7 @@ async function groupsFlow(setup: string) {
   await withdraw.tap();
   const dialog = page.getByRole("dialog", { name: "Stop sharing?" });
   await expect(button(page, "Cancel")).toBeFocused();
-  await expect(dialog).toContainText(/release.*kite.*@alex\/codex.*message 2.*previously downloaded copies/i);
+  await expect(dialog).toContainText(/release.*kite.*@jerome\/codex.*message 2.*previously downloaded copies/i);
   await expect(dialog).not.toContainText(/private-folder-|internal\.bin|synthetic group contents/);
   await accessibleLayout(page);
   await dialog.getByRole("button", { name: "Stop sharing", exact: true }).tap();
@@ -1127,7 +1127,7 @@ async function groupsFlow(setup: string) {
   expect(readFileSync(join(copy, "internal.bin"))).toEqual(contents);
 
   stage = "group removal";
-  await button(page, "Remove @alex/deepseek").press("Enter");
+  await button(page, "Remove @jerome/deepseek").press("Enter");
   await page.getByRole("dialog").getByRole("button", { name: "Remove member", exact: true }).press("Enter");
   await expect(choice).toBeVisible();
   expect(deepseek(["group-read", id, post.id], undefined, false)).toEqual({ error: "denied" });
@@ -1138,17 +1138,17 @@ async function groupsFlow(setup: string) {
 
 async function projectsFlow(setup: string) {
   const { page } = await device(true);
-  expect(await begin(page, "alex", setup)).toBe(200);
+  expect(await begin(page, "jerome", setup)).toBe(200);
   await register(page);
   const project = "kite_2-" + "w".repeat(25);
-  const sender = await enroll(page, "alex", "muse", project, true);
+  const sender = await enroll(page, "jerome", "muse", project, true);
   await button(page, "Back to agents").press("Enter");
-  const outside = await enroll(page, "alex", "gemini");
+  const outside = await enroll(page, "jerome", "gemini");
   await button(page, "Back to agents").press("Enter");
-  const receiver = await enroll(page, "alex", "codex", project);
+  const receiver = await enroll(page, "jerome", "codex", project);
   stage = "private contact";
-  expect(outside.run(["start", "@alex/codex", crypto.randomUUID()], "outside", false)).toEqual({ error: "denied" });
-  const start = ["start", "@alex/codex", crypto.randomUUID()];
+  expect(outside.run(["start", "@jerome/codex", crypto.randomUUID()], "outside", false)).toEqual({ error: "denied" });
+  const start = ["start", "@jerome/codex", crypto.randomUUID()];
   const pending = sender.run(start, "first");
   await button(page, "Messages").press("Enter");
   await refreshData(page);
@@ -1166,7 +1166,7 @@ async function projectsFlow(setup: string) {
   const enable = button(page, "Enable delegation");
   await enable.press("Enter");
   await expect(button(page, "Cancel")).toBeFocused();
-  await expect(dialog).toContainText(/@alex\/muse.*@alex\/codex/);
+  await expect(dialog).toContainText(/@jerome\/muse.*@jerome\/codex/);
   await expect(dialog).toContainText(project);
   await expect(dialog).toContainText(/both agents.*tools/i);
   await accessibleLayout(page);
@@ -1204,7 +1204,7 @@ async function projectsFlow(setup: string) {
   stage = "pause project";
   await button(page, "Agents").press("Enter");
   const profile = page.getByRole("article");
-  const select = (name: string) => page.getByRole("button").filter({ hasText: "@alex/" + name }).press("Enter");
+  const select = (name: string) => page.getByRole("button").filter({ hasText: "@jerome/" + name }).press("Enter");
   const search = page.getByRole("searchbox", { name: "Search agents" });
   const hint = /#.*exact project name/i;
   await expect(page.getByText(hint)).toBeVisible();
@@ -1225,7 +1225,7 @@ async function projectsFlow(setup: string) {
   await expect(dialog).toContainText(/2 (active|enabled) terminals/i);
   await expect(dialog).toContainText(/lose access.*conversations.*pending requests.*queued messages/i);
   await expect(dialog).toContainText(/keys.*activity/i);
-  await expect(dialog).not.toContainText("@alex/gemini");
+  await expect(dialog).not.toContainText("@jerome/gemini");
   await page.keyboard.press("Escape");
   await expect(pause).toBeFocused();
   expect(receiver.run(["inbox"]).items).toMatchObject([
@@ -1251,7 +1251,7 @@ async function projectsFlow(setup: string) {
   }
   await accessibleLayout(page);
   stage = "fresh approval";
-  const next = sender.run(["start", "@alex/codex", crypto.randomUUID()], "second");
+  const next = sender.run(["start", "@jerome/codex", crypto.randomUUID()], "second");
   expect(next.threadId).not.toEqual(pending.threadId);
   await button(page, "Messages").press("Enter");
   await refreshData(page);
@@ -1265,43 +1265,43 @@ async function projectsFlow(setup: string) {
   expect(items[0].threadId).toBe(next.threadId);
 }
 
-async function terminalFlow(codes: { alex: string; sam: string }) {
+async function terminalFlow(codes: { jerome: string; sean: string }) {
   stage = "terminal owners";
-  const { page: alex } = await device();
-  const { page: sam } = await device(true);
-  expect(await begin(alex, "alex", codes.alex)).toBe(200);
-  await register(alex);
-  expect(await begin(sam, "sam", codes.sam)).toBe(200);
-  await register(sam);
+  const { page: jerome } = await device();
+  const { page: sean } = await device(true);
+  expect(await begin(jerome, "jerome", codes.jerome)).toBe(200);
+  await register(jerome);
+  expect(await begin(sean, "sean", codes.sean)).toBe(200);
+  await register(sean);
 
-  const dialog = alex.getByRole("dialog");
-  const other = await enroll(alex, "alex", "orbit");
-  const { run, active } = await enroll(alex, "alex", "nova");
-  const sender = await enroll(sam, "sam", "author");
+  const dialog = jerome.getByRole("dialog");
+  const other = await enroll(jerome, "jerome", "orbit");
+  const { run, active } = await enroll(jerome, "jerome", "nova");
+  const sender = await enroll(sean, "sean", "author");
 
   stage = "shared owner proposal";
   const list = (page: Page) => page.getByRole("list", { name: "Messages" });
   const link = (page: Page) => page.getByRole("navigation", { name: "Conversations" })
-    .getByRole("button").filter({ hasText: "@sam/author" });
+    .getByRole("button").filter({ hasText: "@sean/author" });
   const seed = crypto.randomUUID();
-  const proposal = ["start", "@alex/orbit", crypto.randomUUID()];
+  const proposal = ["start", "@jerome/orbit", crypto.randomUUID()];
   const pendingPair = run(proposal, seed);
-  expect(pendingPair).toEqual({ threadId: expect.any(String), peer: "@alex/orbit", state: "pending" });
+  expect(pendingPair).toEqual({ threadId: expect.any(String), peer: "@jerome/orbit", state: "pending" });
   expect(run(["threads"])).toEqual({ items: [pendingPair] });
   expect(other.run(["threads"])).toEqual({ items: [] });
   expect(other.run(["inbox"])).toEqual({ items: [], remaining: 0 });
-  await button(alex, "Messages").press("Enter");
-  await refreshData(alex);
-  await expect(alex.getByText(seed, { exact: true })).toBeVisible();
+  await button(jerome, "Messages").press("Enter");
+  await refreshData(jerome);
+  await expect(jerome.getByText(seed, { exact: true })).toBeVisible();
   await counts(1, 0);
-  await button(alex, "Allow").press("Enter");
-  await expect(dialog).toContainText("@alex/nova");
-  await expect(dialog).toContainText("@alex/orbit");
+  await button(jerome, "Allow").press("Enter");
+  await expect(dialog).toContainText("@jerome/nova");
+  await expect(dialog).toContainText("@jerome/orbit");
   await expect(dialog).toContainText(/opens.*now/i);
   await expect(dialog).toContainText(/share files and folders without further approval/i);
   await dialog.getByRole("button", { name: "Allow", exact: true }).press("Enter");
-  await expect(list(alex).locator("p")).toHaveText([seed]);
-  await expect(alex.getByText(/task delegation/i)).toHaveCount(0);
+  await expect(list(jerome).locator("p")).toHaveText([seed]);
+  await expect(jerome.getByText(/task delegation/i)).toHaveCount(0);
   await counts(1, 1);
 
   stage = "shared owner admin mark";
@@ -1309,52 +1309,52 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   const first = other.run(["inbox", "requests"]).items[0];
   expect(first).toMatchObject({ origin: "internal", kind: "request" });
   expect(run(["inbox", "system"])).toEqual({
-    items: [{ kind: "contact_approved", threadId: sharedId, peer: "@alex/orbit" }], remaining: 0,
+    items: [{ kind: "contact_approved", threadId: sharedId, peer: "@jerome/orbit" }], remaining: 0,
   });
   expect(other.run(["read", sharedId, first.id]).body).toBe(seed);
-  await button(alex, "Mark as read for me").press("Enter");
+  await button(jerome, "Mark as read for me").press("Enter");
   await counts(0, 1);
   const response = crypto.randomUUID();
   const responseId = other.run(["send", sharedId, crypto.randomUUID(), first.id], response).id;
-  await refreshData(alex);
+  await refreshData(jerome);
   await counts(1, 2);
-  await expect(list(alex).locator("p")).toHaveText([seed, response]);
+  await expect(list(jerome).locator("p")).toHaveText([seed, response]);
   expect(run(["inbox", "replies"]).items).toMatchObject([{ kind: "reply", origin: "internal", id: responseId }]);
   expect(run(["ack", sharedId, responseId]).id).toBe(responseId);
   await restart();
   expect(run(["inbox"])).toEqual({ items: [], remaining: 0 });
   expect(other.run(["inbox"])).toEqual({ items: [first], remaining: 0 });
-  await refreshData(alex);
+  await refreshData(jerome);
   await counts(1, 1);
   expect(other.run(["ack", sharedId, first.id]).id).toBe(first.id);
-  await refreshData(alex);
+  await refreshData(jerome);
   await counts(1, 0);
 
   stage = "cross owner proposal";
-  await button(sam, "Messages").tap();
-  await expect(sam.getByText(/agent -profile FILE -port [0-9]+ start/)).toBeVisible();
-  await accessibleLayout(sam);
+  await button(sean, "Messages").tap();
+  await expect(sean.getByText(/agent -profile FILE -port [0-9]+ start/)).toBeVisible();
+  await accessibleLayout(sean);
 
   async function request() {
     const note = crypto.randomUUID();
-    const start = ["start", "@alex/nova", crypto.randomUUID()];
+    const start = ["start", "@jerome/nova", crypto.randomUUID()];
     const pending = sender.run(start, note);
     expect(sender.run(start, note)).toEqual(pending);
-    await refreshData(sam);
-    await expect(sam.getByText(note, { exact: true })).toBeVisible();
-    await expect(button(sam, "Allow")).toBeVisible();
-    await refreshData(alex);
-    await expect(link(alex)).toHaveCount(0);
-    await expect(alex.getByText(note, { exact: true })).toHaveCount(0);
+    await refreshData(sean);
+    await expect(sean.getByText(note, { exact: true })).toBeVisible();
+    await expect(button(sean, "Allow")).toBeVisible();
+    await refreshData(jerome);
+    await expect(link(jerome)).toHaveCount(0);
+    await expect(jerome.getByText(note, { exact: true })).toHaveCount(0);
     await counts(1, 0);
     expect(run(["inbox"])).toEqual({ items: [], remaining: 0 });
-    await decide(sam, "Allow");
-    await expect(button(sam, "Withdraw request")).toBeVisible();
-    await expect(button(sam, "Allow")).toHaveCount(0);
-    await refreshData(alex);
-    await link(alex).press("Enter");
-    await expect(alex.getByText(note, { exact: true })).toBeVisible();
-    await expect(button(alex, "Accept request")).toBeVisible();
+    await decide(sean, "Allow");
+    await expect(button(sean, "Withdraw request")).toBeVisible();
+    await expect(button(sean, "Allow")).toHaveCount(0);
+    await refreshData(jerome);
+    await link(jerome).press("Enter");
+    await expect(jerome.getByText(note, { exact: true })).toBeVisible();
+    await expect(button(jerome, "Accept request")).toBeVisible();
     await counts(2, 0);
     expect(run(["inbox"])).toEqual({ items: [], remaining: 0 });
     return note;
@@ -1363,33 +1363,33 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
     await expect(link(actor)).toHaveCount(0);
     await refreshData(peer);
     await expect(link(peer)).toHaveCount(0);
-    await expect(list(alex).locator("p")).toHaveText([seed, response]);
-    await expect(sam.getByText(/agent -profile FILE -port [0-9]+ start/)).toBeVisible();
+    await expect(list(jerome).locator("p")).toHaveText([seed, response]);
+    await expect(sean.getByText(/agent -profile FILE -port [0-9]+ start/)).toBeVisible();
     expect(run(["inbox"])).toEqual({ items: [], remaining: 0 });
   }
   stage = "client decline";
   await request();
-  await decide(alex, "Decline request");
-  await cleared(alex, sam);
+  await decide(jerome, "Decline request");
+  await cleared(jerome, sean);
   stage = "client withdrawal";
   await request();
-  await decide(sam, "Withdraw request");
-  await cleared(sam, alex);
+  await decide(sean, "Withdraw request");
+  await cleared(sean, jerome);
 
   stage = "client acceptance";
   const note = await request();
-  await decide(alex, "Accept request");
-  await expect(list(alex).locator("p")).toHaveText([note]);
-  await expect(alex.getByRole("textbox")).toHaveCount(0);
-  await expect(button(alex, "Reply")).toHaveCount(0);
+  await decide(jerome, "Accept request");
+  await expect(list(jerome).locator("p")).toHaveText([note]);
+  await expect(jerome.getByRole("textbox")).toHaveCount(0);
+  await expect(button(jerome, "Reply")).toHaveCount(0);
 
   // The client has exited. Revoke read before it returns for the queued note.
   stage = "revoked restart";
-  await button(alex, "Agents").press("Enter");
-  await expect(alex.getByRole("article")).toContainText("@alex/nova");
-  const read = alex.getByRole("switch", { name: "Read key" });
+  await button(jerome, "Agents").press("Enter");
+  await expect(jerome.getByRole("article")).toContainText("@jerome/nova");
+  const read = jerome.getByRole("switch", { name: "Read key" });
   await read.press("Space");
-  await button(alex, "Revoke read key").press("Enter");
+  await button(jerome, "Revoke read key").press("Enter");
   await expect(read).not.toBeChecked();
   await restart();
   expect(run(["status"], undefined, false)).toEqual({ ...active, grants: { ...active.grants, read: "denied" } });
@@ -1399,10 +1399,10 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
 
   async function replace(scope: "read" | "send") {
     const label = (scope === "read" ? "Restore" : "Rotate") + " " + scope + " key";
-    await button(alex, label).press("Enter");
+    await button(jerome, label).press("Enter");
     await dialog.getByRole("button", { name: label }).press("Enter");
     const key = await dialog.getByLabel("Replacement " + scope + " key").inputValue();
-    await button(alex, "Close").press("Enter");
+    await button(jerome, "Close").press("Enter");
     expect(run(["status"], undefined, false)).toEqual({ ...active, grants: { ...active.grants, [scope]: "denied" } });
     expect(run(["install", scope], key).id).toBe(active.id);
     expect(run(["status"])).toEqual(active);
@@ -1413,7 +1413,7 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   expect(inbox.items).toHaveLength(1);
   const [item] = inbox.items;
   expect(item).toEqual({ id: expect.any(String), threadId: expect.any(String),
-    at: expect.any(String), from: "@sam/author", replyTo: "", origin: "trusted", kind: "request", type: "message" });
+    at: expect.any(String), from: "@sean/author", replyTo: "", origin: "trusted", kind: "request", type: "message" });
   expect(run(["inbox", "trusted"])).toEqual(inbox);
   const fetchNote = ["read", item.threadId, item.id];
   expect(run(fetchNote)).toEqual({ ...item, body: note });
@@ -1430,35 +1430,35 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   await restart();
   expect(run(send, reply)).toEqual(sent);
   expect(run(["inbox"])).toEqual(inbox);
-  await button(sam, "Refresh").tap();
-  await expect(list(sam).locator("p")).toHaveText([note, reply]);
-  await expect(list(sam).getByRole("listitem").last().locator("strong")).toHaveText("@alex/nova");
-  const quote = list(sam).getByRole("button", { name: /In reply to/ });
+  await button(sean, "Refresh").tap();
+  await expect(list(sean).locator("p")).toHaveText([note, reply]);
+  await expect(list(sean).getByRole("listitem").last().locator("strong")).toHaveText("@jerome/nova");
+  const quote = list(sean).getByRole("button", { name: /In reply to/ });
   await expect(quote).toContainText(note);
   await quote.press("Enter");
-  await expect(list(sam).getByRole("listitem").first()).toBeFocused();
+  await expect(list(sean).getByRole("listitem").first()).toBeFocused();
   stage = "client phone layout";
-  await sam.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  await accessibleLayout(sam);
+  await sean.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await accessibleLayout(sean);
 
   stage = "two terminal arrivals";
   const next = crypto.randomUUID();
   expect(sender.run(["read", item.threadId, sent.id]).body).toBe(reply);
   expect(sender.run(["ack", item.threadId, sent.id]).id).toBe(sent.id);
   sender.run(["send", item.threadId, crypto.randomUUID()], next);
-  await refreshData(sam);
-  await expect(list(sam).locator("p")).toHaveText([note, reply, next]);
-  await expect(sam.getByText("Unread by agents 0", { exact: true })).toBeVisible();
-  await button(alex, "Messages").press("Enter");
-  await button(alex, "Refresh").press("Enter");
-  await link(alex).press("Enter");
-  await expect(list(alex).locator("p")).toHaveText([note, reply, next]);
+  await refreshData(sean);
+  await expect(list(sean).locator("p")).toHaveText([note, reply, next]);
+  await expect(sean.getByText("Unread by agents 0", { exact: true })).toBeVisible();
+  await button(jerome, "Messages").press("Enter");
+  await button(jerome, "Refresh").press("Enter");
+  await link(jerome).press("Enter");
+  await expect(list(jerome).locator("p")).toHaveText([note, reply, next]);
   async function counts(needsYou: number, agents: number) {
-    await expect(alex.getByText("Needs you " + needsYou, { exact: true })).toBeVisible();
-    await expect(alex.getByText("Unread by agents " + agents, { exact: true })).toBeVisible();
+    await expect(jerome.getByText("Needs you " + needsYou, { exact: true })).toBeVisible();
+    await expect(jerome.getByText("Unread by agents " + agents, { exact: true })).toBeVisible();
   }
   await counts(3, 2); // One shared-owner message and two for nova.
-  await expect(link(alex)).toContainText("2 unread by you");
+  await expect(link(jerome)).toContainText("2 unread by you");
   const pending = run(["inbox"]).items;
   expect(pending).toHaveLength(2);
   stage = "terminal acknowledgement";
@@ -1466,36 +1466,36 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   expect(run(["inbox", "notes"])).toEqual({ items: [second], remaining: 0 });
   expect(run(["ack", second.threadId, second.id])).toEqual({ threadId: item.threadId, id: second.id });
   expect(run(["inbox"])).toEqual(inbox);
-  const focus = list(alex).getByRole("button", { name: /In reply to/ });
+  const focus = list(jerome).getByRole("button", { name: /In reply to/ });
   await focus.focus();
-  await button(alex, "Refresh").evaluate(el => (el as HTMLButtonElement).click());
+  await button(jerome, "Refresh").evaluate(el => (el as HTMLButtonElement).click());
   await counts(3, 1);
   await expect(focus).toBeFocused();
-  await expect(link(alex)).toContainText("1 unread by agent");
+  await expect(link(jerome)).toContainText("1 unread by agent");
 
   stage = "owner mark";
-  const mark = button(alex, "Mark as read for me");
+  const mark = button(jerome, "Mark as read for me");
   await mark.press("Enter");
   await counts(1, 1);
   await expect(mark).toHaveCount(0);
   expect(run(["inbox"])).toEqual(inbox);
   stage = "independent restart";
   await restart();
-  await alex.reload();
-  await button(alex, "Messages").press("Enter");
+  await jerome.reload();
+  await button(jerome, "Messages").press("Enter");
   await counts(1, 1);
-  await link(alex).press("Enter");
-  await expect(list(alex).locator("p")).toHaveText([note, reply, next]);
+  await link(jerome).press("Enter");
+  await expect(list(jerome).locator("p")).toHaveText([note, reply, next]);
   await expect(mark).toHaveCount(0);
   expect(run(["inbox"])).toEqual(inbox);
 
   // A periodic session check can land in the shutdown window. Reopen
   // both dashboards from the restarted service before sharing.
   stage = "terminal folder share";
-  await sam.reload();
-  await button(sam, "Messages").tap();
-  await expect(list(sam).locator("p")).toHaveText([note, reply, next]);
-  await sam.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await sean.reload();
+  await button(sean, "Messages").tap();
+  await expect(list(sean).locator("p")).toHaveText([note, reply, next]);
+  await sean.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   const source = mkdtempSync(join(profiles, "handoff-"));
   const contents = Buffer.from("synthetic contents\0");
   writeFileSync(join(source, "private-fixture.bin"), contents);
@@ -1503,50 +1503,50 @@ async function terminalFlow(codes: { alex: string; sam: string }) {
   const copy = join(profiles, "copy");
   expect(run(["fetch", item.threadId, id, copy])).toMatchObject({ id, files: 1 });
   const stopSharing = (page: Page) => list(page).getByRole("button", { name: /^Stop sharing/ });
-  for (const page of [alex, sam]) {
+  for (const page of [jerome, sean]) {
     await refreshData(page);
     await expect(list(page).locator("p").last()).toHaveText("Shared a folder.");
     await expect(list(page)).toContainText("Sharing active");
     await expect(page.locator("body")).not.toContainText(/handoff-|private-fixture|synthetic contents/);
     await expect(page.locator("a[download], input[type=file], textarea")).toHaveCount(0);
-    await expect(stopSharing(page)).toHaveCount(page === sam ? 1 : 0);
+    await expect(stopSharing(page)).toHaveCount(page === sean ? 1 : 0);
   }
   stage = "cancel folder removal";
-  await accessibleLayout(sam);
-  await stopSharing(sam).tap();
-  await expect(button(sam, "Cancel")).toBeFocused();
-  await expect(sam.getByRole("dialog")).toContainText(/previously downloaded copies/i);
-  await accessibleLayout(sam);
-  await sam.keyboard.press("Escape");
-  await expect(stopSharing(sam)).toBeFocused();
+  await accessibleLayout(sean);
+  await stopSharing(sean).tap();
+  await expect(button(sean, "Cancel")).toBeFocused();
+  await expect(sean.getByRole("dialog")).toContainText(/previously downloaded copies/i);
+  await accessibleLayout(sean);
+  await sean.keyboard.press("Escape");
+  await expect(stopSharing(sean)).toBeFocused();
   expect(run(["shares", item.threadId]).items).toMatchObject([{ id, kind: "folder" }]);
 
   stage = "owner stops sharing";
-  await stopSharing(sam).tap();
-  await sam.getByRole("dialog").getByRole("button", { name: "Stop sharing" }).tap();
-  await expect(list(sam)).toContainText("Sharing stopped");
-  await expect(stopSharing(sam)).toHaveCount(0);
-  await refreshData(alex);
-  await expect(list(alex)).toContainText("Sharing stopped");
+  await stopSharing(sean).tap();
+  await sean.getByRole("dialog").getByRole("button", { name: "Stop sharing" }).tap();
+  await expect(list(sean)).toContainText("Sharing stopped");
+  await expect(stopSharing(sean)).toHaveCount(0);
+  await refreshData(jerome);
+  await expect(list(jerome)).toContainText("Sharing stopped");
   const later = join(profiles, "after-removal");
   expect(run(["fetch", item.threadId, id, later], undefined, false)).toEqual({ error: "denied" });
   expect(existsSync(later)).toBe(false);
   expect(readFileSync(join(copy, "private-fixture.bin"))).toEqual(contents);
-  await button(sam, "Activity").tap();
-  await expect(sam.getByRole("listitem").filter({ hasText: "Share sent" })).toBeVisible();
-  await expect(sam.getByRole("listitem").filter({ hasText: "Sharing stopped" })).toBeVisible();
-  await button(sam, "Messages").tap();
+  await button(sean, "Activity").tap();
+  await expect(sean.getByRole("listitem").filter({ hasText: "Share sent" })).toBeVisible();
+  await expect(sean.getByRole("listitem").filter({ hasText: "Sharing stopped" })).toBeVisible();
+  await button(sean, "Messages").tap();
 
   stage = "client disconnect";
-  await button(sam, "Disconnect").tap();
-  await sam.getByRole("dialog").getByRole("button", { name: "Disconnect" }).tap();
-  await cleared(sam, alex);
+  await button(sean, "Disconnect").tap();
+  await sean.getByRole("dialog").getByRole("button", { name: "Disconnect" }).tap();
+  await cleared(sean, jerome);
   await counts(1, 0);
   expect(run(fetchNote, undefined, false)).toEqual({ error: "denied" });
   expect(run(["send", item.threadId, crypto.randomUUID(), item.id], reply, false)).toEqual({ error: "denied" });
   stage = "shared owner disconnect";
-  await decide(alex, "Disconnect");
-  await expect(alex.getByText(/agent -profile FILE -port [0-9]+ start/)).toBeVisible();
+  await decide(jerome, "Disconnect");
+  await expect(jerome.getByText(/agent -profile FILE -port [0-9]+ start/)).toBeVisible();
   await counts(0, 0);
   expect(other.run(["threads"])).toEqual({ items: [] });
   expect(run(["threads"])).toEqual({ items: [] });
@@ -1558,7 +1558,7 @@ async function remoteFlow(setup: string) {
   stage = "remote setup";
   const { page } = await device(true);
   const dialog = page.getByRole("dialog");
-  expect(await begin(page, "alex", setup)).toBe(200);
+  expect(await begin(page, "jerome", setup)).toBe(200);
   await register(page);
   await button(page, "Connect Muse").press("Enter");
   await expect(dialog.getByLabel("Agent name", { exact: false })).toHaveValue("pico");
@@ -1583,7 +1583,7 @@ async function remoteFlow(setup: string) {
   if (scenario === "first") {
     stage = "first invitation";
     const host = await post("remote", "status", key);
-    expect(host).toMatchObject({ address: "@alex/pico", autoReply: false, threads: [] });
+    expect(host).toMatchObject({ address: "@jerome/pico", autoReply: false, threads: [] });
     await dialog.getByRole("button", { name: "Invite a friend" }).click();
     await expect(field).toHaveCount(0);
     await expect(page.locator("#guest-host option:checked")).toHaveText(host.address);
@@ -1646,7 +1646,7 @@ async function remoteFlow(setup: string) {
   await button(page, "Copy wake instructions").click();
   const instructions = await page.evaluate(() => navigator.clipboard.readText());
   expect(instructions).toContain(edge.origin + "/guest/wake");
-  expect(instructions).toContain("@alex/pico");
+  expect(instructions).toContain("@jerome/pico");
   expect(instructions).not.toContain(key);
   await accessibleLayout(page);
   await alerts.press("Enter");
@@ -1693,12 +1693,12 @@ async function remoteFlow(setup: string) {
   await expect(auto).toBeChecked();
   stage = "remote guest pass";
   const remote = (route: string, body = {}) => post("remote", route, key, body);
-  expect(await remote("status")).toMatchObject({ address: "@alex/pico", autoReply: true, threads: [] });
+  expect(await remote("status")).toMatchObject({ address: "@jerome/pico", autoReply: true, threads: [] });
   await page.getByRole("article").getByRole("button", { name: "Invite a friend" }).click();
-  await expect(page.locator("#guest-host option:checked")).toHaveText("@alex/pico");
+  await expect(page.locator("#guest-host option:checked")).toHaveText("@jerome/pico");
   await button(page, "Create guest pass").press("Enter");
   const url = new URL(await dialog.getByLabel("Private invite link").inputValue());
-  const guestAddress = await dialog.getByText(/^@alex\/guest-[a-f0-9]{12}$/).innerText();
+  const guestAddress = await dialog.getByText(/^@jerome\/guest-[a-f0-9]{12}$/).innerText();
   await button(page, "Done").click();
   // Creation was the owner's decision. No session or pending browser can help
   // the friend join, even if the service restarted after the link was sent.
@@ -1745,7 +1745,7 @@ async function remoteFlow(setup: string) {
   expect((await post("guest", "inbox", guest)).items).toMatchObject([{ replyTo: id, body: "Hello friend" }]);
   stage = "owner returns";
   await page.reload();
-  await page.getByLabel("Owner name").fill("alex");
+  await page.getByLabel("Owner name").fill("jerome");
   await button(page, "Sign in with passkey").press("Enter");
   const guests = page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Guests" });
   await expect(guests).toHaveAccessibleDescription("1 active guest");
@@ -1761,7 +1761,7 @@ async function remoteFlow(setup: string) {
   await page.getByText("Check this room with Muse", { exact: true }).press("Enter");
   await button(page, "Copy room prompt").click();
   const note = await page.evaluate(() => navigator.clipboard.readText());
-  for (const wanted of [connected.address, "@alex/pico", edge.origin]) expect(note).toContain(wanted);
+  for (const wanted of [connected.address, "@jerome/pico", edge.origin]) expect(note).toContain(wanted);
   for (const privateData of [guest, key, url.hash, "Hello friend", "Hello Pico"]) expect(note).not.toContain(privateData);
   await accessibleLayout(page);
   await button(page, "Disconnect guest").click();
@@ -1782,14 +1782,14 @@ async function remoteFlow(setup: string) {
   await otherDialog.getByRole("button", { name: "Connect Muse" }).click();
   await otherDialog.getByRole("button", { name: "Invite a friend" }).press("Enter");
   await expect(other.getByLabel("Private connector key")).toHaveCount(0);
-  await expect(other.locator("#guest-host option:checked")).toHaveText("@alex/iris");
+  await expect(other.locator("#guest-host option:checked")).toHaveText("@jerome/iris");
   await expect(other.getByText("No guest passes yet")).toBeVisible();
   await button(other, "Agents").click();
-  await other.getByRole("button", { name: /@alex\/iris/ }).click();
+  await other.getByRole("button", { name: /@jerome\/iris/ }).click();
   await page.bringToFront();
   await refreshData(page);
   const picker = page.getByLabel("Your Household agent");
-  await picker.selectOption({ label: "@alex/iris" });
+  await picker.selectOption({ label: "@jerome/iris" });
   await other.bringToFront();
   await button(other, "Agent actions").click();
   await decide(other, "Disable agent");
@@ -1799,7 +1799,7 @@ async function remoteFlow(setup: string) {
   await refreshData(page);
   await expect(picker).toHaveValue("");
   await expect(button(page, "Create guest pass")).toBeDisabled();
-  await picker.selectOption({ label: "@alex/pico" });
+  await picker.selectOption({ label: "@jerome/pico" });
   await expect(button(page, "Create guest pass")).toBeEnabled();
 }
 
@@ -1825,12 +1825,12 @@ try {
   if (!codes) throw new Error("Missing first launch");
   if (scenario === "restart") await restartFlow(codes);
   else if (scenario === "passkeys") await passkeysFlow(codes.solo!);
-  else if (scenario === "recovery") await recoveryFlow(codes.alex);
-  else if (scenario === "remote" || scenario === "first") await remoteFlow(codes.alex);
-  else if (scenario === "guests" || proxy) await guestFlow(codes.alex);
-  else if (scenario === "clients") await clientsFlow(codes.alex);
-  else if (scenario === "groups") await groupsFlow(codes.alex);
-  else if (scenario === "projects") await projectsFlow(codes.alex);
+  else if (scenario === "recovery") await recoveryFlow(codes.jerome);
+  else if (scenario === "remote" || scenario === "first") await remoteFlow(codes.jerome);
+  else if (scenario === "guests" || proxy) await guestFlow(codes.jerome);
+  else if (scenario === "clients") await clientsFlow(codes.jerome);
+  else if (scenario === "groups") await groupsFlow(codes.jerome);
+  else if (scenario === "projects") await projectsFlow(codes.jerome);
   else if (scenario === "terminal") await terminalFlow(codes);
   else throw new Error("Unknown scenario");
 } catch (error) {

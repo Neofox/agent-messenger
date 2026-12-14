@@ -12,13 +12,13 @@ test("Safety binds immediate stops, confirmed resumes and limits to the owner se
 
   const limits = { messages: 500, turns: 200, burst: 12, executions: 10 };
   const project = { scope: "project", target: "kite", label: "kite", used: 0, stopped: false, blocked: false };
-  const thread = { ...project, scope: "thread", target: "A".repeat(22), label: "@alex/author ↔ @alex/editor", used: 4 };
-  const view = { owner: "alex", version: 2, agents: [], clients: [], events: [], groups: [],
+  const thread = { ...project, scope: "thread", target: "A".repeat(22), label: "@jerome/author ↔ @jerome/editor", used: 4 };
+  const view = { owner: "jerome", version: 2, agents: [], clients: [], events: [], groups: [],
     retention: { messages: "30d", files: "7d" }, automation: { limits, targets: [project, thread] } };
   const writes: unknown[] = [];
-  await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
-  await page.route("**/api/owners/alex", route => route.fulfill({ json: view }));
-  await page.route("**/api/owners/alex/actions", route => {
+  await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "jerome", sessionId: "first" } }));
+  await page.route("**/api/owners/jerome", route => route.fulfill({ json: view }));
+  await page.route("**/api/owners/jerome/actions", route => {
     expect(route.request().headers()["x-owner-session"]).toBe("first");
     const action = route.request().postDataJSON();
     writes.push(action);

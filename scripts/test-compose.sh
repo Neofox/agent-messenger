@@ -21,12 +21,23 @@ ports.forEach(server => server.close())
 JS
 )
 export RELAY_PORT RELAY_GUEST_PORT
-compose up -d --build --wait --wait-timeout 30
+agent_setup() { COMPOSE_PROJECT_NAME="$project" scripts/setup.sh "$@"; }
+if RELAY_ORIGIN=https://relay.example agent_setup --local >/dev/null 2>&1; then
+  echo 'Local setup silently accepted an HTTPS origin' >&2
+  exit 1
+fi
+out=$(agent_setup --local)
+[[ $out == *"http://localhost:$RELAY_PORT"* && $out == *"Local agents only"* && $out != *"Setup owner "* ]]
+first=$(compose ps -q relay)
+[[ -n "$first" ]]
+agent_setup --local >/dev/null
+[[ $(compose ps -q relay) == "$first" ]]
 check() {
   [[ $(compose port relay "$RELAY_PORT") == "127.0.0.1:$RELAY_PORT" ]]
   [[ $(compose port relay "$RELAY_GUEST_PORT") == "127.0.0.1:$RELAY_GUEST_PORT" ]]
   compose exec -T relay sh -ec '
     test "$(id -u)" != 0
+    test -s /usr/share/doc/relay-park/LICENSE
     test "$(stat -c %a /run/relay/setup)" = 600
     test "$(stat -f -c %T /run/relay)" = tmpfs
     test "$(stat -c %a /var/lib/relay/profile)" = 700
@@ -101,7 +112,8 @@ if compose up -d --wait --wait-timeout 10 2>/dev/null; then
   exit 1
 fi
 compose down --volumes
-export RELAY_OWNERS=tess
-compose up -d --wait --wait-timeout 30
+export RELAY_OWNERS=jerome
+out=$(agent_setup --configured)
+[[ $out == *"Connector port enabled"* && $out != *"Setup jerome "* ]]
 check
 echo 'Compose smoke passed.'

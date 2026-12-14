@@ -345,7 +345,7 @@ function Dashboard(props: {
             {close => <>
               <strong>Demo owner</strong>
               <div role="group" aria-label="Demo owner">
-                <For each={["alex", "sam"] as const}>{owner =>
+                <For each={["jerome", "sean"] as const}>{owner =>
                   <button aria-current={app.owner() === owner ? "true" : undefined} onClick={() => { close(); switchTo(owner); }}>
                     {display(owner)}{app.owner() === owner && <Check size={16} />}
                   </button>

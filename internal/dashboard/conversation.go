@@ -41,10 +41,10 @@ type Message struct {
 }
 
 func (s *Service) peer(owner string) *muse {
-	if owner == "alex" {
-		return s.muses["sam"]
+	if owner == "jerome" {
+		return s.muses["sean"]
 	}
-	return s.muses["alex"]
+	return s.muses["jerome"]
 }
 
 func (s *Service) conversation(ctx context.Context, owner string) (Thread, error) {

@@ -18,8 +18,8 @@ func TestMCPProcessInboxAlerts(t *testing.T) {
 	const uri = "agent-messenger://inbox/counts"
 	ctx, s, _, enroll := prepareMCPProcess(t)
 	owner := s.http.Handler.(handler).service
-	nova := enroll("alex", "nova", "kite")
-	iris := enroll("alex", "iris", "kite")
+	nova := enroll("jerome", "nova", "kite")
+	iris := enroll("jerome", "iris", "kite")
 	sender := nova.launch(t, ctx, "")
 	r := iris.unlockPipe(t)
 	defer r.Close()
@@ -96,11 +96,11 @@ func TestMCPProcessInboxAlerts(t *testing.T) {
 	}
 	link := sender.call("start", mcpArgs{"peer": iris.address, "key": "open", "body": "synthetic private note"})
 	read(`{"direct":0,"group":0}`)
-	applyOwner(t, owner, "alex", Action{Kind: "allow", ThreadID: link.ThreadID}, nil)
+	applyOwner(t, owner, "jerome", Action{Kind: "allow", ThreadID: link.ThreadID}, nil)
 	updated()
 	read(`{"direct":1,"group":0}`)
 	group := sender.call("group-start", map[string]any{"name": "review", "key": "proposal", "peers": []string{iris.address}}).ID
-	applyOwner(t, owner, "alex", Action{Kind: "approveGroup", GroupID: group}, nil)
+	applyOwner(t, owner, "jerome", Action{Kind: "approveGroup", GroupID: group}, nil)
 	audience := sender.list("groups", 1)[0].Audience
 	sender.call("group-send", mcpArgs{"groupId": group, "audience": audience, "key": "post", "body": "synthetic private post"})
 	updated()
@@ -109,13 +109,13 @@ func TestMCPProcessInboxAlerts(t *testing.T) {
 	reader.call("ack", mcpArgs{"threadId": link.ThreadID, "id": note.ID})
 	updated()
 	read(`{"direct":0,"group":1}`)
-	applyOwner(t, owner, "alex", Action{Kind: "revoke", AgentID: iris.id, Scope: "read"}, nil)
+	applyOwner(t, owner, "jerome", Action{Kind: "revoke", AgentID: iris.id, Scope: "read"}, nil)
 	read("")
 	reader.denied("counts", mcpArgs{})
 	sender.call("send", mcpArgs{"threadId": link.ThreadID, "key": "again", "body": "second synthetic note"})
 	updated()
 	read("")
-	applyOwner(t, owner, "alex", Action{Kind: "revoke", AgentID: iris.id, Scope: "listen"}, nil)
+	applyOwner(t, owner, "jerome", Action{Kind: "revoke", AgentID: iris.id, Scope: "listen"}, nil)
 	updated()
 	if session.Unsubscribe(ctx, &mcp.UnsubscribeParams{URI: uri}) != nil {
 		t.Fatal("unsubscribe")

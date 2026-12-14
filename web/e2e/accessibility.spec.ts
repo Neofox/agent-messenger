@@ -18,10 +18,10 @@ test("keyboard users can bypass navigation and distinguish the two views", async
   await expect(page.getByRole("main")).toBeFocused();
   // A fragment entry would allow Back to restore a previous owner's URL.
   expect(page.url()).toBe(demo + "/");
-  await expect(page).toHaveTitle(/Agents.*Alex/);
+  await expect(page).toHaveTitle(/Agents.*Jerome/);
   await checkView(page);
   await page.getByRole("button", { name: "Activity", exact: true }).click();
-  await expect(page).toHaveTitle(/Activity.*Alex/);
+  await expect(page).toHaveTitle(/Activity.*Jerome/);
   await checkView(page);
 });
 
@@ -39,7 +39,7 @@ test.describe("phone accessibility", () => {
 
   test("roster, permissions, and confirmation meet touch and accessibility checks", async ({ page, demo }) => {
     await page.goto(demo);
-    const muse = page.getByRole("button", { name: /@alex\/muse/ });
+    const muse = page.getByRole("button", { name: /@jerome\/muse/ });
     await expect(muse).toBeVisible();
     await checkTargets(page);
     await checkView(page);
@@ -61,7 +61,7 @@ test.describe("phone accessibility", () => {
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     await expect(heading).toHaveCSS("font-size", `${2 * original}px`);
     await checkView(page);
-    await page.getByRole("button", { name: /@alex\/muse/ }).tap();
+    await page.getByRole("button", { name: /@jerome\/muse/ }).tap();
     await checkView(page);
     await page.getByRole("button", { name: "Rotate read key" }).tap();
     await checkView(page);
@@ -103,7 +103,7 @@ test("a delayed invite updates activity without taking the user back to the prof
   } finally {
     release.resolve();
   }
-  await expect(page.getByRole("list")).toContainText("@alex/nova");
+  await expect(page.getByRole("list")).toContainText("@jerome/nova");
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   await expect(page.getByRole("combobox")).toBeFocused();
 });

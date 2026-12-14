@@ -16,12 +16,12 @@ import (
 
 func TestInboxAlertBoundary(t *testing.T) {
 	h, _ := accountHandler(t)
-	c := approvedClient(t, h, "alex", "reader")
+	c := approvedClient(t, h, "jerome", "reader")
 	for _, tc := range []struct{ route, key, other string }{
 		{"counts", c.read, c.listen}, {"wait", c.listen, c.read},
 	} {
 		checkResponse(t, h, clientRequest(tc.route, "", "{}"), 401)
-		for _, key := range []string{c.send, tc.other, h.service.tokens["alex"]} {
+		for _, key := range []string{c.send, tc.other, h.service.tokens["jerome"]} {
 			checkResponse(t, h, clientRequest(tc.route, key, "{}"), 403)
 		}
 		r := clientRequest(tc.route, tc.key, "{}")
@@ -53,12 +53,12 @@ func TestInboxAlertBoundary(t *testing.T) {
 func TestInboxAlertWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, _ := accountHandler(t)
-		writer := approvedProjectClient(t, h, "alex", "writer", "kite")
-		reader := approvedProjectClient(t, h, "alex", "reader", "kite")
-		other := approvedProjectClient(t, h, "alex", "other", "kite")
-		id := findAgent(t, readOwner(t, h.service, "alex"), "reader").ID
-		thread := startContact(t, h, "alex", writer, "@alex/reader", "open")
-		unrelated := startContact(t, h, "alex", writer, "@alex/other", "other")
+		writer := approvedProjectClient(t, h, "jerome", "writer", "kite")
+		reader := approvedProjectClient(t, h, "jerome", "reader", "kite")
+		other := approvedProjectClient(t, h, "jerome", "other", "kite")
+		id := findAgent(t, readOwner(t, h.service, "jerome"), "reader").ID
+		thread := startContact(t, h, "jerome", writer, "@jerome/reader", "open")
+		unrelated := startContact(t, h, "jerome", writer, "@jerome/other", "other")
 		post := contractExchange(t, h)
 		signal := post(clientRequest("wait", reader.listen, "{}"))
 		if signal["pending"] != true {
@@ -130,8 +130,8 @@ func TestInboxAlertWait(t *testing.T) {
 		onAck := wait(t.Context())
 		post(clientRequest("ack", reader.read, fmt.Sprintf(`{"threadId":%q,"id":%q}`, thread, reply["id"])))
 		finish(onAck, 200)
-		group := post(clientRequest("group-start", writer.send, `{"name":"review","key":"group","peers":["@alex/reader"]}`))["id"].(string)
-		applyOwner(t, h.service, "alex", Action{Kind: "approveGroup", GroupID: group}, nil)
+		group := post(clientRequest("group-start", writer.send, `{"name":"review","key":"group","peers":["@jerome/reader"]}`))["id"].(string)
+		applyOwner(t, h.service, "jerome", Action{Kind: "approveGroup", GroupID: group}, nil)
 		audience := post(clientRequest("groups", writer.read, "{}"))["items"].([]any)[0].(contractObject)["audience"]
 		onPost := wait(t.Context())
 		post(clientRequest("group-send", writer.send, fmt.Sprintf(`{"groupId":%q,"audience":%q,"key":"one","body":"private"}`, group, audience)))
@@ -140,14 +140,14 @@ func TestInboxAlertWait(t *testing.T) {
 			t.Fatal("group delivery did not wake listener")
 		}
 		onClose := wait(t.Context())
-		applyOwner(t, h.service, "alex", Action{Kind: "closeGroup", GroupID: group}, nil)
+		applyOwner(t, h.service, "jerome", Action{Kind: "closeGroup", GroupID: group}, nil)
 		finish(onClose, 200)
 		if signal["pending"] != false {
 			t.Fatal("closed group still visible")
 		}
 		// Both a task request and a requester cancellation must wake a live
 		// listener. A retry must stay silent even while mail is pending.
-		applyOwner(t, h.service, "alex", Action{Kind: "enableDelegation", ThreadID: thread}, nil)
+		applyOwner(t, h.service, "jerome", Action{Kind: "enableDelegation", ThreadID: thread}, nil)
 		deadline := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
 		ask := fmt.Sprintf(`{"threadId":%q,"key":"task","body":"private","deadline":%q}`, thread, deadline)
 		onRequest := wait(t.Context())
@@ -170,7 +170,7 @@ func TestInboxAlertWait(t *testing.T) {
 		cancel()
 		finish(pending, 500)
 		blocked := wait(t.Context())
-		applyOwner(t, h.service, "alex", Action{Kind: "rotate", AgentID: id, Scope: "listen"}, nil)
+		applyOwner(t, h.service, "jerome", Action{Kind: "rotate", AgentID: id, Scope: "listen"}, nil)
 		finish(blocked, 403)
 		post(clientRequest("counts", reader.read, "{}"))
 	})
@@ -179,9 +179,9 @@ func TestInboxAlertWait(t *testing.T) {
 func TestInboxAlertRecheckAtTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, _ := accountHandler(t)
-		reader := approvedClient(t, h, "alex", "reader")
+		reader := approvedClient(t, h, "jerome", "reader")
 		s := h.service
-		id := findAgent(t, readOwner(t, s, "alex"), "reader").ID
+		id := findAgent(t, readOwner(t, s, "jerome"), "reader").ID
 		post := contractExchange(t, h)
 		signal := post(clientRequest("wait", reader.listen, "{}"))
 		req := func() string { return fmt.Sprintf(`{"cursor":%q}`, signal["cursor"]) }
@@ -196,7 +196,7 @@ func TestInboxAlertRecheckAtTimeout(t *testing.T) {
 		done := make(chan struct{})
 		go func() { defer close(done); h.ServeHTTP(w, r) }()
 		synctest.Wait()
-		if err := s.registry.Revoke(t.Context(), s.tokens["alex"], id, "listen"); err != nil {
+		if err := s.registry.Revoke(t.Context(), s.tokens["jerome"], id, "listen"); err != nil {
 			t.Fatal(err)
 		}
 		<-done
@@ -209,7 +209,7 @@ func TestInboxAlertRecheckAtTimeout(t *testing.T) {
 func TestInboxAlertServerShutdown(t *testing.T) {
 	s, _ := openPersistent(t, filepath.Join(t.TempDir(), "profile"))
 	h := s.http.Handler.(handler)
-	reader := approvedClient(t, h, "alex", "reader")
+	reader := approvedClient(t, h, "jerome", "reader")
 	signal, err := s.registry.InboxSignal(t.Context(), reader.listen)
 	if err != nil {
 		t.Fatal(err)

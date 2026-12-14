@@ -7,11 +7,11 @@ import (
 
 func TestOwnerProjectActions(t *testing.T) {
 	h, codes := accountHandler(t)
-	a := ownerSession(t, h, "alex", codes["alex"])
-	b := ownerSession(t, h, "sam", codes["sam"])
-	approvedClient(t, h, "alex", "nova")
-	before := viewAccount(t, h, a, alexPath, "")
-	other := viewAccount(t, h, b, samPath, "")
+	a := ownerSession(t, h, "jerome", codes["jerome"])
+	b := ownerSession(t, h, "sean", codes["sean"])
+	approvedClient(t, h, "jerome", "nova")
+	before := viewAccount(t, h, a, jeromePath, "")
+	other := viewAccount(t, h, b, seanPath, "")
 	const pause = `"kind":"pauseProject","project":"household"`
 	const resume = `"kind":"resumeProject","project":"household"`
 	for _, bad := range []string{
@@ -39,41 +39,41 @@ func TestOwnerProjectActions(t *testing.T) {
 			t.Fatal("missing or misattributed project activity")
 		}
 	}
-	if !reflect.DeepEqual(other, viewAccount(t, h, b, samPath, "")) {
+	if !reflect.DeepEqual(other, viewAccount(t, h, b, seanPath, "")) {
 		t.Fatal("project activity disclosed to other owner")
 	}
 	demo, _ := demoService(t)
 	for _, kind := range []string{"pauseProject", "resumeProject"} {
-		applyOwner(t, demo, "alex", Action{Kind: kind, Project: "household"}, ErrInvalidAction)
+		applyOwner(t, demo, "jerome", Action{Kind: kind, Project: "household"}, ErrInvalidAction)
 	}
 }
 
 func TestProjectPauseHiddenProposal(t *testing.T) {
 	h, codes := accountHandler(t)
-	alex := ownerSession(t, h, "alex", codes["alex"])
-	sam := ownerSession(t, h, "sam", codes["sam"])
-	approvedClient(t, h, "alex", "receiver")
-	sender := approvedClient(t, h, "sam", "sender")
-	before := viewAccount(t, h, alex, alexPath, "")
-	const start = `{"peer":"@alex/receiver","key":"one","body":"secret note"}`
+	jerome := ownerSession(t, h, "jerome", codes["jerome"])
+	sean := ownerSession(t, h, "sean", codes["sean"])
+	approvedClient(t, h, "jerome", "receiver")
+	sender := approvedClient(t, h, "sean", "sender")
+	before := viewAccount(t, h, jerome, jeromePath, "")
+	const start = `{"peer":"@jerome/receiver","key":"one","body":"secret note"}`
 	result := responseFields(t, checkResponse(t, h, clientRequest("start", sender.send, start), 200), 3)
-	proposed := viewAccount(t, h, sam, samPath, "")
-	if len(proposed.Clients) != 1 || !reflect.DeepEqual(before, viewAccount(t, h, alex, alexPath, "")) {
+	proposed := viewAccount(t, h, sean, seanPath, "")
+	if len(proposed.Clients) != 1 || !reflect.DeepEqual(before, viewAccount(t, h, jerome, jeromePath, "")) {
 		t.Fatal("proposal visibility before pause")
 	}
-	paused := viewAccount(t, h, alex, actions, before.action(`"kind":"pauseProject","project":"household"`))
+	paused := viewAccount(t, h, jerome, actions, before.action(`"kind":"pauseProject","project":"household"`))
 	if paused.Version != before.Version+1 || paused.Events[len(paused.Events)-1].Kind != "project_paused" || len(paused.Clients) != 0 {
 		t.Fatal("recipient learned of hidden proposal")
 	}
 	const allow = `"kind":"allow","threadId":%q`
-	checkResponse(t, h, sam.request(samPath+"/actions", proposed.action(allow, result["threadId"])), 409)
-	closed := viewAccount(t, h, sam, samPath, "")
+	checkResponse(t, h, sean.request(seanPath+"/actions", proposed.action(allow, result["threadId"])), 409)
+	closed := viewAccount(t, h, sean, seanPath, "")
 	event := closed.Events[len(closed.Events)-1]
 	if len(closed.Clients) != 0 || closed.Version != proposed.Version+1 || event.Kind != "pair_disconnected" ||
 		event.Name != "sender" || event.Scope != "" || findAgent(t, closed.Snapshot, "sender").ProjectPaused {
 		t.Fatal("incorrect sender snapshot or leaked pause")
 	}
-	viewAccount(t, h, alex, actions, paused.action(`"kind":"resumeProject","project":"household"`))
-	checkResponse(t, h, sam.request(samPath+"/actions", closed.action(allow, result["threadId"])), 403)
+	viewAccount(t, h, jerome, actions, paused.action(`"kind":"resumeProject","project":"household"`))
+	checkResponse(t, h, sean.request(seanPath+"/actions", closed.action(allow, result["threadId"])), 403)
 	checkResponse(t, h, clientRequest("start", sender.send, start), 403)
 }

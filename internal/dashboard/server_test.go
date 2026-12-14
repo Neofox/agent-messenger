@@ -79,7 +79,7 @@ func TestServerLifecycle(t *testing.T) {
 		c.Close()
 		t.Fatal("listener still open")
 	}
-	exchange(t, request(t, other, "GET", samPath, ""), 200)
+	exchange(t, request(t, other, "GET", seanPath, ""), 200)
 }
 
 func TestServerStartupFailure(t *testing.T) {

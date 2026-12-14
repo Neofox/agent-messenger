@@ -28,7 +28,7 @@ func clientRequest(route, token, body string) *http.Request {
 func TestClientHTTPBoundary(t *testing.T) {
 	h, _ := accountHandler(t)
 	const body = `{"scope":"send"}`
-	key := h.service.tokens["alex"]
+	key := h.service.tokens["jerome"]
 	request := func() *http.Request { return clientRequest("identity", key, body) }
 	demo := h
 	demo.accounts = nil
@@ -46,12 +46,12 @@ func TestClientHTTPBoundary(t *testing.T) {
 	r = request()
 	r.Host = "127.0.0.1:9123"
 	checkResponse(t, h, r, 403)
-	invite, err := h.service.registry.Invite(t.Context(), h.service.tokens["alex"], "nova")
+	invite, err := h.service.registry.Invite(t.Context(), h.service.tokens["jerome"], "nova")
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := clientFixture()
-	claim := func() *http.Request { return c.claim("@alex/nova", invite) }
+	claim := func() *http.Request { return c.claim("@jerome/nova", invite) }
 	for _, header := range []string{"Origin", "Cookie", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Other", "X-Owner-Session", "Referer", "X-Agent-Client", "Authorization"} {
 		r = claim()
 		r.Header.Add(header, "")
@@ -91,11 +91,11 @@ func TestClientHTTPBoundary(t *testing.T) {
 		"claim": {"{}", `{"invitation":"x"}`},
 		"start": {
 			"{}", `{"key":"k","body":"x"}`, `{"peer":null,"key":"k","body":"x"}`,
-			`{"peer":"@sam/nova","key":"a b","body":"x"}`, `{"peer":"@sam/nova","key":"k","body":" "}`,
-			`{"peer":"@sam/nova","key":"k","body":"` + strings.Repeat("x", 513) + `"}`,
-			`{"peer":"@sam/nova","key":"k","body":"x","replyTo":"m"}`, `{"peer":"@sam/nova","peer":"@alex/nova","key":"k","body":"x"}`,
+			`{"peer":"@sean/nova","key":"a b","body":"x"}`, `{"peer":"@sean/nova","key":"k","body":" "}`,
+			`{"peer":"@sean/nova","key":"k","body":"` + strings.Repeat("x", 513) + `"}`,
+			`{"peer":"@sean/nova","key":"k","body":"x","replyTo":"m"}`, `{"peer":"@sean/nova","peer":"@jerome/nova","key":"k","body":"x"}`,
 		},
-		"threads": {"null", `{"peer":"@sam/nova"}`},
+		"threads": {"null", `{"peer":"@sean/nova"}`},
 		"inbox": {
 			"null", `{"threadId":"x"}`, `{"after":""}`, `{"after":null}`, `{"after":"x"}`, `{"after":1}`,
 			`{"after":"AAAAAAAAAAAAAAAAAAAAAB"}`, `{"After":"AAAAAAAAAAAAAAAAAAAAAA"}`,
@@ -149,20 +149,20 @@ func TestClientHTTPClaimAndScopes(t *testing.T) {
 	h, _ := accountHandler(t)
 	s := h.service
 	ctx := t.Context()
-	invitation, err := s.registry.Invite(ctx, s.tokens["alex"], "nova")
+	invitation, err := s.registry.Invite(ctx, s.tokens["jerome"], "nova")
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := clientFixture()
-	checkResponse(t, h, c.claim("@sam/nova", invitation), 403)
-	identity := responseFields(t, checkResponse(t, h, c.claim("@alex/nova", invitation), 200), 2)
-	checkResponse(t, h, c.claim("@alex/nova", invitation), 403)
-	agent := findAgent(t, readOwner(t, s, "alex"), "nova")
-	if agent.Status != "pending" || agent.ID != identity["id"] || identity["address"] != "@alex/nova" {
+	checkResponse(t, h, c.claim("@sean/nova", invitation), 403)
+	identity := responseFields(t, checkResponse(t, h, c.claim("@jerome/nova", invitation), 200), 2)
+	checkResponse(t, h, c.claim("@jerome/nova", invitation), 403)
+	agent := findAgent(t, readOwner(t, s, "jerome"), "nova")
+	if agent.Status != "pending" || agent.ID != identity["id"] || identity["address"] != "@jerome/nova" {
 		t.Fatal("bad claim")
 	}
 	checkResponse(t, h, clientRequest("identity", c.read, `{"scope":"read"}`), 403)
-	if err := s.registry.ApproveClient(ctx, s.tokens["alex"], agent.ID, "household"); err != nil {
+	if err := s.registry.ApproveClient(ctx, s.tokens["jerome"], agent.ID, "household"); err != nil {
 		t.Fatal(err)
 	}
 	keys := map[string]string{"read": c.read, "send": c.send, "listen": c.listen}
@@ -218,7 +218,7 @@ func viewAccount(t *testing.T, h handler, b browser, path, body string) accountV
 
 func ownerSession(t *testing.T, h handler, owner, code string) browser {
 	t.Helper()
-	flow, o := startFlow(t, h, strings.Replace(setupBody(code), "alex", owner, 1))
+	flow, o := startFlow(t, h, strings.Replace(setupBody(code), "jerome", owner, 1))
 	w := checkResponse(t, h, flow.request(finishPath, newKey(t).credential(t, o, origin, "", 0)), 200)
 	var data struct{ SessionID string }
 	if json.Unmarshal(w.Body.Bytes(), &data) != nil || data.SessionID == "" {
@@ -234,13 +234,13 @@ func (v accountView) action(fields string, args ...any) string {
 
 func TestPersistentClientHandoff(t *testing.T) {
 	h, codes := accountHandler(t)
-	a := ownerSession(t, h, "alex", codes["alex"])
-	before := viewAccount(t, h, a, alexPath, "")
+	a := ownerSession(t, h, "jerome", codes["jerome"])
+	before := viewAccount(t, h, a, jeromePath, "")
 	invite := before.action(`"kind":"invite","name":"nova"`)
 	for _, bad := range []browser{{id: a.id}, {cookie: a.cookie}, {cookie: a.cookie, id: "stale"}} {
 		checkResponse(t, h, bad.request(actions, invite), 401)
 	}
-	checkResponse(t, h, a.request(samPath+"/actions", invite), 403)
+	checkResponse(t, h, a.request(seanPath+"/actions", invite), 403)
 	for _, name := range []string{"Host", "Origin", "Authorization", "X-Agent-Client"} {
 		r := a.request(actions, invite)
 		switch name {
@@ -253,23 +253,23 @@ func TestPersistentClientHandoff(t *testing.T) {
 		}
 		checkResponse(t, h, r, 403)
 	}
-	checkResponse(t, h, a.request(actions, before.action(`"kind":"invite","name":"nova","peer":"@sam/nova"`)), 400)
+	checkResponse(t, h, a.request(actions, before.action(`"kind":"invite","name":"nova","peer":"@sean/nova"`)), 400)
 	issued := viewAccount(t, h, a, actions, invite)
-	if issued.Handoff == nil || issued.Handoff.Address != "@alex/nova" || issued.Handoff.Scope != "" || issued.Handoff.Kind != "invite" || len(issued.Agents) != len(before.Agents) || issued.Version != before.Version+1 {
+	if issued.Handoff == nil || issued.Handoff.Address != "@jerome/nova" || issued.Handoff.Scope != "" || issued.Handoff.Kind != "invite" || len(issued.Agents) != len(before.Agents) || issued.Version != before.Version+1 {
 		t.Fatal("expected just an invitation")
 	}
 	checkResponse(t, h, a.request(actions, invite), 409)
 	check := func(secret string) {
 		t.Helper()
-		data := checkResponse(t, h, a.request(alexPath, ""), 200).Body.String()
+		data := checkResponse(t, h, a.request(jeromePath, ""), 200).Body.String()
 		if strings.Contains(data, secret) || strings.Contains(data, `"handoff"`) {
 			t.Fatal("secret in refresh")
 		}
 	}
 	check(issued.Handoff.Secret)
 	c := clientFixture()
-	checkResponse(t, h, c.claim("@alex/nova", issued.Handoff.Secret), 200)
-	pending := viewAccount(t, h, a, alexPath, "")
+	checkResponse(t, h, c.claim("@jerome/nova", issued.Handoff.Secret), 200)
+	pending := viewAccount(t, h, a, jeromePath, "")
 	id := findAgent(t, pending.Snapshot, "nova").ID
 	checkResponse(t, h, a.request(actions, pending.action(`"kind":"approve","agentId":%q`, id)), 400)
 	checkResponse(t, h, a.request(actions, pending.action(`"kind":"disable","agentId":%q,"project":"kite"`, id)), 400)
@@ -285,7 +285,7 @@ func TestPersistentClientHandoff(t *testing.T) {
 		t.Fatal("unrelated action exposed credentials")
 	}
 	rotated := viewAccount(t, h, a, actions, approved.action(rotate, id))
-	if rotated.Handoff == nil || rotated.Handoff.Address != "@alex/nova" || rotated.Handoff.Kind != "rotate" || rotated.Handoff.Scope != "send" {
+	if rotated.Handoff == nil || rotated.Handoff.Address != "@jerome/nova" || rotated.Handoff.Kind != "rotate" || rotated.Handoff.Scope != "send" {
 		t.Fatal("missing client rotation")
 	}
 	key := rotated.Handoff.Secret
@@ -343,22 +343,22 @@ func startContact(t *testing.T, h handler, owner string, sender testClient, peer
 
 func TestClientLinks(t *testing.T) {
 	h, codes := accountHandler(t)
-	a := ownerSession(t, h, "alex", codes["alex"])
-	b := ownerSession(t, h, "sam", codes["sam"])
-	alex := func() accountView { return viewAccount(t, h, a, alexPath, "") }
-	sam := func() accountView { return viewAccount(t, h, b, samPath, "") }
-	sender := approvedClient(t, h, "sam", "nova")
-	receiver := approvedClient(t, h, "alex", "nova")
-	before, remote := sam(), alex()
-	const start = `{"peer":"@alex/nova","key":"one","body":"fixture"}`
-	for _, key := range []string{sender.listen, sender.read, h.service.tokens["sam"]} {
+	a := ownerSession(t, h, "jerome", codes["jerome"])
+	b := ownerSession(t, h, "sean", codes["sean"])
+	jerome := func() accountView { return viewAccount(t, h, a, jeromePath, "") }
+	sean := func() accountView { return viewAccount(t, h, b, seanPath, "") }
+	sender := approvedClient(t, h, "sean", "nova")
+	receiver := approvedClient(t, h, "jerome", "nova")
+	before, remote := sean(), jerome()
+	const start = `{"peer":"@jerome/nova","key":"one","body":"fixture"}`
+	for _, key := range []string{sender.listen, sender.read, h.service.tokens["sean"]} {
 		checkResponse(t, h, clientRequest("start", key, start), 403)
 	}
 	for _, key := range []string{sender.listen, sender.send} {
 		checkResponse(t, h, clientRequest("threads", key, "{}"), 403)
 	}
-	for _, peer := range []string{"@sam/nova", "@alex/codex", "@alex/muse", "@alex/nov", "@alex/Nova", "nova", "@sam/unknown"} {
-		checkResponse(t, h, clientRequest("start", sender.send, strings.Replace(start, "@alex/nova", peer, 1)), 403)
+	for _, peer := range []string{"@sean/nova", "@jerome/codex", "@jerome/muse", "@jerome/nov", "@jerome/Nova", "nova", "@sean/unknown"} {
+		checkResponse(t, h, clientRequest("start", sender.send, strings.Replace(start, "@jerome/nova", peer, 1)), 403)
 	}
 	for _, r := range []*http.Request{clientRequest("start", sender.send, start), clientRequest("threads", sender.read, "{}")} {
 		r.Header.Set("Origin", origin)
@@ -366,7 +366,7 @@ func TestClientLinks(t *testing.T) {
 	}
 	link := responseFields(t, checkResponse(t, h, clientRequest("start", sender.send, start), 200), 3)
 	thread := link["threadId"]
-	if thread == "" || link["peer"] != "@alex/nova" || link["state"] != "pending" {
+	if thread == "" || link["peer"] != "@jerome/nova" || link["state"] != "pending" {
 		t.Fatal("incorrect start metadata")
 	}
 	checkThreads := func(key, peer, state string) {
@@ -381,48 +381,48 @@ func TestClientLinks(t *testing.T) {
 			t.Fatal("incorrect thread visibility")
 		}
 	}
-	checkThreads(sender.read, "@alex/nova", "pending")
+	checkThreads(sender.read, "@jerome/nova", "pending")
 	checkThreads(receiver.read, "", "")
-	proposed := sam()
-	if len(proposed.Clients) != 1 || proposed.Clients[0].Thread.State != "proposed" || proposed.Clients[0].Thread.Note != "fixture" || !reflect.DeepEqual(remote, alex()) {
+	proposed := sean()
+	if len(proposed.Clients) != 1 || proposed.Clients[0].Thread.State != "proposed" || proposed.Clients[0].Thread.Note != "fixture" || !reflect.DeepEqual(remote, jerome()) {
 		t.Fatal("incorrect private proposal")
 	}
 	const allow = `"kind":"allow","threadId":%q`
 	const accept = `"kind":"accept","threadId":%q`
-	path := samPath + "/actions"
+	path := seanPath + "/actions"
 	checkResponse(t, h, b.request(path, before.action(allow, thread)), 409)
 	checkResponse(t, h, b.request(path, proposed.action(allow+`,"body":"x"`, thread)), 400)
 	checkResponse(t, h, a.request(actions, remote.action(accept, thread)), 403)
 	checkResponse(t, h, a.request(actions, remote.action(allow, thread)), 403)
 	checkResponse(t, h, a.request(path, proposed.action(allow, thread)), 403)
 	released := viewAccount(t, h, b, path, proposed.action(allow, thread))
-	incoming := alex()
+	incoming := jerome()
 	if len(released.Clients) != 1 || released.Clients[0].Thread.State != "outgoing" || len(incoming.Clients) != 1 || incoming.Clients[0].Thread.State != "incoming" || incoming.Clients[0].Thread.Note != "fixture" {
 		t.Fatal("incorrect released request")
 	}
 	checkThreads(receiver.read, "", "")
 	active := viewAccount(t, h, a, actions, incoming.action(accept, thread))
-	checkThreads(receiver.read, "@sam/nova", "active")
-	checkThreads(sender.read, "@alex/nova", "active")
-	if len(active.Clients) != 1 || len(active.Clients[0].Thread.Messages) != 1 || active.Clients[0].Thread.Messages[0].From != "@sam/nova" {
+	checkThreads(receiver.read, "@sean/nova", "active")
+	checkThreads(sender.read, "@jerome/nova", "active")
+	if len(active.Clients) != 1 || len(active.Clients[0].Thread.Messages) != 1 || active.Clients[0].Thread.Messages[0].From != "@sean/nova" {
 		t.Fatal("incorrect released sender")
 	}
 	checkResponse(t, h, a.request(actions, active.action(`"kind":"send","threadId":%q,"key":%q,"body":"x"`, thread, replyKey)), 400)
-	if !reflect.DeepEqual(active, alex()) {
+	if !reflect.DeepEqual(active, jerome()) {
 		t.Fatal("owner authored a message")
 	}
 }
 
 func TestPersistentClientConsent(t *testing.T) {
 	h, codes := accountHandler(t)
-	a := ownerSession(t, h, "alex", codes["alex"])
-	b := ownerSession(t, h, "sam", codes["sam"])
-	alex := func() accountView { t.Helper(); return viewAccount(t, h, a, alexPath, "") }
-	sam := func() accountView { t.Helper(); return viewAccount(t, h, b, samPath, "") }
+	a := ownerSession(t, h, "jerome", codes["jerome"])
+	b := ownerSession(t, h, "sean", codes["sean"])
+	jerome := func() accountView { t.Helper(); return viewAccount(t, h, a, jeromePath, "") }
+	sean := func() accountView { t.Helper(); return viewAccount(t, h, b, seanPath, "") }
 	post := func(v accountView, status int, fields string, args ...any) accountView {
 		t.Helper()
 		browser := a
-		if v.Owner == "sam" {
+		if v.Owner == "sean" {
 			browser = b
 		}
 		body := v.action(fields, args...)
@@ -434,41 +434,41 @@ func TestPersistentClientConsent(t *testing.T) {
 		return viewAccount(t, h, browser, path, body)
 	}
 	c := clientFixture()
-	issued := post(alex(), 200, `"kind":"invite","name":"nova"`)
+	issued := post(jerome(), 200, `"kind":"invite","name":"nova"`)
 	if issued.Handoff == nil {
 		t.Fatal("missing invite")
 	}
-	checkResponse(t, h, c.claim("@alex/nova", issued.Handoff.Secret), 200)
-	pending := alex()
+	checkResponse(t, h, c.claim("@jerome/nova", issued.Handoff.Secret), 200)
+	pending := jerome()
 	id := findAgent(t, pending.Snapshot, "nova").ID
 	const ask = `"kind":"request","agentId":%q,"body":"note","key":%q`
 	const target = ask + `,"peer":%q`
 	const accept = `"kind":"accept","threadId":%q`
 	const send = `"kind":"send","threadId":%q,"body":"second","key":"58577fe4-5b3f-4d78-842b-03ba90211cfc"`
-	sender := approvedClient(t, h, "sam", "muse")
-	senderID := findAgent(t, sam().Snapshot, "muse").ID
-	post(sam(), 400, target, senderID, noteKey, "@alex/nova")
+	sender := approvedClient(t, h, "sean", "muse")
+	senderID := findAgent(t, sean().Snapshot, "muse").ID
+	post(sean(), 400, target, senderID, noteKey, "@jerome/nova")
 	post(pending, 200, `"kind":"approve","agentId":%q,"project":"household"`, id)
-	post(alex(), 400, target, id, noteKey, "@alex/nova")
-	before := sam()
+	post(jerome(), 400, target, id, noteKey, "@jerome/nova")
+	before := sean()
 	post(before, 400, ask, senderID, replyKey)
-	if !reflect.DeepEqual(before, sam()) {
+	if !reflect.DeepEqual(before, sean()) {
 		t.Fatal("owner created a request")
 	}
 	// Keep a distinct, accepted pair to verify exact thread and message isolation.
-	outsider := approvedClient(t, h, "sam", "reviewer")
-	unrelated := startContact(t, h, "sam", sender, "@sam/reviewer", replyKey)
-	other := sam().Clients[0].Thread.Messages[0].ID
-	post(sam(), 400, send, unrelated)
-	startContact(t, h, "sam", sender, "@alex/nova", noteKey)
-	outgoing := sam()
-	incoming := alex()
+	outsider := approvedClient(t, h, "sean", "reviewer")
+	unrelated := startContact(t, h, "sean", sender, "@sean/reviewer", replyKey)
+	other := sean().Clients[0].Thread.Messages[0].ID
+	post(sean(), 400, send, unrelated)
+	startContact(t, h, "sean", sender, "@jerome/nova", noteKey)
+	outgoing := sean()
+	incoming := jerome()
 	if len(outgoing.Clients) != 2 || len(incoming.Clients) != 1 {
 		t.Fatal("missing conversation")
 	}
 	out, in := outgoing.Clients[0], incoming.Clients[0]
 	thread := out.Thread.ID
-	if thread == "" || thread == unrelated || in.Thread.ID != thread || in.Thread.State != "incoming" || out.Thread.State != "outgoing" || out.Local != "@sam/muse" || in.Local != "@alex/nova" || out.Peer != in.Local || in.Peer != out.Local || in.Thread.Note != "note" || len(in.Thread.Messages) != 0 {
+	if thread == "" || thread == unrelated || in.Thread.ID != thread || in.Thread.State != "incoming" || out.Thread.State != "outgoing" || out.Local != "@sean/muse" || in.Local != "@jerome/nova" || out.Peer != in.Local || in.Peer != out.Local || in.Thread.Note != "note" || len(in.Thread.Messages) != 0 {
 		t.Fatal("wrong owner projection")
 	}
 	inbox := func(want int) []map[string]string {
@@ -500,7 +500,7 @@ func TestPersistentClientConsent(t *testing.T) {
 	}
 	note := accepted.Clients[0].Thread.Messages[0]
 	item := inbox(1)[0]
-	if len(item) != 8 || item["type"] != "message" || item["origin"] != "trusted" || item["kind"] != "request" || item["threadId"] != thread || item["id"] != note.ID || item["from"] != "@sam/muse" || item["at"] != note.At.UTC().Format(time.RFC3339Nano) || item["replyTo"] != "" {
+	if len(item) != 8 || item["type"] != "message" || item["origin"] != "trusted" || item["kind"] != "request" || item["threadId"] != thread || item["id"] != note.ID || item["from"] != "@sean/muse" || item["at"] != note.At.UTC().Format(time.RFC3339Nano) || item["replyTo"] != "" {
 		t.Fatal("incorrect metadata")
 	}
 	fields := responseFields(t, checkResponse(t, h, read(note.ID), 200), 9)
@@ -521,9 +521,9 @@ func TestPersistentClientConsent(t *testing.T) {
 	checkResponse(t, h, read(linked), 403)
 	inbox(1)
 	post(accepted, 409, `"kind":"disconnect","threadId":%q`, thread)
-	updated := sam()
+	updated := sean()
 	messages := updated.Clients[0].Thread.Messages
-	if updated.Version != outgoing.Version+2 || len(updated.Clients) != 2 || updated.Clients[1].Thread.ID != unrelated || len(updated.Clients[1].Thread.Messages) != 1 || len(messages) != 2 || messages[1].ReplyTo != note.ID || messages[1].From != "@alex/nova" || messages[1].Body != "answer" || messages[1].ID != linked {
+	if updated.Version != outgoing.Version+2 || len(updated.Clients) != 2 || updated.Clients[1].Thread.ID != unrelated || len(updated.Clients[1].Thread.Messages) != 1 || len(messages) != 2 || messages[1].ReplyTo != note.ID || messages[1].From != "@jerome/nova" || messages[1].Body != "answer" || messages[1].ID != linked {
 		t.Fatal("unexpected linked reply or retry event")
 	}
 	post(updated, 400, send, thread)
@@ -533,32 +533,32 @@ func TestPersistentClientConsent(t *testing.T) {
 	if inbox(2)[0]["id"] != note.ID {
 		t.Fatal("incorrect ordering")
 	}
-	closed := post(alex(), 200, `"kind":"disconnect","threadId":%q`, thread)
-	if len(closed.Clients) != 0 || len(sam().Clients) != 1 || sam().Clients[0].Thread.ID != unrelated {
+	closed := post(jerome(), 200, `"kind":"disconnect","threadId":%q`, thread)
+	if len(closed.Clients) != 0 || len(sean().Clients) != 1 || sean().Clients[0].Thread.ID != unrelated {
 		t.Fatal("closed link still projected")
 	}
 	inbox(0)
 	checkResponse(t, h, read(note.ID), 403)
 	checkResponse(t, h, submit(c.send, thread, note.ID), 403)
-	post(sam(), 400, target, senderID, noteKey, "@alex/nova")
+	post(sean(), 400, target, senderID, noteKey, "@jerome/nova")
 }
 
 func TestClientClaimRace(t *testing.T) {
 	h, codes := accountHandler(t)
-	owner := ownerSession(t, h, "alex", codes["alex"])
-	current := viewAccount(t, h, owner, alexPath, "")
+	owner := ownerSession(t, h, "jerome", codes["jerome"])
+	current := viewAccount(t, h, owner, jeromePath, "")
 	const invite = `"kind":"invite","name":"nova"`
 	first := viewAccount(t, h, owner, actions, current.action(invite))
 	second := viewAccount(t, h, owner, actions, first.action(invite))
 	if first.Handoff == nil || second.Handoff == nil {
 		t.Fatal("missing invitation")
 	}
-	checkResponse(t, h, clientFixture().claim("@alex/nova", first.Handoff.Secret), 403)
+	checkResponse(t, h, clientFixture().claim("@jerome/nova", first.Handoff.Secret), 403)
 
 	start := make(chan struct{})
 	results := make(chan *httptest.ResponseRecorder, 2)
 	for range 2 {
-		r := clientFixture().claim("@alex/nova", second.Handoff.Secret)
+		r := clientFixture().claim("@jerome/nova", second.Handoff.Secret)
 		go func() {
 			<-start
 			w := httptest.NewRecorder()
@@ -574,7 +574,7 @@ func TestClientClaimRace(t *testing.T) {
 	if won.Code != 200 || lost.Code != 403 || lost.Body.Len() != 0 {
 		t.Fatal("expected exactly one successful claim")
 	}
-	after := viewAccount(t, h, owner, alexPath, "")
+	after := viewAccount(t, h, owner, jeromePath, "")
 	id := responseFields(t, won, 2)["id"]
 	if after.Version != second.Version+1 || findAgent(t, after.Snapshot, "nova").ID != id {
 		t.Fatal("wrong winning identity")
@@ -586,22 +586,22 @@ func TestClientAck(t *testing.T) {
 	ctx := t.Context()
 	h, codes, path := accountFixture(t)
 	s := h.service
-	a := ownerSession(t, h, "alex", codes["alex"])
-	b := ownerSession(t, h, "sam", codes["sam"])
-	alex := func() accountView { t.Helper(); return viewAccount(t, h, a, alexPath, "") }
-	sam := func() accountView { t.Helper(); return viewAccount(t, h, b, samPath, "") }
+	a := ownerSession(t, h, "jerome", codes["jerome"])
+	b := ownerSession(t, h, "sean", codes["sean"])
+	jerome := func() accountView { t.Helper(); return viewAccount(t, h, a, jeromePath, "") }
+	sean := func() accountView { t.Helper(); return viewAccount(t, h, b, seanPath, "") }
 	enroll := func(name string) (testClient, string) {
 		t.Helper()
 		c := clientFixture()
-		v := viewAccount(t, h, a, actions, alex().action(`"kind":"invite","name":%q`, name))
-		id := responseFields(t, checkResponse(t, h, c.claim("@alex/"+name, v.Handoff.Secret), 200), 2)["id"]
-		viewAccount(t, h, a, actions, alex().action(`"kind":"approve","agentId":%q,"project":"household"`, id))
+		v := viewAccount(t, h, a, actions, jerome().action(`"kind":"invite","name":%q`, name))
+		id := responseFields(t, checkResponse(t, h, c.claim("@jerome/"+name, v.Handoff.Secret), 200), 2)["id"]
+		viewAccount(t, h, a, actions, jerome().action(`"kind":"approve","agentId":%q,"project":"household"`, id))
 		return c, id
 	}
 	c, id := enroll("nova")
 	other, _ := enroll("other")
-	peer := approvedClient(t, h, "sam", "muse")
-	thread := startContact(t, h, "sam", peer, "@alex/nova", noteKey)
+	peer := approvedClient(t, h, "sean", "muse")
+	thread := startContact(t, h, "sean", peer, "@jerome/nova", noteKey)
 	target := func(id string) string { return fmt.Sprintf(`{"threadId":%q,"id":%q}`, thread, id) }
 	ack := func(key, id string, want int) {
 		t.Helper()
@@ -625,9 +625,9 @@ func TestClientAck(t *testing.T) {
 	}
 	const mark = `"kind":"markRead","threadId":%q,"messageId":%q`
 	ack(c.read, held, 403)
-	checkResponse(t, h, a.request(actions, alex().action(mark, thread, held)), 403)
-	checkThreadCounts(t, alex().Clients[0].Thread, 0, 0)
-	accepted := viewAccount(t, h, a, actions, alex().action(`"kind":"accept","threadId":%q`, thread))
+	checkResponse(t, h, a.request(actions, jerome().action(mark, thread, held)), 403)
+	checkThreadCounts(t, jerome().Clients[0].Thread, 0, 0)
+	accepted := viewAccount(t, h, a, actions, jerome().action(`"kind":"accept","threadId":%q`, thread))
 	first := accepted.Clients[0].Thread.Messages[0].ID
 	if first != held {
 		t.Fatal("released note changed identity")
@@ -640,7 +640,7 @@ func TestClientAck(t *testing.T) {
 	if err != nil {
 		t.Fatal("client reply failed")
 	}
-	before, remote := alex(), sam()
+	before, remote := jerome(), sean()
 	checkThreadCounts(t, before.Clients[0].Thread, 2, 2)
 	checkThreadCounts(t, remote.Clients[0].Thread, 1, 1)
 	ack("", second, 401)
@@ -654,14 +654,14 @@ func TestClientAck(t *testing.T) {
 	r = clientRequest("ack", c.read, target(second))
 	r.Header.Del("X-Agent-Client")
 	checkResponse(t, h, r, 403)
-	if !reflect.DeepEqual(before, alex()) {
+	if !reflect.DeepEqual(before, jerome()) {
 		t.Fatal("refused requests changed unread state")
 	}
 	for range 2 {
 		ack(c.read, second, 200)
 	}
 	checkResponse(t, h, clientRequest("read", c.read, target(second)), 200)
-	now := alex()
+	now := jerome()
 	checkThreadCounts(t, now.Clients[0].Thread, 2, 1)
 	if now.Version != before.Version {
 		t.Fatal("ack changed the owner version")
@@ -670,10 +670,10 @@ func TestClientAck(t *testing.T) {
 	checkResponse(t, h, browser{}.request(actions, body), 401)
 	checkResponse(t, h, b.request(actions, body), 403)
 	checkResponse(t, h, a.request(actions, accepted.action(mark, thread, first)), 409)
-	checkResponse(t, h, a.request(actions, before.action(mark+`,"peer":"@sam/muse"`, thread, second)), 400)
+	checkResponse(t, h, a.request(actions, before.action(mark+`,"peer":"@sean/muse"`, thread, second)), 400)
 	marked := viewAccount(t, h, a, actions, body)
 	checkThreadCounts(t, marked.Clients[0].Thread, 0, 1)
-	if !reflect.DeepEqual(remote, sam()) {
+	if !reflect.DeepEqual(remote, sean()) {
 		t.Fatal("local mark or ack visible to peer")
 	}
 	w := checkResponse(t, h, clientRequest("inbox", c.read, "{}"), 200)
@@ -683,16 +683,16 @@ func TestClientAck(t *testing.T) {
 	}
 	rotate := func() string {
 		t.Helper()
-		return viewAccount(t, h, a, actions, alex().action(`"kind":"rotate","agentId":%q,"scope":"read"`, id)).Handoff.Secret
+		return viewAccount(t, h, a, actions, jerome().action(`"kind":"rotate","agentId":%q,"scope":"read"`, id)).Handoff.Secret
 	}
 	key := rotate()
 	ack(c.read, second, 403)
 	ack(key, second, 200)
-	viewAccount(t, h, a, actions, alex().action(`"kind":"revoke","agentId":%q,"scope":"read"`, id))
+	viewAccount(t, h, a, actions, jerome().action(`"kind":"revoke","agentId":%q,"scope":"read"`, id))
 	ack(key, second, 403)
 	key = rotate()
 	ack(key, second, 200)
-	closed := viewAccount(t, h, a, actions, alex().action(`"kind":"disconnect","threadId":%q`, thread))
+	closed := viewAccount(t, h, a, actions, jerome().action(`"kind":"disconnect","threadId":%q`, thread))
 	ack(key, second, 403)
 	checkResponse(t, h, a.request(actions, closed.action(mark, thread, second)), 403)
 }

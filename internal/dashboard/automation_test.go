@@ -7,10 +7,10 @@ import (
 
 func TestAutomationOwnerBoundary(t *testing.T) {
 	h, codes := accountHandler(t)
-	a := ownerSession(t, h, "alex", codes["alex"])
-	b := ownerSession(t, h, "sam", codes["sam"])
-	approvedProjectClient(t, h, "alex", "writer", "kite")
-	before := viewAccount(t, h, a, alexPath, "")
+	a := ownerSession(t, h, "jerome", codes["jerome"])
+	b := ownerSession(t, h, "sean", codes["sean"])
+	approvedProjectClient(t, h, "jerome", "writer", "kite")
+	before := viewAccount(t, h, a, jeromePath, "")
 	const limits = `"kind":"setAutomationLimits","limits":{"messages":100,"turns":6,"burst":3,"executions":5}`
 	const stop = `"kind":"stopAutomation","scope":"project","target":"kite"`
 	for _, bad := range []string{
@@ -18,7 +18,7 @@ func TestAutomationOwnerBoundary(t *testing.T) {
 		strings.Replace(limits, `"burst":3`, `"burst":0`, 1), strings.Replace(limits, `"turns":6`, `"turns":null`, 1),
 		strings.Replace(limits, `"messages":100`, `"messages":10001`, 1), strings.Replace(limits, `"executions":5`, `"executions":-1`, 1),
 		`"kind":"setAutomationLimits","limits":{}`, stop + `,"limits":null`, stop + `,"agentId":"extra"`,
-		`"kind":"stopAutomation","scope":"project"`, `"kind":"resumeAutomation","scope":"owner","target":"alex"`,
+		`"kind":"stopAutomation","scope":"project"`, `"kind":"resumeAutomation","scope":"owner","target":"jerome"`,
 	} {
 		checkResponse(t, h, a.request(actions, before.action("%s", bad)), 400)
 	}
@@ -29,8 +29,8 @@ func TestAutomationOwnerBoundary(t *testing.T) {
 		demo := startDemo(t)
 		exchange(t, request(t, demo, "POST", actions, body), 400)
 	}
-	other := viewAccount(t, h, b, samPath, "")
-	checkResponse(t, h, b.request(samPath+"/actions", other.action(stop)), 403)
+	other := viewAccount(t, h, b, seanPath, "")
+	checkResponse(t, h, b.request(seanPath+"/actions", other.action(stop)), 403)
 	saved := viewAccount(t, h, a, actions, before.action(limits))
 	checkResponse(t, h, a.request(actions, before.action(stop)), 409)
 	stopped := viewAccount(t, h, a, actions, saved.action(stop))

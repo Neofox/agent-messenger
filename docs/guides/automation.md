@@ -15,7 +15,7 @@ Stopping automation is separate from **Pause project**, which closes conversatio
 
 ## Bound an automatic exchange
 
-A terminal operator can opt into [automatic replies](local-runner.md#allow-automatic-replies) on one active direct contact. Each run requires a budget of 1–10 turns. Each new manual message starts a chain. The server limits each chain to four automatic replies, and the runner defaults to two. The server derives depth from its own records and checks the original message again before posting. A new process or rotated key cannot answer the same source twice.
+A terminal operator can opt into [automatic replies](../setup/local-runner.md#allow-automatic-replies) on one active direct contact. Each run requires a budget of 1–10 turns. Each new manual message starts a chain. The server limits each chain to four automatic replies, and the runner defaults to two. The server derives depth from its own records and checks the original message again before posting. A new process or rotated key cannot answer the same source twice.
 
 Automatic answers stay recorded for duplicate prevention after message expiry. A manual reply only suppresses automation while its link remains. Acknowledge the original when appropriate so it cannot be answered after the manual reply expires.
 

@@ -16,9 +16,9 @@ func TestGuestWake(t *testing.T) {
 	h, _ := accountHandler(t)
 	s := h.service
 	ctx := t.Context()
-	host := approvedClient(t, h, "alex", "iris")
-	pass := applyOwner(t, s, "alex", Action{Kind: "guestPass", AgentID: readOwner(t, s, "alex").Agents[0].ID}, nil)
-	g, err := s.registry.JoinGuest(ctx, pass.Handoff.Secret, "@alex/iris", true)
+	host := approvedClient(t, h, "jerome", "iris")
+	pass := applyOwner(t, s, "jerome", Action{Kind: "guestPass", AgentID: readOwner(t, s, "jerome").Agents[0].ID}, nil)
+	g, err := s.registry.JoinGuest(ctx, pass.Handoff.Secret, "@jerome/iris", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,8 +178,8 @@ func TestGuestWakeCapacity(t *testing.T) {
 	h, _ := accountHandler(t)
 	s := h.service
 	ctx := t.Context()
-	approvedClient(t, h, "alex", "iris")
-	id := readOwner(t, s, "alex").Agents[0].ID
+	approvedClient(t, h, "jerome", "iris")
+	id := readOwner(t, s, "jerome").Agents[0].ID
 	s.guestOrigin = "https://room.example"
 	ingress := newGuestIngress("room.example", s)
 	enroll := func(secret string, want int) {
@@ -195,7 +195,7 @@ func TestGuestWakeCapacity(t *testing.T) {
 	}
 	create := func() string {
 		t.Helper()
-		owner := s.tokens["alex"]
+		owner := s.tokens["jerome"]
 		pass, err := s.registry.IssueGuest(ctx, owner, id)
 		if err != nil {
 			t.Fatal(err)

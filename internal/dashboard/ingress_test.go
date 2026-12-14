@@ -37,7 +37,7 @@ func ingressPort(t *testing.T) int {
 func openIngress(t *testing.T, dir string) (*Server, string) {
 	t.Helper()
 	port := ingressPort(t)
-	s, _, err := StartPersistentWithGuestProxy(demoAssets(), dir, 0, guestOrigin, port, "alex", "sam")
+	s, _, err := StartPersistentWithGuestProxy(demoAssets(), dir, 0, guestOrigin, port, "jerome", "sean")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func openIngress(t *testing.T, dir string) (*Server, string) {
 
 func rejectIngress(t *testing.T, dir string, port int, origin string, upstream int) {
 	t.Helper()
-	s, codes, err := StartPersistentWithGuestProxy(demoAssets(), dir, port, origin, upstream, "alex", "sam")
+	s, codes, err := StartPersistentWithGuestProxy(demoAssets(), dir, port, origin, upstream, "jerome", "sean")
 	if s != nil {
 		s.Close()
 	}
@@ -101,7 +101,7 @@ func TestIngressPinsOrigin(t *testing.T) {
 	rejectIngress(t, dir, 0, "https://other.example:8443", ingressPort(t))
 	rejectIngress(t, dir, 0, "https://guest.example", ingressPort(t))
 	s, _ = openIngress(t, dir)
-	for _, handle := range []string{"alex", "sam"} {
+	for _, handle := range []string{"jerome", "sean"} {
 		data, err := json.Marshal(readOwner(t, s.http.Handler.(handler).service, handle))
 		if err != nil || !bytes.Contains(data, []byte(`"guestOrigin":"https://guest.example:8443"`)) {
 			t.Fatal("missing profile origin in owner snapshot")
@@ -109,7 +109,7 @@ func TestIngressPinsOrigin(t *testing.T) {
 	}
 	local := filepath.Join(t.TempDir(), "profile")
 	s, _ = openPersistent(t, local)
-	data, err := json.Marshal(readOwner(t, s.http.Handler.(handler).service, "alex"))
+	data, err := json.Marshal(readOwner(t, s.http.Handler.(handler).service, "jerome"))
 	if err != nil || bytes.Contains(data, []byte("guestOrigin")) {
 		t.Fatal("local profile advertised a guest endpoint")
 	}
@@ -122,7 +122,7 @@ func TestIngressPinsOrigin(t *testing.T) {
 
 func ingressRequest(t *testing.T, addr, path string) *http.Request {
 	t.Helper()
-	r, err := http.NewRequestWithContext(t.Context(), "POST", "http://"+addr+path, strings.NewReader(`{"host":"@alex/pico","consent":true}`))
+	r, err := http.NewRequestWithContext(t.Context(), "POST", "http://"+addr+path, strings.NewReader(`{"host":"@jerome/pico","consent":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,9 +136,9 @@ func ingressRequest(t *testing.T, addr, path string) *http.Request {
 func TestIngressBoundary(t *testing.T) {
 	s, addr := openIngress(t, filepath.Join(t.TempDir(), "profile"))
 	h := s.http.Handler.(handler)
-	approvedClient(t, h, "alex", "pico")
-	id := readOwner(t, h.service, "alex").Agents[0].ID
-	pass := applyOwner(t, h.service, "alex", Action{Kind: "guestPass", AgentID: id}, nil)
+	approvedClient(t, h, "jerome", "pico")
+	id := readOwner(t, h.service, "jerome").Agents[0].ID
+	pass := applyOwner(t, h.service, "jerome", Action{Kind: "guestPass", AgentID: id}, nil)
 	const path = "/api/guest/join"
 	join := func(addr string) *http.Request {
 		r := ingressRequest(t, addr, path)
@@ -161,7 +161,7 @@ func TestIngressBoundary(t *testing.T) {
 		r.Header.Set("Forwarded", "proto=https")
 		exchange(t, r, 403)
 	}
-	for _, route := range []string{"/", "/assets/app.js", "/approvals", sessionPath, "/api/auth/begin", alexPath, "/api/client/identity", "/api/guest", path + "?x=y", "/api/guest/%6aoin"} {
+	for _, route := range []string{"/", "/assets/app.js", "/approvals", sessionPath, "/api/auth/begin", jeromePath, "/api/client/identity", "/api/guest", path + "?x=y", "/api/guest/%6aoin"} {
 		r := ingressRequest(t, addr, route)
 		if !strings.HasPrefix(route, "/api/guest/") {
 			r.Method = "GET"

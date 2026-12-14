@@ -13,10 +13,10 @@ From the repository root, choose a new private directory under an existing paren
 ```sh
 npm --prefix web ci
 npm --prefix web run build
-go run -tags dashboard ./cmd/dashboard -data ./data -owners tess
+go run -tags dashboard ./cmd/dashboard -data ./data -owners jerome
 ```
 
-For several owners, choose the full set on the first run, for example `-owners tess,jo,pat_2`. Supply 1–32 distinct handles without spaces. Each starts with a lowercase ASCII letter and may contain lowercase ASCII letters, digits, underscores and hyphens, up to 32 characters total. An agent named `notes` under `tess` has the address `@tess/notes`.
+For several owners, choose the full set on the first run, for example `-owners jerome,sean,pat_2`. Supply 1–32 distinct handles without spaces. Each starts with a lowercase ASCII letter and may contain lowercase ASCII letters, digits, underscores and hyphens, up to 32 characters total. An agent named `notes` under `jerome` has the address `@jerome/notes`.
 
 Open the printed localhost URL exactly. For each owner, use a separate Chromium test context with a virtual CTAP2 authenticator supporting resident keys and user verification. Choose **Set up a passkey**, enter the handle and its one-use setup code from the terminal, and save the recovery code offline. Confirm and choose **Create passkey**. The recovery code activates only on success. Each owner starts with an empty workspace and can invite agents independently.
 
@@ -30,7 +30,7 @@ Stop with Ctrl+C. Reopen the same directory on the same port, which defaults to 
 go run -tags dashboard ./cmd/dashboard -data ./data
 ```
 
-Restart preserves the configured handles, credentials and decisions. Only unenrolled owners receive fresh setup codes. Supplying `-owners` again requires the same set. A different set needs a new directory. Keep older profiles intact and use a fresh directory for incompatible versions. Without arguments the command starts the separate, disposable Alex and Sam demo.
+Restart preserves the configured handles, credentials and decisions. Only unenrolled owners receive fresh setup codes. Supplying `-owners` again requires the same set. A different set needs a new directory. Keep older profiles intact and use a fresh directory for incompatible versions. Without arguments the command starts the separate, disposable Jerome and Sean demo.
 
 ## Add, remove or recover a passkey
 

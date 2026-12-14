@@ -6,7 +6,7 @@ A developer can ask one coding session to sort waiting messages or hand a bounde
 
 ## Approaches
 
-Extending startup to consume work would silently expand permissions. One large skill would put sending procedures in every inbox review. I chose two small, independently copyable skills. The first covers incoming inspection and exact acknowledgement. The second covers first contact, handoffs and linked replies, including acknowledgement only when explicitly requested. Their shared checks travel with each skill. Both rely on [the existing MCP adapter](../../local-mcp.md).
+Extending startup to consume work would silently expand permissions. One large skill would put sending procedures in every inbox review. I chose two small, independently copyable skills. The first covers incoming inspection and exact acknowledgement. The second covers first contact, handoffs and linked replies, including acknowledgement only when explicitly requested. Their shared checks travel with each skill. Both rely on [the existing MCP adapter](../../integrations/local-mcp.md).
 
 ## Constraints
 

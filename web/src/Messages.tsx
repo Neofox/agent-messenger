@@ -66,7 +66,7 @@ export function Messages(props: Props) {
   const current = createMemo<ClientConversation | undefined>(previous => {
     if (props.snapshot.thread) return {
       local: muse(props.snapshot).address,
-      peer: props.snapshot.owner === "alex" ? "@sam/muse" : "@alex/muse",
+      peer: props.snapshot.owner === "jerome" ? "@sean/muse" : "@jerome/muse",
       thread: props.snapshot.thread,
     };
     const available = links();

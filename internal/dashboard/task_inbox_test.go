@@ -10,11 +10,11 @@ import (
 
 func TestTaskInboxBoundary(t *testing.T) {
 	h, _ := accountHandler(t)
-	c := approvedProjectClient(t, h, "alex", "reader", "kite")
+	c := approvedProjectClient(t, h, "jerome", "reader", "kite")
 	for _, key := range []string{"", "invalid"} {
 		checkResponse(t, h, clientRequest("task-inbox", key, "{}"), 401)
 	}
-	for _, key := range []string{c.send, c.listen, h.service.tokens["alex"], clientFixture().read} {
+	for _, key := range []string{c.send, c.listen, h.service.tokens["jerome"], clientFixture().read} {
 		checkResponse(t, h, clientRequest("task-inbox", key, "{}"), 403)
 	}
 	r := clientRequest("task-inbox", c.read, "{}")
@@ -39,14 +39,14 @@ func TestTaskInboxBoundary(t *testing.T) {
 func TestTaskInboxPages(t *testing.T) {
 	h, _ := accountHandler(t)
 	ctx, s := t.Context(), h.service
-	writer := approvedProjectClient(t, h, "alex", "writer", "kite")
-	reader := approvedProjectClient(t, h, "alex", "reader", "kite")
-	other := approvedProjectClient(t, h, "alex", "other", "kite")
-	peers := []string{"@alex/reader", "@alex/other"}
+	writer := approvedProjectClient(t, h, "jerome", "writer", "kite")
+	reader := approvedProjectClient(t, h, "jerome", "reader", "kite")
+	other := approvedProjectClient(t, h, "jerome", "other", "kite")
+	peers := []string{"@jerome/reader", "@jerome/other"}
 	var threads []string
 	for i, peer := range peers {
-		thread := startContact(t, h, "alex", writer, peer, fmt.Sprintf("open%d", i))
-		if err := s.registry.SetDelegation(ctx, s.tokens["alex"], thread, true); err != nil {
+		thread := startContact(t, h, "jerome", writer, peer, fmt.Sprintf("open%d", i))
+		if err := s.registry.SetDelegation(ctx, s.tokens["jerome"], thread, true); err != nil {
 			t.Fatal(err)
 		}
 		threads = append(threads, thread)
@@ -62,7 +62,7 @@ func TestTaskInboxPages(t *testing.T) {
 			t.Fatal(err)
 		}
 		want = append(want, contractObject{
-			"threadId": thread, "id": id, "from": "@alex/writer", "nextActor": peers[i%2],
+			"threadId": thread, "id": id, "from": "@jerome/writer", "nextActor": peers[i%2],
 			"nextAction": "decide", "state": "requested", "deadline": deadline, "latest": id,
 		})
 	}
@@ -92,7 +92,7 @@ func TestTaskInboxPages(t *testing.T) {
 	if !reflect.DeepEqual(last, contractObject{"items": want[25:], "remaining": float64(0)}) {
 		t.Fatal("lost later work after completing the cursor task")
 	}
-	if err := s.registry.SetDelegation(ctx, s.tokens["alex"], threads[0], false); err != nil {
+	if err := s.registry.SetDelegation(ctx, s.tokens["jerome"], threads[0], false); err != nil {
 		t.Fatal(err)
 	}
 	checkResponse(t, h, clientRequest("task-inbox", writer.read, after), 403)

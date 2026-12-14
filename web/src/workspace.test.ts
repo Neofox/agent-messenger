@@ -6,7 +6,7 @@ import {
 } from "./workspace";
 import { comparisonCode, parseSession, request as requestOwner, type Agent, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
-function agent(name: string, status: Agent["status"], owner = "alex"): Agent {
+function agent(name: string, status: Agent["status"], owner = "jerome"): Agent {
   const active = status === "active";
   return {
     id: owner + "-" + name, name, address: "@" + owner + "/" + name, status,
@@ -18,27 +18,27 @@ const muse = agent("muse", "active");
 const scout = agent("scout", "disabled");
 const deepseek = agent("deepseek", "pending");
 const idle: Thread = { id: "", state: "idle", note: "", messages: [], ownerUnread: 0, agentUnread: 0 };
-const alex: Snapshot = {
+const jerome: Snapshot = {
   thread: idle,
-  owner: "alex", version: 3, agents: [scout, muse, deepseek],
+  owner: "jerome", version: 3, agents: [scout, muse, deepseek],
   events: [
     { sequence: 1, at: "2026-12-13T00:00:00Z", agentId: "", name: "muse", kind: "invited", scope: "" },
     { sequence: 2, at: "2026-12-13T00:01:00Z", agentId: muse.id, name: "muse", kind: "claimed", scope: "" },
     { sequence: 3, at: "2026-12-13T00:02:00Z", agentId: scout.id, name: "scout", kind: "disabled", scope: "" },
   ],
 };
-const sam: Snapshot = { thread: idle, owner: "sam", version: 1, agents: [agent("muse", "active", "sam")], events: [] };
+const sean: Snapshot = { thread: idle, owner: "sean", version: 1, agents: [agent("muse", "active", "sean")], events: [] };
 
 it("accepts only a known simulated owner from the URL", () => {
-  expect(initialOwner("?owner=sam")).toBe("sam");
-  expect(initialOwner("?owner=../sam")).toBe("alex");
-  expect(initialOwner("")).toBe("alex");
+  expect(initialOwner("?owner=sean")).toBe("sean");
+  expect(initialOwner("?owner=../sean")).toBe("jerome");
+  expect(initialOwner("")).toBe("jerome");
 });
 
 it("filters by name or address and keeps approvals first", () => {
-  expect(roster(alex.agents, " @ALEx/ ")).toEqual([deepseek, muse, scout]);
-  expect(roster(alex.agents, "SeeK")).toEqual([deepseek]);
-  expect(roster(alex.agents, "none")).toEqual([]);
+  expect(roster(jerome.agents, " @jerome/ ")).toEqual([deepseek, muse, scout]);
+  expect(roster(jerome.agents, "SeeK")).toEqual([deepseek]);
+  expect(roster(jerome.agents, "none")).toEqual([]);
 });
 
 it("finds terminals by exact project without matching similarly named projects", () => {
@@ -50,16 +50,16 @@ it("finds terminals by exact project without matching similarly named projects",
 });
 
 it("limits # searches to exact projects even when owner and agent names collide", () => {
-  const reviewer = { ...agent("reviewer", "active"), project: "alex" };
-  const author = { ...agent("author", "active"), project: "alex" };
+  const reviewer = { ...agent("reviewer", "active"), project: "jerome" };
+  const author = { ...agent("author", "active"), project: "jerome" };
   const helper = { ...agent("helper", "active"), project: "author" };
-  const other = { ...agent("other", "active"), project: "alex-team" };
+  const other = { ...agent("other", "active"), project: "jerome-team" };
   const agents = [reviewer, author, helper, other];
-  expect(roster(agents, " #Alex ")).toEqual([reviewer, author]);
+  expect(roster(agents, " #Jerome ")).toEqual([reviewer, author]);
   expect(roster(agents, "#author")).toEqual([helper]);
-  expect(roster(agents, "alex")).toEqual(agents);
+  expect(roster(agents, "jerome")).toEqual(agents);
   expect(roster(agents, "author")).toEqual([author, helper]);
-  expect(roster(agents, "@alex/author")).toEqual([author]);
+  expect(roster(agents, "@jerome/author")).toEqual([author]);
 });
 
 it("does not treat pending terminals as members of an empty project", () => {
@@ -67,18 +67,18 @@ it("does not treat pending terminals as members of an empty project", () => {
 });
 
 it("includes pre-claim invitations in per-agent history, newest first", () => {
-  expect(activity(alex.events, muse)).toEqual([alex.events[1], alex.events[0]]);
-  expect(activity(alex.events)).toEqual([alex.events[2], alex.events[1], alex.events[0]]);
+  expect(activity(jerome.events, muse)).toEqual([jerome.events[1], jerome.events[0]]);
+  expect(activity(jerome.events)).toEqual([jerome.events[2], jerome.events[1], jerome.events[0]]);
 });
 
 it("rejects noncanonical or reserved names in this owner only", () => {
   for (const name of ["", "Muse", "1abc", "a b", "a".repeat(33), "scout", "muse", "deepseek"]) {
-    expect(inviteError(name, alex.agents)).toBeTruthy();
+    expect(inviteError(name, jerome.agents)).toBeTruthy();
   }
   for (const name of ["b", "a_1-x", "a".repeat(32), "constructor"]) {
-    expect(inviteError(name, alex.agents)).toBe("");
+    expect(inviteError(name, jerome.agents)).toBe("");
   }
-  expect(inviteError("scout", sam.agents)).toBe("");
+  expect(inviteError("scout", sean.agents)).toBe("");
 });
 
 it("requires a new private name and never turns private text into shared access", () => {
@@ -93,10 +93,10 @@ it("requires a new private name and never turns private text into shared access"
 
 it("uses the registered project for every local name, including muse", () => {
   const agents = [{ ...muse, project: "kite_2-x" }, { ...agent("nova", "active"), project: "household" }];
-  expect(contactProject(agents, "@alex/muse")).toBe("kite_2-x");
-  expect(contactProject(agents, "@alex/nova")).toBe("household");
-  expect(contactProject(agents, "@alex/unknown")).toBeUndefined();
-  expect(contactProject([muse], "@alex/muse")).toBeUndefined();
+  expect(contactProject(agents, "@jerome/muse")).toBe("kite_2-x");
+  expect(contactProject(agents, "@jerome/nova")).toBe("household");
+  expect(contactProject(agents, "@jerome/unknown")).toBeUndefined();
+  expect(contactProject([muse], "@jerome/muse")).toBeUndefined();
 });
 
 it.each(["muse", "codex", "gemini", "deepseek", "scout"])("allows %s on an empty account", name => {
@@ -105,7 +105,7 @@ it.each(["muse", "codex", "gemini", "deepseek", "scout"])("allows %s on an empty
 
 // Control the order of HTTP replies to exercise races and response loss.
 function transport() {
-  const requests = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(alex));
+  const requests = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(jerome));
   vi.stubGlobal("fetch", requests);
   return requests;
 }
@@ -114,26 +114,26 @@ afterEach(() => vi.unstubAllGlobals());
 
 it("clears the view immediately and discards a late response after switching owners", async () => {
   const requests = transport();
-  const app = createWorkspace("alex");
+  const app = createWorkspace("jerome");
   await app.refresh();
   const slow = Promise.withResolvers<Response>();
-  requests.mockReturnValueOnce(slow.promise).mockResolvedValueOnce(Response.json(sam));
+  requests.mockReturnValueOnce(slow.promise).mockResolvedValueOnce(Response.json(sean));
   const earlier = app.refresh();
-  const switching = app.switchOwner("sam");
+  const switching = app.switchOwner("sean");
   expect(app.snapshot()).toBeUndefined();
   await switching;
-  slow.resolve(Response.json(alex));
+  slow.resolve(Response.json(jerome));
   await earlier;
-  expect(app.snapshot()).toEqual(sam);
-  expect(requests.mock.calls[2][0]).toBe("/api/owners/sam");
+  expect(app.snapshot()).toEqual(sean);
+  expect(requests.mock.calls[2][0]).toBe("/api/owners/sean");
 });
 
 const revoke = { kind: "revoke", scope: "send", agentId: muse.id } as const;
-const changed = { ...alex, version: 4, agents: [{ ...muse, send: false }] };
+const changed = { ...jerome, version: 4, agents: [{ ...muse, send: false }] };
 
 it("sends one versioned decision and waits for the authoritative result", async () => {
   const requests = transport();
-  const app = createWorkspace("alex");
+  const app = createWorkspace("jerome");
   await app.refresh();
   const before = app.snapshot()!;
   const delayed = Promise.withResolvers<Response>();
@@ -141,39 +141,39 @@ it("sends one versioned decision and waits for the authoritative result", async 
   const saving = app.submit(before, revoke);
   await app.submit(before, revoke);
   expect(app.busy()).toBe(true);
-  expect(app.snapshot()).toEqual(alex);
+  expect(app.snapshot()).toEqual(jerome);
   delayed.resolve(Response.json(changed));
   await saving;
   expect(app.snapshot()).toEqual(changed);
   await app.submit(before, revoke);
   expect(requests).toHaveBeenCalledTimes(2);
   const [url, init] = requests.mock.calls[1];
-  expect(url).toBe("/api/owners/alex/actions");
+  expect(url).toBe("/api/owners/jerome/actions");
   expect(init?.method).toBe("POST");
-  expect(JSON.parse(String(init?.body))).toEqual({ version: 3, kind: "revoke", scope: "send", agentId: "alex-muse" });
+  expect(JSON.parse(String(init?.body))).toEqual({ version: 3, kind: "revoke", scope: "send", agentId: "jerome-muse" });
 });
 
 it("ignores an old write and an obsolete confirmation even after switching back", async () => {
   const requests = transport();
-  const app = createWorkspace("alex");
+  const app = createWorkspace("jerome");
   await app.refresh();
   const before = app.snapshot()!;
   const delayed = Promise.withResolvers<Response>();
-  requests.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(Response.json(sam))
-    .mockResolvedValueOnce(Response.json(alex));
+  requests.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(Response.json(sean))
+    .mockResolvedValueOnce(Response.json(jerome));
   const writing = app.submit(before, revoke);
-  await app.switchOwner("sam");
-  await app.switchOwner("alex");
+  await app.switchOwner("sean");
+  await app.switchOwner("jerome");
   delayed.resolve(Response.json(changed));
   await writing;
   await app.submit(before, revoke);
-  expect(app.snapshot()).toEqual(alex);
+  expect(app.snapshot()).toEqual(jerome);
   expect(requests).toHaveBeenCalledTimes(4);
 });
 
 it("reloads a conflict and requires a new decision", async () => {
   const requests = transport();
-  const app = createWorkspace("alex");
+  const app = createWorkspace("jerome");
   await app.refresh();
   const before = app.snapshot()!;
   requests.mockResolvedValueOnce(new Response(null, { status: 409 })).mockResolvedValueOnce(Response.json(changed));
@@ -182,12 +182,12 @@ it("reloads a conflict and requires a new decision", async () => {
   expect(app.snapshot()).toEqual(changed);
   await app.submit(before, revoke);
   expect(requests).toHaveBeenCalledTimes(3);
-  expect(requests.mock.calls[2][0]).toBe("/api/owners/alex");
+  expect(requests.mock.calls[2][0]).toBe("/api/owners/jerome");
 });
 
 it("blocks edits after an uncertain commit until a successful read", async () => {
   const requests = transport();
-  const app = createWorkspace("alex");
+  const app = createWorkspace("jerome");
   await app.refresh();
   const before = app.snapshot()!;
   requests.mockRejectedValueOnce(new Error("lost write response")).mockRejectedValueOnce(new Error("offline"));
@@ -226,11 +226,11 @@ it("shows each status for a fresh interval, including repeated messages, and cle
 
 it("preserves a decision across an unchanged read but invalidates it for fresh IDs at the same version", async () => {
   const requests = transport();
-  const app = createWorkspace("alex");
+  const app = createWorkspace("jerome");
   await app.refresh();
   const before = app.snapshot()!;
-  const restarted = { ...alex, agents: alex.agents.map(agent => ({ ...agent, id: "new-" + agent.id })) };
-  requests.mockResolvedValueOnce(Response.json(alex)).mockResolvedValueOnce(Response.json(restarted));
+  const restarted = { ...jerome, agents: jerome.agents.map(agent => ({ ...agent, id: "new-" + agent.id })) };
+  requests.mockResolvedValueOnce(Response.json(jerome)).mockResolvedValueOnce(Response.json(restarted));
   await app.refresh();
   expect(app.snapshot()).toBe(before);
   await app.refresh();
@@ -251,10 +251,10 @@ it("counts UTF-8 bytes including whitespace and rejects overlong or malformed te
 
 it("observes a disabled peer even when the local owner's event count is unchanged", async () => {
   const requests = transport();
-  const app = createWorkspace("alex");
+  const app = createWorkspace("jerome");
   await app.refresh();
   const before = app.snapshot()!;
-  requests.mockResolvedValueOnce(Response.json({ ...alex, thread: { ...idle, state: "unavailable" } }));
+  requests.mockResolvedValueOnce(Response.json({ ...jerome, thread: { ...idle, state: "unavailable" } }));
   await app.refresh();
   expect(app.snapshot()?.thread?.state).toBe("unavailable");
   await app.submit(before, { kind: "request", agentId: muse.id, body: "Hello", key: crypto.randomUUID() });
@@ -263,12 +263,12 @@ it("observes a disabled peer even when the local owner's event count is unchange
 
 const request = { kind: "request", agentId: muse.id, body: "  안녕\n<봄> 🌱", key: crypto.randomUUID() } as const;
 const outgoing = {
-  ...alex, version: 4, thread: { ...idle, state: "outgoing", id: "first", note: request.body },
+  ...jerome, version: 4, thread: { ...idle, state: "outgoing", id: "first", note: request.body },
 };
 
 it("reconciles a lost request with one read and never echoes the note in feedback", async () => {
   const requests = transport();
-  const app = createWorkspace("alex");
+  const app = createWorkspace("jerome");
   await app.refresh();
   requests.mockRejectedValueOnce(new Error(request.body)).mockResolvedValueOnce(Response.json(outgoing));
   await app.submit(app.snapshot()!, request);
@@ -276,42 +276,42 @@ it("reconciles a lost request with one read and never echoes the note in feedbac
   expect(app.error()).toMatch(/check Messages before trying again/i);
   expect(app.error()).not.toContain(request.body);
   expect(requests.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"])).toEqual([
-    ["/api/owners/alex", "GET"], ["/api/owners/alex/actions", "POST"], ["/api/owners/alex", "GET"],
+    ["/api/owners/jerome", "GET"], ["/api/owners/jerome/actions", "POST"], ["/api/owners/jerome", "GET"],
   ]);
   expect(JSON.parse(String(requests.mock.calls[1][1]?.body))).toEqual({ ...request, version: 3 });
 });
 
 it("discards a late note when the owner has switched during reconciliation", async () => {
   const requests = transport();
-  const app = createWorkspace("alex");
+  const app = createWorkspace("jerome");
   await app.refresh();
   const started = Promise.withResolvers<void>();
   const delayed = Promise.withResolvers<Response>();
   requests.mockRejectedValueOnce(new Error("offline")).mockImplementationOnce(() => {
     started.resolve();
     return delayed.promise;
-  }).mockResolvedValueOnce(Response.json(sam));
+  }).mockResolvedValueOnce(Response.json(sean));
   const saving = app.submit(app.snapshot()!, request);
   await started.promise;
-  await app.switchOwner("sam");
+  await app.switchOwner("sean");
   delayed.resolve(Response.json(outgoing));
   await saving;
-  expect(app.snapshot()).toEqual(sam);
+  expect(app.snapshot()).toEqual(sean);
   expect(app.error()).toBe("");
 });
 
 it("blocks decisions on snapshots with a missing thread", async () => {
   const requests = transport();
-  const app = createWorkspace("alex");
+  const app = createWorkspace("jerome");
   await app.refresh();
-  requests.mockResolvedValueOnce(Response.json({ ...alex, thread: undefined }));
+  requests.mockResolvedValueOnce(Response.json({ ...jerome, thread: undefined }));
   await app.refresh();
   expect(app.snapshot()).toBeUndefined();
   expect(app.error()).toBeTruthy();
 });
 
 it("omits an empty reply target on the wire and binds replies to the chosen message", () => {
-  const before: Snapshot = { ...alex, thread: { ...idle, state: "active", id: "current" } };
+  const before: Snapshot = { ...jerome, thread: { ...idle, state: "active", id: "current" } };
   const body = "  Coffee?\n";
   const plain = compose(before, body, "");
   const reply = compose(before, body, "original");
@@ -321,13 +321,13 @@ it("omits an empty reply target on the wire and binds replies to the chosen mess
   expect(plain!.key).not.toBe(reply!.key);
 });
 
-const signedIn = { mode: "accounts", owner: "alex", sessionId: "first" } as const;
+const signedIn = { mode: "accounts", owner: "jerome", sessionId: "first" } as const;
 const signedOut = { mode: "accounts", owner: "", sessionId: "" };
 
 it("never assumes demo on failed discovery, malformed accounts or a changed server mode", async () => {
   const requests = vi.fn<typeof fetch>()
     .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValueOnce(Response.json({ mode: "accounts", owner: "alex" }))
+    .mockResolvedValueOnce(Response.json({ mode: "accounts", owner: "jerome" }))
     .mockResolvedValueOnce(Response.json(signedOut))
     .mockResolvedValueOnce(Response.json({ mode: "demo" }));
   vi.stubGlobal("fetch", requests);
@@ -388,7 +388,7 @@ it("clears on logout before the server responds and ignores a late session check
 });
 
 const emptyAccount: Snapshot = {
-  owner: "alex", version: 1, agents: [], clients: [], groups: [], retention: { messages: "30d", files: "7d" },
+  owner: "jerome", version: 1, agents: [], clients: [], groups: [], retention: { messages: "30d", files: "7d" },
   automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
   events: [{ sequence: 1, at: "2026-12-13T00:00:00Z", agentId: "", name: "", kind: "owner_created", scope: "" }],
 };
@@ -411,7 +411,7 @@ function ownerTransport(initial: unknown = account) {
 it("binds account sessions and household links to canonical custom handles", async () => {
   const owner = "rhea-2";
   expect(parseSession({ ...signedIn, owner }).mode).toBe("accounts");
-  for (const invalid of ["a.b", "../alex", "A", "a/agent", "x".repeat(33), "x\n"]) {
+  for (const invalid of ["a.b", "../jerome", "A", "a/agent", "x".repeat(33), "x\n"]) {
     expect(() => parseSession({ ...signedIn, owner: invalid })).toThrow();
   }
   const local = "@" + owner + "/muse";
@@ -433,7 +433,7 @@ it("opens a fresh account with no agents, demo thread, or authoring", async () =
 });
 
 it("rejects missing client lists, simulated identities and mixed snapshots in accounts", async () => {
-  for (const invalid of [alex, { ...account, clients: undefined }, { ...account, thread: idle },
+  for (const invalid of [jerome, { ...account, clients: undefined }, { ...account, thread: idle },
     { ...account, agents: [muse] }, { ...account, agents: [{ ...registeredMuse, project: "" }] }]) {
     vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(invalid))
       .mockResolvedValueOnce(Response.json(signedIn)));
@@ -458,8 +458,8 @@ it.each([
 });
 
 it("rejects client lists in the demo", async () => {
-  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...alex, clients: [] })));
-  const app = createWorkspace("alex");
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...jerome, clients: [] })));
+  const app = createWorkspace("jerome");
   await app.refresh();
   expect(app.snapshot()).toBeUndefined();
   expect(app.error()).toBeTruthy();
@@ -471,18 +471,18 @@ it("binds reads and actions to the public session and closes on 401 without reco
   let denied = false;
   const app = createRoot(dispose => {
     onTestFinished(() => dispose());
-    return createWorkspace("alex", { sessionId: "first", deny: () => { denied = true; } });
+    return createWorkspace("jerome", { sessionId: "first", deny: () => { denied = true; } });
   });
   await app.refresh();
   const before = app.snapshot()!;
-  await app.switchOwner("sam");
-  expect(app.owner()).toBe("alex");
+  await app.switchOwner("sean");
+  expect(app.owner()).toBe("jerome");
   await app.submit(before, revokeKey);
   expect(denied).toBe(true);
   expect(app.snapshot()).toBeUndefined();
   await app.submit(before, revokeKey);
   expect(requests.mock.calls.map(([path]) => path)).toEqual([
-    "/api/owners/alex", "/api/session", "/api/owners/alex/actions",
+    "/api/owners/jerome", "/api/session", "/api/owners/jerome/actions",
   ]);
   for (const [path, init] of requests.mock.calls) {
     if (path === "/api/session") continue;
@@ -495,7 +495,7 @@ it("discards late actions and rejects stale callbacks after the workspace unmoun
   const delayed = Promise.withResolvers<Response>();
   requests.mockReturnValueOnce(delayed.promise);
   const { app, dispose } = createRoot(dispose => ({
-    app: createWorkspace("alex", { sessionId: "first", deny: () => {} }), dispose,
+    app: createWorkspace("jerome", { sessionId: "first", deny: () => {} }), dispose,
   }));
   await app.refresh();
   const before = app.snapshot()!;
@@ -507,7 +507,7 @@ it("discards late actions and rejects stale callbacks after the workspace unmoun
   await app.submit(before, revokeKey);
   await app.refresh();
   expect(requests.mock.calls.map(([path]) => path)).toEqual([
-    "/api/owners/alex", "/api/session", "/api/owners/alex/actions",
+    "/api/owners/jerome", "/api/session", "/api/owners/jerome/actions",
   ]);
 });
 
@@ -546,22 +546,22 @@ const nova = { ...agent("nova", "pending"), id: "cli_a0b1c2d3e4f56789" + "f".rep
 const invite = { kind: "invite", name: "nova" } as const;
 const issued = {
   ...account, version: 4,
-  handoff: { kind: "invite", address: "@alex/nova", scope: "", secret: "x".repeat(43) },
+  handoff: { kind: "invite", address: "@jerome/nova", scope: "", secret: "x".repeat(43) },
 };
 
 function bound() {
   const auth = createSession();
   auth.login(signedIn);
   const { app, dispose } = createRoot(dispose => ({
-    app: createWorkspace("alex", { sessionId: signedIn.sessionId, deny: auth.deny }), dispose,
+    app: createWorkspace("jerome", { sessionId: signedIn.sessionId, deny: auth.deny }), dispose,
   }));
   onTestFinished(dispose);
   return { app, auth, dispose };
 }
 
-const received = { id: "first", from: "@sam/muse", at: "2026-12-13T00:00:00Z", replyTo: "", body: "Hello" };
+const received = { id: "first", from: "@sean/muse", at: "2026-12-13T00:00:00Z", replyTo: "", body: "Hello" };
 const pair = { ...idle, id: "pair", state: "active" as const, messages: [received], ownerUnread: 1 };
-const client = { local: "@alex/nova", peer: "@sam/muse", thread: { ...pair, id: "client", agentUnread: 1 } };
+const client = { local: "@jerome/nova", peer: "@sean/muse", thread: { ...pair, id: "client", agentUnread: 1 } };
 
 const file = { ...received, id: "second", from: registeredMuse.address, attachment: "file", body: "Shared a file." } as const;
 const unshare = { kind: "unshare", threadId: pair.id, messageId: file.id } as const;
@@ -588,8 +588,8 @@ it("rejects attachment details, mismatched bodies, replies and attachments on fi
   expect(app.snapshot()).toBeUndefined();
 
   vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(
-    Response.json({ ...alex, thread: { ...pair, messages: [received, file] } })));
-  const demo = createWorkspace("alex");
+    Response.json({ ...jerome, thread: { ...pair, messages: [received, file] } })));
+  const demo = createWorkspace("jerome");
   await demo.refresh();
   expect(demo.snapshot()).toBeUndefined();
 });
@@ -627,14 +627,14 @@ it("directs the sender to Messages after a lost removal result without repeating
 });
 
 it("counts each incoming decision once and separates terminal backlog from owner attention", () => {
-  expect(attention(alex)).toEqual({ requests: 0, messages: 0, needsYou: 0, agents: 0 });
+  expect(attention(jerome)).toEqual({ requests: 0, messages: 0, needsYou: 0, agents: 0 });
   expect(attention({
     ...account, agents: [...terminals, terminal("star", "4")], clients: [
-      { local: "@alex/muse", peer: "@sam/muse", thread: pair },
+      { local: "@jerome/muse", peer: "@sean/muse", thread: pair },
       client,
-      { ...client, local: "@alex/orbit", thread: { ...pair, id: "orbit", ownerUnread: 0, agentUnread: 1 } },
-      { ...client, local: "@alex/star", thread: { ...idle, state: "incoming" as const, id: "in", note: "Hello" } },
-      { local: "@alex/muse", peer: "@sam/star", thread: { ...idle, state: "outgoing" as const, id: "out", note: "Hello" } },
+      { ...client, local: "@jerome/orbit", thread: { ...pair, id: "orbit", ownerUnread: 0, agentUnread: 1 } },
+      { ...client, local: "@jerome/star", thread: { ...idle, state: "incoming" as const, id: "in", note: "Hello" } },
+      { local: "@jerome/muse", peer: "@sean/star", thread: { ...idle, state: "outgoing" as const, id: "out", note: "Hello" } },
     ],
   })).toEqual({ requests: 1, messages: 2, needsYou: 3, agents: 2 });
 });
@@ -647,7 +647,7 @@ it("refreshes terminal and owner counts independently without an audit event", a
     const snapshot = {
       ...account, agents: terminals,
       clients: [
-        { local: "@alex/muse", peer: "@sam/muse", thread: { ...pair, ownerUnread: direct } },
+        { local: "@jerome/muse", peer: "@sean/muse", thread: { ...pair, ownerUnread: direct } },
         { ...client, thread: { ...client.thread, ownerUnread: owner, agentUnread: agent } },
       ],
     };
@@ -662,10 +662,10 @@ it("refreshes terminal and owner counts independently without an audit event", a
 
 it("blocks decisions when the unread count is missing or invalid", async () => {
   const requests = transport();
-  const app = createWorkspace("alex");
+  const app = createWorkspace("jerome");
   await app.refresh();
   for (const invalid of [{ agentUnread: undefined }, { ownerUnread: -1 }, { ownerUnread: 1.5 }, { agentUnread: "0" }]) {
-    requests.mockResolvedValueOnce(Response.json({ ...alex, thread: { ...pair, ...invalid } }));
+    requests.mockResolvedValueOnce(Response.json({ ...jerome, thread: { ...pair, ...invalid } }));
     await app.refresh();
     expect(app.snapshot()).toBeUndefined();
     expect(app.error()).toBeTruthy();
@@ -703,7 +703,7 @@ it("warns on session expiry during a write and discards a late handoff after a n
   expect(auth.session()).toEqual(signedOut);
   expect(auth.notice()).toMatch(/session ended.*Activity.*before/i);
   dispose();
-  const other = { ...signedIn, owner: "sam", sessionId: "second" } as const;
+  const other = { ...signedIn, owner: "sean", sessionId: "second" } as const;
   auth.login(other);
   writing.resolve(Response.json(issued));
   await save;
@@ -742,7 +742,7 @@ it.each([400, 401, 403, 404, 405, 409, 413, 415])("does not report a rejected wr
 
 it("keeps a generic warning across automatic checks on the sign-in screen until login", async () => {
   const writing = Promise.withResolvers<Response>();
-  const other = { ...signedIn, owner: "sam", sessionId: "second" } as const;
+  const other = { ...signedIn, owner: "sean", sessionId: "second" } as const;
   ownerTransport().mockReturnValueOnce(writing.promise)
     .mockResolvedValueOnce(Response.json(signedOut))
     .mockRejectedValueOnce(new Error("offline"))
@@ -780,7 +780,7 @@ it("keeps the sign-out confirmation and safe retry advice when a write is interr
   writing.resolve(Response.json(revoked));
   await save;
   expect(auth.notice()).toMatch(/signed out.*Activity.*before/i);
-  expect(auth.notice()).not.toMatch(/alex|revoke/i);
+  expect(auth.notice()).not.toMatch(/jerome|revoke/i);
 });
 
 it("delivers an invitation separately, never through a snapshot or a later read", async () => {
@@ -791,7 +791,7 @@ it("delivers an invitation separately, never through a snapshot or a later read"
   await app.refresh();
   let delivered = 0;
   const after = await app.submit(app.snapshot()!, invite, value => {
-    if (value.secret === issued.handoff.secret && value.address === "@alex/nova") delivered++;
+    if (value.secret === issued.handoff.secret && value.address === "@jerome/nova") delivered++;
   });
   expect(Object.hasOwn(app.snapshot()!, "handoff")).toBe(false);
   expect(after === app.snapshot()).toBe(true);
@@ -812,7 +812,7 @@ it("rejects a handoff if the public session changed while the action was pending
   expect(!!app.snapshot()).toBe(false);
   expect(auth.session()).toBeUndefined();
   expect(auth.error()).toMatch(/changed.*Messages or Activity/i);
-  expect(auth.error()).not.toMatch(/invite|nova|alex/i);
+  expect(auth.error()).not.toMatch(/invite|nova|jerome/i);
 });
 
 it("reconciles a late invitation without opening the reveal on a new page", async () => {
@@ -848,7 +848,7 @@ it("uses the original 16 hexadecimal digits only for terminal identities", () =>
 
 const terminals = [registeredMuse, { ...terminal("nova", "a"), id: nova.id }, terminal("orbit", "0")];
 const proposal = { ...idle, id: "proposal", state: "proposed" as const, note: crypto.randomUUID() };
-const link = { local: "@alex/nova", peer: "@alex/orbit", thread: proposal };
+const link = { local: "@jerome/nova", peer: "@jerome/orbit", thread: proposal };
 const proposalSnapshot = { ...account, agents: terminals, clients: [link] };
 
 it("counts proposals before release and both directions after shared approval", () => {
@@ -857,19 +857,19 @@ it("counts proposals before release and both directions after shared approval", 
     { ...link, thread: { ...pair, ownerUnread: 2, agentUnread: 2, messages: [
       { ...received, from: link.local }, { ...received, id: "other", from: link.peer },
     ] } },
-    { ...link, peer: "@sam/nova", thread: { ...proposal, state: "outgoing" as const } },
+    { ...link, peer: "@sean/nova", thread: { ...proposal, state: "outgoing" as const } },
   ] })).toEqual({ requests: 0, messages: 2, needsYou: 2, agents: 2 });
 });
 
 it.each([
-  ["@alex/nova", "@alex/orbit", "household"],
-  ["@alex/muse", "@alex/orbit", "kite"],
-  ["@alex/muse", "@sam/muse", "household"],
+  ["@jerome/nova", "@jerome/orbit", "household"],
+  ["@jerome/muse", "@jerome/orbit", "kite"],
+  ["@jerome/muse", "@sean/muse", "household"],
 ])("reviews the exact terminal pair %s and %s in %s once", async (local, peer, project) => {
   const agents = terminals.map(agent => ({ ...agent, project }));
   const before = { ...account, agents, clients: [{ local, peer, thread: proposal }] };
   const after = { ...before, version: 4, clients: [{ local, peer,
-    delegation: project === "kite" ? { enabled: false, items: [] } : undefined, thread: peer === "@alex/orbit"
+    delegation: project === "kite" ? { enabled: false, items: [] } : undefined, thread: peer === "@jerome/orbit"
     ? { ...pair, id: proposal.id, agentUnread: 1, messages: [{ ...received, from: local }] }
     : { ...proposal, state: "outgoing" } }] };
   const requests = vi.fn<typeof fetch>()
@@ -903,7 +903,7 @@ it("keeps all authoring in the disposable demo", async () => {
 it("keeps a delayed private read off screen after the cookie switches accounts", async () => {
   const delayed = Promise.withResolvers<Response>();
   vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockReturnValueOnce(delayed.promise)
-    .mockResolvedValueOnce(Response.json({ ...signedIn, owner: "sam", sessionId: "other" })));
+    .mockResolvedValueOnce(Response.json({ ...signedIn, owner: "sean", sessionId: "other" })));
   const { app, auth } = bound();
   const reading = app.refresh();
   delayed.resolve(Response.json(account));
@@ -913,7 +913,7 @@ it("keeps a delayed private read off screen after the cookie switches accounts",
 });
 
 it("never interpolates a noncanonical address from a replacement into a terminal command", async () => {
-  const active = { ...terminal("nova", "a"), id: nova.id, address: "@alex/other name" };
+  const active = { ...terminal("nova", "a"), id: nova.id, address: "@jerome/other name" };
   const value = {
     ...issued, agents: [registeredMuse, active],
     handoff: { ...issued.handoff, kind: "rotate", scope: "send", address: active.address },
@@ -929,10 +929,10 @@ it("never interpolates a noncanonical address from a replacement into a terminal
 
 it("rejects ambiguous or unrelated links and third-party message authors", async () => {
   for (const change of [
-    { peer: "@alex/nova" }, { peer: "@sam/" }, { peer: "@sam/not valid" },
-    { local: "@sam/nova" }, { peer: "@alex/missing" }, { local: "@alex/missing" },
-    { peer: "@alex/muse", thread: { ...pair, id: "a" } }, { peer: "@sam/other", thread: { ...pair, id: "b" } },
-    { peer: "@sam/other", thread: idle },
+    { peer: "@jerome/nova" }, { peer: "@sean/" }, { peer: "@sean/not valid" },
+    { local: "@sean/nova" }, { peer: "@jerome/missing" }, { local: "@jerome/missing" },
+    { peer: "@jerome/muse", thread: { ...pair, id: "a" } }, { peer: "@sean/other", thread: { ...pair, id: "b" } },
+    { peer: "@sean/other", thread: idle },
     { thread: { ...proposal, state: "incoming" } }, { thread: { ...proposal, messages: [received] } },
   ]) {
     const invalid = { ...proposalSnapshot, clients: [{ ...link, ...change }] };
@@ -947,12 +947,12 @@ it("rejects ambiguous or unrelated links and third-party message authors", async
 it("blocks contacts outside an active terminal’s exact project", async () => {
   const privateMuse = { ...registeredMuse, project: "kite" };
   const local = privateMuse.address;
-  const peer = "@alex/orbit";
+  const peer = "@jerome/orbit";
   const conversation = { local, peer, thread: proposal };
   const orbit = terminal("orbit", "0", "kite");
   for (const invalid of [
-    { agents: [privateMuse], clients: [{ ...conversation, peer: "@sam/muse" }] },
-    { agents: [privateMuse, terminal("muse", "2")], clients: [{ ...conversation, peer: "@sam/muse" }] },
+    { agents: [privateMuse], clients: [{ ...conversation, peer: "@sean/muse" }] },
+    { agents: [privateMuse, terminal("muse", "2")], clients: [{ ...conversation, peer: "@sean/muse" }] },
     { agents: [privateMuse, { ...orbit, id: privateMuse.id }], clients: [conversation] },
     { agents: [privateMuse, { ...orbit, project: "kite-run" }], clients: [conversation] },
     { agents: [privateMuse, { ...orbit, projectPaused: true }], clients: [conversation] },
@@ -994,7 +994,7 @@ const withTasks = (delegation: unknown) => ({ ...teamAccount, clients: [{ ...pri
 
 it("filters delegation and task expiry by either participant without treating unrelated scopes as agents", () => {
   const [writer, reader, other] = team;
-  const entry = { ...alex.events[0], agentId: writer.id, name: writer.name, scope: reader.name };
+  const entry = { ...jerome.events[0], agentId: writer.id, name: writer.name, scope: reader.name };
   const enabled = { ...entry, kind: "delegation_enabled" as const };
   const disabled = { ...entry, kind: "delegation_disabled" as const };
   const expired = { ...entry, kind: "task_expired" as const, agentId: reader.id, name: reader.name, scope: writer.name };
@@ -1056,7 +1056,7 @@ it("keeps task delegation out of the demo, pending contacts and Household", asyn
     expect(app.snapshot()).toBeUndefined();
   }
   const requests = transport();
-  const demo = createWorkspace("alex");
+  const demo = createWorkspace("jerome");
   await demo.refresh();
   await demo.submit(demo.snapshot()!, enable);
   expect(requests).toHaveBeenCalledTimes(1);
@@ -1123,8 +1123,8 @@ function withGroupMessages(...messages: unknown[]) {
 }
 
 it("rejects groups in the demo and never submits group decisions there", async () => {
-  const requests = transport().mockResolvedValueOnce(Response.json({ ...alex, groups: [] }));
-  const app = createWorkspace("alex");
+  const requests = transport().mockResolvedValueOnce(Response.json({ ...jerome, groups: [] }));
+  const app = createWorkspace("jerome");
   await app.refresh();
   await app.submit(app.snapshot()!, { kind: "approveGroup", groupId });
   await app.submit(app.snapshot()!, stopGroupShare);
@@ -1214,13 +1214,13 @@ it("requires a closed, unambiguous private group roster and valid message histor
     ...[
       { groupId: "bad" }, { name: "A" }, { state: "closed" }, { project: "household" },
       { proposer: gemini }, { members: [codex] }, { members: [codex, codex] },
-      { members: [codex, registeredMuse.address] }, { members: [codex, "@sam/deepseek"] },
+      { members: [codex, registeredMuse.address] }, { members: [codex, "@sean/deepseek"] },
       { messages: [post] }, { body: "first note" },
     ].map(change => [{ ...pending, ...change }]),
     ...[
       { ownerUnread: 2 }, { agentUnread: 3 }, { agentUnread: -1 }, { agentUnread: 0.5 },
       { messages: [post, post] }, { messages: [{ ...post, replyTo: post.id }] },
-      { messages: [{ ...post, from: "@sam/codex" }] }, { messages: [{ ...post, from: registeredMuse.address }] },
+      { messages: [{ ...post, from: "@sean/codex" }] }, { messages: [{ ...post, from: registeredMuse.address }] },
       { messages: [{ ...post, groupId: post.id }] }, { messages: [{ ...post, attachment: "file" }] },
     ].map(change => [{ ...activeGroup, ...change }]),
   ]) {
@@ -1313,8 +1313,8 @@ it("keeps retention out of the demo, including submissions and expired placehold
   for (const fields of [{ retention: policy.retention }, {
     thread: { ...pair, ownerUnread: 0, messages: [{ ...received, body: "", expired: true }] },
   }]) {
-    const requests = transport().mockResolvedValueOnce(Response.json({ ...alex, ...fields }));
-    const app = createWorkspace("alex");
+    const requests = transport().mockResolvedValueOnce(Response.json({ ...jerome, ...fields }));
+    const app = createWorkspace("jerome");
     await app.refresh();
     await app.submit(app.snapshot()!, policy);
     expect(requests).toHaveBeenCalledTimes(1);
@@ -1394,10 +1394,10 @@ it("accepts a canonical HTTPS guest origin only on persistent accounts", async (
   for (const guestOrigin of [origin, origin + ":1", origin + ":65535", "https://relay.12ab"]) {
     const snapshot = { ...account, guestOrigin };
     ownerTransport(snapshot);
-    expect((await requestOwner("alex", undefined, "session")).snapshot).toEqual(snapshot);
+    expect((await requestOwner("jerome", undefined, "session")).snapshot).toEqual(snapshot);
   }
-  ownerTransport({ ...alex, guestOrigin: origin });
-  await expect(requestOwner("alex")).rejects.toThrow("Invalid owner snapshot");
+  ownerTransport({ ...jerome, guestOrigin: origin });
+  await expect(requestOwner("jerome")).rejects.toThrow("Invalid owner snapshot");
 });
 
 it("rejects unsafe or ambiguous guest origins even before any pass exists", async () => {
@@ -1411,7 +1411,7 @@ it("rejects unsafe or ambiguous guest origins even before any pass exists", asyn
     ...[".", "/", "/api", "?", "#", "\n", "\\", ":", ":0", ":443", ":08443", ":65536"].map(suffix => origin + suffix),
   ]) {
     ownerTransport({ ...account, guestOrigin });
-    await expect(requestOwner("alex", undefined, "session"), String(guestOrigin)).rejects.toThrow("Invalid owner snapshot");
+    await expect(requestOwner("jerome", undefined, "session"), String(guestOrigin)).rejects.toThrow("Invalid owner snapshot");
   }
 });
 
@@ -1442,7 +1442,7 @@ it("uses only retained agent texts in this room to show the first exchange", () 
   expect(guestProgress(joined, issuedPass)).toBe("Invited");
   expect(guestProgress(joined, activePass)).toBe("Room open");
   expect(guestProgress({ ...joined, clients: [room(answer)] }, activePass)).toBe("Host sent text");
-  const another = { ...room(hello, answer), peer: "@alex/guest-000000000000" };
+  const another = { ...room(hello, answer), peer: "@jerome/guest-000000000000" };
   expect(guestProgress({ ...joined, clients: [another, room(hello)] }, activePass)).toBe("Guest sent text");
   expect(guestProgress({ ...joined, clients: [room(hello, answer)] }, activePass)).toBe("Messages exchanged");
   const expired = { ...hello, expired: true as const, body: "" };
@@ -1463,7 +1463,7 @@ it("shows a new guest on return until the room introduction is read, independent
   ownerTransport(joined);
   const { app } = bound();
   await app.refresh();
-  expect(guestAttention(app.snapshot()!)).toMatchObject({ active: 1, notice: expect.stringMatching(/guest joined @alex\/muse/i) });
+  expect(guestAttention(app.snapshot()!)).toMatchObject({ active: 1, notice: expect.stringMatching(/guest joined @jerome\/muse/i) });
   expect(guestAttention({ ...account, guests: [issuedPass] })).toEqual({ active: 0, notice: "" });
   const later = { ...received, id: "second", from: guest.address };
   const thread = { ...guestRoom.thread, messages: [...guestRoom.thread.messages, later], ownerUnread: 2 };
@@ -1475,14 +1475,14 @@ it("shows a new guest on return until the room introduction is read, independent
 });
 
 it("counts simultaneous guest joins without counting other unread conversations", () => {
-  const second = { ...activePass, id: "Q".repeat(22), address: "@alex/guest-000000000000" };
+  const second = { ...activePass, id: "Q".repeat(22), address: "@jerome/guest-000000000000" };
   const snapshot = { ...joined, guests: [activePass, second], clients: [client, guestRoom, { ...guestRoom, peer: second.address }] };
   expect(guestAttention(snapshot)).toEqual({ active: 2, notice: expect.stringMatching(/2 guests joined/i) });
 });
 
 it("accepts only expiring invitations and connected guests with a matching room", async () => {
   ownerTransport(joined);
-  expect((await requestOwner("alex", undefined, "session")).snapshot).toEqual(joined);
+  expect((await requestOwner("jerome", undefined, "session")).snapshot).toEqual(joined);
   for (const invalid of [
     { ...joined, clients: [] },
     { ...joined, guests: [{ ...activePass, expires: "" }] },
@@ -1492,14 +1492,14 @@ it("accepts only expiring invitations and connected guests with a matching room"
     { ...account, guests: [{ ...issuedPass, state: "waiting", code: "ba567890" }] },
   ]) {
     ownerTransport(invalid);
-    await expect(requestOwner("alex", undefined, "session")).rejects.toThrow("Invalid owner snapshot");
+    await expect(requestOwner("jerome", undefined, "session")).rejects.toThrow("Invalid owner snapshot");
   }
 });
 
 it("shares one private invite with both host and credential confined to the fragment", () => {
   const origin = "https://relay.example:8443";
   const link = new URL(guestInstructions(guestHandoff, issuedPass.expires, origin));
-  expect(link.hash).toBe("#@alex/muse/" + guestHandoff.secret);
+  expect(link.hash).toBe("#@jerome/muse/" + guestHandoff.secret);
   link.hash = "";
   expect(link.href).toBe("https://relay.example:8443/guest");
 });
@@ -1617,7 +1617,7 @@ it("only lets an owner stop a known target and refreshes rolling usage at the sa
   expect(requests).toHaveBeenCalledTimes(2);
   await app.refresh();
   expect(app.snapshot()).toEqual(next);
-  const demo = createWorkspace("alex");
+  const demo = createWorkspace("jerome");
   const demoRequests = transport();
   await demo.refresh();
   await demo.submit(demo.snapshot()!, action);

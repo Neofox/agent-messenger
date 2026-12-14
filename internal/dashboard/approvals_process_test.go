@@ -13,14 +13,14 @@ import (
 // No amount of message text substitutes for either the review or consent.
 func TestMCPProcessApprovals(t *testing.T) {
 	ctx, s, dir, enroll := prepareMCPProcess(t)
-	nova := enroll("alex", "nova", "kite")
-	iris := enroll("alex", "iris", "kite")
-	fern := enroll("alex", "fern", "kite")
+	nova := enroll("jerome", "nova", "kite")
+	iris := enroll("jerome", "iris", "kite")
+	fern := enroll("jerome", "fern", "kite")
 	a, b := nova.launch(t, ctx, ""), iris.launch(t, ctx, "")
 	thread := a.call("start", mcpArgs{"peer": iris.address, "key": "open", "body": "synthetic contact"}).ThreadID
 	service := s.http.Handler.(handler).service
 	for _, action := range []string{"allow", "enableDelegation"} {
-		applyOwner(t, service, "alex", Action{Kind: action, ThreadID: thread}, nil)
+		applyOwner(t, service, "jerome", Action{Kind: action, ThreadID: thread}, nil)
 	}
 
 	cli := func(profile mcpProfile, args ...string) mcpResult {
@@ -59,7 +59,7 @@ func TestMCPProcessApprovals(t *testing.T) {
 	}
 	decide := func(action string) error {
 		h := s.http.Handler.(handler)
-		return s.registry.DecideApproval(ctx, h.service.tokens["alex"], thread, task, action)
+		return s.registry.DecideApproval(ctx, h.service.tokens["jerome"], thread, task, action)
 	}
 	if decide("approve") == nil {
 		t.Fatal("owner bypassed peer review")
@@ -67,7 +67,7 @@ func TestMCPProcessApprovals(t *testing.T) {
 	execute := mcpArgs{"threadId": thread, "taskId": task, "key": "execute", "venue": "juniper", "slot": slot}
 	b.denied("approval-execute", execute)
 	b.call("task-update", mcpArgs{"threadId": thread, "taskId": task, "key": "review", "action": "accept"})
-	verify("pending", "@alex", "approve")
+	verify("pending", "@jerome", "approve")
 	b.denied("approval-execute", execute)
 	if err := decide("approve"); err != nil {
 		t.Fatal(err)

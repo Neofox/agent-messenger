@@ -44,7 +44,7 @@ test("refresh closes open agent actions while changes are unavailable", async ({
   await actions.click();
   await expect(actions).toHaveAttribute("aria-expanded", "true");
   const release = Promise.withResolvers<void>();
-  await page.route("**/api/owners/alex", async route => {
+  await page.route("**/api/owners/jerome", async route => {
     await release.promise;
     await route.continue();
   });

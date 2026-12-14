@@ -15,9 +15,9 @@ import (
 // Text travels only through the private input pipe or explicit MCP arguments.
 func TestMCPProcessTasks(t *testing.T) {
 	ctx, s, dir, enroll := prepareMCPProcess(t)
-	nova := enroll("alex", "nova", "kite")
-	iris := enroll("alex", "iris", "kite")
-	third := enroll("alex", "fern", "kite")
+	nova := enroll("jerome", "nova", "kite")
+	iris := enroll("jerome", "iris", "kite")
+	third := enroll("jerome", "fern", "kite")
 	sender := nova.launch(t, ctx, "")
 	receiver := iris.launch(t, ctx, "")
 	cli := func(p mcpProfile, body string, args ...string) mcpResult {
@@ -39,7 +39,7 @@ func TestMCPProcessTasks(t *testing.T) {
 	thread := sender.call("start", mcpArgs{"peer": iris.address, "key": "contact", "body": "synthetic contact"}).ThreadID
 	manage := func(kind string) {
 		t.Helper()
-		applyOwner(t, s.http.Handler.(handler).service, "alex", Action{Kind: kind, ThreadID: thread}, nil)
+		applyOwner(t, s.http.Handler.(handler).service, "jerome", Action{Kind: kind, ThreadID: thread}, nil)
 	}
 	manage("allow")
 	target := mcpArgs{"threadId": thread}

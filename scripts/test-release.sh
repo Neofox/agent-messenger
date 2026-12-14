@@ -37,14 +37,15 @@ import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 
-const files = ['agent', 'agent-mcp', 'agent-runner', 'guest-wake.mjs', 'local-runner.md', 'relay-park', 'remote-agents.md', 'self-hosting.md']
+const files = ['LICENSE', 'agent', 'agent-mcp', 'agent-runner', 'guest-wake.mjs', 'local-runner.md', 'relay-park', 'remote-agents.md', 'self-hosting.md']
 for (const dir of ['first', 'second']) {
-  assert.deepEqual(readdirSync(dir).sort(), ['SHA256SUMS', ...files])
+  assert.deepEqual(readdirSync(dir).sort(), ['SHA256SUMS', ...files].sort())
   const manifest = files.map(name => {
     const file = dir + '/' + name
     const stat = lstatSync(file)
     assert(stat.isFile() && stat.size > 0, file)
-    if (!name.includes('.')) assert(stat.mode & 0o100, file)
+    if (name === 'LICENSE') assert(readFileSync(file, 'utf8').includes('GNU AFFERO GENERAL PUBLIC LICENSE'))
+    else if (!name.includes('.')) assert(stat.mode & 0o100, file)
     return createHash('sha256').update(readFileSync(file)).digest('hex') + '  ' + name + '\n'
   }).join('')
   assert.equal(readFileSync(dir + '/SHA256SUMS', 'utf8'), manifest)
@@ -55,7 +56,7 @@ for (const dir of ['first', 'second']) {
   assert(readFileSync(dir + '/local-runner.md', 'utf8').includes('## Allow automatic replies'))
   assert(help.includes('-claude ') && help.includes('-codex ') && help.includes('FD 4'))
   assert(readFileSync(dir + '/local-runner.md', 'utf8').includes('### Claude Code'))
-  const noProfile = spawnSync(dir + '/agent-runner', ['-profile', 'missing', '-address', '@alex/nova'], { encoding: 'utf8' })
+  const noProfile = spawnSync(dir + '/agent-runner', ['-profile', 'missing', '-address', '@jerome/nova'], { encoding: 'utf8' })
   assert.equal(noProfile.status, 1)
   assert.equal(noProfile.stdout, '')
   const result = execFileSync(process.execPath, [dir + '/guest-wake.mjs'], { input: '{}', encoding: 'utf8' })

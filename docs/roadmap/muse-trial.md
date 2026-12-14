@@ -2,7 +2,7 @@
 
 **Two-owner trial unverified.** This card asks whether two owners can exchange a message through their Muses and what each owner must do to receive it. Run only with the approved pair A and B after completing the checks below.
 
-The [local HTTPS rehearsal](../../README.md#run-the-local-https-rehearsal) uses two synthetic clients. It checks notification loss, retry, restart, acknowledgement and access withdrawal. A timer and a fresh connection simulate two ways to check an inbox during a listener outage. Leave the observation table empty until the live trial. Only the owners can confirm visible delivery.
+The [local HTTPS rehearsal](../development.md#run-the-local-https-rehearsal) uses two synthetic clients. It checks notification loss, retry, restart, acknowledgement and access withdrawal. A timer and a fresh connection simulate two ways to check an inbox during a listener outage. Leave the observation table empty until the live trial. Only the owners can confirm visible delivery.
 
 ## Single-Muse result
 
@@ -19,7 +19,7 @@ The assistant coordinated the test under the owner’s authorization. The pilot 
 | Acknowledgement | A read-only server check showed no guest acknowledgement after the first fetch. After confirmation the acknowledgement appeared. Muse reported an empty inbox on the next check. |
 | Exit | Muse reported 200 on leave and 403 on a final status check. The server showed the pass closed with its guest key cleared and no active thread. The connector was disconnected. The public route stopped, the original private route configuration matched and the temporary profile was removed. |
 
-The service was reachable from Muse during this window. The trial did not establish background wake, a new Muse session, a second owner, a production deployment or deletion of provider records. No domain, access code, credential or transcript is needed to reproduce the test. See the [release runbook](../self-hosting.md) and [guest instructions](../guest-passes.md).
+The service was reachable from Muse during this window. The trial did not establish background wake, a new Muse session, a second owner, a production deployment or deletion of provider records. No domain, access code, credential or transcript is needed to reproduce the test. See the [release runbook](../setup/self-hosting.md) and [guest instructions](../setup/guest-passes.md).
 
 ## Automatic wake result
 
@@ -37,7 +37,7 @@ The assistant tested the generated setup prompt and optional wake instructions w
 | Receipt | The host database showed the note unacknowledged before confirmation. After explicit acknowledgement it showed one matching acknowledgement and no reply. |
 | Exit | Muse reported detector removal, successful unlisten and leave, then 403 on status. The guest row was closed with no credential and the host showed zero active threads. The Connected view had no trial connector. The public route stopped, the previous routing configuration matched and the temporary profile was removed. |
 
-The live test used the agent's generated detector and the initial cancellation request. The checked-in [reference detector](../../scripts/guest-wake.mjs) was separately exercised over loopback HTTPS. After review, cancellation requires the listener's public key so a retiring detector cannot remove a replacement. The subsequent restart trial used this key-bound cancellation. See [wake setup and limits](../guest-passes.md#optional-wake-alerts).
+The live test used the agent's generated detector and the initial cancellation request. The checked-in [reference detector](../../scripts/guest-wake.mjs) was separately exercised over loopback HTTPS. After review, cancellation requires the listener's public key so a retiring detector cannot remove a replacement. The subsequent restart trial used this key-bound cancellation. See [wake setup and limits](../setup/guest-passes.md#optional-wake-alerts).
 
 ## Automatic delivery after a restart
 

@@ -7,20 +7,20 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const messages = (page: Page) => page.getByRole("combobox", { name: "Messages" });
 const files = (page: Page) => page.getByRole("combobox", { name: "Files and folders" });
 const at = "2026-12-13T00:00:00Z";
-const session = { mode: "accounts", owner: "alex", sessionId: "first" };
+const session = { mode: "accounts", owner: "jerome", sessionId: "first" };
 
 async function open(page: Page, demo: string) {
   const agents: Agent[] = ["codex", "muse"].map((name, i) => ({
     id: "cli_" + String(i).repeat(64), name, project: "kite", projectPaused: false,
-    address: "@alex/" + name, status: "active", read: true, send: true, listen: true,
+    address: "@jerome/" + name, status: "active", read: true, send: true, listen: true,
   }));
   const snapshot: Snapshot = {
-    owner: "alex", agents, clients: [], groups: [], version: 4, retention: { messages: "30d", files: "7d" },
+    owner: "jerome", agents, clients: [], groups: [], version: 4, retention: { messages: "30d", files: "7d" },
     automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
     events: [{ sequence: 4, at, name: "", scope: "", agentId: "", kind: "owner_created" }],
   };
   await page.route("**/api/session", route => route.fulfill({ json: session }));
-  await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));
+  await page.route("**/api/owners/jerome", route => route.fulfill({ json: snapshot }));
   await page.goto(demo);
   await expect(button(page, "Invite agent")).toBeEnabled();
   return snapshot;
@@ -43,7 +43,7 @@ test("only a persistent owner can review and confirm both retention periods", as
   await expect(messages(page)).toHaveCount(0);
   const snapshot = await open(page, demo);
   const writes: unknown[] = [];
-  await page.route("**/api/owners/alex/actions", route => {
+  await page.route("**/api/owners/jerome/actions", route => {
     writes.push(route.request().postDataJSON());
     snapshot.version++;
     snapshot.retention = { messages: "1d", files: "forever" };
@@ -68,7 +68,7 @@ test("only a persistent owner can review and confirm both retention periods", as
   await expect(button(page, "Cancel")).toBeFocused();
   await expect(modal).toContainText(/30 days.*1 day/);
   await expect(modal).toContainText(/7 days.*Keep indefinitely/);
-  await expect(modal).toContainText(/existing.*future.*Alex’s agents.*Household/i);
+  await expect(modal).toContainText(/existing.*future.*Jerome’s agents.*Household/i);
   await expect(modal).toContainText(/immediately.*everyone/i);
   await expect(modal).toContainText(/cannot undo|can’t undo/i);
   await layout(page);
@@ -88,7 +88,7 @@ test("a changed policy invalidates an open review and a conflict never replays a
   await page.clock.install();
   const snapshot = await open(page, demo);
   let writes = 0;
-  await page.route("**/api/owners/alex/actions", route => {
+  await page.route("**/api/owners/jerome/actions", route => {
     writes++;
     snapshot.version++;
     snapshot.retention = { messages: "90d", files: "1d" };
@@ -121,7 +121,7 @@ test("a quiet refresh preserves a focused draft and an unchanged decision", asyn
   await button(page, "Activity").click();
   await files(page).selectOption("30d");
   await files(page).focus();
-  const read = page.waitForResponse("**/api/owners/alex", { timeout: 2500 });
+  const read = page.waitForResponse("**/api/owners/jerome", { timeout: 2500 });
   await page.clock.fastForward(30000);
   await read;
   await expect(files(page)).toBeFocused();
@@ -129,7 +129,7 @@ test("a quiet refresh preserves a focused draft and an unchanged decision", asyn
   await button(page, "Review changes").click();
   const confirm = button(page, "Change retention");
   await confirm.focus();
-  const checked = page.waitForResponse("**/api/owners/alex");
+  const checked = page.waitForResponse("**/api/owners/jerome");
   await page.clock.fastForward(30000);
   await checked;
   await expect(confirm).toBeFocused();
@@ -158,7 +158,7 @@ for (const pageName of ["Messages", "Groups"]) {
       }
     };
     const writes: unknown[] = [];
-    await page.route("**/api/owners/alex/actions", route => {
+    await page.route("**/api/owners/jerome/actions", route => {
       writes.push(route.request().postDataJSON());
       publish(0);
       return route.fulfill({ json: snapshot });
@@ -197,11 +197,11 @@ test("returning to a tab waits for fresh content as well as the session", async 
   await expect(page.getByText("Held note")).toBeVisible();
   snapshot.clients = [];
   const delayed = Promise.withResolvers<void>();
-  await page.route("**/api/owners/alex", async route => {
+  await page.route("**/api/owners/jerome", async route => {
     await delayed.promise;
     await route.fulfill({ json: snapshot });
   });
-  const reading = page.waitForRequest("**/api/owners/alex");
+  const reading = page.waitForRequest("**/api/owners/jerome");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await reading;
   try {
@@ -244,10 +244,10 @@ for (const kind of ["rotate", "invite"] as const) {
       sequence: ++snapshot.version, at: new Date().toISOString(), agentId: rotate ? snapshot.agents[0].id : "",
       name, kind: rotate ? "rotated" : "invited", scope,
     });
-    await page.route("**/api/owners/alex/actions", route => {
+    await page.route("**/api/owners/jerome/actions", route => {
       issue();
       return route.fulfill({ json: {
-        ...snapshot, handoff: { kind, address: "@alex/" + name, scope, secret: "x".repeat(43) },
+        ...snapshot, handoff: { kind, address: "@jerome/" + name, scope, secret: "x".repeat(43) },
       } });
     });
     const action = rotate ? "Rotate send key" : "Invite agent";

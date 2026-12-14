@@ -14,18 +14,18 @@ async function confirm(page: Page, action: string, address: string) {
 async function invite(page: Page, name: string) {
   await button(page, "Invite agent").click();
   await page.getByLabel("Agent name").fill(name);
-  await confirm(page, "Invite agent", "@alex/" + name);
-  await expect(page.getByRole("article")).toContainText("@alex/" + name);
+  await confirm(page, "Invite agent", "@jerome/" + name);
+  await expect(page.getByRole("article")).toContainText("@jerome/" + name);
 }
 
 test.beforeEach(async ({ page, demo }) => {
   await page.goto(demo);
-  await expect(row(page, "@alex/muse")).toBeVisible();
+  await expect(row(page, "@jerome/muse")).toBeVisible();
 });
 
 test("selecting a distant desktop row brings its profile into view", async ({ page }) => {
   for (let i = 0; i < 10; i++) await invite(page, "helper" + i);
-  const scout = row(page, "@alex/scout");
+  const scout = row(page, "@jerome/scout");
   await scout.scrollIntoViewIfNeeded();
   await expect(page.getByRole("heading", { name: "Helper9" })).not.toBeInViewport();
   await scout.press("Enter");
@@ -36,20 +36,20 @@ test("selecting a distant desktop row brings its profile into view", async ({ pa
 
 test("a lost write response and failed reload focus Retry and block edits", async ({ page }) => {
   let writes = 0;
-  await page.route("**/api/owners/alex/actions", async route => {
+  await page.route("**/api/owners/jerome/actions", async route => {
     writes++;
     await route.fetch();
     await route.abort();
   });
-  await page.route("**/api/owners/alex", route => route.abort(), { times: 1 });
+  await page.route("**/api/owners/jerome", route => route.abort(), { times: 1 });
   await page.getByRole("switch", { name: "Read key" }).click();
-  await confirm(page, "Revoke read key", "@alex/muse");
+  await confirm(page, "Revoke read key", "@jerome/muse");
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(button(page, "Invite agent")).toBeDisabled();
   await expect(page.getByRole("article")).toHaveCount(0);
   await expect(button(page, "Retry")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("article")).toContainText("@alex/muse");
+  await expect(page.getByRole("article")).toContainText("@jerome/muse");
   await expect(page.getByRole("switch", { name: "Read key" })).not.toBeChecked();
   await expect(page.getByRole("heading", { name: "Agents" })).toBeFocused();
   expect(writes).toBe(1);
@@ -66,7 +66,7 @@ async function fits(page: Page) {
 
 test("invite, approve, rotate and permanently disable an identity", async ({ page }) => {
   const profile = page.getByRole("article");
-  await expect(profile).toContainText("@alex/muse");
+  await expect(profile).toContainText("@jerome/muse");
   await fits(page);
   const open = button(page, "Invite agent");
   await open.press("Enter");
@@ -86,19 +86,19 @@ test("invite, approve, rotate and permanently disable an identity", async ({ pag
   await expect(profile.getByRole("switch")).toHaveCount(0);
   await button(page, "Approve agent").press("Enter");
   await expect(page.getByRole("dialog")).toContainText("grants no contacts");
-  await confirm(page, "Approve agent", "@alex/nova");
+  await confirm(page, "Approve agent", "@jerome/nova");
   await expect(page.getByRole("heading", { name: "Nova" })).toBeFocused();
   await expect(profile.getByRole("switch", { checked: true })).toHaveCount(3);
   await button(page, "Rotate send key").click();
-  await confirm(page, "Rotate send key", "@alex/nova");
+  await confirm(page, "Rotate send key", "@jerome/nova");
   await expect(profile).toContainText("Send key rotated");
   await button(page, "Agent actions").click();
   await button(page, "Disable agent").click();
   await expect(page.getByRole("dialog")).toContainText("Permanently");
-  await confirm(page, "Disable agent", "@alex/nova");
+  await confirm(page, "Disable agent", "@jerome/nova");
   await expect(profile).toContainText("Permanently disabled");
   await page.reload();
-  await row(page, "@alex/nova").click();
+  await row(page, "@jerome/nova").click();
   await expect(profile.getByText("Blocked", { exact: true })).toHaveCount(3);
   await expect(button(page, "Agent actions")).toHaveCount(0);
   await open.click();
@@ -110,8 +110,8 @@ test("invite, approve, rotate and permanently disable an identity", async ({ pag
   await expect(page.getByRole("combobox").locator("option:checked")).toHaveText("Nova");
   await expect(page.getByRole("listitem")).toHaveCount(5);
   await expect(page.locator("time[datetime]")).toHaveCount(5);
-  await expect(page.getByRole("list")).not.toContainText("@alex/muse");
-  await page.getByRole("button", { name: /Agent disabled.*@alex\/nova/ }).click();
+  await expect(page.getByRole("list")).not.toContainText("@jerome/muse");
+  await page.getByRole("button", { name: /Agent disabled.*@jerome\/nova/ }).click();
   await expect(profile).toContainText("Permanently disabled");
 });
 
@@ -125,7 +125,7 @@ test.describe("narrow phone", () => {
     await button(page, "Clear search").tap();
     await expect(search).toBeFocused();
     await search.fill("muse");
-    const muse = row(page, "@alex/muse");
+    const muse = row(page, "@jerome/muse");
     await muse.tap();
     await expect(search).toBeHidden();
     const toggle = page.getByRole("switch", { name: "Listen key" });
@@ -138,11 +138,11 @@ test.describe("narrow phone", () => {
     expect(writes).toBe(0);
     for (let i = 0; i < 2; i++) {
       await toggle.tap();
-      await confirm(page, "Revoke listen key", "@alex/muse");
+      await confirm(page, "Revoke listen key", "@jerome/muse");
       await expect(toggle).not.toBeChecked();
       await expect(page.getByText("2 of 3 on")).toBeVisible();
       await button(page, "Restore listen key").tap();
-      await confirm(page, "Restore listen key", "@alex/muse");
+      await confirm(page, "Restore listen key", "@jerome/muse");
       await expect(toggle).toBeChecked();
     }
     expect(writes).toBe(4);
@@ -162,12 +162,12 @@ test.describe("narrow phone", () => {
     await page.getByRole("button", { name: /Invitation claimed/ }).tap();
     await button(page, "Back to agents").tap();
     await fits(page);
-    await expect(row(page, "@alex/" + "a".repeat(32))).toBeFocused();
+    await expect(row(page, "@jerome/" + "a".repeat(32))).toBeFocused();
   });
 
   test("retrying from a profile restores visible focus after a failed refresh", async ({ page }) => {
-    await row(page, "@alex/deepseek").tap();
-    await page.route("**/api/owners/alex", route => route.abort(), { times: 1 });
+    await row(page, "@jerome/deepseek").tap();
+    await page.route("**/api/owners/jerome", route => route.abort(), { times: 1 });
     await button(page, "Refresh").tap();
     await expect(button(page, "Retry")).toBeFocused();
     await page.keyboard.press("Enter");
@@ -181,7 +181,7 @@ test.describe("narrow phone", () => {
 test("two tabs submit competing decisions and only the first change takes effect", async ({ page, context, demo }) => {
   const other = await context.newPage();
   await other.goto(demo);
-  await row(other, "@alex/deepseek").click();
+  await row(other, "@jerome/deepseek").click();
   await button(other, "Agent actions").click();
   await button(other, "Disable agent").click();
 
@@ -193,12 +193,12 @@ test("two tabs submit competing decisions and only the first change takes effect
   });
   const pending = other.waitForRequest("**/actions");
   const rejected = other.waitForResponse("**/actions");
-  await confirm(other, "Disable agent", "@alex/deepseek");
+  await confirm(other, "Disable agent", "@jerome/deepseek");
   const firstVersion = (await pending).postDataJSON().version;
-  await row(page, "@alex/deepseek").click();
+  await row(page, "@jerome/deepseek").click();
   await button(page, "Approve agent").click();
   const accepted = page.waitForResponse("**/actions");
-  await confirm(page, "Approve agent", "@alex/deepseek");
+  await confirm(page, "Approve agent", "@jerome/deepseek");
   const success = await accepted;
   expect(success.request().postDataJSON().version).toBe(firstVersion);
   expect(success.status()).toBe(200);
@@ -222,13 +222,13 @@ async function switchOwner(page: Page, owner: string) {
 
 test("switching owners from index.html survives reload", async ({ page, demo }) => {
   await page.goto(demo + "/index.html");
-  await switchOwner(page, "Sam");
+  await switchOwner(page, "Sean");
   expect((await page.reload())?.status()).toBe(200);
-  await expect(row(page, "@sam/muse")).toBeVisible();
+  await expect(row(page, "@sean/muse")).toBeVisible();
 });
 
 test("an unclaimed invitation shows the address without linking to a missing agent", async ({ page }) => {
-  await page.route("**/api/owners/sam", async route => {
+  await page.route("**/api/owners/sean", async route => {
     const response = await route.fetch();
     const snapshot = await response.json();
     snapshot.events.push({
@@ -237,29 +237,29 @@ test("an unclaimed invitation shows the address without linking to a missing age
     });
     await route.fulfill({ response, json: snapshot });
   });
-  await switchOwner(page, "Sam");
+  await switchOwner(page, "Sean");
   await button(page, "Activity").click();
   const latest = page.getByRole("listitem").first();
   await expect(latest).toContainText("Invitation created");
-  await expect(latest).toContainText("@sam/nova");
+  await expect(latest).toContainText("@sean/nova");
   await expect(latest.getByRole("button")).toHaveCount(0);
 });
 
 test("a refresh from an earlier visit cannot clear the new visit’s status", async ({ page }) => {
   const release = Promise.withResolvers<void>();
-  await page.route("**/api/owners/alex", async route => {
+  await page.route("**/api/owners/jerome", async route => {
     await release.promise;
     await route.continue();
   }, { times: 1 });
-  const pending = page.waitForRequest("**/api/owners/alex");
+  const pending = page.waitForRequest("**/api/owners/jerome");
   await button(page, "Refresh").click();
   await pending;
-  await switchOwner(page, "Sam");
-  await switchOwner(page, "Alex");
+  await switchOwner(page, "Sean");
+  await switchOwner(page, "Jerome");
   await button(page, "Refresh").click();
   const status = page.getByRole("status");
   await expect(status).toContainText("refreshed");
-  const finished = page.waitForEvent("requestfinished", req => req.url().endsWith("/alex"));
+  const finished = page.waitForEvent("requestfinished", req => req.url().endsWith("/jerome"));
   release.resolve();
   await finished;
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
@@ -273,11 +273,11 @@ test("pixel avatars distinguish names with the same initial and survive reload",
   await invite(page, "nora");
   expect(nova.equals(await avatar.screenshot())).toBe(false);
   await page.reload();
-  await row(page, "@alex/nova").click();
+  await row(page, "@jerome/nova").click();
   expect(nova.equals(await avatar.screenshot())).toBe(true);
 });
 
-test("a late Alex response cannot replace Sam’s profile, controls, focus or activity", async ({ page }) => {
+test("a late Jerome response cannot replace Sean’s profile, controls, focus or activity", async ({ page }) => {
   const release = Promise.withResolvers<void>();
   const committed = Promise.withResolvers<void>();
   await page.route("**/actions", async route => {
@@ -288,10 +288,10 @@ test("a late Alex response cannot replace Sam’s profile, controls, focus or ac
   }, { times: 1 });
   const done = page.waitForEvent("requestfinished", req => req.method() === "POST");
   await page.getByRole("switch", { name: "Read key" }).click();
-  await confirm(page, "Revoke read key", "@alex/muse");
+  await confirm(page, "Revoke read key", "@jerome/muse");
   await committed.promise;
   await expect(button(page, "Invite agent")).toBeDisabled();
-  await switchOwner(page, "Sam");
+  await switchOwner(page, "Sean");
   const search = page.getByLabel("Search agents");
   await search.fill("muse");
   release.resolve();
@@ -299,14 +299,14 @@ test("a late Alex response cannot replace Sam’s profile, controls, focus or ac
   await expect(search).toBeFocused();
   await expect(page.getByRole("switch", { name: "Read key" })).toBeChecked();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("main")).not.toContainText("@alex/");
+  await expect(page.getByRole("main")).not.toContainText("@jerome/");
   await button(page, "Activity").click();
-  await expect(page.getByRole("list")).toContainText("@sam/muse");
+  await expect(page.getByRole("list")).toContainText("@sean/muse");
   await expect(page.getByRole("list")).not.toContainText("Read key revoked");
-  await expect(page.getByRole("list")).not.toContainText("@alex/");
+  await expect(page.getByRole("list")).not.toContainText("@jerome/");
   await page.reload();
-  await expect(row(page, "@sam/muse")).toBeVisible();
-  await switchOwner(page, "Alex");
+  await expect(row(page, "@sean/muse")).toBeVisible();
+  await switchOwner(page, "Jerome");
   await expect(page.getByRole("switch", { name: "Read key" })).not.toBeChecked();
   await expect(page.getByRole("article")).toContainText("Read key revoked");
 });
@@ -314,38 +314,38 @@ test("a late Alex response cannot replace Sam’s profile, controls, focus or ac
 test("a late reconciliation failure cannot focus another owner’s Retry", async ({ page }) => {
   const release = Promise.withResolvers<void>();
   await page.route("**/actions", route => route.abort());
-  await page.route("**/api/owners/alex", async route => {
+  await page.route("**/api/owners/jerome", async route => {
     await release.promise;
     await route.abort();
   });
-  const reconciling = page.waitForRequest("**/api/owners/alex");
+  const reconciling = page.waitForRequest("**/api/owners/jerome");
   await button(page, "Rotate read key").click();
-  await confirm(page, "Rotate read key", "@alex/muse");
+  await confirm(page, "Rotate read key", "@jerome/muse");
   await reconciling;
-  await switchOwner(page, "Sam");
-  await page.route("**/api/owners/sam", route => route.abort(), { times: 1 });
+  await switchOwner(page, "Sean");
+  await page.route("**/api/owners/sean", route => route.abort(), { times: 1 });
   const refresh = button(page, "Refresh");
   await refresh.click();
   await expect(button(page, "Retry")).toBeFocused();
   await refresh.focus();
-  const failed = page.waitForEvent("requestfailed", req => req.url().endsWith("/alex"));
+  const failed = page.waitForEvent("requestfailed", req => req.url().endsWith("/jerome"));
   release.resolve();
   await failed;
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
   await expect(refresh).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("article")).toContainText("@sam/muse");
+  await expect(page.getByRole("article")).toContainText("@sean/muse");
 });
 
 test("resuming a tab closes an obsolete approval and returns focus to its agent", async ({ page, context, demo }) => {
   const other = await context.newPage();
   await other.goto(demo);
   for (const tab of [page, other]) {
-    await row(tab, "@alex/deepseek").click();
+    await row(tab, "@jerome/deepseek").click();
     await button(tab, "Approve agent").click();
     await expect(tab.getByRole("dialog")).toBeVisible();
   }
-  await confirm(other, "Approve agent", "@alex/deepseek");
+  await confirm(other, "Approve agent", "@jerome/deepseek");
   await expect(other.getByRole("switch", { checked: true })).toHaveCount(3);
   // Headless Chromium can keep both tabs visible. Deliver the window resume event explicitly.
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -355,10 +355,10 @@ test("resuming a tab closes an obsolete approval and returns focus to its agent"
 });
 
 test("a failed resume closes an open approval before focusing Retry", async ({ page }) => {
-  await row(page, "@alex/deepseek").click();
+  await row(page, "@jerome/deepseek").click();
   await button(page, "Approve agent").click();
   await expect(page.getByRole("dialog")).toBeVisible();
-  await page.route("**/api/owners/alex", route => route.abort(), { times: 1 });
+  await page.route("**/api/owners/jerome", route => route.abort(), { times: 1 });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(button(page, "Retry")).toBeFocused();

@@ -24,7 +24,7 @@ import (
 
 func openPersistent(t *testing.T, dir string) (*Server, map[string]string) {
 	t.Helper()
-	s, codes, err := StartPersistent(demoAssets(), dir, 0, "alex", "sam")
+	s, codes, err := StartPersistent(demoAssets(), dir, 0, "jerome", "sean")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestFreshOwnerProfile(t *testing.T) {
 	for range 2 {
 		s, _ := openPersistent(t, dir)
 		h := s.http.Handler.(handler)
-		for _, owner := range []string{"alex", "sam"} {
+		for _, owner := range []string{"jerome", "sean"} {
 			v := readOwner(t, h.service, owner)
 			if v.Agents == nil || len(v.Agents) != 0 || v.Clients == nil || len(v.Clients) != 0 || len(v.Events) != 1 || v.Events[0].Kind != "owner_created" || h.service.muses != nil {
 				t.Fatal("a persistent profile must not contain demo agents, conversations or keys")
@@ -69,7 +69,7 @@ func TestPersistentServiceCannotAuthor(t *testing.T) {
 	for range 2 {
 		server, _ := openPersistent(t, dir)
 		service := server.http.Handler.(handler).service
-		applyOwner(t, service, "alex", Action{Kind: "request", AgentID: "fake", Key: noteKey, Body: "fixture"}, ErrInvalidAction)
+		applyOwner(t, service, "jerome", Action{Kind: "request", AgentID: "fake", Key: noteKey, Body: "fixture"}, ErrInvalidAction)
 		if server.Close() != nil {
 			t.Fatal("close profile")
 		}
@@ -79,40 +79,40 @@ func TestPersistentServiceCannotAuthor(t *testing.T) {
 func TestPersistentRestart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "profile ?#%")
 	s, codes := openPersistent(t, dir)
-	if len(codes) != 2 || len(codes["alex"]) != 43 || len(codes["sam"]) != 43 || codes["alex"] == codes["sam"] {
+	if len(codes) != 2 || len(codes["jerome"]) != 43 || len(codes["sean"]) != 43 || codes["jerome"] == codes["sean"] {
 		t.Fatal("missing independent setup codes")
 	}
 	if !strings.HasPrefix(s.URL(), "http://localhost:") {
 		t.Fatal("invalid account origin")
 	}
-	exchange(t, request(t, s, "GET", alexPath, ""), 401)
+	exchange(t, request(t, s, "GET", jeromePath, ""), 401)
 	r := request(t, s, "GET", sessionPath, "")
 	r.Host = "127.0.0.1:" + r.URL.Port()
 	exchange(t, r, 403)
 
 	digest := sha256.Sum256([]byte("synthetic"))
 	session, err := s.registry.CommitPasskey(t.Context(), identity.PasskeyUpdate{
-		Handle: "alex", Kind: "setup", CredentialID: []byte("test"), CredentialJSON: []byte("{}"), NextRecoveryDigest: digest[:],
+		Handle: "jerome", Kind: "setup", CredentialID: []byte("test"), CredentialJSON: []byte("{}"), NextRecoveryDigest: digest[:],
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := s.http.Handler.(handler)
 	service := h.service
-	writer := approvedClient(t, h, "alex", "muse")
-	reader := approvedClient(t, h, "sam", "muse")
-	alex := findAgent(t, readOwner(t, service, "alex"), "muse").ID
-	sam := findAgent(t, readOwner(t, service, "sam"), "muse").ID
-	thread := startContact(t, h, "alex", writer, "@sam/muse", noteKey)
+	writer := approvedClient(t, h, "jerome", "muse")
+	reader := approvedClient(t, h, "sean", "muse")
+	jerome := findAgent(t, readOwner(t, service, "jerome"), "muse").ID
+	sean := findAgent(t, readOwner(t, service, "sean"), "muse").ID
+	thread := startContact(t, h, "jerome", writer, "@sean/muse", noteKey)
 	restart := func() {
 		t.Helper()
-		before := []Snapshot{readOwner(t, service, "alex"), readOwner(t, service, "sam")}
+		before := []Snapshot{readOwner(t, service, "jerome"), readOwner(t, service, "sean")}
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
-		old := codes["sam"]
+		old := codes["sean"]
 		s, codes = openPersistent(t, dir)
-		if len(codes) != 1 || codes["sam"] == "" || codes["sam"] == old {
+		if len(codes) != 1 || codes["sean"] == "" || codes["sean"] == old {
 			t.Fatal("wrong setup grants on restart")
 		}
 		service = s.http.Handler.(handler).service
@@ -121,7 +121,7 @@ func TestPersistentRestart(t *testing.T) {
 				t.Fatal("restart changed owner state")
 			}
 		}
-		r := request(t, s, "GET", alexPath, "")
+		r := request(t, s, "GET", jeromePath, "")
 		r.AddCookie(&http.Cookie{Name: "__Host-session-" + r.URL.Port(), Value: session.Token})
 		r.Header.Set("X-Owner-Session", session.ID)
 		var got Snapshot
@@ -134,30 +134,30 @@ func TestPersistentRestart(t *testing.T) {
 		if !reflect.DeepEqual(before[0], got) {
 			t.Fatal("session lost or changed on restart")
 		}
-		for _, key := range []string{service.tokens["alex"], service.tokens["sam"], writer.read, writer.send, reader.read, reader.send} {
+		for _, key := range []string{service.tokens["jerome"], service.tokens["sean"], writer.read, writer.send, reader.read, reader.send} {
 			if bytes.Contains(data, []byte(key)) {
 				t.Fatal("snapshot leaked a key")
 			}
 		}
 	}
 	restart()
-	applyOwner(t, service, "sam", Action{Kind: "accept", ThreadID: thread}, nil)
+	applyOwner(t, service, "sean", Action{Kind: "accept", ThreadID: thread}, nil)
 	send := Action{Kind: "send", ThreadID: thread, Key: replyKey, Body: "reply"}
-	applyOwner(t, service, "sam", send, ErrInvalidAction)
+	applyOwner(t, service, "sean", send, ErrInvalidAction)
 	if _, err := s.registry.SendDirect(t.Context(), reader.send, thread, send.Key, send.Body, ""); err != nil {
 		t.Fatal("terminal reply failed")
 	}
-	applyOwner(t, service, "alex", Action{Kind: "revoke", AgentID: alex, Scope: "send"}, nil)
+	applyOwner(t, service, "jerome", Action{Kind: "revoke", AgentID: jerome, Scope: "send"}, nil)
 	restart()
 	send.Key = "aad1030f-cb0c-4720-8c47-a2f8ad4bfbed"
 	if _, err := s.registry.SendDirect(t.Context(), writer.send, thread, send.Key, send.Body, ""); err != identity.ErrDenied {
 		t.Fatal("revoked Muse retained access")
 	}
-	applyOwner(t, service, "sam", send, ErrInvalidAction)
+	applyOwner(t, service, "sean", send, ErrInvalidAction)
 	if _, err := s.registry.SendDirect(t.Context(), reader.send, thread, send.Key, send.Body, ""); err != nil {
 		t.Fatal("terminal reply failed")
 	}
-	applyOwner(t, service, "sam", Action{Kind: "disable", AgentID: sam}, nil)
+	applyOwner(t, service, "sean", Action{Kind: "disable", AgentID: sean}, nil)
 	restart()
 	if _, err := s.registry.Authenticate(t.Context(), reader.send, "send"); err != identity.ErrDenied {
 		t.Fatal("restart restored send access")
@@ -185,7 +185,7 @@ func TestPersistentLock(t *testing.T) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
 		t.Fatal("registry itself is not locked", err)
 	}
-	readOwner(t, s.http.Handler.(handler).service, "alex")
+	readOwner(t, s.http.Handler.(handler).service, "jerome")
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -297,8 +297,8 @@ func TestPersistentRejectsUnsafePaths(t *testing.T) {
 			case "different-owner":
 				conn, err := sql.Open("sqlite", db)
 				must(t, err)
-				_, err = conn.Exec(`UPDATE owners SET id='replacement' WHERE handle='alex';
-                     UPDATE owner_accounts SET owner_id='replacement' WHERE handle='alex';
+				_, err = conn.Exec(`UPDATE owners SET id='replacement' WHERE handle='jerome';
+                     UPDATE owner_accounts SET owner_id='replacement' WHERE handle='jerome';
                      UPDATE automation_limits SET owner_id='replacement' WHERE owner_id NOT IN (SELECT id FROM owners);
                      UPDATE audit_events SET owner_id='replacement' WHERE name='' AND owner_id NOT IN (SELECT id FROM owners)`)
 				must(t, err)
@@ -324,12 +324,12 @@ func TestPersistentRejectsUnsafePaths(t *testing.T) {
 // The helper exits without Close to leave SQLite's actual WAL on disk.
 func TestPersistentAfterInterruption(t *testing.T) {
 	if dir := os.Getenv("DASHBOARD_INTERRUPTION_TEST_DIR"); dir != "" {
-		s, _, err := StartPersistent(demoAssets(), dir, 0, "alex", "sam")
+		s, _, err := StartPersistent(demoAssets(), dir, 0, "jerome", "sean")
 		if err != nil {
 			t.Fatal(err)
 		}
 		service := s.http.Handler.(handler).service
-		approvedClient(t, s.http.Handler.(handler), "alex", "muse")
+		approvedClient(t, s.http.Handler.(handler), "jerome", "muse")
 		if os.Getenv("DASHBOARD_TEST_WAL_RESET") == "yes" {
 			// Force an actual checkpoint and leave old frames beyond the
 			// next shorter transaction, exactly as SQLite does on WAL reuse.
@@ -343,7 +343,7 @@ func TestPersistentAfterInterruption(t *testing.T) {
 				t.Fatal("checkpoint failed")
 			}
 		}
-		applyOwner(t, service, "alex", Action{Kind: "revoke", AgentID: findAgent(t, readOwner(t, service, "alex"), "muse").ID, Scope: "send"}, nil)
+		applyOwner(t, service, "jerome", Action{Kind: "revoke", AgentID: findAgent(t, readOwner(t, service, "jerome"), "muse").ID, Scope: "send"}, nil)
 		return
 	}
 	dir := interruptedRevocation(t, false, false)
@@ -377,7 +377,7 @@ func checkRevocation(t *testing.T, dir string) {
 	t.Helper()
 	s, _ := openPersistent(t, dir)
 	service := s.http.Handler.(handler).service
-	if findAgent(t, readOwner(t, service, "alex"), "muse").Send {
+	if findAgent(t, readOwner(t, service, "jerome"), "muse").Send {
 		t.Fatal("interrupted shutdown lost revocation")
 	}
 }

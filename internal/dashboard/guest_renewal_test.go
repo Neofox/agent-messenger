@@ -23,11 +23,11 @@ func TestGuestWakeRenewal(t *testing.T) {
 	ctx := t.Context()
 	h, _ := accountHandler(t)
 	s := h.service
-	host := approvedClient(t, h, "alex", "iris")
-	agentID := readOwner(t, s, "alex").Agents[0].ID
+	host := approvedClient(t, h, "jerome", "iris")
+	agentID := readOwner(t, s, "jerome").Agents[0].ID
 	enroll := func(auto bool) identity.GuestLease {
 		t.Helper()
-		owner := s.tokens["alex"]
+		owner := s.tokens["jerome"]
 		pass, err := s.registry.IssueGuest(ctx, owner, agentID)
 		if err != nil {
 			t.Fatal(err)

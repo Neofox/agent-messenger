@@ -12,14 +12,14 @@ import (
 
 func TestGroupShareBoundary(t *testing.T) {
 	h, _ := accountHandler(t)
-	c := approvedProjectClient(t, h, "alex", "writer", "kite")
+	c := approvedProjectClient(t, h, "jerome", "writer", "kite")
 	const id = "AAAAAAAAAAAAAAAAAAAAAA"
 	const list = `{"groupId":"` + id + `"}`
 	const target = `{"groupId":"` + id + `","id":"` + id + `"}`
 	const get = `{"groupId":"` + id + `","id":"` + id + `","path":"x"}`
 	const send = `{"groupId":"` + id + `","audience":"` + id + `","key":"k","kind":"file","name":"x","files":[{"path":"x","data":"YQ=="}]}`
 	for route, body := range map[string]string{"group-share": send, "group-shares": list, "group-fetch": get, "group-unshare": target} {
-		for _, bad := range []string{"null", "{}", body + body, strings.Replace(body, "groupId", "threadId", 1), strings.Replace(body, id, id[:21]+"B", 1), `{"owner":"alex",` + body[1:]} {
+		for _, bad := range []string{"null", "{}", body + body, strings.Replace(body, "groupId", "threadId", 1), strings.Replace(body, id, id[:21]+"B", 1), `{"owner":"jerome",` + body[1:]} {
 			checkResponse(t, h, clientRequest(route, c.read, bad), 400)
 		}
 		checkResponse(t, h, clientRequest(route, c.read, body), 403)
@@ -38,15 +38,15 @@ func TestGroupShareBoundary(t *testing.T) {
 
 func TestGroupShareOwnerAndAgentDelivery(t *testing.T) {
 	h, codes := accountHandler(t)
-	alex := ownerSession(t, h, "alex", codes["alex"])
-	sam := ownerSession(t, h, "sam", codes["sam"])
-	a := approvedProjectClient(t, h, "alex", "writer", "kite")
-	b := approvedProjectClient(t, h, "alex", "reader", "kite")
-	c := approvedProjectClient(t, h, "alex", "late", "kite")
+	jerome := ownerSession(t, h, "jerome", codes["jerome"])
+	sean := ownerSession(t, h, "sean", codes["sean"])
+	a := approvedProjectClient(t, h, "jerome", "writer", "kite")
+	b := approvedProjectClient(t, h, "jerome", "reader", "kite")
+	c := approvedProjectClient(t, h, "jerome", "late", "kite")
 	post := contractExchange(t, h)
-	id := post(clientRequest("group-start", a.send, `{"name":"release","peers":["@alex/reader"],"key":"start"}`))["id"].(string)
-	view := func() accountView { return viewAccount(t, h, alex, alexPath, "") }
-	viewAccount(t, h, alex, actions, view().action(`"kind":"approveGroup","groupId":%q`, id))
+	id := post(clientRequest("group-start", a.send, `{"name":"release","peers":["@jerome/reader"],"key":"start"}`))["id"].(string)
+	view := func() accountView { return viewAccount(t, h, jerome, jeromePath, "") }
+	viewAccount(t, h, jerome, actions, view().action(`"kind":"approveGroup","groupId":%q`, id))
 	audience := post(clientRequest("groups", a.read, "{}"))["items"].([]any)[0].(contractObject)["audience"].(string)
 	data := bytes.Repeat([]byte{0, 0xff}, sharing.MaxBytes/2)
 	u := sharing.GroupUpload{GroupID: id, Audience: audience, Key: "publish", Kind: "folder", Name: "private-name", Files: []sharing.File{{Path: "private-path", Data: data}}}
@@ -97,7 +97,7 @@ func TestGroupShareOwnerAndAgentDelivery(t *testing.T) {
 			t.Fatal("acknowledgement failed")
 		}
 	}
-	snapshot := checkResponse(t, h, alex.request(alexPath, ""), 200).Body.String()
+	snapshot := checkResponse(t, h, jerome.request(jeromePath, ""), 200).Body.String()
 	for _, secret := range []string{u.Name, u.Files[0].Path, sharing.Digest(data), "AP8A/w"} {
 		if strings.Contains(snapshot, secret) {
 			t.Fatal("snapshot details entered owner projection")
@@ -105,12 +105,12 @@ func TestGroupShareOwnerAndAgentDelivery(t *testing.T) {
 	}
 	before := view()
 	const stop = `"kind":"unshareGroup","groupId":%q,"messageId":%q`
-	for _, bad := range []string{stop + `,"member":"@alex/reader"`, stop + `,"threadId":"wrong"`, stop + `,"body":"draft"`} {
-		checkResponse(t, h, alex.request(actions, before.action(bad, id, msg)), 400)
+	for _, bad := range []string{stop + `,"member":"@jerome/reader"`, stop + `,"threadId":"wrong"`, stop + `,"body":"draft"`} {
+		checkResponse(t, h, jerome.request(actions, before.action(bad, id, msg)), 400)
 	}
-	checkResponse(t, h, sam.request(samPath+"/actions", viewAccount(t, h, sam, samPath, "").action(stop, id, msg)), 403)
-	added := viewAccount(t, h, alex, actions, before.action(`"kind":"addMember","groupId":%q,"member":"@alex/late"`, id))
-	checkResponse(t, h, alex.request(actions, before.action(stop, id, msg)), 409)
+	checkResponse(t, h, sean.request(seanPath+"/actions", viewAccount(t, h, sean, seanPath, "").action(stop, id, msg)), 403)
+	added := viewAccount(t, h, jerome, actions, before.action(`"kind":"addMember","groupId":%q,"member":"@jerome/late"`, id))
+	checkResponse(t, h, jerome.request(actions, before.action(stop, id, msg)), 409)
 	send(a.send, 403)
 	empty := func(key string) {
 		t.Helper()
@@ -134,7 +134,7 @@ func TestGroupShareOwnerAndAgentDelivery(t *testing.T) {
 			t.Fatal("fetch mismatch")
 		}
 	}
-	stopped := viewAccount(t, h, alex, actions, added.action(stop, id, msg))
+	stopped := viewAccount(t, h, jerome, actions, added.action(stop, id, msg))
 	g := stopped.Groups[0]
 	if g.Messages[0].Attachment != "removed" || g.OwnerUnread != 1 || g.AgentUnread != 0 || stopped.Events[len(stopped.Events)-1].Kind != "group_share_removed" {
 		t.Fatal("owner withdrawal changed review or lost marker")

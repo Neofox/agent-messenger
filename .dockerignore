@@ -1,5 +1,6 @@
 # Only source inputs belong in the context. Exclude local profiles and credentials.
 **
+!LICENSE
 !go.mod
 !go.sum
 !cmd/dashboard/*.go

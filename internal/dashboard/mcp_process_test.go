@@ -275,9 +275,9 @@ func TestMCPProcess(t *testing.T) {
 
 	ctx, s, dbDir, enroll := prepareMCPProcess(t)
 	tokens := s.http.Handler.(handler).service.tokens
-	nova := enroll("alex", "nova", "household")
-	iris := enroll("alex", "iris", "household")
-	luna := enroll("sam", "luna", "household")
+	nova := enroll("jerome", "nova", "household")
+	iris := enroll("jerome", "iris", "household")
+	luna := enroll("sean", "luna", "household")
 	sender := nova.launch(t, ctx, "")
 	irisHost := iris.launch(t, ctx, "2025-11-25")
 	lunaHost := luna.launch(t, ctx, "")
@@ -309,7 +309,7 @@ func TestMCPProcess(t *testing.T) {
 	hidden(irisHost, first)
 	iris.checkInbox(t, ctx, "startup", empty)
 	irisHost.close()
-	decide("alex", link.ThreadID, "allow")
+	decide("jerome", link.ThreadID, "allow")
 	iris.checkInbox(t, ctx, "startup", one)
 	iris.checkInbox(t, ctx, "resume", one)
 	irisHost = iris.launch(t, ctx, "2025-11-25")
@@ -348,18 +348,18 @@ func TestMCPProcess(t *testing.T) {
 	cross := sender.call("start", mcpArgs{"peer": luna.address, "key": "second", "body": "synthetic second"})
 	second := heldMCPNote(t, ctx, dbDir, cross.ThreadID)
 	hidden(lunaHost, second)
-	view, err := s.registry.Conversation(ctx, tokens["sam"], luna.id, nova.id)
+	view, err := s.registry.Conversation(ctx, tokens["sean"], luna.id, nova.id)
 	if err != nil || view.State != "idle" || view.Note != "" || view.ID != "" {
 		t.Fatal("proposal visible before release")
 	}
-	decide("alex", cross.ThreadID, "allow")
+	decide("jerome", cross.ThreadID, "allow")
 	hidden(lunaHost, second)
-	view, err = s.registry.Conversation(ctx, tokens["sam"], luna.id, nova.id)
+	view, err = s.registry.Conversation(ctx, tokens["sean"], luna.id, nova.id)
 	if err != nil || view.State != "incoming" || view.Note != "synthetic second" || view.ID != cross.ThreadID {
 		t.Fatal("released proposal unavailable to owner")
 	}
 	luna.checkInbox(t, ctx, "resume", empty)
-	decide("sam", cross.ThreadID, "accept")
+	decide("sean", cross.ThreadID, "accept")
 	if lunaHost.list("inbox", 1)[0].ID != second["id"] || lunaHost.call("read", second).Body != "synthetic second" {
 		t.Fatal("accepted proposal missing")
 	}
@@ -368,12 +368,12 @@ func TestMCPProcess(t *testing.T) {
 	// Replacing keys on disk cannot refresh an already-running process.
 	install := func(scope string) {
 		t.Helper()
-		key, err := s.registry.Rotate(ctx, tokens["alex"], nova.id, scope)
+		key, err := s.registry.Rotate(ctx, tokens["jerome"], nova.id, scope)
 		if err != nil || nova.cli(t, ctx, "install", scope, key) != nova.id {
 			t.Fatal("replace key while adapter is running")
 		}
 	}
-	if s.registry.Revoke(ctx, tokens["alex"], nova.id, "read") != nil {
+	if s.registry.Revoke(ctx, tokens["jerome"], nova.id, "read") != nil {
 		t.Fatal("revoke read")
 	}
 	nova.checkInbox(t, ctx, "startup", unknown)
@@ -395,7 +395,7 @@ func TestMCPProcess(t *testing.T) {
 	followID := sender.call("send", follow).ID
 	// The hook must still count both entries with only the read grant.
 	for _, scope := range []string{"send", "listen"} {
-		if s.registry.Revoke(ctx, tokens["sam"], luna.id, scope) != nil {
+		if s.registry.Revoke(ctx, tokens["sean"], luna.id, scope) != nil {
 			t.Fatalf("revoke %s", scope)
 		}
 	}
@@ -406,7 +406,7 @@ func TestMCPProcess(t *testing.T) {
 	if item := lunaHost.list("inbox", 1)[0]; item.ID != followID || followID == "" {
 		t.Fatal("replacement send or selective acknowledgement failed")
 	}
-	decide("sam", cross.ThreadID, "disconnect")
+	decide("sean", cross.ThreadID, "disconnect")
 	luna.checkInbox(t, ctx, "startup", empty)
 	lunaHost.list("inbox", 0)
 	lunaHost.list("threads", 0)
@@ -420,17 +420,17 @@ func TestMCPProcess(t *testing.T) {
 
 func TestMCPProcessProjectAccess(t *testing.T) {
 	ctx, s, _, enroll := prepareMCPProcess(t)
-	alex := s.http.Handler.(handler).service.tokens["alex"]
-	nova := enroll("alex", "nova", "kite")
-	iris := enroll("alex", "iris", "kite")
-	robin := enroll("alex", "robin", "household")
+	jerome := s.http.Handler.(handler).service.tokens["jerome"]
+	nova := enroll("jerome", "nova", "kite")
+	iris := enroll("jerome", "iris", "kite")
+	robin := enroll("jerome", "robin", "household")
 	sender := nova.launch(t, ctx, "")
 	home := robin.launch(t, ctx, "")
 
-	// Iris is offline when Alex approves the review.
+	// Iris is offline when Jerome approves the review.
 	start := mcpArgs{"peer": iris.address, "key": "review-01", "body": "synthetic code review request"}
 	link := sender.call("start", start)
-	if link.State != "pending" || s.registry.DecidePair(ctx, alex, link.ThreadID, "allow") != nil {
+	if link.State != "pending" || s.registry.DecidePair(ctx, jerome, link.ThreadID, "allow") != nil {
 		t.Fatal("approve Kite review")
 	}
 	reviewer := iris.launch(t, ctx, "")
@@ -457,7 +457,7 @@ func TestMCPProcessProjectAccess(t *testing.T) {
 	// Keep both adapters running with unacknowledged work in each direction.
 	fresh := mcpArgs{"peer": iris.address, "key": "review-02", "body": "synthetic fresh request"}
 	for _, paused := range []bool{true, false} {
-		if s.registry.SetProjectPaused(ctx, alex, "kite", paused) != nil {
+		if s.registry.SetProjectPaused(ctx, jerome, "kite", paused) != nil {
 			t.Fatalf("set Kite paused=%t", paused)
 		}
 		for _, host := range []mcpHost{sender, reviewer} {
@@ -481,12 +481,12 @@ func TestMCPProcessProjectAccess(t *testing.T) {
 
 func TestMCPProcessInboxPages(t *testing.T) {
 	ctx, s, dbDir, enroll := prepareMCPProcess(t)
-	alex := s.http.Handler.(handler).service.tokens["alex"]
-	nova := enroll("alex", "nova", "kite")
-	iris := enroll("alex", "iris", "kite")
+	jerome := s.http.Handler.(handler).service.tokens["jerome"]
+	nova := enroll("jerome", "nova", "kite")
+	iris := enroll("jerome", "iris", "kite")
 	sender := nova.launch(t, ctx, "")
 	link := sender.call("start", mcpArgs{"peer": iris.address, "key": "start", "body": "synthetic request"})
-	if err := s.registry.DecidePair(ctx, alex, link.ThreadID, "allow"); err != nil {
+	if err := s.registry.DecidePair(ctx, jerome, link.ThreadID, "allow"); err != nil {
 		t.Fatal(err)
 	}
 	var last string
@@ -541,7 +541,7 @@ func TestMCPProcessInboxPages(t *testing.T) {
 	target := mcpArgs{"threadId": link.ThreadID, "id": history.Next}
 	reader.call("ack", target)
 	s = restartMCPDashboard(t, s, dbDir, nova.port)
-	alex = s.http.Handler.(handler).service.tokens["alex"]
+	jerome = s.http.Handler.(handler).service.tokens["jerome"]
 	older := reader.call("history", mcpArgs{"threadId": link.ThreadID, "before": history.Next})
 	if len(older.Items) != 1 || older.Items[0].Kind != "request" || older.Next != "" || older.Remaining != 0 {
 		t.Fatal("lost history after restart")
@@ -561,7 +561,7 @@ func TestMCPProcessInboxPages(t *testing.T) {
 	nova.transfer(t, ctx, "denied", "read", link.ThreadID, history.Next)
 	iris.transfer(t, ctx, "denied", "sent", link.ThreadID, history.Next)
 	reader.list("inbox", 24)
-	if err := s.registry.SetProjectPaused(ctx, alex, "kite", true); err != nil {
+	if err := s.registry.SetProjectPaused(ctx, jerome, "kite", true); err != nil {
 		t.Fatal(err)
 	}
 	reader.denied("history", mcpArgs{"threadId": link.ThreadID, "before": history.Next})
@@ -587,12 +587,12 @@ func (p mcpProfile) transfer(t *testing.T, ctx context.Context, wantError string
 
 func TestMCPProcessPrivateShares(t *testing.T) {
 	ctx, s, dbDir, enroll := prepareMCPProcess(t)
-	alex := s.http.Handler.(handler).service.tokens["alex"]
-	a := enroll("alex", "nova", "kite")
-	b := enroll("alex", "iris", "kite")
+	jerome := s.http.Handler.(handler).service.tokens["jerome"]
+	a := enroll("jerome", "nova", "kite")
+	b := enroll("jerome", "iris", "kite")
 	sender := a.launch(t, ctx, "")
 	thread := sender.call("start", mcpArgs{"peer": b.address, "key": "start", "body": "synthetic request"}).ThreadID
-	if s.registry.DecidePair(ctx, alex, thread, "allow") != nil {
+	if s.registry.DecidePair(ctx, jerome, thread, "allow") != nil {
 		t.Fatal("approve pair")
 	}
 
@@ -616,7 +616,7 @@ func TestMCPProcessPrivateShares(t *testing.T) {
 	a.transfer(t, ctx, "denied", "share", thread, "drop", source)
 
 	s = restartMCPDashboard(t, s, dbDir, a.port)
-	alex = s.http.Handler.(handler).service.tokens["alex"]
+	jerome = s.http.Handler.(handler).service.tokens["jerome"]
 	reader := b.launch(t, ctx, "2025-11-25")
 	if note := reader.list("inbox", 2)[1]; note.ID != posted.ID || note.Attachment != "folder" || note.Name != "" || note.Files != nil {
 		t.Fatal("expected generic folder note")
@@ -664,7 +664,7 @@ func TestMCPProcessPrivateShares(t *testing.T) {
 	if sender.call("fetch", get).Text != text {
 		t.Fatal("inline text was altered")
 	}
-	if err := s.registry.Revoke(ctx, alex, a.id, "read"); err != nil {
+	if err := s.registry.Revoke(ctx, jerome, a.id, "read"); err != nil {
 		t.Fatal("revoke read")
 	}
 	sender.denied("fetch", get)
@@ -672,7 +672,7 @@ func TestMCPProcessPrivateShares(t *testing.T) {
 	if reader.call("fetch", get).Text != text {
 		t.Fatal("a read revocation affected the other participant")
 	}
-	if err := s.registry.SetProjectPaused(ctx, alex, "kite", true); err != nil {
+	if err := s.registry.SetProjectPaused(ctx, jerome, "kite", true); err != nil {
 		t.Fatal("pause")
 	}
 	reader.denied("fetch", get)
@@ -681,15 +681,15 @@ func TestMCPProcessPrivateShares(t *testing.T) {
 
 func TestMCPProcessGroups(t *testing.T) {
 	ctx, s, dir, enroll := prepareMCPProcess(t)
-	nova := enroll("alex", "nova", "kite")
-	iris := enroll("alex", "iris", "kite")
-	fern := enroll("alex", "fern", "kite")
+	nova := enroll("jerome", "nova", "kite")
+	iris := enroll("jerome", "iris", "kite")
+	fern := enroll("jerome", "fern", "kite")
 	sender := nova.launch(t, ctx, "")
 	reader := iris.launch(t, ctx, "")
 	joiner := fern.launch(t, ctx, "")
 	manage := func(kind, id, member string) {
 		t.Helper()
-		applyOwner(t, s.http.Handler.(handler).service, "alex", Action{Kind: kind, GroupID: id, Member: member}, nil)
+		applyOwner(t, s.http.Handler.(handler).service, "jerome", Action{Kind: kind, GroupID: id, Member: member}, nil)
 	}
 	proposal := map[string]any{"name": "review", "key": "start", "peers": []string{iris.address}}
 	id := sender.call("group-start", proposal).ID
@@ -752,16 +752,16 @@ func TestMCPProcessGroups(t *testing.T) {
 	manage("addMember", id, fern.address)
 	joiner.denied("group-read", next)
 	sender.denied("group-send", post)
-	applyOwner(t, s.http.Handler.(handler).service, "alex", Action{Kind: "pauseProject", Project: "kite"}, nil)
+	applyOwner(t, s.http.Handler.(handler).service, "jerome", Action{Kind: "pauseProject", Project: "kite"}, nil)
 	reader.denied("group-read", target)
 	sender.denied("group-history", group)
 }
 
 func TestMCPProcessGroupShares(t *testing.T) {
 	ctx, s, dbDir, enroll := prepareMCPProcess(t)
-	a := enroll("alex", "nova", "kite")
-	b := enroll("alex", "iris", "kite")
-	c := enroll("alex", "fern", "kite")
+	a := enroll("jerome", "nova", "kite")
+	b := enroll("jerome", "iris", "kite")
+	c := enroll("jerome", "fern", "kite")
 	sender := a.launch(t, ctx, "")
 	id := sender.call("group-start", map[string]any{"name": "reviews", "key": "proposal", "peers": []string{b.address}}).ID
 	group := mcpArgs{"groupId": id}
@@ -771,7 +771,7 @@ func TestMCPProcessGroupShares(t *testing.T) {
 		if kind == "addMember" || kind == "removeMember" {
 			v.Member = c.address
 		}
-		applyOwner(t, s.http.Handler.(handler).service, "alex", v, nil)
+		applyOwner(t, s.http.Handler.(handler).service, "jerome", v, nil)
 	}
 	manage("approveGroup")
 	audience := sender.list("groups", 1)[0].Audience

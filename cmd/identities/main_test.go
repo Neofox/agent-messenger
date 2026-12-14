@@ -39,16 +39,16 @@ func TestIdentities(t *testing.T) {
 		t.Fatal("identity demonstration failed")
 	}
 	assertClean(t, root)
-	const want = `Alex approved @alex/muse.
-Sam approved @sam/muse.
+	const want = `Jerome approved @jerome/muse.
+Sean approved @sean/muse.
 The pending third agent could not read, send or listen.
 The registry denied invitation replay and cross-owner approval.
-Alex rotated the read key. Only the replacement worked for read access.
-Alex revoked send access. Listen access still worked.
-Alex permanently disabled @alex/muse.
-After reopen, @alex/muse stayed disabled and @sam/muse retained all three scopes.
-Alex's audit contained nine events, including read rotation, send revocation and disablement.
-Sam's audit contained four events for owner creation and Muse enrollment.
+Jerome rotated the read key. Only the replacement worked for read access.
+Jerome revoked send access. Listen access still worked.
+Jerome permanently disabled @jerome/muse.
+After reopen, @jerome/muse stayed disabled and @sean/muse retained all three scopes.
+Jerome's audit contained nine events, including read rotation, send revocation and disablement.
+Sean's audit contained four events for owner creation and Muse enrollment.
 Cleanup complete.
 `
 	if out.String() != want {

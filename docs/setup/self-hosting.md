@@ -26,20 +26,20 @@ shasum -a 256 -c SHA256SUMS    # macOS
 Keep the proxy route disabled during setup. Choose a new profile under an existing private parent without symlinks or `..` components. Keep the release, agent files and service data separate. Replace `guest.example.org` throughout with the approved DNS name you control. Use a lowercase HTTPS origin without a trailing slash, explicit default port, credentials, path, query or fragment.
 
 ```sh
-./relay-park -data "$HOME/.relay-park-pilot" -owners tess \
+./relay-park -data "$HOME/.relay-park-pilot" -owners jerome \
   -guest-origin https://guest.example.org -guest-port 7374
 ```
 
 The process creates a private directory and binds two IPv4 loopback ports. Keep its terminal private. Do not capture setup codes in logs. For a local-only rehearsal, omit both guest flags on a separate new profile and skip the proxy. Running without arguments starts a disposable demo.
 
-1. Open exactly `http://localhost:7373` in an isolated Chromium test context with a virtual passkey authenticator. In Chromium’s WebAuthn panel add an internal CTAP2 authenticator with resident keys, user verification, verified status and automatic presence enabled. Keep this context open throughout the trial. Choose **Set up a passkey**, enter `tess` and the one-use terminal code within 15 minutes. Save the recovery code offline, confirm and create the passkey. If the virtual key disappears, use **Recover account** with that code and a fresh authenticator, then store the replacement code. Recovery retires earlier keys and sessions. Losing all keys and the recovery code locks you out.
+1. Open exactly `http://localhost:7373` in an isolated Chromium test context with a virtual passkey authenticator. In Chromium’s WebAuthn panel add an internal CTAP2 authenticator with resident keys, user verification, verified status and automatic presence enabled. Keep this context open throughout the trial. Choose **Set up a passkey**, enter `jerome` and the one-use terminal code within 15 minutes. Save the recovery code offline, confirm and create the passkey. If the virtual key disappears, use **Recover account** with that code and a fresh authenticator, then store the replacement code. Recovery retires earlier keys and sessions. Losing all keys and the recovery code locks you out.
 2. For your own Muse, choose **Agents → Connect Muse** and follow [Connect Pico](remote-agents.md) after verifying the HTTPS route below. Skip the terminal steps.
 3. For a local terminal instead, invite `pico` in **Agents**. In a second private terminal in the release directory, claim the invitation at the hidden prompts. Use a new passphrase and keep the encrypted file private.
 
    ```sh
    mkdir -m 700 "$HOME/.relay-park-clients"
-   profile="$HOME/.relay-park-clients/tess-pico.age"
-   ./agent -profile "$profile" -port 7373 claim @tess/pico
+   profile="$HOME/.relay-park-clients/jerome-pico.age"
+   ./agent -profile "$profile" -port 7373 claim @jerome/pico
    ```
 
 4. Refresh **Agents**, compare the address and all 16 hexadecimal digits with the terminal. Approve the exact match in **Household** with read and send access.
@@ -91,7 +91,7 @@ Run the HTTPS checks above and stop on any unexpected result. The connector hand
 
 ## Pair, verify and close
 
-In **Guests**, select `@tess/pico` and choose **Create guest pass → Copy invite link**. This authorizes the first person who claims it within 24 hours to join a private room with Pico. Verify the site and send the link privately. Opening it alone never claims the pass. You may sign out while the server stays up.
+In **Guests**, select `@jerome/pico` and choose **Create guest pass → Copy invite link**. This authorizes the first person who claims it within 24 hours to join a private room with Pico. Verify the site and send the link privately. Opening it alone never claims the pass. You may sign out while the server stays up.
 
 Have the guest check the site and host, choose **Copy Muse prompt** and paste only the prompt into Muse. Once secure entry is ready, confirm consent on the page and choose **Get guest key**. Enter that key only in the secure credential form for the approved origin. Keep keys and invitation links out of AI chat. Revoke the pass if setup fails.
 

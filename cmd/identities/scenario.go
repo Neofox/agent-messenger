@@ -14,9 +14,9 @@ type enrollment struct {
 }
 
 type scenario struct {
-	alex, sam                identity.Owner
-	alexMuse, samMuse, third enrollment
-	newRead                  string
+	jerome, sean                identity.Owner
+	jeromeMuse, seanMuse, third enrollment
+	newRead                     string
 }
 
 func claim(ctx context.Context, r *identity.Registry, owner identity.Owner, name string) (enrollment, bool) {
@@ -30,42 +30,42 @@ func claim(ctx context.Context, r *identity.Registry, owner identity.Owner, name
 }
 
 func (s *scenario) enroll(ctx context.Context, r *identity.Registry) bool {
-	owners, err := r.Bootstrap(ctx, "alex", "sam")
-	if err != nil || owners[0].Handle != "alex" || owners[1].Handle != "sam" || owners[0].ID == owners[1].ID {
+	owners, err := r.Bootstrap(ctx, "jerome", "sean")
+	if err != nil || owners[0].Handle != "jerome" || owners[1].Handle != "sean" || owners[0].ID == owners[1].ID {
 		return false
 	}
-	s.alex, s.sam = owners[0], owners[1]
+	s.jerome, s.sean = owners[0], owners[1]
 
 	var ok bool
-	s.alexMuse, ok = claim(ctx, r, s.alex, "muse")
-	if !ok || !errors.Is(r.Approve(ctx, s.sam.Token, s.alexMuse.agent.ID), identity.ErrDenied) ||
-		r.Approve(ctx, s.alex.Token, s.alexMuse.agent.ID) != nil || !s.alexMuse.hasAllScopes(ctx, r) {
+	s.jeromeMuse, ok = claim(ctx, r, s.jerome, "muse")
+	if !ok || !errors.Is(r.Approve(ctx, s.sean.Token, s.jeromeMuse.agent.ID), identity.ErrDenied) ||
+		r.Approve(ctx, s.jerome.Token, s.jeromeMuse.agent.ID) != nil || !s.jeromeMuse.hasAllScopes(ctx, r) {
 		return false
 	}
-	s.samMuse, ok = claim(ctx, r, s.sam, "muse")
-	if !ok || r.Approve(ctx, s.sam.Token, s.samMuse.agent.ID) != nil || !s.samMuse.hasAllScopes(ctx, r) {
+	s.seanMuse, ok = claim(ctx, r, s.sean, "muse")
+	if !ok || r.Approve(ctx, s.sean.Token, s.seanMuse.agent.ID) != nil || !s.seanMuse.hasAllScopes(ctx, r) {
 		return false
 	}
-	s.third, ok = claim(ctx, r, s.alex, "third")
+	s.third, ok = claim(ctx, r, s.jerome, "third")
 	if !ok || !s.third.allDenied(ctx, r) {
 		return false
 	}
-	_, _, err = r.Claim(ctx, s.alexMuse.invitation)
+	_, _, err = r.Claim(ctx, s.jeromeMuse.invitation)
 	return errors.Is(err, identity.ErrDenied) && s.changeAccess(ctx, r)
 }
 
 func (s *scenario) changeAccess(ctx context.Context, r *identity.Registry) bool {
-	muse := s.alexMuse
-	key, err := r.Rotate(ctx, s.alex.Token, muse.agent.ID, "read")
+	muse := s.jeromeMuse
+	key, err := r.Rotate(ctx, s.jerome.Token, muse.agent.ID, "read")
 	if err != nil || !denied(ctx, r, muse.keys.Read, "read") || !muse.can(ctx, r, key, "read") {
 		return false
 	}
 	s.newRead = key
-	if r.Revoke(ctx, s.alex.Token, muse.agent.ID, "send") != nil ||
+	if r.Revoke(ctx, s.jerome.Token, muse.agent.ID, "send") != nil ||
 		!denied(ctx, r, muse.keys.Send, "send") || !muse.can(ctx, r, muse.keys.Listen, "listen") {
 		return false
 	}
-	return r.Disable(ctx, s.alex.Token, muse.agent.ID) == nil &&
+	return r.Disable(ctx, s.jerome.Token, muse.agent.ID) == nil &&
 		denied(ctx, r, s.newRead, "read") && muse.allDenied(ctx, r)
 }
 
@@ -90,16 +90,16 @@ func (e enrollment) allDenied(ctx context.Context, r *identity.Registry) bool {
 }
 
 func (s *scenario) verifyReopen(ctx context.Context, r *identity.Registry) bool {
-	muse := s.alexMuse
+	muse := s.jeromeMuse
 	_, _, replayErr := r.Claim(ctx, muse.invitation)
-	_, rotateErr := r.Rotate(ctx, s.alex.Token, muse.agent.ID, "read")
+	_, rotateErr := r.Rotate(ctx, s.jerome.Token, muse.agent.ID, "read")
 	if !errors.Is(replayErr, identity.ErrDenied) || !errors.Is(rotateErr, identity.ErrDenied) ||
-		!errors.Is(r.Approve(ctx, s.alex.Token, muse.agent.ID), identity.ErrDenied) ||
+		!errors.Is(r.Approve(ctx, s.jerome.Token, muse.agent.ID), identity.ErrDenied) ||
 		!muse.allDenied(ctx, r) || !denied(ctx, r, s.newRead, "read") ||
-		!s.third.allDenied(ctx, r) || !s.samMuse.hasAllScopes(ctx, r) {
+		!s.third.allDenied(ctx, r) || !s.seanMuse.hasAllScopes(ctx, r) {
 		return false
 	}
-	return auditMatches(ctx, r, s.alex.Token, []identity.Event{
+	return auditMatches(ctx, r, s.jerome.Token, []identity.Event{
 		{Kind: "owner_created"},
 		{Kind: "invited", Name: "muse"},
 		{Kind: "claimed", Name: "muse", AgentID: muse.agent.ID},
@@ -109,11 +109,11 @@ func (s *scenario) verifyReopen(ctx context.Context, r *identity.Registry) bool 
 		{Kind: "rotated", Name: "muse", AgentID: muse.agent.ID, Scope: "read"},
 		{Kind: "revoked", Name: "muse", AgentID: muse.agent.ID, Scope: "send"},
 		{Kind: "disabled", Name: "muse", AgentID: muse.agent.ID},
-	}) && auditMatches(ctx, r, s.sam.Token, []identity.Event{
+	}) && auditMatches(ctx, r, s.sean.Token, []identity.Event{
 		{Kind: "owner_created"},
 		{Kind: "invited", Name: "muse"},
-		{Kind: "claimed", Name: "muse", AgentID: s.samMuse.agent.ID},
-		{Kind: "approved", Name: "muse", AgentID: s.samMuse.agent.ID},
+		{Kind: "claimed", Name: "muse", AgentID: s.seanMuse.agent.ID},
+		{Kind: "approved", Name: "muse", AgentID: s.seanMuse.agent.ID},
 	})
 }
 

@@ -22,5 +22,6 @@ FROM alpine:3.23
 RUN mkdir -m 0700 /var/lib/relay && chown 10001:10001 /var/lib/relay
 COPY --from=build /relay-park /usr/local/bin/
 COPY cmd/dashboard/container.sh /usr/local/bin/
+COPY LICENSE /usr/share/doc/relay-park/LICENSE
 USER 10001:10001
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/container.sh"]

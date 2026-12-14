@@ -4,7 +4,7 @@ import { createStore } from "solid-js/store";
 import { activeShare, canUnshare, validName, json, messageTypes, parseSession, request, type Delegation, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type GuestPass, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
 export function initialOwner(search: string): Owner {
-  return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
+  return new URLSearchParams(search).get("owner") === "sean" ? "sean" : "jerome";
 }
 
 export const groups = ["pending", "active", "disabled"] as const;

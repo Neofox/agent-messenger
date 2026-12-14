@@ -8,7 +8,7 @@ test("confirmation names the target and defaults to Cancel without writing", asy
   const toggle = page.getByRole("switch", { name: "Read key" });
   await toggle.press("Space");
   const dialog = page.getByRole("dialog", { name: "Revoke read key?" });
-  await expect(dialog).toHaveAccessibleDescription(/@alex\/muse.*stop working immediately/);
+  await expect(dialog).toHaveAccessibleDescription(/@jerome\/muse.*stop working immediately/);
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(toggle).toBeFocused();
@@ -40,8 +40,8 @@ test("invite validates on commit and sends one corrected name", async ({ page, d
   await input.press("Enter");
   await expect(input).toHaveAttribute("aria-invalid", "true");
   await input.fill("muse");
-  await expect(dialog.getByText("@alex/muse")).toBeVisible();
-  await expect(dialog.locator("[aria-live]")).not.toContainText("@alex/muse");
+  await expect(dialog.getByText("@jerome/muse")).toBeVisible();
+  await expect(dialog.locator("[aria-live]")).not.toContainText("@jerome/muse");
   await expect(dialog).not.toContainText("already in use");
   await input.press("Tab");
   await expect(input).toHaveAccessibleDescription(/already in use/);
@@ -54,7 +54,7 @@ test("invite validates on commit and sends one corrected name", async ({ page, d
   await expect(input).toHaveAttribute("aria-invalid", "false");
   await expect(input).not.toHaveAccessibleDescription(/already in use/);
   await input.press("Enter");
-  await expect(page.getByRole("article")).toContainText("@alex/" + valid);
+  await expect(page.getByRole("article")).toContainText("@jerome/" + valid);
   expect(names).toEqual([valid]);
 });
 

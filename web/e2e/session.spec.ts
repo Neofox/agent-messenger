@@ -4,26 +4,26 @@ import { test } from "./demo";
 
 // Drive session failures independently of an authenticator. All fixtures here
 // are deliberately inert, including the pre-registration response.
-const signedIn = { mode: "accounts", owner: "alex", sessionId: "first" };
+const signedIn = { mode: "accounts", owner: "jerome", sessionId: "first" };
 const anonymous = { mode: "accounts", owner: "", sessionId: "" };
 
 const empty = {
-  owner: "alex", version: 1, agents: [], clients: [], groups: [], retention: { messages: "30d", files: "7d" },
+  owner: "jerome", version: 1, agents: [], clients: [], groups: [], retention: { messages: "30d", files: "7d" },
   automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] },
   events: [{ sequence: 1, at: "2026-12-13T00:00:00Z", agentId: "", name: "", kind: "owner_created", scope: "" }],
 };
 const terminal = {
-  id: "cli_" + "1".repeat(64), name: "muse", address: "@alex/muse",
+  id: "cli_" + "1".repeat(64), name: "muse", address: "@jerome/muse",
   project: "kite", projectPaused: false, status: "active", read: true, send: true, listen: true,
 };
 
 async function ownerView(page: Page, agent = terminal) {
-  await page.route("**/api/owners/alex", route => route.fulfill({ json: { ...empty, agents: [agent] } }));
+  await page.route("**/api/owners/jerome", route => route.fulfill({ json: { ...empty, agents: [agent] } }));
 }
 
 test("an empty account offers enrollment and makes no simulated agents or contacts visible", async ({ page, demo }) => {
   await page.route("**/api/session", route => route.fulfill({ json: signedIn }));
-  await page.route("**/api/owners/alex", route => route.fulfill({ json: empty }));
+  await page.route("**/api/owners/jerome", route => route.fulfill({ json: empty }));
   await page.goto(demo);
   await expect(page.getByRole("heading", { name: /first agent/i })).toBeVisible();
   await expect(page.getByRole("searchbox")).toHaveCount(0);
@@ -36,24 +36,24 @@ test("an empty account offers enrollment and makes no simulated agents or contac
   await page.getByRole("button", { name: "Messages", exact: true }).click();
   await expect(page.getByRole("heading", { name: "No conversations yet" })).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(0);
-  await expect(page.getByText(/muse|simulated|@alex\//i)).toHaveCount(0);
+  await expect(page.getByText(/muse|simulated|@jerome\//i)).toHaveCount(0);
   await page.getByRole("button", { name: "Go to Agents" }).click();
   await expect(invite).toBeVisible();
 });
 
 test("approving the automatically displayed terminal keeps its profile selected", async ({ page, demo }) => {
-  const alpha = { ...terminal, name: "alpha", address: "@alex/alpha" };
-  const zulu = { ...terminal, id: "cli_" + "2".repeat(64), name: "zulu", address: "@alex/zulu" };
+  const alpha = { ...terminal, name: "alpha", address: "@jerome/alpha" };
+  const zulu = { ...terminal, id: "cli_" + "2".repeat(64), name: "zulu", address: "@jerome/zulu" };
   const claim = { ...zulu, status: "pending", project: "", read: false, send: false, listen: false };
   await page.route("**/api/session", route => route.fulfill({ json: signedIn }));
-  await page.route("**/api/owners/alex", route => route.fulfill({ json: { ...empty, agents: [alpha, claim] } }));
-  await page.route("**/api/owners/alex/actions", route => {
+  await page.route("**/api/owners/jerome", route => route.fulfill({ json: { ...empty, agents: [alpha, claim] } }));
+  await page.route("**/api/owners/jerome/actions", route => {
     expect(route.request().postDataJSON()).toEqual({ kind: "approve", agentId: zulu.id, project: "kite", version: 1 });
     return route.fulfill({ json: { ...empty, agents: [alpha, zulu], version: 2 } });
   });
   await page.goto(demo);
   const profile = page.getByRole("article");
-  await expect(profile).toContainText("@alex/zulu");
+  await expect(profile).toContainText("@jerome/zulu");
   await profile.getByRole("button", { name: "Approve agent" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("checkbox").check();
@@ -61,7 +61,7 @@ test("approving the automatically displayed terminal keeps its profile selected"
   await dialog.getByRole("button", { name: "Approve agent" }).click();
   await expect(profile.getByRole("switch", { name: "Send key" })).toBeChecked();
   await expect(profile.getByRole("heading", { name: "Zulu" })).toBeFocused();
-  await expect(page.getByRole("complementary").locator("[aria-current]")).toContainText("@alex/zulu");
+  await expect(page.getByRole("complementary").locator("[aria-current]")).toContainText("@jerome/zulu");
 });
 
 test("a revoked send key directs the owner to Agents before starting a conversation", async ({ page, demo }) => {
@@ -80,8 +80,8 @@ test("a replaced session closes a private dialog and requires explicit review", 
   let sessionId = "first";
   await page.route("**/api/session", route => route.fulfill({ json: { ...signedIn, sessionId } }));
   await ownerView(page);
-  await page.goto(demo + "/?owner=sam");
-  await expect(page.getByRole("article")).toContainText("@alex/muse");
+  await page.goto(demo + "/?owner=sean");
+  await expect(page.getByRole("article")).toContainText("@jerome/muse");
   await expect(page.getByRole("button", { name: /Switch owner/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Invite agent" }).click();
   await page.getByLabel("Agent name").fill("pending");
@@ -128,7 +128,7 @@ test("a lost decision response stays visible through sign-in checks without repl
   let writes = 0;
   await page.route("**/api/session", route => route.fulfill({ json: session }));
   await ownerView(page);
-  await page.route("**/api/owners/alex/actions", async route => {
+  await page.route("**/api/owners/jerome/actions", async route => {
     writes++;
     expect(route.request().postDataJSON()).toEqual({ kind: "revoke", agentId: terminal.id, version: 1, scope: "send" });
     await ownerView(page, { ...terminal, send: false });
@@ -158,7 +158,7 @@ test("missing secure cookie clears the recovery code and focuses browser guidanc
   await page.route("**/api/auth/begin", route => route.fulfill({ status: 428 }));
   await page.goto(demo);
   await page.getByRole("button", { name: "Recover account" }).click();
-  await page.getByLabel("Owner name").fill("alex");
+  await page.getByLabel("Owner name").fill("jerome");
   const code = page.getByLabel("Recovery code", { exact: true });
   await code.fill("fixture");
   await code.press("Enter");
@@ -175,13 +175,13 @@ test("keyboard recovery on a narrow screen can cancel without creating a passkey
   await page.emulateMedia({ colorScheme: "dark" });
   await page.route("**/api/session", route => route.fulfill({ json: anonymous }));
   await page.route("**/api/auth/begin", route => route.fulfill({ json: {
-    flowId: "attempt", publicKey: { timeout: 300000, challenge: "AQI", rp: { name: "Test" }, user: { name: "alex", displayName: "alex", id: "AwQ" },
+    flowId: "attempt", publicKey: { timeout: 300000, challenge: "AQI", rp: { name: "Test" }, user: { name: "jerome", displayName: "jerome", id: "AwQ" },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }] },
     recoveryCode: "sample".repeat(8),
   } }));
   await page.goto(demo);
   await page.getByRole("button", { name: "Recover account" }).click();
-  await page.getByLabel("Owner name").fill("alex");
+  await page.getByLabel("Owner name").fill("jerome");
   await page.getByLabel("Recovery code", { exact: true }).fill("fixture");
   await page.keyboard.press("Enter");
   const code = page.getByLabel("New recovery code", { exact: true });

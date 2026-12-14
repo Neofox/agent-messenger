@@ -15,9 +15,9 @@ const shortPolicy = `"kind":"setRetention","retention":{"messages":"7d","files":
 
 func TestRetentionOwnerBoundary(t *testing.T) {
 	h, codes := accountHandler(t)
-	a := ownerSession(t, h, "alex", codes["alex"])
-	b := ownerSession(t, h, "sam", codes["sam"])
-	before := viewAccount(t, h, a, alexPath, "")
+	a := ownerSession(t, h, "jerome", codes["jerome"])
+	b := ownerSession(t, h, "sean", codes["sean"])
+	before := viewAccount(t, h, a, jeromePath, "")
 	update := before.action(shortPolicy)
 	checkResponse(t, h, browser{}.request(actions, update), 401)
 	checkResponse(t, h, b.request(actions, update), 403)
@@ -45,19 +45,19 @@ func TestRetentionOwnerBoundary(t *testing.T) {
 			t.Fatal("wrong retention projection")
 		}
 	}
-	checkPolicy(a, alexPath, "", "30d", "7d")
+	checkPolicy(a, jeromePath, "", "30d", "7d")
 	checkPolicy(a, actions, update, "7d", "1d")
 	checkResponse(t, h, a.request(actions, update), 409)
-	current := viewAccount(t, h, a, alexPath, "")
+	current := viewAccount(t, h, a, jeromePath, "")
 	event := current.Events[len(current.Events)-1]
 	if current.Version != before.Version+1 || event.Kind != "retention_changed" || event.AgentID != "" || event.Name != "" || event.Scope != "" {
 		t.Fatal("wrong policy event")
 	}
 	checkResponse(t, h, a.request(actions, current.action(shortPolicy)), 403)
 	checkPolicy(a, actions, current.action(`"kind":"setRetention","retention":{"messages":"forever","files":"90d"}`), "forever", "90d")
-	checkPolicy(b, samPath, "", "30d", "7d")
+	checkPolicy(b, seanPath, "", "30d", "7d")
 	demo := startDemo(t)
-	if strings.Contains(string(exchange(t, request(t, demo, "GET", alexPath, ""), 200)), `"retention"`) {
+	if strings.Contains(string(exchange(t, request(t, demo, "GET", jeromePath, ""), 200)), `"retention"`) {
 		t.Fatal("demo exposes retention")
 	}
 	exchange(t, request(t, demo, "POST", actions, update), 400)
@@ -65,17 +65,17 @@ func TestRetentionOwnerBoundary(t *testing.T) {
 
 func TestRetentionExpiryInvalidatesPendingDecision(t *testing.T) {
 	h, codes, path := accountFixture(t)
-	owner := ownerSession(t, h, "alex", codes["alex"])
-	a := approvedProjectClient(t, h, "alex", "writer", "kite")
-	approvedProjectClient(t, h, "alex", "reader", "kite")
+	owner := ownerSession(t, h, "jerome", codes["jerome"])
+	a := approvedProjectClient(t, h, "jerome", "writer", "kite")
+	approvedProjectClient(t, h, "jerome", "reader", "kite")
 	post := contractExchange(t, h)
-	id := post(clientRequest("group-start", a.send, `{"name":"review","peers":["@alex/reader"],"key":"start"}`))["id"].(string)
-	view := func() accountView { return viewAccount(t, h, owner, alexPath, "") }
+	id := post(clientRequest("group-start", a.send, `{"name":"review","peers":["@jerome/reader"],"key":"start"}`))["id"].(string)
+	view := func() accountView { return viewAccount(t, h, owner, jeromePath, "") }
 	viewAccount(t, h, owner, actions, view().action(`"kind":"approveGroup","groupId":%q`, id))
 	audience := post(clientRequest("groups", a.read, "{}"))["items"].([]any)[0].(contractObject)["audience"].(string)
 	note := post(clientRequest("group-send", a.send, fmt.Sprintf(`{"groupId":%q,"audience":%q,"key":"test","body":"old text"}`, id, audience)))["id"].(string)
 	previous := view()
-	if strings.Contains(checkResponse(t, h, owner.request(alexPath, ""), 200).Body.String(), `"expired"`) {
+	if strings.Contains(checkResponse(t, h, owner.request(jeromePath, ""), 200).Body.String(), `"expired"`) {
 		t.Fatal("live messages must omit the expired flag")
 	}
 	db, err := sql.Open("sqlite", path)
@@ -87,7 +87,7 @@ func TestRetentionExpiryInvalidatesPendingDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkResponse(t, h, owner.request(actions, previous.action(shortPolicy)), 409)
-	w := checkResponse(t, h, owner.request(alexPath, ""), 200)
+	w := checkResponse(t, h, owner.request(jeromePath, ""), 200)
 	if strings.Contains(w.Body.String(), "old text") || !strings.Contains(w.Body.String(), `"expired":true`) || !strings.Contains(w.Body.String(), `"messages":"30d"`) {
 		t.Fatal("stale or incomplete expiry view")
 	}
@@ -100,9 +100,9 @@ func TestRetentionExpiryInvalidatesPendingDecision(t *testing.T) {
 func TestRetentionIdleSweep(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, _, path := accountFixture(t)
-		writer := approvedProjectClient(t, h, "alex", "writer", "kite")
-		approvedProjectClient(t, h, "alex", "reader", "kite")
-		if _, err := h.service.registry.ClientStart(t.Context(), writer.send, "@alex/reader", "pending", "private draft"); err != nil {
+		writer := approvedProjectClient(t, h, "jerome", "writer", "kite")
+		approvedProjectClient(t, h, "jerome", "reader", "kite")
+		if _, err := h.service.registry.ClientStart(t.Context(), writer.send, "@jerome/reader", "pending", "private draft"); err != nil {
 			t.Fatal(err)
 		}
 		db, err := sql.Open("sqlite", path)

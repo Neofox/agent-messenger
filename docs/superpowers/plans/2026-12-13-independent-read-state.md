@@ -54,4 +54,4 @@
 
 ## Completion
 
-Run the full [dashboard checks](../../../README.md#check-the-dashboard) and validate the updated API. Record actual evidence, upgrade instructions and limits in the README and roadmap. Review the full change independently and merge locally after verification. Keep public publication separate.
+Run the full [dashboard checks](../../development.md#check-the-dashboard) and validate the updated API. Record actual evidence, upgrade instructions and limits in the README and roadmap. Review the full change independently and merge locally after verification. Keep public publication separate.

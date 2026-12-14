@@ -5,9 +5,9 @@ import { test } from "./demo";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const groupId = "A".repeat(22);
-const codex = "@alex/codex";
-const deepseek = "@alex/deepseek";
-const gemini = "@alex/gemini";
+const codex = "@jerome/codex";
+const deepseek = "@jerome/deepseek";
+const gemini = "@jerome/gemini";
 const post = {
   groupId, id: "B".repeat(21) + "A", from: codex, at: "2026-12-13T00:00:00Z", replyTo: "", body: "<b>봄</b>\n" + "x".repeat(450),
 };
@@ -15,19 +15,19 @@ const post = {
 async function dashboard(page: Page, demo: string) {
   const project = "p".repeat(32);
   const agents: Agent[] = ["codex", "deepseek", "gemini", "other"].map((name, i) => ({
-    id: "cli_" + String(i).repeat(64), name, address: "@alex/" + name, project: i === 3 ? "household" : project,
+    id: "cli_" + String(i).repeat(64), name, address: "@jerome/" + name, project: i === 3 ? "household" : project,
     projectPaused: false, status: "active", read: true, send: true, listen: true,
   }));
   const group: OwnerGroup = {
     groupId, name: "launch", project, members: [codex, gemini], state: "pending",
     messages: [], proposer: codex, ownerUnread: 0, agentUnread: 0,
   };
-  const snapshot: Snapshot = { owner: "alex", agents, events: [], version: 4, retention: { messages: "30d", files: "7d" },
+  const snapshot: Snapshot = { owner: "jerome", agents, events: [], version: 4, retention: { messages: "30d", files: "7d" },
     automation: { limits: { messages: 500, turns: 200, burst: 12, executions: 10 }, targets: [] }, groups: [group], clients: [] };
   const writes: unknown[] = [];
-  await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "alex", sessionId: "first" } }));
-  await page.route("**/api/owners/alex", route => route.fulfill({ json: snapshot }));
-  await page.route("**/api/owners/alex/actions", route => {
+  await page.route("**/api/session", route => route.fulfill({ json: { mode: "accounts", owner: "jerome", sessionId: "first" } }));
+  await page.route("**/api/owners/jerome", route => route.fulfill({ json: snapshot }));
+  await page.route("**/api/owners/jerome/actions", route => {
     writes.push(route.request().postDataJSON());
     snapshot.version++;
     return route.fulfill({ json: snapshot });
@@ -220,7 +220,7 @@ test("an owner can stop an exact group share with only a generic note on a narro
   await expect(button(page, "Cancel")).toBeFocused();
   await expect(dialog).toContainText(group.project);
   await expect(dialog).toContainText(group.name);
-  await expect(dialog).toContainText(/folder.*@alex\/gemini.*message 3.*previously downloaded copies/i);
+  await expect(dialog).toContainText(/folder.*@jerome\/gemini.*message 3.*previously downloaded copies/i);
   await checkLayout(page);
   await page.keyboard.press("Escape");
   await expect(stop).toBeFocused();

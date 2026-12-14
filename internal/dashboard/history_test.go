@@ -11,7 +11,7 @@ import (
 
 func TestHistoryBoundary(t *testing.T) {
 	h, _ := accountHandler(t)
-	a := approvedClient(t, h, "alex", "writer")
+	a := approvedClient(t, h, "jerome", "writer")
 	const id = "AAAAAAAAAAAAAAAAAAAAAA"
 	const list = `{"threadId":"` + id + `"}`
 	const sent = `{"threadId":"` + id + `","id":"` + id + `"}`
@@ -19,7 +19,7 @@ func TestHistoryBoundary(t *testing.T) {
 		for _, bad := range []string{"null", "{}", body + body, body + strings.Repeat(" ", 4096),
 			strings.Replace(body, id, "broken", 1),
 			strings.Replace(body, `"threadId":`, `"threadId":null,"threadId":`, 1),
-			strings.Replace(body, `"threadId":`, `"to":"@sam/muse","threadId":`, 1),
+			strings.Replace(body, `"threadId":`, `"to":"@sean/muse","threadId":`, 1),
 		} {
 			checkResponse(t, h, clientRequest(route, a.read, bad), 400)
 		}
@@ -35,16 +35,16 @@ func TestHistoryBoundary(t *testing.T) {
 
 func TestHistoryContract(t *testing.T) {
 	h, codes := accountHandler(t)
-	sam := ownerSession(t, h, "sam", codes["sam"])
+	sean := ownerSession(t, h, "sean", codes["sean"])
 	ctx, s := t.Context(), h.service
-	a := approvedClient(t, h, "alex", "writer")
-	b := approvedClient(t, h, "sam", "reader")
-	other := approvedClient(t, h, "alex", "extra")
-	thread := startContact(t, h, "alex", a, "@sam/reader", "open")
+	a := approvedClient(t, h, "jerome", "writer")
+	b := approvedClient(t, h, "sean", "reader")
+	other := approvedClient(t, h, "jerome", "extra")
+	thread := startContact(t, h, "jerome", a, "@sean/reader", "open")
 	request := fmt.Sprintf(`{"threadId":%q}`, thread)
 	checkResponse(t, h, clientRequest("history", a.read, request), 403)
 	checkResponse(t, h, clientRequest("history", b.read, request), 403)
-	if err := s.registry.DecidePair(ctx, s.tokens["sam"], thread, "accept"); err != nil {
+	if err := s.registry.DecidePair(ctx, s.tokens["sean"], thread, "accept"); err != nil {
 		t.Fatal(err)
 	}
 	post := contractExchange(t, h)
@@ -54,7 +54,7 @@ func TestHistoryContract(t *testing.T) {
 	}
 	start := history(a.read)["items"].([]any)[0].(contractObject)
 	first := start["id"].(string)
-	if start["kind"] != "request" || start["from"] != "@alex/writer" || start["to"] != "@sam/reader" || start["threadId"] != thread || start["replyTo"] != "" {
+	if start["kind"] != "request" || start["from"] != "@jerome/writer" || start["to"] != "@sean/reader" || start["threadId"] != thread || start["replyTo"] != "" {
 		t.Fatal("incorrect opening metadata")
 	}
 	reply, err := s.registry.SendDirect(ctx, b.send, thread, "reply", "private text", first)
@@ -81,7 +81,7 @@ func TestHistoryContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeOwner := checkResponse(t, h, sam.request(samPath, ""), 200).Body.String()
+	beforeOwner := checkResponse(t, h, sean.request(seanPath, ""), 200).Body.String()
 	beforeInbox := post(clientRequest("inbox", b.read, "{}"))
 	page := history(b.read)
 	items := page["items"].([]any)
@@ -89,14 +89,14 @@ func TestHistoryContract(t *testing.T) {
 		t.Fatal("expected one shared timeline with newest metadata first")
 	}
 	got := post(clientRequest("sent", b.read, target))
-	if got["body"] != "private text" || got["replyTo"] != first || got["kind"] != "reply" || got["from"] != "@sam/reader" || got["to"] != "@alex/writer" {
+	if got["body"] != "private text" || got["replyTo"] != first || got["kind"] != "reply" || got["from"] != "@sean/reader" || got["to"] != "@jerome/writer" {
 		t.Fatal("missing sent reply")
 	}
 	delete(got, "body")
 	if !reflect.DeepEqual(got, items[1]) {
 		t.Fatal("sent lookup disagrees with timeline")
 	}
-	if beforeOwner != checkResponse(t, h, sam.request(samPath, ""), 200).Body.String() || !reflect.DeepEqual(beforeInbox, post(clientRequest("inbox", b.read, "{}"))) {
+	if beforeOwner != checkResponse(t, h, sean.request(seanPath, ""), 200).Body.String() || !reflect.DeepEqual(beforeInbox, post(clientRequest("inbox", b.read, "{}"))) {
 		t.Fatal("history changed progress")
 	}
 	if err := s.registry.Unshare(ctx, a.send, thread, share); err != nil {
@@ -107,7 +107,7 @@ func TestHistoryContract(t *testing.T) {
 	if removed["attachment"] != "removed" || removed["body"] != "Shared a file." || history(b.read)["items"].([]any)[0].(contractObject)["attachment"] != "removed" {
 		t.Fatal("expected generic withdrawal")
 	}
-	if err := s.registry.DecidePair(ctx, s.tokens["sam"], thread, "disconnect"); err != nil {
+	if err := s.registry.DecidePair(ctx, s.tokens["sean"], thread, "disconnect"); err != nil {
 		t.Fatal(err)
 	}
 	checkResponse(t, h, clientRequest("history", a.read, request), 403)
@@ -116,9 +116,9 @@ func TestHistoryContract(t *testing.T) {
 
 func TestHistoryPageBoundary(t *testing.T) {
 	h, _ := accountHandler(t)
-	a := approvedClient(t, h, "alex", "writer")
-	b := approvedClient(t, h, "alex", "reader")
-	thread := startContact(t, h, "alex", a, "@alex/reader", "open")
+	a := approvedClient(t, h, "jerome", "writer")
+	b := approvedClient(t, h, "jerome", "reader")
+	thread := startContact(t, h, "jerome", a, "@jerome/reader", "open")
 	post := contractExchange(t, h)
 	list := func(before string) contractObject {
 		t.Helper()

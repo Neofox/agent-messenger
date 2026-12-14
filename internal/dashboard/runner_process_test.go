@@ -18,7 +18,7 @@ import (
 
 func TestLocalRunnerProcess(t *testing.T) {
 	ctx, s, _, enroll := prepareMCPProcess(t)
-	nova, iris := enroll("alex", "nova", "kite"), enroll("alex", "iris", "kite")
+	nova, iris := enroll("jerome", "nova", "kite"), enroll("jerome", "iris", "kite")
 	bin := filepath.Join(iris.dir, "agent-runner")
 	if err := exec.CommandContext(ctx, "go", "build", "-o", bin, "../../cmd/agent-runner").Run(); err != nil {
 		t.Fatal("build runner")
@@ -119,7 +119,7 @@ EOF
 	a, b := nova.launch(t, ctx, ""), iris.launch(t, ctx, "")
 	thread := a.call("start", mcpArgs{"peer": iris.address, "key": "pair", "body": "synthetic request"}).ThreadID
 	owner := s.http.Handler.(handler).service
-	applyOwner(t, owner, "alex", Action{Kind: "allow", ThreadID: thread}, nil)
+	applyOwner(t, owner, "jerome", Action{Kind: "allow", ThreadID: thread}, nil)
 	first := b.list("inbox", 1)[0].ID
 	if rec := run(true, "-limit", "1"); len(rec) != 2 || rec["direct"] != float64(1) || rec["group"] != float64(0) {
 		t.Fatal("expected only counts")
@@ -136,7 +136,7 @@ EOF
 	t.Run("terminal hangup", func(t *testing.T) {
 		testRunnerHangup(t, ctx, iris, bin, thread)
 	})
-	applyOwner(t, owner, "alex", Action{Kind: "enableDelegation", ThreadID: thread}, nil)
+	applyOwner(t, owner, "jerome", Action{Kind: "enableDelegation", ThreadID: thread}, nil)
 	task := a.call("task-request", mcpArgs{"threadId": thread, "deadline": time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "key": "work", "body": "synthetic task"}).ID
 	args := []string{"-mode", "task", "-thread", thread, "-task", task, "-adapter", adapter}
 	claudeTask := []string{"-mode", "task", "-thread", thread, "-task", task, "-claude", claude}
@@ -186,7 +186,7 @@ EOF
 	if child.Run() == nil || stderr.String() != "agent-runner: task completed but output failed\n" || a.call("counts", nil).Direct != 4 {
 		t.Fatal("lost publication warning or receipt")
 	}
-	applyOwner(t, owner, "alex", Action{Kind: "revoke", AgentID: iris.id, Scope: "listen"}, nil)
+	applyOwner(t, owner, "jerome", Action{Kind: "revoke", AgentID: iris.id, Scope: "listen"}, nil)
 	run(false, "-mode", "draft", "-thread", thread, "-adapter", adapter)
 }
 

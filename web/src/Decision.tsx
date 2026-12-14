@@ -167,7 +167,7 @@ export function DecisionDialog(props: {
     ? props.snapshot.automation?.targets.find(t => t.scope === decision.scope && t.target === decision.target)?.label
     : decision.kind === "pauseProject" || decision.kind === "resumeProject"
     ? projectLabel(decision.project)
-    : guest ? guest.host + " and " + guest.address : group ? group.name : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@alex/muse and @sam/muse" : agent?.address;
+    : guest ? guest.host + " and " + guest.address : group ? group.name : pair ? pair.local + " and " + pair.peer : conversation && props.snapshot.thread ? "@jerome/muse and @sean/muse" : agent?.address;
   const danger = ["revokeGuest", "setRetention", "pauseProject", "disconnect", "disableDelegation", "blockMessageType", "unshare", "unshareGroup", "decline", "withdraw", "disable", "revoke", "declineGroup", "closeGroup", "removeMember"].includes(decision.kind);
 
   function validate() {
