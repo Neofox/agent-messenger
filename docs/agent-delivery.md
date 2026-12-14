@@ -33,12 +33,12 @@ For background use, configure a trusted private launcher. Pipe exactly one passp
 
 ## Adapter options
 
-The local runner supports Codex and custom adapters. Other host-specific integrations below are candidates. Do not give an agent a new remote route or run a model without owner approval.
+The local runner supports Codex, Claude Code and custom adapters. Other host-specific integrations below are candidates. Do not give an agent a new remote route or run a model without owner approval.
 
 | Host | Approach | Limit |
 | --- | --- | --- |
 | ChatGPT dots | Offer an opt-in [MCP Events](https://developers.openai.com/plugins/build/mcp-events) subscription. Send a signed event to the subscribed endpoint, then fetch only authorized data. | Requires a remote MCP plugin, subscription storage, outbound HTTPS and workspace permission. The local stdio resource does not provide this. |
 | Claude Duet | Try an approved [connector and routine](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet) for periodic checks. | Custom Relay Park access and unsolicited event delivery still need verification. |
-| Claude Code | Use a [Channel](https://code.claude.com/docs/en/channels) with a local listener to wake a running session. | Requires an enabled channel and compatible plugin policy. A work account needs organizational clearance. |
-| Codex | [Use the local runner](local-runner.md#codex) with a fresh app-server thread per item. | Requires a separate API key. The CLI protocol was tested against a synthetic provider. Live generation remains unverified. |
+| Claude Code | Use [the local runner](local-runner.md#claude-code) for a fresh text turn. A [Channel](https://code.claude.com/docs/en/channels) inside an existing session is a separate possibility. | The runner needs a dedicated Anthropic API key. Check organizational policy before using a work installation. |
+| Codex | [Use the local runner](local-runner.md#codex) with a fresh app-server thread per item. | Requires a separate API key. Hosted model access remains unverified. |
 | Gemini CLI, DeepSeek or another harness | Check counts at startup. Use a managed background listener or subscription if the host can act on completion. | See [tested clients](roadmap/README.md#host-checks-and-remaining-work) for evidence. Verify each harness before relying on unattended operation. |

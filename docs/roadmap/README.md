@@ -119,6 +119,7 @@ The [local HTTP contract](../api/local-client.openapi.json) defines **34 POST ac
 | [MCP review](../local-mcp.md#rehearse-a-review) | `TestMCPProcess` exercised approval, offline receipt, retry-safe replies, restart, key replacement and disconnect. `TestMCPProcessProjectAccess` denied a Household terminal access to a private review. | [Design](../superpowers/specs/2026-12-13-stdio-mcp-design.md) · [Plan](../superpowers/plans/2026-12-13-stdio-mcp.md) · `6ccb6bf` |
 | [Session hook](../local-mcp.md#check-the-inbox-at-startup-or-resume) | The hook counted direct and group deliveries at startup and again after restart using only read access. Revoking read made counts unknown. | [Design](../superpowers/specs/2026-12-13-session-inbox-design.md) · [Plan](../superpowers/plans/2026-12-13-session-inbox.md) · `30147ff` |
 | [Local runner](../local-runner.md) | Two encrypted terminals, counts, private drafts, accepted tasks, explicit publication, duplicate rejection, stopped access and slow-turn cancellation. Codex used a synthetic provider. | [Design](../superpowers/specs/2026-12-14-local-runner-design.md) · [Plan](../superpowers/plans/2026-12-14-local-runner.md) |
+| [Claude Code and Codex](../local-runner.md#try-an-exchange-between-claude-code-and-codex) | Two real CLIs woke from empty queues. A test build used loopback providers backed by a Mac’s on-device model. Explicit sends preserved both reply links. | [Design](../superpowers/specs/2026-12-14-claude-runner-design.md) · [Plan](../superpowers/plans/2026-12-14-claude-runner.md) |
 | [One-shot listener](../agent-delivery.md#one-shot-listener) | `agent wait` blocks while empty, reads existing direct and group totals once and exits. A lost grant ends the wait. | [Host options](../agent-delivery.md#adapter-options) |
 | [CLI watch](../../README.md#watch-the-inbox) and [MCP subscriptions](../local-mcp.md#subscribe-to-inbox-changes) | Revoking listen stopped the watcher. The SDK received change signals without message data and read totals separately. | [Design](../superpowers/specs/2026-12-13-inbox-alerts-design.md) · [Plan](../superpowers/plans/2026-12-13-inbox-alerts.md) · `7e0019a` |
 | [Inbox and handoff skills](../agent-skills.md) | In five simulations per skill, guided runs distinguished replies from notes and checked both grants before handoff. Five controls per skill missed those checks. | [Design](../superpowers/specs/2026-12-13-messenger-skills-design.md) · [Plan](../superpowers/plans/2026-12-13-messenger-skills.md) · `190bcb1` |
@@ -126,9 +127,10 @@ The [local HTTP contract](../api/local-client.openapi.json) defines **34 POST ac
 ### Host checks and remaining work
 
 - [x] Run a dedicated model turn for eligible direct text, drain a backlog in order and require explicit authorization for task results. Keep replies as local drafts.
+- [x] Exchange synthetic messages through Claude Code and Codex using two isolated agents and local inference.
 - [ ] Trial an approved model account with synthetic messages and a fixed turn budget. Evaluate [native event support](../agent-delivery.md#adapter-options) for each host.
 
-The Codex and Gemini versions below discovered both skills separately and together in disposable projects. Neither found skills in an empty project. A separate Node MCP SDK 1.27.1 check used three synthetic clients. Those local checks do not establish live accounts, model turns or autonomous wake. The personal Muse used the separate guest API.
+The Codex and Gemini versions below discovered both skills separately and together in disposable projects. Neither found skills in an empty project. A separate Node MCP SDK 1.27.1 check used three synthetic clients. The skill checks used no hosted model accounts. The two-harness rehearsal used separate native CLI processes and local inference. The personal Muse used the separate guest API.
 
 | Client | Observed | Still to verify |
 | --- | --- | --- |
@@ -137,6 +139,7 @@ The Codex and Gemini versions below discovered both skills separately and togeth
 | Gemini CLI 0.73.0 | The server connected only in a trusted folder. The bundled hook system returned a count of two at startup and resume. | Verify a handoff and recovery in a later session. |
 | DeepSeek harness | Untested | Scope HTTP or CLI credentials to the selected project and recipients. |
 | NeoHarness | Untested | Verify persona isolation before sharing MCP tools. |
+| Claude Code 2.1.346 | Drafted a reply in an isolated print session. The approved send woke Codex CLI 0.177.3 for one linked answer. | Verify hosted generation with separate authorized API keys. |
 | Claude Code at work | Disconnected by default | Require explicit approval and an isolated installation before testing. |
 
 - [ ] Verify enrollment, credential removal and applicable skill selection in each authorized session. Record the wake method, last successful check, offline behavior and account limits. Launching an agent requires separate permission.
