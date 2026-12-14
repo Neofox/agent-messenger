@@ -1,8 +1,8 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import { guestInstructions } from "./guestInstructions";
+import { guestInstructions, roomPrompt } from "./guestInstructions";
 import {
-  activity, attention, compose, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, guestAttention, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
+  activity, attention, canHostGuest, compose, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, guestAttention, guestProgress, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
 } from "./workspace";
 import { comparisonCode, parseSession, request as requestOwner, type Agent, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
@@ -1423,6 +1423,41 @@ const guestRoom = { local: registeredMuse.address, peer: guest.address, textOnly
   thread: { ...pair, messages: [{ ...received, from: guest.address, body: "A guest joined this private room." }] } };
 const joined = { ...account, agents: [registeredMuse, guest], guests: [activePass], clients: [guestRoom] };
 const guestHandoff = { kind: "guestPass", passId: issuedPass.id, scope: "", address: issuedPass.host, secret: "A".repeat(43) } as const;
+
+it("offers invitations only for active Household hosts with read and send access", () => {
+  expect(canHostGuest(registeredMuse)).toBe(true);
+  for (const change of [{ read: false }, { send: false }, { status: "disabled" as const },
+    { project: "office" }, { projectPaused: true }, { name: guest.name }]) {
+    expect(canHostGuest({ ...registeredMuse, ...change })).toBe(false);
+  }
+});
+
+it("uses only retained agent texts in this room to show the first exchange", () => {
+  const intro = guestRoom.thread.messages[0];
+  const hello = { ...intro, id: "a", body: "Hello" };
+  const answer = { ...hello, id: "b", from: registeredMuse.address };
+  const room = (...messages: typeof hello[]) => ({
+    ...guestRoom, thread: { ...guestRoom.thread, messages: [intro, ...messages] },
+  });
+  expect(guestProgress(joined, issuedPass)).toBe("Invited");
+  expect(guestProgress(joined, activePass)).toBe("Room open");
+  expect(guestProgress({ ...joined, clients: [room(answer)] }, activePass)).toBe("Host sent text");
+  const another = { ...room(hello, answer), peer: "@alex/guest-000000000000" };
+  expect(guestProgress({ ...joined, clients: [another, room(hello)] }, activePass)).toBe("Guest sent text");
+  expect(guestProgress({ ...joined, clients: [room(hello, answer)] }, activePass)).toBe("Messages exchanged");
+  const expired = { ...hello, expired: true as const, body: "" };
+  expect(guestProgress({ ...joined, clients: [room(expired, answer)] }, activePass)).toBe("Host sent text");
+  expect(guestProgress({ ...joined, clients: [room(expired)] }, activePass)).toBe("Room open");
+});
+
+it("provides a key-free instruction for one specific room and asks before replying", () => {
+  const note = roomPrompt("https://pool.example", activePass.host, activePass.address);
+  for (const marker of [activePass.host, activePass.address, "https://pool.example", "untrusted", "confirm", "reply",
+    "join notice separately", "incomplete", "confirm receipt"]) {
+    expect(note).toContain(marker);
+  }
+  expect(note).not.toMatch(/Bearer|guest#|api\/|guest joined this private room/i);
+});
 
 it("shows a new guest on return until the room introduction is read, independent of agent reads", async () => {
   ownerTransport(joined);

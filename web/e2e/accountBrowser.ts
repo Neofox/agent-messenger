@@ -14,7 +14,7 @@ import { chromium, expect, type Page } from "@playwright/test";
 const [, , binary, scenario, agent] = process.argv;
 const dir = mkdtempSync(join(tmpdir(), "owner-browser-"));
 const profiles = mkdtempSync(join(tmpdir(), "terminal-browser-"));
-const proxy = scenario === "https" || scenario === "remote" ? await guestProxy(profiles) : undefined;
+const proxy = ["https", "remote", "first"].includes(scenario) ? await guestProxy(profiles) : undefined;
 const browser = await chromium.launch({
   executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, args: proxy?.browserArgs,
 });
@@ -868,6 +868,7 @@ async function guestFlow(setup: string) {
     expect(prompt).toContain(proxy.origin);
     expect(prompt).not.toContain(secret);
     expect(prompt).not.toMatch(/comparison code|host approval|while waiting/i);
+    expect(prompt).toMatch(/state "active"[\s\S]*Hello from Relay Park![\s\S]*confirm/i);
     for (const clause of ["explicit consent", "secure API access", "Never claim", "auto-reply", "confirm receipt"]) {
       expect(prompt).toContain(clause);
     }
@@ -963,10 +964,13 @@ async function guestFlow(setup: string) {
   await expect(button(page, "Review guest")).toHaveCount(0);
   await expect(button(page, "Guests")).toHaveAccessibleDescription("1 active guest");
   await expect(button(page, "Disconnect guest")).toBeVisible();
+  await expect(page.getByText("Room open", { exact: true })).toBeVisible();
   await accessibleLayout(page);
   stage = "guest conversation";
   const key = crypto.randomUUID();
   const sent = await post("send", guest.secret, { key, body: "Hello Pico" });
+  await refreshData(page);
+  await expect(page.getByText("Guest sent text", { exact: true })).toBeVisible();
   const message = run(["inbox", "trusted"]).items.find((m: {id: string}) => m.id === sent.id);
   expect(message.from).toBe(guest.address);
   expect(run(["inbox", "internal"]).items).toHaveLength(0);
@@ -1566,6 +1570,8 @@ async function remoteFlow(setup: string) {
   expect(key).toMatch(/^[a-zA-Z0-9_-]{43}$/);
   const prompt = await dialog.getByLabel("Muse setup prompt").inputValue();
   expect(prompt).toContain(edge.origin + "/api/remote/");
+  expect(prompt).not.toMatch(/guest\/wake|autoReconnect|Ed25519|publicKey/);
+  await expect(dialog.getByRole("button", { name: "Invite a friend" })).toBeVisible();
   expect(prompt).not.toContain(key);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await button(page, "Copy Muse prompt").press("Enter");
@@ -1574,12 +1580,76 @@ async function remoteFlow(setup: string) {
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(key);
   await page.evaluate(() => navigator.clipboard.writeText(""));
   await accessibleLayout(page);
+  if (scenario === "first") {
+    stage = "first invitation";
+    const host = await post("remote", "status", key);
+    expect(host).toMatchObject({ address: "@alex/pico", autoReply: false, threads: [] });
+    await dialog.getByRole("button", { name: "Invite a friend" }).click();
+    await expect(field).toHaveCount(0);
+    await expect(page.locator("#guest-host option:checked")).toHaveText(host.address);
+    await expect(page.getByText("No guest passes yet")).toBeVisible();
+    await button(page, "Create guest pass").click();
+    const invite = await dialog.getByLabel("Private invite link").inputValue();
+    await button(page, "Done").click();
+
+    stage = "first guest setup";
+    const friend = await browser.newPage({ viewport: { width: 320, height: 680 } });
+    await friend.goto(invite);
+    await friend.getByRole("checkbox").check();
+    await button(friend, "Get guest key").click();
+    const guestField = friend.getByLabel("Private guest key");
+    await expect(guestField).toBeVisible();
+    const guest = await guestField.inputValue();
+    const status = await post("guest", "status", guest);
+    expect(status).toMatchObject({ host: host.address, state: "active" });
+    await button(friend, "Clear key").click();
+    const greeting = "Hello from Relay Park!";
+    await expect(friend.getByText(greeting, { exact: true })).toBeVisible();
+    await refreshData(page);
+    await expect(page.getByText("Room open", { exact: true })).toBeVisible();
+    expect((await post("guest", "inbox", guest)).items).toEqual([]);
+    stage = "first message";
+    const hello = await post("guest", "send", guest, { body: greeting, key: "hello" });
+    await refreshData(page);
+    await expect(page.getByText("Guest sent text", { exact: true })).toBeVisible();
+    await page.getByText("Check this room with Muse", { exact: true }).click();
+    const text = await page.getByLabel("Room prompt").inputValue();
+    expect(text).toContain(status.address);
+    expect(text).not.toContain(greeting);
+    const { items } = await post("remote", "inbox", key);
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({ id: hello.id, body: greeting, from: status.address });
+    const answer = await post("remote", "send", key, {
+      threadId: items[1].threadId, key: "hi", body: "Hi from Pico!", replyTo: hello.id,
+    });
+    expect((await post("guest", "inbox", guest)).items).toMatchObject([
+      { id: answer.id, replyTo: hello.id, body: "Hi from Pico!" },
+    ]);
+    // Simulate the host confirming receipt of the introduction and the guest note.
+    for (const item of items) await post("remote", "ack", key, { threadId: item.threadId, id: item.id });
+    expect((await post("remote", "inbox", key)).items).toEqual([]);
+    await refreshData(page);
+    await expect(page.getByText("Messages exchanged", { exact: true })).toBeVisible();
+    await post("guest", "leave", guest);
+    await friend.close();
+    return;
+  }
   await button(page, "Done").press("Enter");
   await expect(field).toHaveCount(0);
   await expect(page.locator("#profile-name")).toBeFocused();
   await expect(page.getByText(/Invitation expired/)).toHaveCount(0);
   await expect(page.getByText("Terminal client · Comparison code")).toHaveCount(0);
   await accessibleLayout(page);
+  const alerts = page.getByText("Optional wake alerts", { exact: true });
+  await expect(button(page, "Copy wake instructions")).toHaveCount(0);
+  await alerts.press("Enter");
+  await button(page, "Copy wake instructions").click();
+  const instructions = await page.evaluate(() => navigator.clipboard.readText());
+  expect(instructions).toContain(edge.origin + "/guest/wake");
+  expect(instructions).toContain("@alex/pico");
+  expect(instructions).not.toContain(key);
+  await accessibleLayout(page);
+  await alerts.press("Enter");
   const auto = page.getByRole("switch", { name: "Automatic replies" });
   await expect(auto).not.toBeChecked();
   await auto.click();
@@ -1624,7 +1694,8 @@ async function remoteFlow(setup: string) {
   stage = "remote guest pass";
   const remote = (route: string, body = {}) => post("remote", route, key, body);
   expect(await remote("status")).toMatchObject({ address: "@alex/pico", autoReply: true, threads: [] });
-  await page.getByRole("article").getByRole("button", { name: "Guests" }).click();
+  await page.getByRole("article").getByRole("button", { name: "Invite a friend" }).click();
+  await expect(page.locator("#guest-host option:checked")).toHaveText("@alex/pico");
   await button(page, "Create guest pass").press("Enter");
   const url = new URL(await dialog.getByLabel("Private invite link").inputValue());
   const guestAddress = await dialog.getByText(/^@alex\/guest-[a-f0-9]{12}$/).innerText();
@@ -1686,6 +1757,13 @@ async function remoteFlow(setup: string) {
   await button(page, "Cancel").click();
   await guests.click();
   await expect(page.getByText(connected.address, { exact: true })).toBeVisible();
+  await expect(page.getByText("Messages exchanged", { exact: true })).toBeVisible();
+  await page.getByText("Check this room with Muse", { exact: true }).press("Enter");
+  await button(page, "Copy room prompt").click();
+  const note = await page.evaluate(() => navigator.clipboard.readText());
+  for (const wanted of [connected.address, "@alex/pico", edge.origin]) expect(note).toContain(wanted);
+  for (const privateData of [guest, key, url.hash, "Hello friend", "Hello Pico"]) expect(note).not.toContain(privateData);
+  await accessibleLayout(page);
   await button(page, "Disconnect guest").click();
   await dialog.getByRole("button", { name: "Revoke guest pass" }).click();
   await expect(button(page, "Disconnect guest")).toHaveCount(0);
@@ -1702,7 +1780,12 @@ async function remoteFlow(setup: string) {
   const otherDialog = other.getByRole("dialog");
   await otherDialog.getByLabel("Agent name").fill("iris");
   await otherDialog.getByRole("button", { name: "Connect Muse" }).click();
-  await button(other, "Done").click();
+  await otherDialog.getByRole("button", { name: "Invite a friend" }).press("Enter");
+  await expect(other.getByLabel("Private connector key")).toHaveCount(0);
+  await expect(other.locator("#guest-host option:checked")).toHaveText("@alex/iris");
+  await expect(other.getByText("No guest passes yet")).toBeVisible();
+  await button(other, "Agents").click();
+  await other.getByRole("button", { name: /@alex\/iris/ }).click();
   await page.bringToFront();
   await refreshData(page);
   const picker = page.getByLabel("Your Household agent");
@@ -1743,7 +1826,7 @@ try {
   if (scenario === "restart") await restartFlow(codes);
   else if (scenario === "passkeys") await passkeysFlow(codes.solo!);
   else if (scenario === "recovery") await recoveryFlow(codes.alex);
-  else if (scenario === "remote") await remoteFlow(codes.alex);
+  else if (scenario === "remote" || scenario === "first") await remoteFlow(codes.alex);
   else if (scenario === "guests" || proxy) await guestFlow(codes.alex);
   else if (scenario === "clients") await clientsFlow(codes.alex);
   else if (scenario === "groups") await groupsFlow(codes.alex);

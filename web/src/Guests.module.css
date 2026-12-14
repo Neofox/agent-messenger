@@ -35,8 +35,11 @@
 .who p { margin: 0; }
 .who div { flex: 1 1 12rem; min-inline-size: 0; }
 .buttons { margin-block-start: .9rem; }
+.grid .check { inline-size: 100%; margin-block-start: .45rem; font-size: .9rem; }
+.check summary { color: var(--violet); min-block-size: 44px; padding-block: .75rem; cursor: pointer; font-weight: 600; }
+.check p { margin-block: 0 .65rem; }
 .download { font-weight: 600; color: var(--violet); text-underline-offset: .2em; min-block-size: 44px; }
 @media (max-width: 48em) {
   .grid { grid-template-columns: minmax(0, 1fr); }
-  .grid:has(.who) .list { order: -1; }
+  .grid[data-inviting=false]:has(.who) .list { order: -1; }
 }

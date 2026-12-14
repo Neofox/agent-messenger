@@ -41,6 +41,10 @@ test("guest pass connects a private text room without an account and permits gue
   await rehearse(binary, "guests", buildAgent(binary));
 });
 
+test("two Muses exchange a first message with manual delivery and no extra setup", async ({ binary }) => {
+  await rehearse(binary, "first");
+});
+
 test("remote Muse hosts a guest while the owner is signed out and resumes signed notifications after restart", async ({ binary }) => {
   await rehearse(binary, "remote");
 });

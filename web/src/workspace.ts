@@ -1,7 +1,7 @@
 import { limitFields, validLimits } from "./automation";
 import { batch, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
-import { activeShare, canUnshare, validName, json, messageTypes, parseSession, request, type Delegation, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
+import { activeShare, canUnshare, validName, json, messageTypes, parseSession, request, type Delegation, type Handoff, type Session, type SignedIn, type Action, type Agent, type AuditEvent, type GroupAction, type GuestPass, type Owner, type OwnerGroup, type Snapshot, type Thread } from "./api";
 
 export function initialOwner(search: string): Owner {
   return new URLSearchParams(search).get("owner") === "sam" ? "sam" : "alex";
@@ -108,10 +108,30 @@ export function groupAttention(snapshot: Snapshot) {
   return { requests, messages, needsYou: requests + messages, agents };
 }
 
+export function canHostGuest(agent: Agent) {
+  return agent.status === "active" && agent.project === "household" && !agent.projectPaused &&
+    agent.read && agent.send && !agent.name.startsWith("guest-");
+}
+
+function guestThread(snapshot: Snapshot, pass: GuestPass) {
+  return snapshot.clients?.find(link => link.local === pass.host && link.peer === pass.address)?.thread;
+}
+
+export function guestProgress(snapshot: Snapshot, pass: GuestPass) {
+  if (pass.state === "issued") return "Invited";
+  const messages = guestThread(snapshot, pass)?.messages ?? [];
+  // The fixed introduction is always first, even after it becomes an expired placeholder.
+  const sent = (address: string) => messages.some((message, index) =>
+    index > 0 && !message.expired && message.from === address);
+  const guest = sent(pass.address);
+  if (sent(pass.host)) return guest ? "Messages exchanged" : "Host sent text";
+  return guest ? "Guest sent text" : "Room open";
+}
+
 export function guestAttention(snapshot: Snapshot) {
   const active = snapshot.guests?.filter(pass => pass.state === "active") ?? [];
   const joined = active.filter(pass => {
-    const room = snapshot.clients?.find(link => link.local === pass.host && link.peer === pass.address)?.thread;
+    const room = guestThread(snapshot, pass);
     // The first message is the join notice. In a guest room the owner’s read
     // cursor covers both senders, so an unread intro means every live text is unread.
     return room && room.ownerUnread > 0 && !room.messages[0].expired &&
@@ -505,8 +525,7 @@ export function createWorkspace(initial: Owner, binding?: SessionBinding) {
     }
     if (action.kind === "guestPass") {
       const host = before.agents.find(agent => agent.id === action.agentId);
-      if (!binding || !host || host.status !== "active" || host.project !== "household" ||
-          host.projectPaused || !host.read || !host.send || host.name.startsWith("guest-")) return;
+      if (!binding || !host || !canHostGuest(host)) return;
     }
     if (action.kind === "revokeGuest" && (!binding || !before.guests?.some(item => item.id === action.passId))) return;
     if (action.kind === "setAutomationLimits" && (!binding || !validLimits(action.limits))) return;

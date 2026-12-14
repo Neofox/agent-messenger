@@ -415,7 +415,7 @@ function Dashboard(props: {
               leaveView={leaveView} showAgents={() => navigate("Agents")} />
           </Match>
           <Match when={account && page() === "Guests"}>
-            <Guests snapshot={snapshot()} busy={app.busy()} submit={submit} decide={decide} showAgents={() => navigate("Agents")} />
+            <Guests snapshot={snapshot()} initialHost={filter()} busy={app.busy()} submit={submit} decide={decide} showAgents={() => navigate("Agents")} />
           </Match>
           <Match when={account && page() === "Safety"}>
             <Safety snapshot={snapshot()} busy={app.busy()} submit={submit} decide={decide} />
@@ -436,7 +436,7 @@ function Dashboard(props: {
                 search={value => { leaveView(); setQuery(value); }} select={select} />
               <Show when={agent()}>{target =>
                 <Profile agent={target()} snapshot={snapshot()} busy={app.busy()} decide={decide}
-                  guests={() => navigate("Guests")} history={() => navigate("Activity", target().id)} />
+                  guests={() => navigate("Guests", target().address)} history={() => navigate("Activity", target().id)} />
               }</Show>
             </div>
           </Match>
@@ -450,7 +450,8 @@ function Dashboard(props: {
         value.kind === "guestPass" ? <GuestInstructions value={value} guestOrigin={app.snapshot()?.guestOrigin}
           pass={app.snapshot()!.guests!.find(pass => pass.id === value.passId)!} close={closeHandoff} /> :
           value.kind === "createRemote" || value.kind === "rotateRemote" ?
-            <RemoteHandoff origin={app.snapshot()!.guestOrigin!} value={value} close={closeHandoff} /> :
+            <RemoteHandoff origin={app.snapshot()!.guestOrigin!} value={value} close={closeHandoff}
+              invite={() => navigate("Guests", value.address)} /> :
           <HandoffDialog value={value} issuedAt={app.snapshot()?.events.at(-1)?.at ?? ""} close={closeHandoff} />
       }</Show>
     </main>

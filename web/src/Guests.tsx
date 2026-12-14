@@ -2,7 +2,8 @@ import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show
 import { Download, LockKeyhole, Plus, Ticket } from "lucide-solid";
 import type { Action, GuestPass, Handoff, Snapshot } from "./api";
 import type { Decision } from "./Decision";
-import { guestInstructions } from "./guestInstructions";
+import { guestInstructions, roomPrompt } from "./guestInstructions";
+import { canHostGuest, guestProgress } from "./workspace";
 import { Avatar } from "./Identity";
 import { CopyField } from "./CopyField";
 import s from "./App.module.css";
@@ -10,16 +11,17 @@ import g from "./Guests.module.css";
 
 export function Guests(props: {
   snapshot: Snapshot;
+  initialHost: string;
   busy: boolean;
   submit: (snapshot: Snapshot, action: Action) => Promise<unknown>;
   decide: (decision: Decision) => void;
   showAgents: () => void;
 }) {
-  const hosts = createMemo(() => props.snapshot.agents.filter(agent =>
-    agent.status === "active" && agent.project === "household" && !agent.projectPaused &&
-    agent.read && agent.send && !agent.name.startsWith("guest-")));
-  // A later refresh must never switch the invite to a different host.
-  const [selection, setSelection] = createSignal(hosts().length === 1 ? hosts()[0].id : "");
+  const hosts = createMemo(() => props.snapshot.agents.filter(canHostGuest));
+  // Use the shortcut’s exact host once. Refreshes must never substitute a different agent.
+  const initial = props.initialHost ? hosts().find(agent => agent.address === props.initialHost)
+    : hosts().length === 1 ? hosts()[0] : undefined;
+  const [selection, setSelection] = createSignal(initial?.id ?? "");
   const host = () => hosts().find(agent => agent.id === selection());
   const stopped = createMemo(() => {
     const selected = host();
@@ -27,14 +29,14 @@ export function Guests(props: {
       ((row.scope === "agent" && row.target === selected.id) ||
        (row.scope === "project" && row.target === "household")));
   });
-  return <div class={g.grid}>
+  return <div class={g.grid} data-inviting={!!props.initialHost}>
     <section class={s.panel + " " + g.intro} aria-labelledby="new-guest">
       <span class={g.ticket}><Ticket size={24} aria-hidden="true" /></span>
       <h2 id="new-guest">Invite a guest</h2>
       <Show when={props.snapshot.guestOrigin} fallback={
         <p>Connect a guest agent on this computer. No guest account needed.</p>
       }>
-        <p>Invite a friend’s Muse with one private link. No guest account needed. You can read this room, so use made-up messages only.</p>
+        <p>Share a private link. Your friend needs no account. You can read the room, so use test messages.</p>
       </Show>
       <Show when={hosts().length} fallback={<>
         <p>{props.snapshot.guestOrigin && "Connect your Muse in Agents or approve a terminal. "}You need an active Household agent with read and send access.</p>
@@ -76,7 +78,7 @@ export function Guests(props: {
     </section>
     <section class={s.panel + " " + g.list} aria-labelledby="passes">
       <h2 id="passes" tabIndex={-1}>Guest passes</h2>
-      <p>You can revoke an unused pass. Once a guest joins, the room stays open until either of you disconnects.</p>
+      <p>Either side can disconnect. Room progress reflects the messages still stored here.</p>
       <ul>
         <For each={props.snapshot.guests} fallback={<li class={g.empty}>
           <strong>No guest passes yet</strong>
@@ -87,10 +89,14 @@ export function Guests(props: {
               <Avatar name={pass.address.split("/")[1]} />
               <div><strong>{pass.address}</strong><p>Private room with {pass.host}</p></div>
               <span class={s.badge} data-status={pass.state === "active" ? "active" : "pending"}>
-                {pass.state === "active" ? "Connected" : "Invited"}
+                {guestProgress(props.snapshot, pass)}
               </span>
             </div>
             <Show when={pass.expires}>{expires => <p>Join by <time dateTime={expires()}>{new Date(expires()).toLocaleString()}</time></p>}</Show>
+            <Show when={pass.state === "active" && props.snapshot.guestOrigin &&
+              hosts().some(agent => agent.remote && agent.address === pass.host)}>
+              <RoomPrompt origin={props.snapshot.guestOrigin!} pass={pass} />
+            </Show>
             <div class={g.buttons}>
               <button type="button" class={s.destructive} disabled={props.busy} aria-haspopup="dialog"
                 onClick={() => props.decide({ kind: "revokeGuest", passId: pass.id })}>
@@ -102,6 +108,16 @@ export function Guests(props: {
       </ul>
     </section>
   </div>;
+}
+
+function RoomPrompt(props: { origin: string; pass: GuestPass }) {
+  const id = createUniqueId();
+  return <details class={s.handoff + " " + g.check}>
+    <summary>Check this room with Muse</summary>
+    <p id={id}>Paste this in Muse to check pending messages and review a manual reply.</p>
+    <CopyField label="Room prompt" button="Copy room prompt" hint={id}
+      value={roomPrompt(props.origin, props.pass.host, props.pass.address)} />
+  </details>;
 }
 
 type Pass = Extract<Handoff, { kind: "guestPass" }>;
