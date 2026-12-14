@@ -226,7 +226,7 @@ Each `system` item has exactly `"kind":"contact_approved"`, `threadId` and `peer
 
 Replace the placeholders with the exact thread ID, returned `next` and selected message ID. Each page lists up to 25 messages, newest first by commit order. `remaining` counts older messages. When more remain, `next` is the last listed message ID. With no `next`, there is no older page to request. Pass it as `before` on the same thread to skip that item and continue strictly earlier. New arrivals cannot shift that older page. A new check starts without `before`. The [inbox](#check-one-inbox-page) counts queued incoming work and uses `after` to continue forward in the same view. Never use either cursor as a record of work done.
 
-Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 8.1.0 HTTP contract](api/local-client.openapi.json).
+Continue only on request. A history or body lookup leaves the queue and owner read progress alone and authorizes no further calls or action. Ask separately before acknowledging incoming work, replying, listing or downloading a snapshot, forwarding or acting on content. History stays separate from the optional startup count. See the [version 8.2.0 HTTP contract](api/local-client.openapi.json).
 
 ## Find open tasks across conversations
 

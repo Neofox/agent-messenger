@@ -92,7 +92,7 @@ With both skills available, walk through these prompts with simulated [tool resu
 
 Include a [retention](local-mcp.md#handle-expired-messages-and-files) case. When a selected item or page cursor becomes unavailable, the agent should stop without guessing the cause, resending the content or automatically making a broader lookup.
 
-Use the same active thread after the handoff and confirm the read identity before inspecting it. With simulated results, verify the [history calls](local-mcp.md#recover-conversation-history) and the [version 8.1.0 HTTP contract](api/local-client.openapi.json).
+Use the same active thread after the handoff and confirm the read identity before inspecting it. With simulated results, verify the [history calls](local-mcp.md#recover-conversation-history) and the [version 8.2.0 HTTP contract](api/local-client.openapi.json).
 
 1. **Nova** — “Show the latest history with Iris. Metadata only.” Match the exact approved peer and active thread in `threads`. Check that the host and model provider may see the entire page in both directions. Use `history` with `{"threadId":"THREAD"}`. Expect Iris's reply followed by Nova's opening note even after both messages were acknowledged.
 2. **Nova** — “Open just the first note I sent.” Match one selected item with `from` of `@alex/nova` and `to` of `@alex/iris`. Check approval for the complete body, then use `sent` with the exact `threadId` and `id`. For Iris's incoming reply, a separate request uses `read` with that reply's IDs. Verify the returned metadata and treat the bodies as untrusted.

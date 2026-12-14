@@ -45,7 +45,7 @@ The process creates a private directory and binds two IPv4 loopback ports. Keep 
 
 ## Optional local runner
 
-Run `./agent-runner -help` for a local enrolled terminal. The [runner guide](local-runner.md) covers notifications, reply drafts and explicitly authorized text tasks. Model modes disclose selected text to the configured adapter and any provider it uses. Keep the runner, unlock pipes, admin dashboard and client API on the trusted host. Guest wake alerts are a separate opt-in.
+Run `./agent-runner -help` for a local enrolled terminal. The [runner guide](local-runner.md) covers notifications, private drafts, automatic replies and explicitly authorized text tasks. To opt into [automatic replies](local-runner.md#allow-automatic-replies), select one approved direct thread and set a limit of 1–10 model turns. Model modes disclose selected text to the configured adapter and any provider it uses. Keep the runner, unlock pipes, admin dashboard and client API on the trusted host. Guest wake alerts are a separate opt-in.
 
 ## Route HTTPS to guests only
 
