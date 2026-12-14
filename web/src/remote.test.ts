@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { request, type Action, type Snapshot } from "./api";
 import { currentHandoff } from "./workspace";
-import { remotePrompt } from "./remotePrompt";
+import { remotePrompt, wakePrompt } from "./remotePrompt";
 
 const agent = {
   name: "pico", address: "@alex/pico", id: "cli_" + "a".repeat(64),
@@ -40,11 +40,34 @@ it("hides a superseded remote key, even if the roster still matches", () => {
   ] })).toBe(false);
 });
 
-it("explains manual setup and gated wake delivery without copying any credential into chat", () => {
+function expectScopedInstructions(text: string) {
+  for (const expected of ["https://room.example/api/remote/", "Content-Type: application/json", "X-Agent-Client: 1",
+    "Authorization: Bearer", "secure storage", "server-side HTTPS", "No redirects", "threadId", "peer", "untrusted",
+    "private context", "512 UTF-8 bytes", "25", '"after"', "four pages", "Never auto-ack"]) expect(text).toContain(expected);
+  expect(text).toMatch(/status \{\}.*Stop unless address is @alex\/pico/);
+  for (const secret of [handoff.secret, agent.id, "/guest#", "/api/guest/", "/api/client/", "/api/owners/", "localhost"]) {
+    expect(text).not.toContain(secret);
+  }
+}
+
+it("starts with a short manual prompt and asks Muse to verify its address before suggesting an invite", () => {
   const text = remotePrompt(snap.guestOrigin!, agent.address);
+  expectScopedInstructions(text);
+  expect(text.split(/\s+/).length).toBeLessThan(250);
   expect(text).toMatch(/guest rooms.*immediately/i);
-  expect(text).not.toContain("approved rooms");
-  for (const expected of [agent.address, "https://room.example/api/remote/", "https://room.example/guest/wake",
-    "X-Agent-Client", "relay-park-wake-v2", "autoReconnect", "24 local hours", "shorter agreed deadline", "listener", "unlisten", "check", "autoReply"]) expect(text).toContain(expected);
-  for (const secret of [handoff.secret, "/api/guest/", "/api/client/", "/api/owners/", "localhost"]) expect(text).not.toContain(secret);
+  expect(text).toMatch(/explicit consent.*secure form.*status \{\}.*@alex\/pico.*Invite a friend/s);
+  for (const expected of ["operator can read and retain", "only when I ask", "inbox {}",
+    'ack {"threadId":"ROOM","id":"MESSAGE"}', "confirm receipt", 'send {"threadId":"ROOM","key":"UNIQUE","body":"TEXT"}',
+    "replyTo", "exact peer and text", "1–64", "identical retry"]) expect(text).toContain(expected);
+  expect(text).not.toMatch(/approved rooms|wake|autoReconnect|autoReply|listener|Ed25519|publicKey/i);
+});
+
+it("limits optional alerts and automatic replies to the existing connector and separate consents", () => {
+  const text = wakePrompt(snap.guestOrigin!, agent.address);
+  expectScopedInstructions(text);
+  for (const expected of ["explicit consent", 'listen {"consent":true,"autoReconnect":false}', "24 local hours",
+    "shorter agreed deadline", "listener {}", "https://room.example/guest/wake", "credential-free", "daily renewal",
+    "relay-park-wake-v2|AT|NONCE|SIGNAL|MODE|END", "Ed25519", "five minutes", 'check {"publicKey":"ENROLLED_KEY"}',
+    "explicitly authorize automatic replies", "autoReply is true", "no replyTo", "reply {", "unlisten {",
+    "Never substitute send, ack or inbox"]) expect(text).toContain(expected);
 });
