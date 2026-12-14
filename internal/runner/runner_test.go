@@ -86,6 +86,72 @@ func (s session) Complete(_ context.Context, threadID, taskID, key, text string)
 	return s.complete(threadID, taskID, key, text)
 }
 
+// The first message lands between the baseline signal and the first count.
+// One limit slot must still be available for the following delivery.
+func TestNotifyDoesNotChargeTwiceForDeliveryDuringCounts(t *testing.T) {
+	for _, replacement := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			current := idle
+			s := session{
+				wait: func(cursor string) (agentclient.Signal, error) {
+					if cursor == active {
+						current = replaced
+					}
+					if cursor == replaced {
+						t.Fatal("missed second delivery")
+					}
+					return agentclient.Signal{Cursor: current, Pending: current != idle}, nil
+				},
+				counts: func() (agentclient.Counts, error) {
+					if current == idle {
+						current = active
+					}
+					if current == replaced && !replacement {
+						return agentclient.Counts{Direct: 2}, nil
+					}
+					return agentclient.Counts{Direct: 1}, nil
+				},
+			}
+			var out bytes.Buffer
+			err := Run(t.Context(), Config{Mode: "notify", Limit: 2}, s, nil, &out)
+			one := `{"direct":1,"group":0}` + "\n"
+			second := `{"direct":2,"group":0}` + "\n"
+			if replacement {
+				second = one
+			}
+			if err != nil || current != replaced || out.String() != one+second {
+				t.Fatalf("duplicate first delivery consumed second notification, replacement %t, output %q, err %v", replacement, out.String(), err)
+			}
+		})
+	}
+}
+
+func TestNotifyDoesNotSpinOrPublishUnstableCounts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		calls := 0
+		s := session{
+			wait: func(string) (agentclient.Signal, error) {
+				calls++
+				if calls > 6 {
+					t.Fatal("busy loop during sustained changes")
+				}
+				cursor := active
+				if calls%2 == 0 {
+					cursor = replaced
+				}
+				return agentclient.Signal{Cursor: cursor, Pending: true}, nil
+			},
+			counts: func() (agentclient.Counts, error) { return agentclient.Counts{Direct: 1}, nil },
+		}
+		var out bytes.Buffer
+		if err := Run(ctx, Config{Mode: "notify", Limit: 1}, s, nil, &out); !errors.Is(err, context.DeadlineExceeded) || out.Len() != 0 {
+			t.Fatalf("issued unstable notification %q, err %v", out.String(), err)
+		}
+	})
+}
+
 func TestNotifyReconcilesEqualTotalsAndSilentTimeouts(t *testing.T) {
 	for _, initial := range []bool{true, false} {
 		steps := []struct {
@@ -102,6 +168,9 @@ func TestNotifyReconcilesEqualTotalsAndSilentTimeouts(t *testing.T) {
 		prev := ""
 		s := session{
 			wait: func(cursor string) (agentclient.Signal, error) {
+				if cursor == "" && prev != "" {
+					return agentclient.Signal{Cursor: prev, Pending: prev != idle}, nil
+				}
 				if cursor != prev {
 					t.Fatalf("expected previous cursor, got %q", cursor)
 				}
@@ -551,7 +620,9 @@ func TestOutputFailureStopsRunner(t *testing.T) {
 			start := time.Now()
 			reads := 0
 			s := session{
-				wait: available,
+				wait: func(string) (agentclient.Signal, error) {
+					return agentclient.Signal{Cursor: active, Pending: true}, nil
+				},
 				counts: func() (agentclient.Counts, error) {
 					reads++
 					if reads > 1 {

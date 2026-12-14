@@ -50,6 +50,7 @@ type Turn func(ctx context.Context, mode, body string) (text string, err error)
 var (
 	errPolicy    = errors.New("invalid runner configuration")
 	errAccess    = errors.New("runner access unavailable")
+	errChanging  = errors.New("inbox changed during count")
 	errTurn      = errors.New("model failed")
 	errOutput    = errors.New("output failed")
 	errUnknown   = errors.New("completion status unknown")
@@ -62,20 +63,18 @@ func Run(ctx context.Context, cfg Config, client Client, turn Turn, out io.Write
 	if !cfg.Valid() || client == nil || out == nil || cfg.Mode != "notify" && turn == nil {
 		return errPolicy
 	}
-	var cursor, after string
+	var after string
 	seen := map[string]bool{}
-	var last agentclient.Counts
+	var last snapshot
 	for n := 0; cfg.Limit == 0 || n < cfg.Limit; {
-		snap, err := next(ctx, cfg, client, cursor, after)
+		snap, err := next(ctx, cfg, client, last, after)
 		if err != nil {
 			return err
 		}
 		if cfg.Mode == "notify" {
-			// Reconcile on idle timeouts too. Totals can move independently
-			// of the cursor and replacements can leave totals unchanged.
-			changed := snap.counts != last || cursor != "" && cursor != snap.cursor
-			cursor, last = snap.cursor, snap.counts
-			if !changed || last == (agentclient.Counts{}) {
+			notify := snap.notifies(last)
+			last = snap
+			if !notify {
 				continue
 			}
 			if err := writeLine(ctx, out, snap.counts); err != nil {
@@ -84,7 +83,7 @@ func Run(ctx context.Context, cfg Config, client Client, turn Turn, out io.Write
 		} else {
 			item := snap.item
 			if cfg.Mode == "draft" && item == (clientapi.RunnerItem{}) {
-				cursor = snap.cursor
+				last.cursor = snap.cursor
 				continue
 			}
 			if seen[item.ID] {
@@ -96,7 +95,7 @@ func Run(ctx context.Context, cfg Config, client Client, turn Turn, out io.Write
 			// Drain the next committed item immediately, even when no
 			// cursor change occurred during the preceding turn.
 			seen[item.ID] = true
-			after, cursor = item.ID, ""
+			after, last.cursor = item.ID, ""
 		}
 		n++
 	}
@@ -109,9 +108,47 @@ type snapshot struct {
 	item   clientapi.RunnerItem
 }
 
-// Only retry an idle transport outage. The server bounds the wait when the
-// cursor is unchanged. Never retry a denial or a malformed reply.
-func next(ctx context.Context, cfg Config, client Client, cursor, after string) (snapshot, error) {
+// Reconcile on idle timeouts too. Totals can move independently of the
+// cursor and replacements can leave totals unchanged.
+func (s snapshot) notifies(last snapshot) bool {
+	return s.counts != (agentclient.Counts{}) && (s.counts != last.counts || s.cursor != last.cursor)
+}
+
+// Bracket changed totals with matching signals. A delivery between Wait
+// and Counts must not be charged to both the old and the new cursor.
+// Recount once immediately, then back off during sustained changes.
+func notification(ctx context.Context, client Client, sig agentclient.Signal, last snapshot) (snapshot, error) {
+	for range 2 {
+		counts, err := client.Counts(ctx)
+		if err != nil {
+			return snapshot{}, err
+		}
+		if counts.Direct < 0 || counts.Group < 0 {
+			return snapshot{}, errAccess
+		}
+		snap := snapshot{cursor: sig.Cursor, counts: counts}
+		if !snap.notifies(last) {
+			return snap, nil
+		}
+		confirm, err := client.Wait(ctx, "")
+		if err != nil {
+			return snapshot{}, err
+		}
+		if !clientapi.ValidToken(confirm.Cursor) {
+			return snapshot{}, errAccess
+		}
+		if confirm == sig && confirm.Pending {
+			return snap, nil
+		}
+		sig = confirm
+	}
+	return snapshot{}, errChanging
+}
+
+// Back off on idle transport outages or repeated inbox changes. The server
+// bounds unchanged waits. Never retry a denial or a malformed reply.
+func next(ctx context.Context, cfg Config, client Client, last snapshot, after string) (snapshot, error) {
+	cursor := last.cursor
 	for delay := time.Second; ctx.Err() == nil; delay = min(2*delay, 30*time.Second) {
 		sig, err := client.Wait(ctx, cursor)
 		snap := snapshot{cursor: sig.Cursor}
@@ -120,10 +157,7 @@ func next(ctx context.Context, cfg Config, client Client, cursor, after string) 
 				return snapshot{}, errAccess
 			}
 			if cfg.Mode == "notify" {
-				snap.counts, err = client.Counts(ctx)
-				if snap.counts.Direct < 0 || snap.counts.Group < 0 {
-					return snapshot{}, errAccess
-				}
+				snap, err = notification(ctx, client, sig, last)
 			} else {
 				snap.item, err = client.RunnerItem(ctx, clientapi.RunnerRequest{ThreadID: cfg.ThreadID, Mode: cfg.Mode, ID: cfg.TaskID, After: after})
 			}
@@ -131,7 +165,9 @@ func next(ctx context.Context, cfg Config, client Client, cursor, after string) 
 		if err == nil {
 			return snap, ctx.Err()
 		}
-		if cfg.Mode == "task" || !agentclient.IsTransient(err) {
+		if err == errChanging {
+			cursor = ""
+		} else if cfg.Mode == "task" || !agentclient.IsTransient(err) {
 			return snapshot{}, errAccess
 		}
 		select {
