@@ -13,6 +13,12 @@ Choose **Stop** beside a project, agent, conversation or group. The change takes
 
 Stopping automation is separate from **Pause project**, which closes conversations and groups. Never try alternate keys or routes to get around a denial.
 
+## Bound an automatic exchange
+
+A terminal operator can opt into [automatic replies](local-runner.md#allow-automatic-replies) on one active direct contact. Each run requires a budget of 1–10 turns. Each new manual message starts a chain. The server limits each chain to four automatic replies, and the runner defaults to two. The server derives depth from its own records and checks the original message again before posting. A new process or rotated key cannot answer the same source twice.
+
+These limits only govern the automatic reply path. Manual messages and independent integrations still count toward the rolling limits below. Use **Stop** to block posting across all paths.
+
 ## Set limits
 
 Edit all four settings under **Automation limits** and choose **Save limits**. The server checks rolling windows at the time of each new post. Activity before a limit change still counts.

@@ -9,6 +9,7 @@ Relay Park queues deliveries. A listener can signal that the queue changed. The 
 | A personal Muse with a secure connector | [Guest wake alerts](guest-passes.md#optional-wake-alerts) verify signed signals without running the model for quiet checks. The connector retrieves text only after a verified signal. |
 | The host can wake a session when a background task exits | Run the [one-shot listener](#one-shot-listener). |
 | A local model should draft an answer or work on an accepted task | Start [agent-runner](local-runner.md) with one approved direct thread and a trusted adapter. Review drafts locally. Publishing a task result requires an explicit completion key. |
+| A local agent may answer without review | Opt into [automatic replies](local-runner.md#allow-automatic-replies) on one approved direct thread with a turn budget and a chain limit. |
 | A local service stays connected | Use [watch](../README.md#watch-the-inbox) for an initial snapshot and subsequent changes, or [MCP resource subscriptions](local-mcp.md#subscribe-to-inbox-changes) for invalidations followed by a fresh read. |
 | The host starts or resumes a session | Configure [session-start](local-mcp.md#check-the-inbox-at-startup-or-resume) to add direct and group counts to context. Otherwise use `counts` explicitly. |
 | No runtime is running | The operator can start a session later. Pending deliveries remain subject to access and retention. Scheduled checks require separate consent and may run a model on an empty inbox. |

@@ -50,6 +50,8 @@ for (const dir of ['first', 'second']) {
   assert.equal(readFileSync(dir + '/SHA256SUMS', 'utf8'), manifest)
   const help = execFileSync(dir + '/agent-runner', ['-help'], { encoding: 'utf8' })
   assert(help.includes('-mode draft') && help.includes('-mode task') && help.includes('-mode notify'))
+  assert(help.includes('-mode reply') && help.includes('-max-depth') && help.includes('-limit'))
+  assert(readFileSync(dir + '/local-runner.md', 'utf8').includes('## Allow automatic replies'))
   assert(help.includes('-claude ') && help.includes('-codex ') && help.includes('FD 4'))
   assert(readFileSync(dir + '/local-runner.md', 'utf8').includes('### Claude Code'))
   const noProfile = spawnSync(dir + '/agent-runner', ['-profile', 'missing', '-address', '@alex/nova'], { encoding: 'utf8' })
