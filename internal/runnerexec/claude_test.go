@@ -60,6 +60,7 @@ printf %s '`+claudeSuccess+`'`)
 	var prompt string
 	for _, tc := range []struct{ mode, body, input string }{
 		{"draft", "don't $(pwd) @fixture\n\"quoted\"", `{"mode":"draft","body":"don't $(pwd) @fixture\n\"quoted\""}`},
+		{"reply", "Did it work?", `{"mode":"reply","body":"Did it work?"}`},
 		{"task", "/help", `{"mode":"task","body":"/help"}`},
 	} {
 		got, err := ClaudeTurn(t.Context(), path, "synthetic-key", tc.mode, tc.body)

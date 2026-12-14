@@ -14,23 +14,38 @@ import (
 )
 
 // Config pins the scope and budget of one foreground run. Only notify can
-// run without a limit. Only an explicit completion key permits a write.
+// run without a limit. Reply publishes answers. Task requires a completion
+// key to publish a result.
 type Config struct {
 	Mode, ThreadID, TaskID, CompleteKey string
-	Limit                               int
+	Limit, MaxDepth                     int
 }
 
 func (c Config) Valid() bool {
+	if c.Mode != "reply" && c.MaxDepth != 0 {
+		return false
+	}
 	switch c.Mode {
 	case "notify":
 		return c.ThreadID == "" && c.TaskID == "" && c.CompleteKey == "" && c.Limit >= 0 && c.Limit <= 100
 	case "draft":
 		return clientapi.ValidID(c.ThreadID) && c.TaskID == "" && c.CompleteKey == "" && c.Limit > 0 && c.Limit <= 100
+	case "reply":
+		return clientapi.ValidID(c.ThreadID) && c.TaskID == "" && c.CompleteKey == "" && c.Limit > 0 && c.Limit <= 10 &&
+			c.MaxDepth > 0 && c.MaxDepth <= clientapi.MaxReplyDepth
 	case "task":
 		return clientapi.ValidID(c.ThreadID) && clientapi.ValidID(c.TaskID) && c.Limit == 1 &&
 			(c.CompleteKey == "" || clientapi.ValidRetryKey(c.CompleteKey))
 	}
 	return false
+}
+
+func (c Config) publishes() bool {
+	return c.Mode == "reply" || c.CompleteKey != ""
+}
+
+func (c Config) request(id, after string) clientapi.RunnerRequest {
+	return clientapi.RunnerRequest{ThreadID: c.ThreadID, Mode: c.Mode, ID: id, After: after, MaxDepth: c.MaxDepth}
 }
 
 // Client exposes only the grants used by the runner, with no acknowledgement
@@ -40,6 +55,7 @@ type Client interface {
 	Counts(context.Context) (agentclient.Counts, error)
 	RunnerItem(context.Context, clientapi.RunnerRequest) (clientapi.RunnerItem, error)
 	CheckSend(context.Context) error
+	Reply(ctx context.Context, threadID, sourceID, text string, maxDepth int) (string, error)
 	Complete(ctx context.Context, threadID, taskID, retryKey, text string) (string, error)
 }
 
@@ -48,13 +64,15 @@ type Client interface {
 type Turn func(ctx context.Context, mode, body string) (text string, err error)
 
 var (
-	errPolicy    = errors.New("invalid runner configuration")
-	errAccess    = errors.New("runner access unavailable")
-	errChanging  = errors.New("inbox changed during count")
-	errTurn      = errors.New("model failed")
-	errOutput    = errors.New("output failed")
-	errUnknown   = errors.New("completion status unknown")
-	errPublished = errors.New("task completed but output failed")
+	errPolicy         = errors.New("invalid runner configuration")
+	errAccess         = errors.New("runner access unavailable")
+	errChanging       = errors.New("inbox changed during count")
+	errTurn           = errors.New("model failed")
+	errOutput         = errors.New("output failed")
+	errTaskUnknown    = errors.New("completion status unknown")
+	errTaskPublished  = errors.New("task completed but output failed")
+	errReplyUnknown   = errors.New("reply status unknown")
+	errReplyPublished = errors.New("reply sent but output failed")
 )
 
 // Run writes one terminal-safe JSON line per notification or model turn.
@@ -82,7 +100,7 @@ func Run(ctx context.Context, cfg Config, client Client, turn Turn, out io.Write
 			}
 		} else {
 			item := snap.item
-			if cfg.Mode == "draft" && item == (clientapi.RunnerItem{}) {
+			if cfg.Mode != "task" && item == (clientapi.RunnerItem{}) {
 				last.cursor = snap.cursor
 				continue
 			}
@@ -159,10 +177,12 @@ func next(ctx context.Context, cfg Config, client Client, last snapshot, after s
 			if cfg.Mode == "notify" {
 				snap, err = notification(ctx, client, sig, last)
 			} else {
-				snap.item, err = client.RunnerItem(ctx, clientapi.RunnerRequest{ThreadID: cfg.ThreadID, Mode: cfg.Mode, ID: cfg.TaskID, After: after})
+				snap.item, err = client.RunnerItem(ctx, cfg.request(cfg.TaskID, after))
 			}
 		}
-		if err == nil {
+		// An interrupted long poll can return a transport or access
+		// error. Preserve the caller's cancellation in either case.
+		if err == nil || ctx.Err() != nil {
 			return snap, ctx.Err()
 		}
 		if err == errChanging {
@@ -203,7 +223,7 @@ func process(ctx context.Context, cfg Config, client Client, item clientapi.Runn
 	} else if item.Deadline != "" {
 		return errAccess
 	}
-	if cfg.CompleteKey != "" && client.CheckSend(ctx) != nil {
+	if cfg.publishes() && client.CheckSend(ctx) != nil {
 		return errAccess
 	}
 	if err := ctx.Err(); err != nil {
@@ -220,17 +240,24 @@ func process(ctx context.Context, cfg Config, client Client, item clientapi.Runn
 		return err
 	}
 	r := result{Mode: cfg.Mode, ThreadID: item.ThreadID, ID: item.ID, Text: text, Refused: text == ""}
-	if cfg.CompleteKey != "" && !r.Refused {
+	if !cfg.publishes() || r.Refused {
+		return writeLine(ctx, out, r)
+	}
+
+	// Make exactly one publication attempt. A missing receipt leaves the
+	// outcome unknown, while a confirmed write survives an output failure.
+	unknown, published := errTaskUnknown, errTaskPublished
+	if cfg.Mode == "reply" {
+		unknown, published = errReplyUnknown, errReplyPublished
+		r.ReceiptID, err = client.Reply(ctx, cfg.ThreadID, item.ID, text, cfg.MaxDepth)
+	} else {
 		r.ReceiptID, err = client.Complete(ctx, cfg.ThreadID, cfg.TaskID, cfg.CompleteKey, text)
-		if err != nil || !clientapi.ValidID(r.ReceiptID) || r.ReceiptID == item.ID {
-			return errUnknown
-		}
+	}
+	if err != nil || !clientapi.ValidID(r.ReceiptID) || r.ReceiptID == item.ID {
+		return unknown
 	}
 	if err := writeLine(ctx, out, r); err != nil {
-		if r.ReceiptID != "" {
-			return errPublished
-		}
-		return err
+		return published
 	}
 	return nil
 }
@@ -282,10 +309,10 @@ func recheck(ctx context.Context, cfg Config, client Client, item clientapi.Runn
 	if err != nil || !clientapi.ValidToken(sig.Cursor) {
 		return errAccess
 	}
-	if cfg.CompleteKey != "" && client.CheckSend(ctx) != nil {
+	if cfg.publishes() && client.CheckSend(ctx) != nil {
 		return errAccess
 	}
-	current, err := client.RunnerItem(ctx, clientapi.RunnerRequest{ThreadID: cfg.ThreadID, Mode: cfg.Mode, ID: item.ID})
+	current, err := client.RunnerItem(ctx, cfg.request(item.ID, ""))
 	if err != nil || current != item {
 		return errAccess
 	}

@@ -24,11 +24,17 @@ const (
 )
 
 func TestTurn(t *testing.T) {
+	for _, mode := range []string{"draft", "reply"} {
+		t.Run(mode, func(t *testing.T) { checkTurn(t, mode) })
+	}
+}
+
+func checkTurn(t *testing.T, mode string) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("OPENAI_API_KEY", "ambient-secret")
 	t.Setenv("OPENAI_BASE_URL", "https://example.invalid")
 	path := fixture(t, "answer")
-	got, err := Turn(t.Context(), path, apiKey, "draft", body)
+	got, err := Turn(t.Context(), path, apiKey, mode, body)
 	if err != nil || got != "한 줄" {
 		t.Fatalf("turn = %q, %v", got, err)
 	}
@@ -67,7 +73,7 @@ func TestTurn(t *testing.T) {
 	items := turn["input"].([]any)
 	item := items[0].(map[string]any)
 	var input map[string]string
-	if len(items) != 1 || item["type"] != "text" || json.Unmarshal([]byte(item["text"].(string)), &input) != nil || len(input) != 2 || input["mode"] != "draft" || input["body"] != body {
+	if len(items) != 1 || item["type"] != "text" || json.Unmarshal([]byte(item["text"].(string)), &input) != nil || len(input) != 2 || input["mode"] != mode || input["body"] != body {
 		t.Fatalf("unexpected turn input %v", items)
 	}
 }

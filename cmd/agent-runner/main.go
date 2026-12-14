@@ -29,12 +29,17 @@ const usage = `agent-runner -profile FILE -address @owner/agent [-port 7373] [op
 
   -mode notify                  report pending direct and group counts (default)
   -mode draft -thread ID        propose replies to unread direct text, never send
+  -mode reply -thread ID -limit N
+                                send automatic replies for 1-10 model turns
+                                (refusals count toward the limit)
+  -max-depth N                  1-4 consecutive automatic replies (reply only,
+                                defaults to two)
   -mode task -thread ID -task ID  work on one already accepted text task
   -complete-key KEY             explicitly publish that task result once
-  -limit N                      1-100 events (notify defaults to continuous,
-                                draft defaults to one, task always one)
+  -limit N                      1-100 events for notify or draft (notify defaults
+                                to continuous, draft to one), task always one
 
-Draft and task require exactly one trusted executable:
+Draft, reply and task require exactly one trusted executable:
   -adapter /absolute/path       local JSON adapter, one process per item
   -codex /absolute/path         isolated Codex app-server, OpenAI API key on FD 4
   -claude /absolute/path        isolated Claude Code, Anthropic API key on FD 4
@@ -55,13 +60,13 @@ type config struct {
 
 func parse(args []string) *config {
 	var c config
-	var port, limit string
+	var port, limit, maxDepth string
 	f := flag.NewFlagSet("agent-runner", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	for name, target := range map[string]*string{
 		"profile": &c.profile, "address": &c.address, "port": &port, "mode": &c.policy.Mode,
 		"thread": &c.policy.ThreadID, "task": &c.policy.TaskID, "complete-key": &c.policy.CompleteKey,
-		"limit": &limit,
+		"limit": &limit, "max-depth": &maxDepth,
 	} {
 		f.Func(name, "", func(v string) error {
 			if *target != "" || v == "" {
@@ -104,7 +109,11 @@ func parse(args []string) *config {
 		if c.path == "" {
 			return nil
 		}
-		c.policy.Limit = 1
+		if c.policy.Mode == "reply" {
+			c.policy.MaxDepth = 2
+		} else {
+			c.policy.Limit = 1
+		}
 	}
 	if limit != "" {
 		v, err := strconv.ParseUint(limit, 10, 8)
@@ -112,6 +121,13 @@ func parse(args []string) *config {
 			return nil
 		}
 		c.policy.Limit = int(v)
+	}
+	if maxDepth != "" {
+		v, err := strconv.ParseUint(maxDepth, 10, 8)
+		if err != nil || v == 0 {
+			return nil
+		}
+		c.policy.MaxDepth = int(v)
 	}
 	if !c.policy.Valid() {
 		return nil
@@ -220,7 +236,7 @@ func run(args []string) error {
 }
 
 func main() {
-	// A broken output pipe must not hide a confirmed task publication.
+	// A broken output pipe must not hide a confirmed publication.
 	signal.Ignore(syscall.SIGPIPE)
 	if len(os.Args) == 2 && (os.Args[1] == "-help" || os.Args[1] == "--help" || os.Args[1] == "-h") {
 		fmt.Print(usage)

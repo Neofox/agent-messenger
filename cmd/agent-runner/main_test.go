@@ -56,3 +56,36 @@ func TestModelKey(t *testing.T) {
 		r.Close()
 	}
 }
+
+func TestReplyArguments(t *testing.T) {
+	const id = "AAAAAAAAAAAAAAAAAAAAAA"
+	base := []string{"-profile", "/home/iris.age", "-address", "@alex/iris"}
+	const reply = "-mode reply -thread " + id + " -adapter /opt/x "
+	for _, tc := range []struct {
+		args         string
+		limit, depth int
+	}{
+		{reply + "-limit 1", 1, 2},
+		{reply + "-limit 10 -max-depth 4", 10, 4},
+		{"-mode reply -thread " + id + " -codex /opt/x -limit 2 -max-depth 1", 2, 1},
+		{"-mode reply -thread " + id + " -claude /opt/x -limit 2", 2, 2},
+	} {
+		cfg := parse(append(base, strings.Fields(tc.args)...))
+		if cfg == nil || cfg.policy.Mode != "reply" || cfg.policy.ThreadID != id || cfg.policy.Limit != tc.limit || cfg.policy.MaxDepth != tc.depth {
+			t.Errorf("wrong policy for %q", tc.args)
+		}
+	}
+	for _, args := range []string{
+		reply, reply + "-max-depth 1", reply + "-limit 0", reply + "-limit 11",
+		reply + "-limit 1 -max-depth 0", reply + "-limit 1 -max-depth 5",
+		reply + "-limit 1 -max-depth -1", reply + "-limit 1 -max-depth 1 -max-depth 2",
+		reply + "-limit 1 -task " + id, reply + "-limit 1 -complete-key key",
+		"-mode reply -thread " + id + " -limit 1", "-mode reply -adapter /opt/x -limit 1",
+		"-max-depth 1", "-mode draft -thread " + id + " -adapter /opt/x -max-depth 0",
+		"-mode task -thread " + id + " -task " + id + " -adapter /opt/x -max-depth 1",
+	} {
+		if parse(append(base, strings.Fields(args)...)) != nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+}

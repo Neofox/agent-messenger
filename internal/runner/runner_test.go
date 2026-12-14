@@ -26,6 +26,8 @@ func TestRunnerPolicy(t *testing.T) {
 	for _, cfg := range []Config{
 		{Mode: "notify"}, {Mode: "notify", Limit: 100},
 		{Mode: "draft", ThreadID: thread, Limit: 1}, {Mode: "draft", ThreadID: thread, Limit: 100},
+		{Mode: "reply", ThreadID: thread, Limit: 1, MaxDepth: 1},
+		{Mode: "reply", ThreadID: thread, Limit: 10, MaxDepth: 4},
 		{Mode: "task", ThreadID: thread, TaskID: first, Limit: 1},
 		{Mode: "task", ThreadID: thread, TaskID: first, Limit: 1, CompleteKey: "result-1"},
 	} {
@@ -41,6 +43,14 @@ func TestRunnerPolicy(t *testing.T) {
 		{Mode: "draft", ThreadID: thread}, {Mode: "draft", ThreadID: thread, Limit: 101},
 		{Mode: "draft", ThreadID: thread, TaskID: first, Limit: 1},
 		{Mode: "draft", ThreadID: thread, Limit: 1, CompleteKey: "key"},
+		{Mode: "reply", ThreadID: thread, Limit: 1}, {Mode: "reply", ThreadID: thread, MaxDepth: 2},
+		{Mode: "reply", ThreadID: thread, Limit: 1, MaxDepth: -1},
+		{Mode: "reply", ThreadID: thread, Limit: 1, MaxDepth: 5},
+		{Mode: "reply", ThreadID: thread, Limit: 11, MaxDepth: 1},
+		{Mode: "reply", ThreadID: thread, Limit: 1, MaxDepth: 2, CompleteKey: "key"},
+		{Mode: "reply", ThreadID: thread, Limit: 1, MaxDepth: 2, TaskID: first},
+		{Mode: "notify", MaxDepth: 1}, {Mode: "draft", ThreadID: thread, Limit: 1, MaxDepth: 1},
+		{Mode: "task", ThreadID: thread, TaskID: first, Limit: 1, MaxDepth: 1},
 		{Mode: "task", TaskID: first, Limit: 1}, {Mode: "task", ThreadID: thread, Limit: 1},
 		{Mode: "task", ThreadID: thread, TaskID: "bad", Limit: 1},
 		{Mode: "task", ThreadID: thread, TaskID: first}, {Mode: "task", ThreadID: thread, TaskID: first, Limit: 2},
@@ -66,6 +76,7 @@ type session struct {
 	counts   func() (agentclient.Counts, error)
 	read     func(clientapi.RunnerRequest) (clientapi.RunnerItem, error)
 	send     func() error
+	reply    func(string, string, string, int) (string, error)
 	complete func(string, string, string, string) (string, error)
 }
 
@@ -82,6 +93,9 @@ func (s session) RunnerItem(_ context.Context, req clientapi.RunnerRequest) (cli
 	return s.read(req)
 }
 func (s session) CheckSend(context.Context) error { return s.send() }
+func (s session) Reply(_ context.Context, threadID, sourceID, text string, maxDepth int) (string, error) {
+	return s.reply(threadID, sourceID, text, maxDepth)
+}
 func (s session) Complete(_ context.Context, threadID, taskID, key, text string) (string, error) {
 	return s.complete(threadID, taskID, key, text)
 }
@@ -309,6 +323,14 @@ func TestDraftDrainsBacklogAndKeepsPositionAcrossReconnect(t *testing.T) {
 func available(string) (agentclient.Signal, error) { return agentclient.Signal{Cursor: idle}, nil }
 
 func TestDraftDropsStaleResult(t *testing.T) {
+	checkDropsStaleResult(t, Config{Mode: "draft", ThreadID: thread, Limit: 1})
+}
+
+func TestReplyDropsStaleResult(t *testing.T) {
+	checkDropsStaleResult(t, replyConfig())
+}
+
+func checkDropsStaleResult(t *testing.T, cfg Config) {
 	for _, fault := range []string{"listen", "read", "outage", "body", "id", "empty", "cancel"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -350,8 +372,15 @@ func TestDraftDropsStaleResult(t *testing.T) {
 					return item, nil
 				},
 			}
+			if cfg.Mode == "reply" {
+				s.send = func() error { return nil }
+				s.reply = func(string, string, string, int) (string, error) {
+					t.Fatal("published stale answer")
+					return "", failure
+				}
+			}
 			var out bytes.Buffer
-			err := Run(ctx, Config{Mode: "draft", ThreadID: thread, Limit: 1}, s, func(context.Context, string, string) (string, error) { turned = true; return "private draft", nil }, &out)
+			err := Run(ctx, cfg, s, func(context.Context, string, string) (string, error) { turned = true; return "private answer", nil }, &out)
 			if err == nil || strings.Contains(err.Error(), "private") || !turned || out.Len() != 0 {
 				t.Fatalf("unexpected result %q, err %v", out.String(), err)
 			}

@@ -43,13 +43,15 @@ func TestCustomAdapter(t *testing.T) {
 	}
 	t.Setenv("DONT_INHERIT", "no")
 	body := "don't $(pwd) & *"
-	path := program(`test "$#" = 0 && test -z "$DONT_INHERIT" && test "$HOME" -ef . || exit 1
+	for _, mode := range []string{"draft", "reply"} {
+		path := program(`test "$#" = 0 && test -z "$DONT_INHERIT" && test "$HOME" -ef . || exit 1
  IFS= read -r line || exit 2
- test "$line" = '{"mode":"draft","body":"don'\''t $(pwd) & *"}' || exit 3
+ test "$line" = '{"mode":"` + mode + `","body":"don'\''t $(pwd) & *"}' || exit 3
  echo private-stderr >&2
- printf '%s\n' '{"refused":false,"text":"test draft"}'`)
-	if got, err := Turn(t.Context(), path, "draft", body); err != nil || got != "test draft" {
-		t.Fatalf("adapter failed %v", err)
+ printf '%s\n' '{"refused":false,"text":"test answer"}'`)
+		if got, err := Turn(t.Context(), path, mode, body); err != nil || got != "test answer" {
+			t.Fatalf("%s adapter failed %v", mode, err)
+		}
 	}
 	for _, code := range []string{`echo private`, `echo '{"refused":false,"text":"ok"}'; exit 2`, `printf '%05000d' 1`, `echo '{"refused":false,"text":"ok"}'; echo private`} {
 		if got, err := Turn(t.Context(), program(code), "task", body); err == nil || got != "" || strings.Contains(err.Error(), "private") {
