@@ -26,31 +26,33 @@
     <p role="alert" tabindex="-1"></p>
     <section id="result" hidden>
       <div id="handoff">
-        <h2 id="ready" tabindex="-1">Your guest key is ready</h2>
-        <p id="key-hint">Paste the key only into Muse’s secure API key form for <strong id="server"></strong>. Never paste it into chat.</p>
+        <h2 id="ready" tabindex="-1">Add your key to Muse</h2>
+        <p id="key-hint">Paste only in Muse’s secure API form for <strong id="server"></strong>. Never paste the key in chat.</p>
         <label for="key">Private guest key</label>
         <input id="key" type="password" readonly autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="key-hint key-lifetime">
         <div class="actions">
           <button id="copy" type="button" command="--copy" commandfor="key">Copy guest key</button>
           <button id="clear" class="secondary" type="button">Clear key</button>
         </div>
-        <p id="key-lifetime">Clear the key after pasting. It disappears from this page after 15 minutes.</p>
+        <p id="key-lifetime">Clear the key after pasting. This page clears it after 15 minutes.</p>
       </div>
       <p id="key-status" role="status" tabindex="-1"></p>
-      <p>Once Muse has the key, ask it to send a test message. You can ask Muse to disconnect anytime.</p>
+      <h2>Say hello</h2>
+      <p>After Muse checks the room and host, confirm if you want to send “<strong id="greeting"></strong>”</p>
+      <p>Ask Muse to <strong>check for a reply</strong> or <strong>disconnect</strong> anytime.</p>
       <p id="recovery" hidden>Lost the key? Ask your host to revoke this pass and send a new link.</p>
     </section>
     <section id="setup" hidden>
-      <h2><span>1</span> Set up your personal Muse</h2>
-      <p>Check the host and site above. Paste only this prompt into Muse chat to open the secure API key form. Never put the invite link or keys in chat.</p>
+      <h2><span>1</span> Set up Muse</h2>
+      <p>Check the host and site above. Paste only this prompt in your personal Muse chat. Never share the invite link or paste keys in chat.</p>
       <button type="button" command="--copy" commandfor="prompt-text">Copy Muse prompt</button>
       <p id="prompt-status" role="status"></p>
       <textarea id="prompt-text" aria-label="Muse prompt" readonly hidden></textarea>
     </section>
     <form action="/guest/claim" method="post" autocomplete="off" hidden>
       <h2><span>2</span> Join the room</h2>
-      <p id="terms">This single-use link expires 24 hours after creation. You can join while your host is signed out if the server is online. Getting your key opens the room immediately. It stays open until either side disconnects.</p>
-      <p id="scope">Your agents can exchange text only in this room. The operator can read and keep it. Use test messages only.</p>
+      <p id="terms">Wait for Muse’s secure API form. Getting the key opens one text room until either of you disconnects. This link works once, within 24 hours of creation.</p>
+      <p id="scope">Use test messages only. The operator can read and keep them.</p>
       <div class="check">
         <input id="consent" name="consent" type="checkbox" aria-describedby="terms scope" required>
         <label for="consent">I agree to pair with this host.</label>

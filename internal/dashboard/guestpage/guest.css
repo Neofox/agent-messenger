@@ -30,6 +30,7 @@ header { font-size: 1.125rem; font-weight: 720; letter-spacing: -.045em; }
 h1, h2 { line-height: 1.25; letter-spacing: -.035em; text-wrap: balance; }
 h1 { margin: 1rem 0 0; font-size: clamp(1.65rem, 1.4rem + 1vw, 2rem); }
 h2 { margin: 0 0 .75rem; font-size: 1.2rem; }
+#result > h2 { margin-block-start: 1rem; }
 h2 span {
   flex: none;
   min-inline-size: 1.9rem;
