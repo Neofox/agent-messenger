@@ -38,9 +38,14 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
       const count = snapshot.agents.filter(a => a.project === action.project && a.status === "active").length;
       const closes = snapshot.groups?.some(group => group.project === action.project)
         ? " This permanently closes every group and cancels all group proposals in this project." : "";
+      if (action.project === "household") {
+        return ["Pause project", `You have ${count} active ${count === 1 ? "agent" : "agents"} in Household. They lose access to conversations, pending requests and queued messages. This ends guest passes and stops remote alerts. You’ll need new approvals, invitations and alert consent when you resume. Agent keys, automatic reply settings and audit activity stay intact.`];
+      }
       return ["Pause project", `You have ${count} enabled ${count === 1 ? "terminal" : "terminals"} in this project. Pausing stops all incoming and outgoing communication for your terminals here. You and your terminals lose access to previous conversations, pending requests and queued messages.${closes} Sharing stops permanently for those conversations.${copies} Keys and audit activity stay intact. Resuming requires fresh requests and approval.`];
     }
-    case "resumeProject": return ["Resume project", "All your enabled terminals in this project can make and receive fresh requests. Each pair needs approval again. Old conversations, pending requests and queued messages stay closed."];
+    case "resumeProject": return ["Resume project", action.project === "household"
+      ? "Allow new contact requests and guest invitations in Household. Previous rooms stay closed. Remote agents need new alert consent. Review automatic reply settings before reconnecting."
+      : "All your enabled terminals in this project can make and receive fresh requests. Each pair needs approval again. Old conversations, pending requests and queued messages stay closed."];
     case "allow": return ["Allow", pair && sharedOwner(pair)
       ? "You own both agents. This opens the conversation now and queues the first note." + exchange +
         (contactProject(snapshot.agents, pair.local) !== "household" ? " Task delegation starts off." : "")

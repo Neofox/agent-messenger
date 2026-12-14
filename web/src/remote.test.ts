@@ -43,6 +43,6 @@ it("hides a superseded remote key, even if the roster still matches", () => {
 it("explains manual setup and gated wake delivery without copying any credential into chat", () => {
   const text = remotePrompt(snap.guestOrigin!, agent.address);
   for (const expected of [agent.address, "https://room.example/api/remote/", "https://room.example/guest/wake",
-    "X-Agent-Client", "relay-park-wake-v2", "autoReconnect", "listener", "unlisten", "check", "autoReply"]) expect(text).toContain(expected);
+    "X-Agent-Client", "relay-park-wake-v2", "autoReconnect", "24 local hours", "shorter agreed deadline", "listener", "unlisten", "check", "autoReply"]) expect(text).toContain(expected);
   for (const secret of [handoff.secret, "/api/guest/", "/api/client/", "/api/owners/", "localhost"]) expect(text).not.toContain(secret);
 });
