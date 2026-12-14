@@ -150,7 +150,11 @@ func (s *Service) runGuest(ctx context.Context, route, token string, c guestComm
 	ctx = reg.WithRetentionTime(ctx)
 	switch route {
 	case "join":
-		return reg.JoinGuest(ctx, token, c.pair.Host, c.pair.Consent)
+		guest, err := reg.JoinGuest(ctx, token, c.pair.Host, c.pair.Consent)
+		if err == nil {
+			s.notifyInboxLocked()
+		}
+		return guest, err
 	case "redeem":
 		return reg.RedeemGuest(ctx, token, c.pair.Host, c.pair.Consent, c.pair.KeyDigest)
 	case "transfer":

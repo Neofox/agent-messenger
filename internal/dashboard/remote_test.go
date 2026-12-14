@@ -128,14 +128,10 @@ func TestRemoteGuestRoundTrip(t *testing.T) {
 	pass := act(`"kind":"guestPass","agentId":%q`, id)
 	var g identity.GuestPass
 	claim := proxyCall(t, proxy, guestRequest("join", pass.Handoff.Secret, `{"host":"@alex/pico","consent":true}`), 200)
-	if json.Unmarshal([]byte(claim), &g) != nil || g.Code == "" {
+	if json.Unmarshal([]byte(claim), &g) != nil || g.State != "active" || g.Secret == "" {
 		t.Fatal("claim")
 	}
 	proxyCall(t, proxy, remoteRequest("status", g.Secret, "{}"), 403)
-	if strings.Contains(call("status", "{}", 200), g.Address) {
-		t.Fatal("pending guest disclosed")
-	}
-	act(`"kind":"approveGuest","passId":%q`, g.ID)
 	var status struct {
 		Threads []struct {
 			ThreadID string `json:"threadId"`

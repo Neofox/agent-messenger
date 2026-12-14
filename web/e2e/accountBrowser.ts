@@ -774,6 +774,8 @@ async function guestFlow(setup: string) {
   await button(page, "Guests").click();
   await accessibleLayout(page);
   await expect(page.getByLabel("Setup link")).toHaveCount(0);
+  await expect(page.locator("#guest-terms")).toContainText("24 hours");
+  await expect(page.locator("#guest-terms")).toContainText(/immediately/i);
   await button(page, "Create guest pass").click();
   const field = page.getByLabel(proxy ? "Private invite link" : "Instructions for the guest agent");
   await expect(field).toBeVisible();
@@ -799,6 +801,7 @@ async function guestFlow(setup: string) {
     expect(file).toBe(instructions);
     expect(file).toContain(origin + "/api/guest/");
     expect(file).toContain("@alex/pico");
+    expect(file).not.toMatch(/comparison code|host approval|while waiting/i);
     await download.delete();
     secret = /credential\n([A-Za-z0-9_-]{43})\n/.exec(file)![1];
   }
@@ -864,6 +867,7 @@ async function guestFlow(setup: string) {
     expect(prompt).toContain(consent.host);
     expect(prompt).toContain(proxy.origin);
     expect(prompt).not.toContain(secret);
+    expect(prompt).not.toMatch(/comparison code|host approval|while waiting/i);
     for (const clause of ["explicit consent", "secure API access", "Never claim", "auto-reply", "confirm receipt"]) {
       expect(prompt).toContain(clause);
     }
@@ -888,9 +892,11 @@ async function guestFlow(setup: string) {
     await button(guestPage, "Copy guest key").click();
     await expect.poll(() => guestPage.evaluate(() => navigator.clipboard.readText())).toBe(key);
     await guestPage.evaluate(() => navigator.clipboard.writeText(""));
-    const waiting = await post("status", key);
-    expect(waiting.state).toBe("waiting");
-    await expect(guestPage.locator("#code")).toHaveText(waiting.code);
+    const connected = await post("status", key);
+    expect(connected.state).toBe("active");
+    expect(connected).not.toHaveProperty("code");
+    expect(connected).not.toHaveProperty("expires");
+    await expect(guestPage.locator("#code")).toHaveCount(0);
     const alerts = guestPage.getByText("Optional wake alerts", { exact: true });
     await expect(guestPage.getByRole("radio")).toHaveCount(0);
     await alerts.press("Enter");
@@ -926,7 +932,7 @@ async function guestFlow(setup: string) {
     await expect(guestPage).toHaveURL(clean);
     await expect(guestPage.getByText("@sam/new", { exact: true })).toBeVisible();
     await expect(submit).toBeHidden();
-    await expect(guestPage.locator("#code")).toHaveText("");
+    await expect(keyField).toHaveValue("");
     await alerts.click();
     await button(guestPage, "Copy wake instructions").click();
     const renewal = await guestPage.evaluate(() => navigator.clipboard.readText());
@@ -946,18 +952,16 @@ async function guestFlow(setup: string) {
     await expect(keyField).toBeHidden();
     await expect(submit).toBeHidden();
     await guestContext.close();
-    guest = { ...waiting, secret: key };
+    guest = { ...connected, secret: key };
   } else guest = await post("join", secret, consent);
   await post("join", secret, consent, 403);
-  await post("inbox", guest.secret, {}, 403);
+  expect(guest.state).toBe("active");
+  expect((await post("inbox", guest.secret)).items).toEqual([]);
   await post("listener", guest.secret, {}, proxy ? 403 : 404);
   await refreshData(page);
-  await button(page, "Review guest").click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.locator("code")).toHaveText(guest.code);
-  await expect(button(page, "Approve guest")).toBeDisabled();
-  await dialog.getByRole("checkbox").check();
-  await button(page, "Approve guest").click();
+  await expect(page.locator("main [role=status]").first()).toContainText("Guest joined @alex/pico");
+  await expect(button(page, "Review guest")).toHaveCount(0);
+  await expect(button(page, "Guests")).toHaveAccessibleDescription("1 active guest");
   await expect(button(page, "Disconnect guest")).toBeVisible();
   await accessibleLayout(page);
   stage = "guest conversation";
@@ -1030,6 +1034,14 @@ async function guestFlow(setup: string) {
   await refreshData(page);
   await expect(button(page, "Disconnect guest")).toHaveCount(0);
   expect(run(["threads"])).toEqual({ items: [] });
+  stage = "guest delivery stop";
+  await button(page, "Safety").click();
+  const target = proxy ? "household" : "@alex/pico";
+  await button(page, "Stop " + target).click();
+  await expect(button(page, "Resume " + target)).toBeVisible();
+  await button(page, "Guests").click();
+  await expect(button(page, "Create guest pass")).toBeDisabled();
+  await expect(page.locator("#guest-terms")).toContainText("Safety");
 }
 
 async function groupsFlow(setup: string) {
@@ -1615,7 +1627,13 @@ async function remoteFlow(setup: string) {
   await page.getByRole("article").getByRole("button", { name: "Guests" }).click();
   await button(page, "Create guest pass").press("Enter");
   const url = new URL(await dialog.getByLabel("Private invite link").inputValue());
+  const guestAddress = await dialog.getByText(/^@alex\/guest-[a-f0-9]{12}$/).innerText();
   await button(page, "Done").click();
+  // Creation was the owner's decision. No session or pending browser can help
+  // the friend join, even if the service restarted after the link was sent.
+  stage = "owner away";
+  await logout(page);
+  await restart();
   const friend = await browser.newPage();
   await friend.goto(url.href);
   await expect(friend).toHaveURL(edge.origin + "/guest");
@@ -1623,18 +1641,17 @@ async function remoteFlow(setup: string) {
   await button(friend, "Get guest key").click();
   await expect(friend.getByLabel("Private guest key")).toBeVisible();
   const guest = await friend.getByLabel("Private guest key").inputValue();
-  const waiting = await post("guest", "status", guest);
-  await refreshData(page);
-  await button(page, "Review guest").click();
-  await expect(dialog.locator("code")).toHaveText(waiting.code);
-  await dialog.getByRole("checkbox").check();
-  await button(page, "Approve guest").click();
-  await expect(button(page, "Disconnect guest")).toBeVisible();
+  const connected = await post("guest", "status", guest);
+  expect(connected.state).toBe("active");
+  expect(connected.address).toBe(guestAddress);
+  expect(connected).not.toHaveProperty("code");
+  const intro = (await remote("inbox")).items;
+  expect(intro).toMatchObject([{ from: connected.address }]);
 
   stage = "remote listener";
   const lease = await remote("listen", { consent: true, autoReconnect: true });
   const { publicKey } = lease;
-  for (const item of (await remote("inbox")).items) await remote("ack", { threadId: item.threadId, id: item.id });
+  await remote("ack", { threadId: intro[0].threadId, id: intro[0].id });
   const { id } = await post("guest", "send", guest, { key: "first", body: "Hello Pico" });
   await restart();
   expect(await remote("listener")).toEqual(lease);
@@ -1652,14 +1669,55 @@ async function remoteFlow(setup: string) {
   }, { timeout: 12_000 }).toBe("wake");
   stage = "remote exchange";
   const { items } = await remote("check", { publicKey });
-  expect(items).toMatchObject([{ id, body: "Hello Pico", from: waiting.address }]);
+  expect(items).toMatchObject([{ id, body: "Hello Pico", from: connected.address }]);
   await remote("reply", { publicKey, id, threadId: items[0].threadId, body: "Hello friend" });
   expect((await post("guest", "inbox", guest)).items).toMatchObject([{ replyTo: id, body: "Hello friend" }]);
-  await post("guest", "leave", guest);
+  stage = "owner returns";
+  await page.reload();
+  await page.getByLabel("Owner name").fill("alex");
+  await button(page, "Sign in with passkey").press("Enter");
+  const guests = page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Guests" });
+  await expect(guests).toHaveAccessibleDescription("1 active guest");
+  await button(page, "Activity").click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Guest joined · Household" })).toContainText(connected.address);
+  await button(page, "Messages").click();
+  await button(page, "Disconnect").click();
+  await expect(dialog).toContainText("new guest pass");
+  await button(page, "Cancel").click();
+  await guests.click();
+  await expect(page.getByText(connected.address, { exact: true })).toBeVisible();
+  await button(page, "Disconnect guest").click();
+  await dialog.getByRole("button", { name: "Revoke guest pass" }).click();
+  await expect(button(page, "Disconnect guest")).toHaveCount(0);
+  await post("guest", "status", guest, {}, 403);
   expect((await remote("status")).threads).toEqual([]);
   await remote("unlisten", { publicKey });
   await post("remote", "check", key, { publicKey }, 403);
   await friend.close();
+
+  stage = "guest host selection";
+  const other = await page.context().newPage();
+  await other.goto(origin);
+  await button(other, "Connect Muse").click();
+  const otherDialog = other.getByRole("dialog");
+  await otherDialog.getByLabel("Agent name").fill("iris");
+  await otherDialog.getByRole("button", { name: "Connect Muse" }).click();
+  await button(other, "Done").click();
+  await page.bringToFront();
+  await refreshData(page);
+  const picker = page.getByLabel("Your Household agent");
+  await picker.selectOption({ label: "@alex/iris" });
+  await other.bringToFront();
+  await button(other, "Agent actions").click();
+  await decide(other, "Disable agent");
+  await expect(otherDialog).toHaveCount(0);
+  await other.close();
+  await page.bringToFront();
+  await refreshData(page);
+  await expect(picker).toHaveValue("");
+  await expect(button(page, "Create guest pass")).toBeDisabled();
+  await picker.selectOption({ label: "@alex/pico" });
+  await expect(button(page, "Create guest pass")).toBeEnabled();
 }
 
 async function cleanup() {

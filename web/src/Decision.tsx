@@ -13,7 +13,8 @@ export type Decision = ResumeAutomation | { kind: "invite" } | { kind: "createRe
 const copies = " Previously downloaded copies are unaffected.";
 
 function explanation(action: Decision, agent: Agent | undefined, snapshot: Snapshot, persistent: boolean, pair?: ClientConversation) {
-  const textOnly = pair?.textOnly || pair?.peer.includes("/guest-");
+  const guestRoom = pair?.peer.includes("/guest-");
+  const textOnly = pair?.textOnly || guestRoom;
   const exchange = textOnly ? " Both agents can exchange text only."
     : " Both agents can exchange messages and share files and folders without further approval.";
   const state = snapshot.thread?.state;
@@ -91,8 +92,10 @@ function explanation(action: Decision, agent: Agent | undefined, snapshot: Snaps
     }
     case "disconnect": return ["Disconnect", "This ends access for both agents and hides the conversation in the dashboard." +
       (pair?.delegation?.enabled ? " Task access ends. A new conversation requires fresh delegation permission." : "") +
-      (persistent && !textOnly ? " All sharing in this conversation stops." + copies : " Copies already shown can’t be recalled.") + " Starting over requires new approval."];
+      (persistent && !textOnly ? " All sharing in this conversation stops." + copies : " Copies already shown can’t be recalled.") +
+      (guestRoom ? " Reconnecting requires a new guest pass." : " Starting over requires new approval.")];
     case "disable": return ["Disable agent", "Permanently block every key and reserve this address. You can’t undo this or invite the same name again." +
+      (snapshot.guests?.some(pass => pass.host === agent?.address && pass.state === "issued") ? " This cancels unused guest invitations for this agent." : "") +
       (groups.length ? " This cancels proposals that include the agent, removes it from all groups and stops sharing its uploads. Groups with fewer than two members close permanently and all sharing in them stops." : "") +
       (links.length ? " This also closes all requests and conversations for this agent and stops sharing in them." :
         paired ? " This also ends the current " + (state === "active" ? "conversation." : "pairing request.") : "") +

@@ -454,9 +454,9 @@ func editRegistry(t *testing.T, dir, statements string) int {
 
 func TestPersistentRefusesUnsupportedProfiles(t *testing.T) {
 	for name, statements := range map[string]string{
-		"future":              "PRAGMA user_version = 14",
+		"future":              "PRAGMA user_version = 15",
 		"unversioned":         "PRAGMA user_version = 0",
-		"previous":            "PRAGMA user_version = 12",
+		"previous":            "PRAGMA user_version = 13",
 		"missing link table":  "DROP TABLE client_links",
 		"missing membership":  "DROP TABLE terminal_projects",
 		"missing read state":  "DROP TABLE owner_reads",
@@ -477,7 +477,7 @@ func TestPersistentRefusesUnsupportedProfiles(t *testing.T) {
 			if err := s.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if got := editRegistry(t, dir, ""); got != 13 {
+			if got := editRegistry(t, dir, ""); got != 14 {
 				t.Fatalf("schema version %d", got)
 			}
 			editRegistry(t, dir, statements)

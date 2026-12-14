@@ -7,8 +7,11 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func guestRequest(route, token, body string) *http.Request {
@@ -16,6 +19,37 @@ func guestRequest(route, token, body string) *http.Request {
 	r.URL.Path = strings.Replace(r.URL.Path, "/client/", "/guest/", 1)
 	r.RequestURI = strings.Replace(r.RequestURI, "/client/", "/guest/", 1)
 	return r
+}
+
+func TestGuestJoinNotifiesHostWithoutOwner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, _ := accountHandler(t)
+		host := approvedClient(t, h, "alex", "pico")
+		id := readOwner(t, h.service, "alex").Agents[0].ID
+		pass := applyOwner(t, h.service, "alex", Action{Kind: "guestPass", AgentID: id}, nil)
+		if !pass.Guests[0].Expires.Equal(time.Now().Add(24 * time.Hour)) {
+			t.Fatal("expected one day to use invitation")
+		}
+		time.Sleep(23 * time.Hour)
+		signal := contractExchange(t, h)(clientRequest("wait", host.listen, "{}"))
+		result := make(chan *httptest.ResponseRecorder, 1)
+		req := clientRequest("wait", host.listen, fmt.Sprintf(`{"cursor":%q}`, signal["cursor"]))
+		go func() { w := httptest.NewRecorder(); h.ServeHTTP(w, req); result <- w }()
+		synctest.Wait()
+		if len(result) > 0 {
+			t.Fatal("invitation alone should not notify")
+		}
+		checkResponse(t, h, guestRequest("join", pass.Handoff.Secret, `{"consent":true,"host":"@alex/pico"}`), 200)
+		synctest.Wait()
+		select {
+		case w := <-result:
+			if w.Code != 200 || !strings.Contains(w.Body.String(), `"pending":true`) {
+				t.Fatal("missing guest arrival")
+			}
+		default:
+			t.Fatal("join did not notify the host agent")
+		}
+	})
 }
 
 func TestGuestHTTP(t *testing.T) {
@@ -46,20 +80,20 @@ func TestGuestHTTP(t *testing.T) {
 	checkResponse(t, h, guestRequest("join", pico.read, join), 403)
 	w := checkResponse(t, h, guestRequest("join", secret, join), 200)
 	var g identity.GuestPass
-	if json.Unmarshal(w.Body.Bytes(), &g) != nil || g.Secret == "" || g.Code == "" || g.State != "waiting" {
+	if json.Unmarshal(w.Body.Bytes(), &g) != nil || g.Secret == "" || g.State != "active" ||
+		strings.Contains(w.Body.String(), `"code":`) || strings.Contains(w.Body.String(), `"expires":`) {
 		t.Fatal("claim")
 	}
 	checkResponse(t, h, guestRequest("join", secret, join), 403)
-	checkResponse(t, h, guestRequest("inbox", g.Secret, "{}"), 403)
+	checkResponse(t, h, guestRequest("inbox", g.Secret, "{}"), 200)
 	checkResponse(t, h, clientRequest("threads", g.Secret, "{}"), 403)
 	checkResponse(t, h, guestRequest("invite", g.Secret, "{}"), 404)
-	const approve = `"kind":"approveGuest","passId":%q`
-	checkResponse(t, h, a.request(actions, issued.action(approve, g.ID)), 409)
 	current := viewAccount(t, h, a, alexPath, "")
-	if current.Guests[0].Code != g.Code || current.Handoff != nil {
-		t.Fatal("bad claim projection")
+	if len(current.Guests) != 1 || current.Guests[0].State != "active" || !current.Guests[0].Expires.IsZero() || current.Handoff != nil || len(current.Clients) != 1 || current.Events[len(current.Events)-1].Kind != "guest_joined" {
+		t.Fatal("expected one active room and guest notification")
 	}
-	viewAccount(t, h, a, actions, current.action(approve, g.ID))
+	checkResponse(t, h, a.request(actions, current.action(`"kind":"approveGuest","passId":%q`, g.ID)), 400)
+	checkResponse(t, h, a.request(actions, issued.action(`"kind":"revokeGuest","passId":%q`, g.ID)), 409)
 	for _, body := range []string{`{"key":"k","peer":"@sam/muse","body":"hello"}`, `{"key":"k","body":"ok","threadId":"a"}`, `{"key":"k","body":"ok","type":"approval"}`} {
 		checkResponse(t, h, guestRequest("send", g.Secret, body), 400)
 	}
@@ -69,7 +103,7 @@ func TestGuestHTTP(t *testing.T) {
 		t.Fatal("unexpected queue")
 	}
 	snap := checkResponse(t, h, a.request(alexPath, ""), 200).Body.String()
-	if strings.Contains(snap, secret) || strings.Contains(snap, g.Secret) || strings.Contains(snap, g.Code) {
+	if strings.Contains(snap, secret) || strings.Contains(snap, g.Secret) || strings.Contains(snap, `"code":`) {
 		t.Fatal("disclosed secret")
 	}
 	if info := checkResponse(t, h, guestRequest("status", g.Secret, "{}"), 200).Body.String(); strings.Contains(info, g.Secret) {

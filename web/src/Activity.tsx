@@ -70,7 +70,7 @@ function describe(event: AuditEvent, profile?: Agent) {
   if (taskEvent(event)) return title + " with " + display(profile?.name === event.scope ? event.name : event.scope);
   if (event.kind.startsWith("automation_") && event.scope) return title + " · " + event.scope;
   if (event.kind.startsWith("group_")) return title + " · " + event.scope;
-  if (event.scope && ["approved", "project_paused", "project_resumed"].includes(event.kind)) {
+  if (event.scope && ["approved", "guest_joined", "project_paused", "project_resumed"].includes(event.kind)) {
     return title + " · " + projectLabel(event.scope);
   }
   return event.scope ? display(event.scope) + " " + title : title;

@@ -112,7 +112,7 @@ func (a Action) valid(persistent bool) bool {
 	case "guestPass":
 		want.AgentID = a.AgentID
 		valid = persistent && a.AgentID != ""
-	case "approveGuest", "revokeGuest":
+	case "revokeGuest":
 		want.PassID = a.PassID
 		valid = persistent && clientapi.ValidID(a.PassID)
 	case "invite":
@@ -383,8 +383,8 @@ func (s *Service) applyLocked(ctx context.Context, owner string, action Action) 
 		var g identity.GuestPass
 		g, err = s.registry.IssueGuest(ctx, token, action.AgentID)
 		handoff = &Handoff{Kind: action.Kind, Address: g.Host, PassID: g.ID, Secret: g.Secret}
-	case "approveGuest", "revokeGuest":
-		err = s.registry.ReviewGuest(ctx, token, action.PassID, action.Kind == "approveGuest")
+	case "revokeGuest":
+		err = s.registry.RevokeGuest(ctx, token, action.PassID)
 	case "allowMessageType", "blockMessageType":
 		err = s.registry.SetMessageType(ctx, token, action.ThreadID, action.Type, action.Kind == "allowMessageType")
 	case "enableDelegation", "disableDelegation":

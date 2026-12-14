@@ -36,9 +36,6 @@ func TestGuestWakeRenewal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.registry.ReviewGuest(ctx, owner, g.ID, true); err != nil {
-			t.Fatal(err)
-		}
 		lease, err := s.registry.ListenGuest(ctx, g.Secret, auto)
 		if err != nil {
 			t.Fatal(err)

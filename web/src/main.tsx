@@ -448,7 +448,7 @@ function Dashboard(props: {
       }</Show>
       <Show when={handoff()} keyed>{value =>
         value.kind === "guestPass" ? <GuestInstructions value={value} guestOrigin={app.snapshot()?.guestOrigin}
-          expires={app.snapshot()?.guests?.find(pass => pass.id === value.passId)?.expires} close={closeHandoff} /> :
+          pass={app.snapshot()!.guests!.find(pass => pass.id === value.passId)!} close={closeHandoff} /> :
           value.kind === "createRemote" || value.kind === "rotateRemote" ?
             <RemoteHandoff origin={app.snapshot()!.guestOrigin!} value={value} close={closeHandoff} /> :
           <HandoffDialog value={value} issuedAt={app.snapshot()?.events.at(-1)?.at ?? ""} close={closeHandoff} />

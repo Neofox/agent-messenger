@@ -39,12 +39,6 @@ func TestGuestWake(t *testing.T) {
 		t.Helper()
 		return do(guestRequest(route, g.Secret, body), want)
 	}
-	const yes = `{"consent":true,"autoReconnect":true}`
-	call("listen", yes, 403)
-	call("listener", "{}", 403)
-	if err := s.registry.ReviewGuest(ctx, s.tokens["alex"], g.ID, true); err != nil {
-		t.Fatal(err)
-	}
 	call("listener", "{}", 403)
 	for _, body := range []string{"{}", `{"consent":true}`, `{"consent":false,"autoReconnect":true}`, `{"consent":true,"autoReconnect":null}`, `{"consent":true,"autoReconnect":true,"host":"other"}`} {
 		call("listen", body, 400)
@@ -208,9 +202,6 @@ func TestGuestWakeCapacity(t *testing.T) {
 		}
 		guest, err := s.registry.JoinGuest(ctx, pass.Secret, pass.Host, true)
 		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.registry.ReviewGuest(ctx, owner, guest.ID, true); err != nil {
 			t.Fatal(err)
 		}
 		return guest.Secret

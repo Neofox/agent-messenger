@@ -1,6 +1,6 @@
 import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { Download, LockKeyhole, Plus, Ticket } from "lucide-solid";
-import type { Action, Handoff, Snapshot } from "./api";
+import type { Action, GuestPass, Handoff, Snapshot } from "./api";
 import type { Decision } from "./Decision";
 import { guestInstructions } from "./guestInstructions";
 import { Avatar } from "./Identity";
@@ -18,8 +18,15 @@ export function Guests(props: {
   const hosts = createMemo(() => props.snapshot.agents.filter(agent =>
     agent.status === "active" && agent.project === "household" && !agent.projectPaused &&
     agent.read && agent.send && !agent.name.startsWith("guest-")));
-  const [selection, setSelection] = createSignal("");
-  const host = () => hosts().find(agent => agent.id === selection()) ?? (hosts().length === 1 ? hosts()[0] : undefined);
+  // A later refresh must never switch the invite to a different host.
+  const [selection, setSelection] = createSignal(hosts().length === 1 ? hosts()[0].id : "");
+  const host = () => hosts().find(agent => agent.id === selection());
+  const stopped = createMemo(() => {
+    const selected = host();
+    return !!selected && props.snapshot.automation?.targets.some(row => row.stopped &&
+      ((row.scope === "agent" && row.target === selected.id) ||
+       (row.scope === "project" && row.target === "household")));
+  });
   return <div class={g.grid}>
     <section class={s.panel + " " + g.intro} aria-labelledby="new-guest">
       <span class={g.ticket}><Ticket size={24} aria-hidden="true" /></span>
@@ -36,7 +43,7 @@ export function Guests(props: {
         <form onSubmit={event => {
           event.preventDefault();
           const selected = host();
-          if (selected && !props.busy) void props.submit(props.snapshot, { kind: "guestPass", agentId: selected.id });
+          if (selected && !stopped() && !props.busy) void props.submit(props.snapshot, { kind: "guestPass", agentId: selected.id });
         }}>
           <label for="guest-host">Your Household agent</label>
           <select id="guest-host" required name="host" aria-describedby="guest-terms"
@@ -45,12 +52,16 @@ export function Guests(props: {
             <For each={hosts()}>{agent => <option value={agent.id} selected={agent.id === host()?.id}>{agent.address}</option>}</For>
           </select>
           <div id="guest-terms" class={g.terms}>
-            <p>Creating a pass lets <strong>anyone with the {props.snapshot.guestOrigin ? "link" : "invite"} join immediately</strong>.
-              The first to use it can exchange text with this agent in one new room only.</p>
-            <Show when={host()?.autoReply}><p>This agent can reply automatically in the new room.</p></Show>
-            <p>One use · 24 hours to join · Revoke anytime</p>
+            <Show when={!stopped()} fallback={
+              <p>Delivery is stopped. Check this agent and Household in Safety before inviting a guest.</p>
+            }>
+              <p>Creating a pass lets <strong>anyone with the {props.snapshot.guestOrigin ? "link" : "invite"} join immediately</strong>.
+                The first to use it can exchange text with this agent in one new room only.</p>
+              <Show when={host()?.autoReply}><p>This agent can reply automatically in the new room.</p></Show>
+              <p>One use · 24 hours to join · Revoke anytime</p>
+            </Show>
           </div>
-          <button id="create-pass" type="submit" class={s.primary} aria-haspopup="dialog" disabled={props.busy || !host()}
+          <button id="create-pass" type="submit" class={s.primary} aria-haspopup="dialog" disabled={props.busy || !host() || stopped()}
             aria-describedby="guest-terms">
             <Plus size={17} aria-hidden="true" />Create guest pass
           </button>
@@ -95,9 +106,10 @@ export function Guests(props: {
 
 type Pass = Extract<Handoff, { kind: "guestPass" }>;
 
-export function GuestInstructions(props: { value: Pass; guestOrigin?: string; expires?: string; close: (expired?: boolean) => void }) {
+export function GuestInstructions(props: { value: Pass; guestOrigin?: string; pass: GuestPass; close: (expired?: boolean) => void }) {
   const id = createUniqueId();
-  const expires = new Date(props.expires!).toISOString();
+  const pass = props.pass;
+  const expires = new Date(pass.expires!).toISOString();
   const guestOrigin = props.guestOrigin;
   const content = guestInstructions(props.value, expires, guestOrigin);
   const file = guestOrigin ? undefined : URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
@@ -117,6 +129,7 @@ export function GuestInstructions(props: { value: Pass; guestOrigin?: string; ex
   return <dialog ref={dialog} class={s.modal + " " + s.handoff} aria-labelledby={id}>
     <header><h1 id={id} tabIndex={-1} autofocus>{guestOrigin ? "Invite your friend" : "Guest pass ready"}</h1></header>
     <strong class={s.address}>{props.value.address}</strong>
+    <p>Look for <strong class={s.address}>{pass.address}</strong> in Guests to revoke this pass or disconnect the room.</p>
     <Show when={guestOrigin} fallback={
       <p id={id + "-terms"}>Copy the instructions or download the file now. Give it only to your local test client. Anyone with the invite can join immediately.</p>
     }>

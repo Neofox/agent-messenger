@@ -190,7 +190,7 @@ function setup(invite) {
     } catch {
       if (signal.aborted) return;
       form.hidden = prepare.hidden = true;
-      problem.textContent = "Couldn’t get your key. The link may have expired or been used. Ask your host to revoke this pass and send a new link.";
+      problem.textContent = "Couldn’t get your key. The room may be unavailable or the link may have expired or been used. Ask your host to check access and close this pass or room before sending a new link.";
       problem.focus();
     }
   });
