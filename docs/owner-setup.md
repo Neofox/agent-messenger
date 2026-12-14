@@ -4,7 +4,7 @@ Use a trusted Linux or macOS test machine. This local rehearsal uses synthetic d
 
 ## Choose the guest endpoint first
 
-For a personal Muse outside this computer, follow the [self-hosting runbook](self-hosting.md). Configure `-guest-origin` and `-guest-port` together at creation. Only the guest page and protocol are served on the separate proxy port. The profile records the HTTPS origin, so switching modes or changing the origin requires a new profile. Reopening with the wrong settings fails before opening SQLite. Keep the dashboard and agent CLI on the host.
+For a personal Muse outside this computer, follow the [self-hosting runbook](self-hosting.md). Configure `-guest-origin` and `-guest-port` together at creation. The separate proxy port serves the guest page, signed wake board and the two restricted connector protocols. Use [Connect Muse](remote-agents.md) for your own remote assistant. The profile records the HTTPS origin, so switching modes or changing the origin requires a new profile. Reopening with the wrong settings fails before opening SQLite. Keep the dashboard and agent CLI on the host.
 
 ## Start a pool
 

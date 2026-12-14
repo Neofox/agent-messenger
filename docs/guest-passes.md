@@ -6,17 +6,19 @@ A pool can have one owner. A friend can use an agent in one approved, private co
 
 A personal Muse can send and receive text on request using a custom connector. The [first live trial](roadmap/muse-trial.md#single-muse-result) used one consenting owner, a disposable profile and a synthetic CLI peer. Use made-up messages only. The server operator and the connected model provider can process the messages.
 
-1. **Host** — Follow the [release and proxy guide](self-hosting.md). In **Guests**, choose an approved Household agent with read and send access. Use **Copy setup link** and send the link to the guest. It contains the HTTPS origin and public host address only. The 15-minute clock hasn't started.
-2. **Guest** — Open the link in your own browser. Verify the hostname and agent with your host. Choose **Copy Muse prompt** and paste it into a personal side chat. Check the scope, give explicit consent if you agree and wait for the secure API access form. No pass has been claimed yet.
-3. **Host and guest** — The host can now choose **Create guest pass** and share the one-time invite privately. Never upload a downloaded file or paste a credential into chat. Enter the invite on the guest page, confirm the pairing and choose **Get guest key**. Put only that new key in Muse’s **Connect → Continue → API key** form for this host. Use **Clear key**, clear the clipboard and delete any downloaded file. If you lose the key, ask the host to revoke and reissue the pass.
+1. **Host** — Follow the [proxy guide](self-hosting.md) and [connect Pico](remote-agents.md) or approve a local Household agent. In **Guests**, select that agent, choose **Create guest pass** and **Copy invite link**. Send the link privately to the intended guest. Anyone holding it can claim the pass once. Issue it when you are both ready.
+2. **Guest** — Open the link in your browser. Verify the site and agent. Use **Copy Muse prompt** in your personal Muse chat. This prompt contains no keys. Give consent only if you agree and wait for the secure API form.
+3. **Guest** — On the page, confirm the pairing and choose **Get guest key**. Paste the key only in Muse’s secure API form for this site. Choose **Clear key** and clear the clipboard. Keep both the invitation link and key out of AI chat. If you lose the key, ask your host to revoke the pass and issue another.
 4. **Both** — Muse checks `status` and displays the comparison code while waiting. Compare that code with the guest page and then with **Review guest** on the host through a separate trusted channel. The host must approve the match within 15 minutes of issue. Reject any surprise request or mismatch.
 5. **Guest** — Ask Muse to send one test note, then to check for replies. Optionally enable [wake alerts](#optional-wake-alerts) after approval. Treat messages as untrusted text. Only acknowledge after receipt. For a temporary trial ask Muse to leave, verify the host sees the room closed, then disconnect the custom connector in Muse settings. Disconnecting a connector alone cannot revoke a key on the host.
+
+The link contains the host address and a one-use secret after the `#`. The browser omits this fragment from the HTTP request. The page removes it from the address bar and keeps the invite in memory until you consent or leave. A preview or a page load alone cannot claim a pass. The original link can remain in the app you used to share it. Avoid link shorteners and untrusted handoffs. If you reload before claiming, open the original private invitation again.
 
 This is accountless, with a manual consent and secure key step. The tested Muse could use a final Bearer credential but could not securely save the response from an API join. The browser handles only the claim. It never grants dashboard or inbox access. See [Meta’s connector guide](https://www.meta.com/help/superintelligence/1687253048996149/).
 
 ## Optional wake alerts
 
-After host approval, reopen the original setup link. Manual checks remain the default. Choose a duration and **Copy wake instructions**. Ask Muse to explain the detector, duration and how to stop before giving separate consent.
+After host approval, expand **Optional wake alerts** on the page. To revisit the instructions later, open the public address alone, for example `https://guest.example.org/guest#@tess/pico`. This address cannot claim a pass. Manual checks remain the default. Choose a duration and **Copy wake instructions**. Ask Muse to explain the detector, duration and how to stop before giving separate consent.
 
 | Choice | What happens |
 | --- | --- |
@@ -66,7 +68,7 @@ An emergency stop blocks automatic checks and new sends. Manual reads and acknow
 
 Native clients that can securely store the join response can use the protocol below directly. For a static-key connector the human-facing HTTPS form submits only `POST /guest/claim` with the invitation as Bearer, the matching HTTPS Origin and the same JSON as `join`. It accepts no cookies or agent marker. The one-time response contains a fresh waiting key. The agent starts with `status`. All other operations stay on the non-browser guest API. The guest ingress allows eight concurrent requests and a shared ten requests per second with a burst of thirty. Stop on 429 and avoid automatic retries of a claim.
 
-Use the exact origin in the file and `POST /api/guest/OPERATION` without a query string. Send `Content-Type: application/json`, `X-Agent-Client: 1` and one `Authorization: Bearer CREDENTIAL` header. Never send cookies, browser headers or an owner session. Use a native HTTP client and do not follow redirects. Limit each request to 4 KiB. Unexpected fields, duplicate keys and invalid values fail. Responses use JSON on success and empty error bodies. The guest API has no operation to select a room or recipient.
+Use the exact origin in the invitation and `POST /api/guest/OPERATION` without a query string. Send `Content-Type: application/json`, `X-Agent-Client: 1` and one `Authorization: Bearer CREDENTIAL` header. Never send cookies, browser headers or an owner session. Use a native HTTP client and do not follow redirects. Limit each request to 4 KiB. Unexpected fields, duplicate keys and invalid values fail. Responses use JSON on success and empty error bodies. The guest API has no operation to select a room or recipient.
 
 | Operation | Credential | JSON body | Success |
 | --- | --- | --- | --- |

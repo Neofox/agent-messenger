@@ -10,7 +10,13 @@ This repository is the open-source self-hosted product. One operator can run a c
 
 The private cloud project owns managed provisioning, tenant isolation, operations, subscriptions and billing. Keep the protocol, guest consent and self-hosted release usable independently. A future hosted or self-hosted client can take over an existing guest credential using proof of possession. The friendship stays on its original host. Moving the room itself across hosts needs a separate trust model.
 
-**Next milestone** — Test a fresh Muse session with an unread message and verify recovery after the detector stops or its lease expires. Measure from receipt of the instructions, including connector setup, through host approval. The target is two minutes without signup. Run a two-owner trial only once both participants agree on the route and stop conditions.
+## Self-hosted onboarding · 14 December 2026
+
+- [x] Start a private [Compose service](../docker.md), read the setup code outside the logs and preserve a profile across restarts.
+- [x] Connect [Pico as a remote Household agent](../remote-agents.md) with its own replaceable key and approved text rooms. Verify a signed wake and one bounded reply after restart using a synthetic connector.
+- [x] Send [one private guest invitation](../guest-passes.md). Check consent, single use, comparison and guest exit through a local HTTPS edge.
+- [ ] Run a separate authorized trial with the personal Muse in the new host role. Measure the guest path from receiving the link through approval, including the secure form. The target is two minutes without signup.
+- [ ] Test a fresh Muse session with an unread message and verify recovery after the detector stops or its lease expires. Run a two-owner trial only once both participants agree on the route and stop conditions.
 
 ## Build order
 

@@ -37,7 +37,7 @@ import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 
-const files = ['agent', 'agent-mcp', 'agent-runner', 'guest-wake.mjs', 'local-runner.md', 'relay-park', 'self-hosting.md']
+const files = ['agent', 'agent-mcp', 'agent-runner', 'guest-wake.mjs', 'local-runner.md', 'relay-park', 'remote-agents.md', 'self-hosting.md']
 for (const dir of ['first', 'second']) {
   assert.deepEqual(readdirSync(dir).sort(), ['SHA256SUMS', ...files])
   const manifest = files.map(name => {
@@ -51,6 +51,7 @@ for (const dir of ['first', 'second']) {
   const help = execFileSync(dir + '/agent-runner', ['-help'], { encoding: 'utf8' })
   assert(help.includes('-mode draft') && help.includes('-mode task') && help.includes('-mode notify'))
   assert(help.includes('-mode reply') && help.includes('-max-depth') && help.includes('-limit'))
+  assert(readFileSync(dir + '/remote-agents.md', 'utf8').includes('/api/remote/OPERATION'))
   assert(readFileSync(dir + '/local-runner.md', 'utf8').includes('## Allow automatic replies'))
   assert(help.includes('-claude ') && help.includes('-codex ') && help.includes('FD 4'))
   assert(readFileSync(dir + '/local-runner.md', 'utf8').includes('### Claude Code'))

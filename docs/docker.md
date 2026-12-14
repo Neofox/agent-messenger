@@ -7,7 +7,7 @@ Use Docker with BuildKit, Compose v2 and a trusted checkout. Run the commands fr
 ## Start and sign in
 
 ```sh
-docker compose up -d
+docker compose up -d --wait
 docker compose exec relay cat /run/relay/setup
 ```
 
@@ -17,6 +17,7 @@ The setup file lives in memory with mode `0600`. The server sends no codes to Do
 
 ```sh
 docker compose restart relay
+docker compose up -d --wait
 docker compose exec relay cat /run/relay/setup
 ```
 
