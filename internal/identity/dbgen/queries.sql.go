@@ -3703,6 +3703,80 @@ func (q *Queries) RotateCredential(ctx context.Context, arg RotateCredentialPara
 	return err
 }
 
+const runnerDraft = `-- name: RunnerDraft :one
+SELECT d.id, d.body FROM typed_direct_messages d
+WHERE d.thread_id = ?1 AND d.sender_id = ?2
+    AND d.sequence > ?3 AND d.body <> ''
+    AND (d.id = ?4 OR ?4 = '')
+    AND d.attachment = '' AND d.message_type = d.kind
+    AND NOT EXISTS (
+        SELECT 1 FROM client_acks a WHERE a.client_id = ?5 AND a.message_id = d.id
+    )
+ORDER BY d.sequence LIMIT 1
+`
+
+type RunnerDraftParams struct {
+	ThreadID      string
+	PeerID        string
+	AfterSequence int64
+	MessageID     string
+	ClientID      string
+}
+
+type RunnerDraftRow struct {
+	ID   string
+	Body string
+}
+
+// The transaction authorizes this peer and thread first. Only ordinary
+// text retains its original kind in typed_direct_messages.
+func (q *Queries) RunnerDraft(ctx context.Context, arg RunnerDraftParams) (RunnerDraftRow, error) {
+	row := q.db.QueryRowContext(ctx, runnerDraft,
+		arg.ThreadID,
+		arg.PeerID,
+		arg.AfterSequence,
+		arg.MessageID,
+		arg.ClientID,
+	)
+	var i RunnerDraftRow
+	err := row.Scan(&i.ID, &i.Body)
+	return i, err
+}
+
+const runnerTask = `-- name: RunnerTask :one
+SELECT d.body, t.deadline_ns FROM tasks t
+JOIN direct_messages d ON d.id = t.id
+JOIN task_contacts c ON c.id = d.thread_id AND c.enabled
+WHERE d.thread_id = ?1 AND d.sender_id = ?2
+    AND t.id = ?3 AND d.body <> '' AND d.attachment = ''
+    AND t.state = 'accepted' AND t.decision = '' AND t.deadline_ns > ?4
+`
+
+type RunnerTaskParams struct {
+	ThreadID string
+	PeerID   string
+	TaskID   string
+	NowNs    int64
+}
+
+type RunnerTaskRow struct {
+	Body       string
+	DeadlineNs int64
+}
+
+// Acknowledgement does not close a task. Recheck live delegation instead.
+func (q *Queries) RunnerTask(ctx context.Context, arg RunnerTaskParams) (RunnerTaskRow, error) {
+	row := q.db.QueryRowContext(ctx, runnerTask,
+		arg.ThreadID,
+		arg.PeerID,
+		arg.TaskID,
+		arg.NowNs,
+	)
+	var i RunnerTaskRow
+	err := row.Scan(&i.Body, &i.DeadlineNs)
+	return i, err
+}
+
 const senderAllowance = `-- name: SenderAllowance :one
 SELECT l.messages, l.executions, a.owner_id, CAST(coalesce(t.project,'') AS TEXT) AS project,
     (SELECT count(*) FROM automation_posts p WHERE p.sender_id = a.id AND p.at_ns > ?1) AS sent

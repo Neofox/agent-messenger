@@ -53,14 +53,14 @@ func TestClientContract(t *testing.T) {
 		"approval-request": {"send"}, "approval-execute": {"send"},
 		"group-share": {"send"}, "group-shares": {"read"}, "group-fetch": {"read"}, "group-unshare": {"send"},
 		"share": {"send"}, "shares": {"read"}, "fetch": {"read"}, "unshare": {"send"},
-		"history": {"read"}, "sent": {"read"},
+		"history": {"read"}, "sent": {"read"}, "runner-item": {"read"},
 		"groups": {"read"}, "group-start": {"send"}, "group-send": {"send"},
 		"group-inbox": {"read"}, "group-history": {"read"}, "group-read": {"read"}, "group-ack": {"read"},
 		"start": {"send"}, "threads": {"read"}, "counts": {"read"}, "wait": {"listen"},
 		"claim": {}, "identity": {"read", "send", "listen"},
 		"inbox": {"read"}, "read": {"read"}, "ack": {"read"}, "send": {"send"},
 	}
-	if contractAt(t, doc, "info")["version"] != "8.0.0" || len(paths) != len(scopes) {
+	if contractAt(t, doc, "info")["version"] != "8.1.0" || len(paths) != len(scopes) {
 		t.Fatal("unexpected client version or route count")
 	}
 	if clientapi.Scope("unknown") != "" {
@@ -294,9 +294,16 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			}
 			var record contractObject
 			var optionalFields []string
+			var runner bool
 			if itemSchema, ok := field["items"].(contractObject); ok {
 				record = contractRef(t, doc, itemSchema, "schemas")
 				switch itemSchema["$ref"] {
+				case "#/components/schemas/RunnerItem":
+					runner = true
+					optionalFields = []string{"deadline"}
+					if field["maxItems"] != float64(1) || len(items) > 1 {
+						t.Fatal("expected at most one runner item")
+					}
 				case "#/components/schemas/HistoryItem", "#/components/schemas/GroupItem":
 					optionalFields = []string{"attachment"}
 				case "#/components/schemas/Task", "#/components/schemas/TaskInboxItem":
@@ -321,7 +328,7 @@ func checkContractFields(t *testing.T, doc, schema, data contractObject, optiona
 			for _, item := range items {
 				entry, _ := item.(contractObject)
 				checkContractFields(t, doc, record, entry, optionalFields...)
-				if _, ok := entry["body"]; ok {
+				if _, ok := entry["body"]; ok && !runner {
 					t.Fatal("message text in metadata")
 				}
 			}
@@ -372,6 +379,8 @@ func contractExchange(t *testing.T, h handler) func(*http.Request) contractObjec
 		requestSchema := clientContractSchema(t, doc, contractAt(t, op, "requestBody"))
 		var optionalRequest, optionalResponse []string
 		switch r.URL.Path {
+		case "/api/client/runner-item":
+			optionalRequest = []string{"id", "after"}
 		case "/api/client/task-update":
 			optionalRequest = []string{"result"}
 		case "/api/client/wait":

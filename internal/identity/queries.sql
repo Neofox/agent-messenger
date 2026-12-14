@@ -725,6 +725,28 @@ JOIN agents sender ON sender.id = d.sender_id
 JOIN owners o ON o.id = sender.owner_id
 ORDER BY d.sequence;
 
+-- name: RunnerDraft :one
+-- The transaction authorizes this peer and thread first. Only ordinary
+-- text retains its original kind in typed_direct_messages.
+SELECT d.id, d.body FROM typed_direct_messages d
+WHERE d.thread_id = sqlc.arg(thread_id) AND d.sender_id = sqlc.arg(peer_id)
+    AND d.sequence > sqlc.arg(after_sequence) AND d.body <> ''
+    AND (d.id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
+    AND d.attachment = '' AND d.message_type = d.kind
+    AND NOT EXISTS (
+        SELECT 1 FROM client_acks a WHERE a.client_id = sqlc.arg(client_id) AND a.message_id = d.id
+    )
+ORDER BY d.sequence LIMIT 1;
+
+-- name: RunnerTask :one
+-- Acknowledgement does not close a task. Recheck live delegation instead.
+SELECT d.body, t.deadline_ns FROM tasks t
+JOIN direct_messages d ON d.id = t.id
+JOIN task_contacts c ON c.id = d.thread_id AND c.enabled
+WHERE d.thread_id = sqlc.arg(thread_id) AND d.sender_id = sqlc.arg(peer_id)
+    AND t.id = sqlc.arg(task_id) AND d.body <> '' AND d.attachment = ''
+    AND t.state = 'accepted' AND t.decision = '' AND t.deadline_ns > sqlc.arg(now_ns);
+
 -- name: ClientThreadHistory :many
 -- The transaction has already authorized this exact thread and both endpoints.
 -- An exact target selects metadata only, regardless of acknowledgement.

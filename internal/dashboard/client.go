@@ -95,6 +95,7 @@ type clientCommand struct {
 	route    string
 	group    groupCommand
 	task     taskCommand
+	runner   clientapi.RunnerRequest
 	approval struct {
 		ThreadID string `json:"threadId"`
 		TaskID   string `json:"taskId"`
@@ -187,6 +188,8 @@ func (c *clientCommand) decode(route string, data []byte) bool {
 		return json.Unmarshal(data, &c.upload, json.RejectUnknownMembers(true)) == nil && sharing.ValidUpload(c.upload)
 	case "task-inbox":
 		return decode(&c.taskInbox) && c.taskInbox != nil && (c.taskInbox.After == "" || clientapi.ValidID(c.taskInbox.After))
+	case "runner-item":
+		return decode(&c.runner) && c.runner.Valid()
 	case "approval-request", "approval-execute":
 		a := &c.approval
 		if !decode(a) || !clientapi.ValidID(a.ThreadID) || !clientapi.ValidRetryKey(a.Key) {
@@ -348,6 +351,12 @@ func (s *Service) runClientLocked(ctx context.Context, token string, c clientCom
 		return s.registry.ClientTasks(ctx, token, c.thread.ThreadID)
 	case "task-inbox":
 		return s.registry.ClientTaskInbox(ctx, token, c.taskInbox.After)
+	case "runner-item":
+		items, err := s.registry.ClientRunnerItem(ctx, token, c.runner)
+		if err != nil {
+			return nil, err
+		}
+		return map[string][]clientapi.RunnerItem{"items": items}, nil
 	case "approval-request", "approval-execute":
 		a := c.approval
 		var id string
