@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 22" shape-rendering="crispEdges">
+  <!-- A willow on the far bank -->
+  <path fill="#819ee8" d="M2 18h41v1h6v1h-5v1H15v-1h-5v-1H2zM46 21h5v1h-5z"/>
+  <path fill="#87d5ef" d="M16 18h24v1h4v1H16z"/>
+  <path fill="#4b8970" d="M0 17h3v-2h3v-1h8v1h3v-1h3v2h3v1h2v1H0z"/>
+  <path fill="#87cf75" d="M3 16h2v-1h3v1h5v-1h2v1h2v1H3zm14-1h2v1h-2z"/>
+  <path fill="#583f65" d="M9 9h4v5h-1v2H8v-1h1z"/>
+  <path fill="#b87a58" d="M10 11h1v4h-1z"/>
+  <path fill="#305264" d="M8 0h5v1h3v2h2v2h2v3h1v5h-2v-2h-1v1h-2v-2h-2v2h-3v-1H9v1H7v-1H6v2H4v-2H3v3H1V7h1V5h2V3h2V1h2z"/>
+  <path fill="#3a9779" d="M8 1h5v1h3v2h1v2h2v2h1v3h-1V9h-2v2h-1V9h-3v2h-2v-1H8v1H7V9H5v3H4v-2H2V7h1V5h2V4h2V2h1z"/>
+  <path fill="#68c979" d="M8 1h5v1h2v2h1v2h-2V5h-2v2h-2v2H8V6H6v2H4V6h1V4h2V2h1zm9 6h2v1h-2z"/>
+  <path fill="#b9e97d" d="M8 2h4v1H9v1H7V3h1zM5 5h2v1H5z"/>
+  <!-- A mallard and its wake -->
+  <path fill="#43365b" d="M34 9h4v1h1v5h-1v2h-2v1h-8v-1h-1v-1h-1v-3h2v1h5v-4h1z"/>
+  <path fill="#31977b" d="M34 10h4v4h-4z"/>
+  <path fill="#72d8a4" d="M34 10h3v1h-3z"/>
+  <path fill="#2e284a" d="M36 11h1v2h-1z"/>
+  <path fill="#ffad43" d="M38 12h3v1h1v1h-4z"/>
+  <path fill="#fff5d3" d="M27 14h1v1h6v-1h4v1h-2v2h-8v-1h-1z"/>
+  <path fill="#cf7855" d="M34 15h4v1h-1v1h-3z"/>
+  <path fill="#9384cd" d="M28 15h4v1h-4z"/>
+  <path fill="#faf6ff" d="M20 18h5v1h-5zm7 1h6v1h-6zm11-1h3v1h-3z"/>
+  <path fill="#438975" d="M45 18v-3h1v2h1v-5h1v5h1v-2h2v1h-1v2z"/>
+  <path fill="#cb7f51" d="M47 10h2v4h-2z"/>
+</svg>

@@ -176,6 +176,21 @@ button:disabled, button[aria-disabled=true] { opacity: .58; cursor: default; }
 .destructive:hover { background: var(--error-bg); }
 
 .toolbar { gap: 12px; margin-block-start: 31px; flex-wrap: wrap; }
+
+/* One quiet landmark per view. Keep the action row clear on narrow screens. */
+@media (min-width: 38em) and (forced-colors: none) {
+  .toolbar h1 { display: flex; align-items: center; gap: .9rem; }
+  .toolbar h1::after {
+    content: "";
+    width: 5.875rem;
+    height: 2.5rem;
+    background: url("./art/pond.svg") left center / contain no-repeat;
+    pointer-events: none;
+  }
+  .toolbar:is([data-view="Messages"], [data-view="Guests"], [data-view="Groups"]) h1::after {
+    background-image: url("./art/park-post.svg");
+  }
+}
 .primary, .secondary, .iconButton, .danger {
   min-height: 40px;
   padding: 5px 16px;

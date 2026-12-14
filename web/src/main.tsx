@@ -372,7 +372,7 @@ function Dashboard(props: {
         check={() => binding().check(app.pendingChange)} close={() => setManageKeys(false)} />}
     </Show>
     <main ref={content} class={s.container} id="content" tabIndex={-1} data-profile={drill() && !!agent()}>
-      <div class={s.toolbar}>
+      <div class={s.toolbar} data-view={page()}>
         <h1 tabIndex={-1}>{page()}</h1>
         <button class={s.back} onClick={back}><ArrowLeft size={17} />Back to agents</button>
         <Show when={page() === "Messages" && counts()}>
