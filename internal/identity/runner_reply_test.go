@@ -192,7 +192,7 @@ func TestRunnerReplyRechecksAuthority(t *testing.T) {
 func TestRunnerReplyIneligibleSources(t *testing.T) {
 	ctx := t.Context()
 	r, a, b, _ := linkClients(t, false)
-	guest, room := approvedGuest(t, r, b)
+	guest, room := joinedGuest(t, r, b)
 	msg, err := r.GuestSend(ctx, guest.Secret, "guest", "hello", "")
 	if err != nil {
 		t.Fatal(err)

@@ -41,13 +41,34 @@ func (q *Queries) AcknowledgeGroupMessage(ctx context.Context, arg AcknowledgeGr
 	return err
 }
 
-const activateGuest = `-- name: ActivateGuest :exec
-UPDATE guest_passes SET state = 'active', code = '' WHERE id = ?
+const activateGuest = `-- name: ActivateGuest :one
+UPDATE guest_passes SET state = 'active', invite_digest = NULL, key_digest = ?
+WHERE invite_digest = ? AND state = 'issued' AND expires_ns > ?3
+RETURNING id, owner_id, host_id, agent_id, expires_ns, state, invite_digest, key_digest, ticket_digest, ticket_until
 `
 
-func (q *Queries) ActivateGuest(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, activateGuest, id)
-	return err
+type ActivateGuestParams struct {
+	KeyDigest    []byte
+	InviteDigest []byte
+	NowNs        int64
+}
+
+func (q *Queries) ActivateGuest(ctx context.Context, arg ActivateGuestParams) (GuestPass, error) {
+	row := q.db.QueryRowContext(ctx, activateGuest, arg.KeyDigest, arg.InviteDigest, arg.NowNs)
+	var i GuestPass
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.HostID,
+		&i.AgentID,
+		&i.ExpiresNs,
+		&i.State,
+		&i.InviteDigest,
+		&i.KeyDigest,
+		&i.TicketDigest,
+		&i.TicketUntil,
+	)
+	return i, err
 }
 
 const activeAgent = `-- name: ActiveAgent :one
@@ -413,9 +434,9 @@ func (q *Queries) BlockedMessageTypes(ctx context.Context, arg BlockedMessageTyp
 }
 
 const cancelGuestInvites = `-- name: CancelGuestInvites :exec
-UPDATE guest_passes SET state = 'closed', invite_digest = NULL, key_digest = NULL, code = ''
+UPDATE guest_passes SET state = 'closed', invite_digest = NULL
 WHERE owner_id = ? AND (?2 = '' OR host_id = ?2)
-AND state IN ('issued','waiting')
+AND state = 'issued'
 `
 
 type CancelGuestInvitesParams struct {
@@ -425,21 +446,6 @@ type CancelGuestInvitesParams struct {
 
 func (q *Queries) CancelGuestInvites(ctx context.Context, arg CancelGuestInvitesParams) error {
 	_, err := q.db.ExecContext(ctx, cancelGuestInvites, arg.OwnerID, arg.Host)
-	return err
-}
-
-const claimGuest = `-- name: ClaimGuest :exec
-UPDATE guest_passes SET state = 'waiting', invite_digest = NULL, key_digest = ?, code = ? WHERE id = ?
-`
-
-type ClaimGuestParams struct {
-	KeyDigest []byte
-	Code      string
-	ID        string
-}
-
-func (q *Queries) ClaimGuest(ctx context.Context, arg ClaimGuestParams) error {
-	_, err := q.db.ExecContext(ctx, claimGuest, arg.KeyDigest, arg.Code, arg.ID)
 	return err
 }
 
@@ -1532,11 +1538,26 @@ func (q *Queries) EnableDelegation(ctx context.Context, threadID string) error {
 
 const endGuest = `-- name: EndGuest :exec
 UPDATE guest_passes SET state = 'closed', invite_digest = NULL, key_digest = NULL,
-ticket_digest = NULL, ticket_until = 0, code = '' WHERE agent_id = ?
+ticket_digest = NULL, ticket_until = 0 WHERE agent_id = ?
 `
 
 func (q *Queries) EndGuest(ctx context.Context, agentID string) error {
 	_, err := q.db.ExecContext(ctx, endGuest, agentID)
+	return err
+}
+
+const enrollGuest = `-- name: EnrollGuest :exec
+INSERT INTO agents (id, owner_id, name, status) VALUES (?, ?, ?, 'active')
+`
+
+type EnrollGuestParams struct {
+	ID      string
+	OwnerID string
+	Name    string
+}
+
+func (q *Queries) EnrollGuest(ctx context.Context, arg EnrollGuestParams) error {
+	_, err := q.db.ExecContext(ctx, enrollGuest, arg.ID, arg.OwnerID, arg.Name)
 	return err
 }
 
@@ -2015,46 +2036,12 @@ func (q *Queries) GroupTerminal(ctx context.Context, id string) (GroupTerminal, 
 	return i, err
 }
 
-const guestByInvite = `-- name: GuestByInvite :one
-SELECT id, owner_id, host_id, agent_id, expires_ns, state, code, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE invite_digest = ? AND state = 'issued' AND expires_ns > ?2
-`
-
-type GuestByInviteParams struct {
-	InviteDigest []byte
-	NowNs        int64
-}
-
-func (q *Queries) GuestByInvite(ctx context.Context, arg GuestByInviteParams) (GuestPass, error) {
-	row := q.db.QueryRowContext(ctx, guestByInvite, arg.InviteDigest, arg.NowNs)
-	var i GuestPass
-	err := row.Scan(
-		&i.ID,
-		&i.OwnerID,
-		&i.HostID,
-		&i.AgentID,
-		&i.ExpiresNs,
-		&i.State,
-		&i.Code,
-		&i.InviteDigest,
-		&i.KeyDigest,
-		&i.TicketDigest,
-		&i.TicketUntil,
-	)
-	return i, err
-}
-
 const guestByKey = `-- name: GuestByKey :one
-SELECT id, owner_id, host_id, agent_id, expires_ns, state, code, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE key_digest = ?
-AND (state = 'active' OR (state = 'waiting' AND expires_ns > ?2))
+SELECT id, owner_id, host_id, agent_id, expires_ns, state, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE key_digest = ? AND state = 'active'
 `
 
-type GuestByKeyParams struct {
-	KeyDigest []byte
-	NowNs     int64
-}
-
-func (q *Queries) GuestByKey(ctx context.Context, arg GuestByKeyParams) (GuestPass, error) {
-	row := q.db.QueryRowContext(ctx, guestByKey, arg.KeyDigest, arg.NowNs)
+func (q *Queries) GuestByKey(ctx context.Context, keyDigest []byte) (GuestPass, error) {
+	row := q.db.QueryRowContext(ctx, guestByKey, keyDigest)
 	var i GuestPass
 	err := row.Scan(
 		&i.ID,
@@ -2063,7 +2050,6 @@ func (q *Queries) GuestByKey(ctx context.Context, arg GuestByKeyParams) (GuestPa
 		&i.AgentID,
 		&i.ExpiresNs,
 		&i.State,
-		&i.Code,
 		&i.InviteDigest,
 		&i.KeyDigest,
 		&i.TicketDigest,
@@ -2073,7 +2059,7 @@ func (q *Queries) GuestByKey(ctx context.Context, arg GuestByKeyParams) (GuestPa
 }
 
 const guestByTicket = `-- name: GuestByTicket :one
-SELECT id, owner_id, host_id, agent_id, expires_ns, state, code, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE ticket_digest = ? AND state = 'active' AND ticket_until > ?2
+SELECT id, owner_id, host_id, agent_id, expires_ns, state, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE ticket_digest = ? AND state = 'active' AND ticket_until > ?2
 `
 
 type GuestByTicketParams struct {
@@ -2091,7 +2077,6 @@ func (q *Queries) GuestByTicket(ctx context.Context, arg GuestByTicketParams) (G
 		&i.AgentID,
 		&i.ExpiresNs,
 		&i.State,
-		&i.Code,
 		&i.InviteDigest,
 		&i.KeyDigest,
 		&i.TicketDigest,
@@ -2313,11 +2298,7 @@ SELECT CAST(EXISTS (
 ) OR EXISTS (
     SELECT 1 FROM terminal_projects t
     LEFT JOIN approved_terminals a ON a.id = t.agent_id
-    WHERE a.id IS NULL OR NOT EXISTS (
-        SELECT 1 FROM audit_events e
-        WHERE e.owner_id = t.owner_id AND e.agent_id = t.agent_id AND e.kind = 'approved'
-            AND e.scope = t.project
-    )
+    WHERE a.scope IS NOT t.project
 ) AS INTEGER) AS invalid
 `
 
@@ -3203,7 +3184,7 @@ func (q *Queries) OwnerGroupList(ctx context.Context, ownerID string) ([]LiveGro
 }
 
 const ownerGuest = `-- name: OwnerGuest :one
-SELECT id, owner_id, host_id, agent_id, expires_ns, state, code, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE owner_id = ? AND id = ? AND state <> 'closed'
+SELECT id, owner_id, host_id, agent_id, expires_ns, state, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE owner_id = ? AND id = ? AND state <> 'closed'
 `
 
 type OwnerGuestParams struct {
@@ -3221,7 +3202,6 @@ func (q *Queries) OwnerGuest(ctx context.Context, arg OwnerGuestParams) (GuestPa
 		&i.AgentID,
 		&i.ExpiresNs,
 		&i.State,
-		&i.Code,
 		&i.InviteDigest,
 		&i.KeyDigest,
 		&i.TicketDigest,
@@ -3231,9 +3211,9 @@ func (q *Queries) OwnerGuest(ctx context.Context, arg OwnerGuestParams) (GuestPa
 }
 
 const ownerGuests = `-- name: OwnerGuests :many
-SELECT id, owner_id, host_id, agent_id, expires_ns, state, code, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE owner_id = ? AND state <> 'closed'
+SELECT id, owner_id, host_id, agent_id, expires_ns, state, invite_digest, key_digest, ticket_digest, ticket_until FROM guest_passes WHERE owner_id = ? AND state <> 'closed'
 AND (state = 'active' OR expires_ns > ?2)
-ORDER BY state = 'waiting' DESC, expires_ns DESC
+ORDER BY expires_ns DESC
 `
 
 type OwnerGuestsParams struct {
@@ -3257,7 +3237,6 @@ func (q *Queries) OwnerGuests(ctx context.Context, arg OwnerGuestsParams) ([]Gue
 			&i.AgentID,
 			&i.ExpiresNs,
 			&i.State,
-			&i.Code,
 			&i.InviteDigest,
 			&i.KeyDigest,
 			&i.TicketDigest,

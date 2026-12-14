@@ -56,7 +56,7 @@ func (r *Registry) ListenGuest(ctx context.Context, key string, autoReconnect bo
 	var lease GuestLease
 	err := r.write(ctx, func(q *dbgen.Queries) error {
 		now := r.now()
-		g, pair, err := guestRoom(ctx, q, key, now.UnixNano())
+		g, pair, err := guestRoom(ctx, q, key)
 		if err != nil {
 			return err
 		}
@@ -111,7 +111,7 @@ func (r *Registry) CurrentGuestLease(ctx context.Context, key string) (GuestLeas
 // detector cannot remove a replacement enrollment.
 func (r *Registry) UnlistenGuest(ctx context.Context, key, publicKey string) error {
 	return r.write(ctx, func(q *dbgen.Queries) error {
-		g, _, err := guestRoom(ctx, q, key, r.now().UnixNano())
+		g, _, err := guestRoom(ctx, q, key)
 		if err != nil {
 			return err
 		}

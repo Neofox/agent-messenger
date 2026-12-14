@@ -137,12 +137,16 @@ AND (EXISTS (SELECT 1 FROM active_remotes r WHERE r.agent_id = a.id)
 INSERT INTO guest_passes (id, owner_id, host_id, agent_id, expires_ns, invite_digest)
 VALUES (?, ?, ?, ?, ?, ?);
 
--- name: GuestByInvite :one
-SELECT * FROM guest_passes WHERE invite_digest = ? AND state = 'issued' AND expires_ns > sqlc.arg(now_ns);
+-- name: ActivateGuest :one
+UPDATE guest_passes SET state = 'active', invite_digest = NULL, key_digest = ?
+WHERE invite_digest = ? AND state = 'issued' AND expires_ns > sqlc.arg(now_ns)
+RETURNING *;
+
+-- name: EnrollGuest :exec
+INSERT INTO agents (id, owner_id, name, status) VALUES (?, ?, ?, 'active');
 
 -- name: GuestByKey :one
-SELECT * FROM guest_passes WHERE key_digest = ?
-AND (state = 'active' OR (state = 'waiting' AND expires_ns > sqlc.arg(now_ns)));
+SELECT * FROM guest_passes WHERE key_digest = ? AND state = 'active';
 
 -- name: GuestByTicket :one
 SELECT * FROM guest_passes WHERE ticket_digest = ? AND state = 'active' AND ticket_until > sqlc.arg(now_ns);
@@ -153,26 +157,20 @@ SELECT * FROM guest_passes WHERE owner_id = ? AND id = ? AND state <> 'closed';
 -- name: OwnerGuests :many
 SELECT * FROM guest_passes WHERE owner_id = ? AND state <> 'closed'
 AND (state = 'active' OR expires_ns > sqlc.arg(now_ns))
-ORDER BY state = 'waiting' DESC, expires_ns DESC;
+ORDER BY expires_ns DESC;
 
 -- name: GuestHostAddress :one
 SELECT CAST('@' || owners.handle || '/' || agents.name AS TEXT) AS address
 FROM agents JOIN owners ON owners.id = agents.owner_id WHERE agents.id = ?;
 
--- name: ClaimGuest :exec
-UPDATE guest_passes SET state = 'waiting', invite_digest = NULL, key_digest = ?, code = ? WHERE id = ?;
-
--- name: ActivateGuest :exec
-UPDATE guest_passes SET state = 'active', code = '' WHERE id = ?;
-
 -- name: EndGuest :exec
 UPDATE guest_passes SET state = 'closed', invite_digest = NULL, key_digest = NULL,
-ticket_digest = NULL, ticket_until = 0, code = '' WHERE agent_id = ?;
+ticket_digest = NULL, ticket_until = 0 WHERE agent_id = ?;
 
 -- name: CancelGuestInvites :exec
-UPDATE guest_passes SET state = 'closed', invite_digest = NULL, key_digest = NULL, code = ''
+UPDATE guest_passes SET state = 'closed', invite_digest = NULL
 WHERE owner_id = ? AND (sqlc.arg(host) = '' OR host_id = sqlc.arg(host))
-AND state IN ('issued','waiting');
+AND state = 'issued';
 
 -- name: IssueGuestTicket :exec
 UPDATE guest_passes SET ticket_digest = ?, ticket_until = ? WHERE id = ?;
@@ -274,11 +272,7 @@ SELECT CAST(EXISTS (
 ) OR EXISTS (
     SELECT 1 FROM terminal_projects t
     LEFT JOIN approved_terminals a ON a.id = t.agent_id
-    WHERE a.id IS NULL OR NOT EXISTS (
-        SELECT 1 FROM audit_events e
-        WHERE e.owner_id = t.owner_id AND e.agent_id = t.agent_id AND e.kind = 'approved'
-            AND e.scope = t.project
-    )
+    WHERE a.scope IS NOT t.project
 ) AS INTEGER) AS invalid;
 
 -- name: ActiveAgent :one

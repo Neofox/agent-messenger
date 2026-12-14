@@ -150,9 +150,6 @@ func remoteGuest(t *testing.T, r *Registry, pico enrollment) GuestPass {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.ReviewGuest(ctx, pico.Owner.Token, g.ID, true); err != nil {
-		t.Fatal(err)
-	}
 	return g
 }
 

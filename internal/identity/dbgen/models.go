@@ -27,6 +27,7 @@ type Agent struct {
 type ApprovedTerminal struct {
 	ID      string
 	OwnerID string
+	Scope   sql.NullString
 }
 
 type AuditEvent struct {
@@ -182,7 +183,6 @@ type GuestPass struct {
 	AgentID      string
 	ExpiresNs    int64
 	State        string
-	Code         string
 	InviteDigest []byte
 	KeyDigest    []byte
 	TicketDigest []byte

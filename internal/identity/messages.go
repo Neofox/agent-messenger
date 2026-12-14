@@ -77,7 +77,7 @@ type deliveryTarget struct {
 	sendKey, threadID, guestKey, remoteKey string
 }
 
-func (t deliveryTarget) authorize(ctx context.Context, q *dbgen.Queries, now int64) (participants, string, error) {
+func (t deliveryTarget) authorize(ctx context.Context, q *dbgen.Queries) (participants, string, error) {
 	if t.remoteKey != "" {
 		a, err := q.RemoteByKey(ctx, tokenDigest(t.remoteKey))
 		if err != nil {
@@ -87,7 +87,7 @@ func (t deliveryTarget) authorize(ctx context.Context, q *dbgen.Queries, now int
 		return p, t.threadID, err
 	}
 	if t.guestKey != "" {
-		g, pair, err := guestRoom(ctx, q, t.guestKey, now)
+		g, pair, err := guestRoom(ctx, q, t.guestKey)
 		if err != nil {
 			return participants{}, "", err
 		}
@@ -105,7 +105,7 @@ func (r *Registry) deliver(ctx context.Context, target deliveryTarget, key, body
 		attachment = upload.Kind
 	}
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		p, threadID, err := target.authorize(ctx, q, r.now().UnixNano())
+		p, threadID, err := target.authorize(ctx, q)
 		if err != nil {
 			return err
 		}

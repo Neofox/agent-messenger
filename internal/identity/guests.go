@@ -19,7 +19,6 @@ type GuestPass struct {
 	Address string    `json:"address"`
 	State   string    `json:"state"`
 	Expires time.Time `json:"expires,omitzero"`
-	Code    string    `json:"code,omitempty"`
 	Secret  string    `json:"secret,omitempty"`
 }
 
@@ -34,8 +33,8 @@ func describeGuest(ctx context.Context, q *dbgen.Queries, g dbgen.GuestPass) (Gu
 	if err != nil {
 		return GuestPass{}, err
 	}
-	out := GuestPass{ID: g.ID, AgentID: g.AgentID, Host: host, Address: address(handle, guestName(g)), State: g.State, Code: g.Code}
-	if g.State != "active" {
+	out := GuestPass{ID: g.ID, AgentID: g.AgentID, Host: host, Address: address(handle, guestName(g)), State: g.State}
+	if g.State == "issued" {
 		out.Expires = time.Unix(0, g.ExpiresNs).UTC()
 	}
 	return out, nil
@@ -85,8 +84,14 @@ func (r *Registry) IssueGuest(ctx context.Context, token, hostID string) (GuestP
 		if _, err = q.GuestHost(ctx, dbgen.GuestHostParams{OwnerID: o.ID, ID: hostID}); err != nil {
 			return requiredRow(err)
 		}
-		g := dbgen.GuestPass{ID: newID(), AgentID: "cli_" + hex.EncodeToString(tokenDigest(newToken())), HostID: hostID, OwnerID: o.ID, State: "issued", ExpiresNs: r.now().Add(15 * time.Minute).UnixNano()}
-		if err := q.CreateGuest(ctx, dbgen.CreateGuestParams{ID: g.ID, AgentID: g.AgentID, HostID: hostID, OwnerID: o.ID, ExpiresNs: g.ExpiresNs, InviteDigest: tokenDigest(secret)}); err != nil {
+		g := dbgen.GuestPass{
+			ID: newID(), AgentID: "cli_" + hex.EncodeToString(tokenDigest(newToken())),
+			HostID: hostID, OwnerID: o.ID, State: "issued", ExpiresNs: r.now().Add(24 * time.Hour).UnixNano(),
+		}
+		if err := q.CreateGuest(ctx, dbgen.CreateGuestParams{
+			ID: g.ID, AgentID: g.AgentID, HostID: hostID, OwnerID: o.ID,
+			ExpiresNs: g.ExpiresNs, InviteDigest: tokenDigest(secret),
+		}); err != nil {
 			return err
 		}
 		out, err = describeGuest(ctx, q, g)
@@ -102,8 +107,8 @@ func (r *Registry) IssueGuest(ctx context.Context, token, hostID string) (GuestP
 	return out, nil
 }
 
-// Joining attests the guest's consent to this exact host. A claim reveals
-// no messages. The host can compare the random code with the friend first.
+// JoinGuest consumes the invitation and opens the preauthorized room in one
+// transaction. Any failure, including a blocked introduction, restores the invite.
 func (r *Registry) JoinGuest(ctx context.Context, invite, host string, consent bool) (GuestPass, error) {
 	if !consent || !clientapi.ValidToken(invite) {
 		return GuestPass{}, ErrDenied
@@ -111,7 +116,9 @@ func (r *Registry) JoinGuest(ctx context.Context, invite, host string, consent b
 	var out GuestPass
 	secret := newToken()
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		g, err := q.GuestByInvite(ctx, dbgen.GuestByInviteParams{InviteDigest: tokenDigest(invite), NowNs: r.now().UnixNano()})
+		g, err := q.ActivateGuest(ctx, dbgen.ActivateGuestParams{
+			InviteDigest: tokenDigest(invite), KeyDigest: tokenDigest(secret), NowNs: r.now().UnixNano(),
+		})
 		if err != nil {
 			return requiredRow(err)
 		}
@@ -122,16 +129,14 @@ func (r *Registry) JoinGuest(ctx context.Context, invite, host string, consent b
 		if addr != host {
 			return ErrDenied
 		}
-		g.State = "waiting"
-		g.Code = hex.EncodeToString(tokenDigest(newToken())[:4])
-		if err := q.ClaimGuest(ctx, dbgen.ClaimGuestParams{ID: g.ID, KeyDigest: tokenDigest(secret), Code: g.Code}); err != nil {
+		if err := r.openGuestRoom(ctx, q, g); err != nil {
 			return err
 		}
 		out, err = describeGuest(ctx, q, g)
 		if err != nil {
 			return err
 		}
-		return r.guestEvent(ctx, q, g, "guest_claimed")
+		return r.appendEvent(ctx, q, g.OwnerID, Event{Kind: "guest_joined", Name: guestName(g), AgentID: g.AgentID, Scope: "household"})
 	})
 	if err != nil {
 		return GuestPass{}, err
@@ -140,7 +145,8 @@ func (r *Registry) JoinGuest(ctx context.Context, invite, host string, consent b
 	return out, nil
 }
 
-func (r *Registry) ReviewGuest(ctx context.Context, token, id string, approve bool) error {
+// RevokeGuest cancels an unused invite or disconnects its active room.
+func (r *Registry) RevokeGuest(ctx context.Context, token, id string) error {
 	return r.write(ctx, func(q *dbgen.Queries) error {
 		o, err := lookupOwner(ctx, q, token)
 		if err != nil {
@@ -150,33 +156,15 @@ func (r *Registry) ReviewGuest(ctx context.Context, token, id string, approve bo
 		if err != nil {
 			return requiredRow(err)
 		}
-		if !approve {
-			return r.closeGuest(ctx, q, g, "guest_revoked")
-		}
-		if g.State != "waiting" || g.ExpiresNs <= r.now().UnixNano() {
-			return ErrDenied
-		}
-		if _, err = q.GuestHost(ctx, dbgen.GuestHostParams{OwnerID: o.ID, ID: g.HostID}); err != nil {
-			return requiredRow(err)
-		}
-		return r.activateGuest(ctx, q, g)
+		return r.closeGuest(ctx, q, g, "guest_revoked")
 	})
 }
 
-func (r *Registry) activateGuest(ctx context.Context, q *dbgen.Queries, g dbgen.GuestPass) error {
-	if err := q.CreateAgent(ctx, dbgen.CreateAgentParams{OwnerID: g.OwnerID, ID: g.AgentID, Name: guestName(g)}); err != nil {
-		return err
-	}
-	if _, err := q.ApproveAgent(ctx, dbgen.ApproveAgentParams{OwnerID: g.OwnerID, ID: g.AgentID}); err != nil {
+func (r *Registry) openGuestRoom(ctx context.Context, q *dbgen.Queries, g dbgen.GuestPass) error {
+	if err := q.EnrollGuest(ctx, dbgen.EnrollGuestParams{OwnerID: g.OwnerID, ID: g.AgentID, Name: guestName(g)}); err != nil {
 		return err
 	}
 	if err := q.AssignProject(ctx, dbgen.AssignProjectParams{OwnerID: g.OwnerID, AgentID: g.AgentID, Project: "household"}); err != nil {
-		return err
-	}
-	if err := r.appendEvent(ctx, q, g.OwnerID, Event{Kind: "approved", Name: guestName(g), AgentID: g.AgentID, Scope: "household"}); err != nil {
-		return err
-	}
-	if err := q.ActivateGuest(ctx, g.ID); err != nil {
 		return err
 	}
 	p, err := lookupParticipants(ctx, q, g.AgentID, g.HostID)
@@ -192,10 +180,7 @@ func (r *Registry) activateGuest(ctx context.Context, q *dbgen.Queries, g dbgen.
 	if err := advanceConsent(ctx, q, link.ThreadID, "proposed", "approved"); err != nil {
 		return err
 	}
-	if err := q.SetPairState(ctx, dbgen.SetPairStateParams{ID: link.ThreadID, State: "active"}); err != nil {
-		return err
-	}
-	return r.guestEvent(ctx, q, g, "guest_approved")
+	return q.SetPairState(ctx, dbgen.SetPairStateParams{ID: link.ThreadID, State: "active"})
 }
 
 func (r *Registry) closeGuest(ctx context.Context, q *dbgen.Queries, g dbgen.GuestPass, kind string) error {
@@ -205,10 +190,9 @@ func (r *Registry) closeGuest(ctx context.Context, q *dbgen.Queries, g dbgen.Gue
 			return err
 		}
 		// All ways of closing a pair also invalidate the guest and transfer ticket.
-		if err := r.closePair(ctx, q, dbgen.VerifiedPair(pair), "pair_disconnected"); err != nil {
-			return err
-		}
-	} else if err := q.EndGuest(ctx, g.AgentID); err != nil {
+		return r.closePair(ctx, q, dbgen.VerifiedPair(pair), kind)
+	}
+	if err := q.EndGuest(ctx, g.AgentID); err != nil {
 		return err
 	}
 	return r.guestEvent(ctx, q, g, kind)
@@ -228,8 +212,8 @@ func openGuestPair(ctx context.Context, q *dbgen.Queries, g dbgen.GuestPass) (db
 	return pair, nil
 }
 
-func guestRoom(ctx context.Context, q *dbgen.Queries, key string, now int64) (dbgen.GuestPass, dbgen.LivePair, error) {
-	g, err := q.GuestByKey(ctx, dbgen.GuestByKeyParams{KeyDigest: tokenDigest(key), NowNs: now})
+func guestRoom(ctx context.Context, q *dbgen.Queries, key string) (dbgen.GuestPass, dbgen.LivePair, error) {
+	g, err := q.GuestByKey(ctx, tokenDigest(key))
 	if err != nil {
 		return dbgen.GuestPass{}, dbgen.LivePair{}, requiredRow(err)
 	}
@@ -240,7 +224,7 @@ func guestRoom(ctx context.Context, q *dbgen.Queries, key string, now int64) (db
 func (r *Registry) GuestStatus(ctx context.Context, key string) (GuestPass, error) {
 	var out GuestPass
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		g, err := q.GuestByKey(ctx, dbgen.GuestByKeyParams{KeyDigest: tokenDigest(key), NowNs: r.now().UnixNano()})
+		g, err := q.GuestByKey(ctx, tokenDigest(key))
 		if err != nil {
 			return requiredRow(err)
 		}
@@ -255,7 +239,7 @@ func (r *Registry) GuestStatus(ctx context.Context, key string) (GuestPass, erro
 
 func (r *Registry) LeaveGuest(ctx context.Context, key string) error {
 	return r.write(ctx, func(q *dbgen.Queries) error {
-		g, err := q.GuestByKey(ctx, dbgen.GuestByKeyParams{KeyDigest: tokenDigest(key), NowNs: r.now().UnixNano()})
+		g, err := q.GuestByKey(ctx, tokenDigest(key))
 		if err != nil {
 			return requiredRow(err)
 		}
@@ -272,7 +256,7 @@ func (r *Registry) GuestTransfer(ctx context.Context, key string, consent bool) 
 	ticket := newToken()
 	err := r.write(ctx, func(q *dbgen.Queries) error {
 		now := r.now()
-		g, _, err := guestRoom(ctx, q, key, now.UnixNano())
+		g, _, err := guestRoom(ctx, q, key)
 		if err != nil {
 			return err
 		}

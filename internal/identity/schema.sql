@@ -18,7 +18,8 @@ CREATE INDEX audit_owner_sequence ON audit_events(owner_id, sequence);
 CREATE UNIQUE INDEX action_decision ON audit_events(scope, kind)
     WHERE kind IN ('action_approved', 'action_refused', 'action_withdrawn');
 CREATE INDEX terminal_disablement ON audit_events(agent_id, owner_id) WHERE kind = 'disabled';
-CREATE INDEX terminal_approval ON audit_events(agent_id, owner_id, scope) WHERE kind = 'approved';
+CREATE INDEX terminal_approval ON audit_events(agent_id, owner_id, scope)
+    WHERE kind = 'approved' OR kind = 'guest_joined';
 
 CREATE TABLE invitations (
     owner_id TEXT NOT NULL REFERENCES owners(id),
@@ -189,13 +190,14 @@ CREATE TABLE terminal_projects (
 );
 
 -- A disabled terminal may have been disabled while still pending.
+-- For a guest, the single join event records the preauthorized membership.
 CREATE VIEW approved_terminals AS
-SELECT a.id, a.owner_id
+SELECT a.id, a.owner_id, e.scope
 FROM pair_endpoints a
-WHERE a.terminal AND (a.status = 'active' OR (a.status = 'disabled' AND EXISTS (
-    SELECT 1 FROM audit_events e
-    WHERE e.owner_id = a.owner_id AND e.agent_id = a.id AND e.kind = 'approved'
-)));
+LEFT JOIN audit_events e ON e.owner_id = a.owner_id AND e.agent_id = a.id
+    AND (e.kind = 'approved' OR e.kind = 'guest_joined')
+    AND (e.kind = 'guest_joined') = (a.name GLOB 'guest-*')
+WHERE a.terminal AND (a.status = 'active' OR (a.status = 'disabled' AND e.scope IS NOT NULL));
 
 -- A remote endpoint owns one bearer. It never has local client grants.
 CREATE TABLE remote_agents (
@@ -224,8 +226,7 @@ CREATE TABLE guest_passes (
     agent_id TEXT NOT NULL UNIQUE CHECK (length(CAST(agent_id AS BLOB)) = 68 AND length(agent_id) = 68
         AND agent_id GLOB 'cli_*' AND substr(agent_id, 5) NOT GLOB '*[^0-9a-f]*'),
     expires_ns INTEGER NOT NULL,
-    state TEXT NOT NULL DEFAULT 'issued' CHECK (state IN ('issued','waiting','active','closed')),
-    code TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'issued' CHECK (state IN ('issued','active','closed')),
     invite_digest BLOB UNIQUE,
     key_digest BLOB UNIQUE,
     ticket_digest BLOB UNIQUE,
@@ -233,12 +234,11 @@ CREATE TABLE guest_passes (
     FOREIGN KEY (host_id, owner_id) REFERENCES agents(id, owner_id),
     CHECK (agent_id <> host_id),
     CHECK ((state = 'issued') = (invite_digest IS NOT NULL)),
-    CHECK ((state IN ('waiting','active')) = (key_digest IS NOT NULL)),
+    CHECK ((state = 'active') = (key_digest IS NOT NULL)),
     CHECK (invite_digest IS NULL OR length(invite_digest) = 32),
     CHECK (key_digest IS NULL OR length(key_digest) = 32),
     CHECK ((ticket_digest IS NULL AND ticket_until >= 0) OR
-        (state = 'active' AND ticket_digest IS NOT NULL AND length(ticket_digest) = 32 AND ticket_until > 0)),
-    CHECK (state <> 'waiting' OR length(code) = 8)
+        (state = 'active' AND ticket_digest IS NOT NULL AND length(ticket_digest) = 32 AND ticket_until > 0))
 ) STRICT;
 
 CREATE INDEX guest_owner ON guest_passes(owner_id, state);
@@ -721,4 +721,4 @@ CREATE TRIGGER pause_remote_listeners AFTER UPDATE OF paused ON projects WHEN NE
     DELETE FROM remote_listeners WHERE agent_id IN (SELECT id FROM agents WHERE owner_id = NEW.owner_id);
 END;
 
-PRAGMA user_version = 13;
+PRAGMA user_version = 14;

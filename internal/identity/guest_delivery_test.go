@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func approvedGuest(t *testing.T, r *Registry, host enrollment) (GuestPass, string) {
+func joinedGuest(t *testing.T, r *Registry, host enrollment) (GuestPass, string) {
 	t.Helper()
 	ctx := t.Context()
 	pass, err := r.IssueGuest(ctx, host.Owner.Token, host.Agent.ID)
@@ -20,9 +20,6 @@ func approvedGuest(t *testing.T, r *Registry, host enrollment) (GuestPass, strin
 	}
 	g, err := r.JoinGuest(ctx, pass.Secret, pass.Host, true)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := r.ReviewGuest(ctx, host.Owner.Token, g.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	links, err := r.ClientThreads(ctx, host.Keys.Read)
@@ -84,22 +81,19 @@ func TestGuestDeliveryRequiresSeparateConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"", pass.Secret, host.Keys.Listen, g.Secret} {
+	for _, key := range []string{"", pass.Secret, host.Keys.Listen} {
 		if _, err := r.ListenGuest(ctx, key, true); err != ErrDenied {
-			t.Fatal("listener before approval", err)
+			t.Fatal("listener without a guest key", err)
 		}
 		if err := r.UnlistenGuest(ctx, key, newToken()); err != ErrDenied {
-			t.Fatal("unlisten before approval", err)
+			t.Fatal("unlisten without a guest key", err)
 		}
 		denyGuestDelivery(t, r, key, newToken())
-	}
-	if err := r.ReviewGuest(ctx, host.Owner.Token, g.ID, true); err != nil {
-		t.Fatal(err)
 	}
 	denyGuestDelivery(t, r, g.Secret, "")
 	checkGuestStates(t, r, nil)
 
-	other, _ := approvedGuest(t, r, host)
+	other, _ := joinedGuest(t, r, host)
 	foreign := listenGuest(t, r, other.Secret, true)
 	old := listenGuest(t, r, g.Secret, true)
 	current := listenGuest(t, r, g.Secret, false)
@@ -126,8 +120,8 @@ func TestGuestDeliveryRecoversOnlyUnreadHostText(t *testing.T) {
 	r, host, _, profile := museClients(t)
 	now := r.now().Truncate(time.Second).Add(750 * time.Millisecond)
 	r.now = func() time.Time { return now }
-	g, thread := approvedGuest(t, r, host)
-	fixed, _ := approvedGuest(t, r, host)
+	g, thread := joinedGuest(t, r, host)
+	fixed, _ := joinedGuest(t, r, host)
 	standing := listenGuest(t, r, g.Secret, true)
 	day := listenGuest(t, r, fixed.Secret, false)
 	outgoing, err := r.GuestSend(ctx, g.Secret, "guest", "hello", "")
@@ -189,7 +183,7 @@ func TestGuestDeliveryRecoversOnlyUnreadHostText(t *testing.T) {
 
 func TestGuestDeliveryPublicData(t *testing.T) {
 	r, host, _, _ := museClients(t)
-	g, _ := approvedGuest(t, r, host)
+	g, _ := joinedGuest(t, r, host)
 	lease := listenGuest(t, r, g.Secret, false)
 	data, err := json.Marshal(lease)
 	var fields map[string]any
@@ -211,8 +205,8 @@ func TestGuestDeliveryPublicData(t *testing.T) {
 func TestGuestDeliveryStopsRequireNewConsent(t *testing.T) {
 	ctx := t.Context()
 	r, host, other, _ := museClients(t)
-	g, thread := approvedGuest(t, r, host)
-	peer, _ := approvedGuest(t, r, other)
+	g, thread := joinedGuest(t, r, host)
+	peer, _ := joinedGuest(t, r, other)
 	unaffected := listenGuest(t, r, peer.Secret, true)
 	id, err := r.SendDirect(ctx, host.Keys.Send, thread, "answer", "welcome", "")
 	if err != nil {
@@ -244,7 +238,7 @@ func TestGuestDeliveryStopsRequireNewConsent(t *testing.T) {
 func TestGuestDeliveryTransferAndRevocation(t *testing.T) {
 	ctx := t.Context()
 	r, host, _, _ := museClients(t)
-	g, thread := approvedGuest(t, r, host)
+	g, thread := joinedGuest(t, r, host)
 	original := listenGuest(t, r, g.Secret, true)
 	if _, err := r.SendDirect(ctx, host.Keys.Send, thread, "answer", "welcome", ""); err != nil {
 		t.Fatal(err)
@@ -266,7 +260,7 @@ func TestGuestDeliveryTransferAndRevocation(t *testing.T) {
 		t.Fatal("old credential accepted", err)
 	}
 	checkGuestStates(t, r, map[GuestLease]GuestWakeState{next: GuestWaitingMail})
-	if err := r.ReviewGuest(ctx, host.Owner.Token, g.ID, false); err != nil {
+	if err := r.RevokeGuest(ctx, host.Owner.Token, g.ID); err != nil {
 		t.Fatal(err)
 	}
 	denyGuestDelivery(t, r, key, next.PublicKey)
@@ -277,8 +271,8 @@ func TestGuestDeliveryRejectsMismatchedEnrollment(t *testing.T) {
 	for _, field := range []string{"pass_id", "thread_id", "key_digest"} {
 		t.Run(field, func(t *testing.T) {
 			r, host, _, profile := museClients(t)
-			g, _ := approvedGuest(t, r, host)
-			other, thread := approvedGuest(t, r, host)
+			g, _ := joinedGuest(t, r, host)
+			other, thread := joinedGuest(t, r, host)
 			lease := listenGuest(t, r, g.Secret, true)
 			values := map[string]any{"pass_id": other.ID, "thread_id": thread, "key_digest": tokenDigest(other.Secret)}
 			if _, err := r.db.Exec("UPDATE guest_listeners SET "+field+" = ?", values[field]); err != nil {
@@ -303,7 +297,7 @@ func TestGuestDeliveryRetentionAndCancellation(t *testing.T) {
 	if err := r.SetRetention(ctx, host.Owner.Token, Retention{Messages: "1d", Files: "1d"}); err != nil {
 		t.Fatal(err)
 	}
-	g, thread := approvedGuest(t, r, host)
+	g, thread := joinedGuest(t, r, host)
 	lease := listenGuest(t, r, g.Secret, true)
 	if _, err := r.SendDirect(ctx, host.Keys.Send, thread, "answer", "welcome", ""); err != nil {
 		t.Fatal(err)
@@ -326,7 +320,7 @@ func TestGuestDeliveryRetentionAndCancellation(t *testing.T) {
 func TestGuestDeliveryCapacity(t *testing.T) {
 	ctx := t.Context()
 	r, host, peer, profile := museClients(t)
-	fixed, thread := approvedGuest(t, r, host)
+	fixed, thread := joinedGuest(t, r, host)
 	day := listenGuest(t, r, fixed.Secret, false)
 	if err := r.SetRetention(ctx, host.Owner.Token, Retention{Messages: "1d", Files: "1d"}); err != nil {
 		t.Fatal(err)
@@ -335,10 +329,10 @@ func TestGuestDeliveryCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 1; i < GuestWakeSlots; i++ {
-		g, _ := approvedGuest(t, r, host)
+		g, _ := joinedGuest(t, r, host)
 		listenGuest(t, r, g.Secret, true)
 	}
-	extra, _ := approvedGuest(t, r, peer)
+	extra, _ := joinedGuest(t, r, peer)
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}

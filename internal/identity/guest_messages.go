@@ -39,7 +39,7 @@ func (r *Registry) guestInbox(ctx context.Context, key string, publicKey *string
 	err := r.write(ctx, func(q *dbgen.Queries) error {
 		var params dbgen.GuestIncomingParams
 		if publicKey == nil {
-			g, pair, err := guestRoom(ctx, q, key, r.now().UnixNano())
+			g, pair, err := guestRoom(ctx, q, key)
 			if err != nil {
 				return err
 			}
@@ -72,7 +72,7 @@ func (r *Registry) guestInbox(ctx context.Context, key string, publicKey *string
 
 func (r *Registry) GuestAck(ctx context.Context, key, id string) error {
 	return r.write(ctx, func(q *dbgen.Queries) error {
-		g, pair, err := guestRoom(ctx, q, key, r.now().UnixNano())
+		g, pair, err := guestRoom(ctx, q, key)
 		if err != nil {
 			return err
 		}

@@ -143,6 +143,11 @@ func (r *Registry) startPair(ctx context.Context, q *dbgen.Queries, p participan
 		}); err != nil {
 			return ClientLink{}, err
 		}
+		// A guest invitation already authorized this pair. The join is its
+		// only audit event, and the introduction still uses the normal limits.
+		if strings.HasPrefix(p.from.Name, "guest-") {
+			return ClientLink{ThreadID: id, State: "pending"}, nil
+		}
 		fromKind, toKind = "pair_proposed", ""
 	}
 	return ClientLink{ThreadID: id, State: "pending"}, r.pairEvents(ctx, q, p, fromKind, toKind)

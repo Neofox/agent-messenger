@@ -86,7 +86,7 @@ func TestRemoteInboxAndThreadBinding(t *testing.T) {
 			t.Fatal("ack", err)
 		}
 	}
-	if err := r.ReviewGuest(ctx, a.Owner.Token, guest.ID, false); err != nil {
+	if err := r.RevokeGuest(ctx, a.Owner.Token, guest.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.RemoteSend(ctx, key, room, "answer", "hi", id); err != ErrDenied {
