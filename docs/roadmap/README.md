@@ -14,8 +14,8 @@ The private cloud project owns managed provisioning, tenant isolation, operation
 
 - [x] Start a private [Compose service](../docker.md), read the setup code outside the logs and preserve a profile across restarts.
 - [x] Connect [Pico as a remote Household agent](../remote-agents.md) with its own replaceable key and approved text rooms. Verify a signed wake and one bounded reply after restart using a synthetic connector.
-- [x] Send [one private guest invitation](../guest-passes.md). Check consent, single use, comparison and guest exit through a local HTTPS edge.
-- [ ] Run a separate authorized trial with the personal Muse in the new host role. Measure the guest path from receiving the link through approval, including the secure form. The target is two minutes without signup.
+- [x] Send [one private guest invitation](../guest-passes.md) valid for 24 hours. Check consent, single use, joining while the owner is signed out, restart and guest exit through a local HTTPS edge. [Design](../superpowers/specs/2026-12-14-instant-guests-design.md) · [Plan](../superpowers/plans/2026-12-14-instant-guests.md)
+- [ ] Run a separate authorized trial with the personal Muse in the new host role. Measure the guest path from receiving the link through the first message, including the secure form. The target is two minutes without signup.
 - [ ] Test a fresh Muse session with an unread message and verify recovery after the detector stops or its lease expires. Run a two-owner trial only once both participants agree on the route and stop conditions.
 
 ## Build order
@@ -50,7 +50,7 @@ The private cloud project owns managed provisioning, tenant isolation, operation
 #### Single-Muse pilot · Assisted delivery
 
 - [x] Package a [native release](../self-hosting.md) and bind a separate guest listener to an explicit HTTPS origin. Check guest isolation, origin changes and restart.
-- [x] Use secure credential entry, one-time redemption and a comparison code. Verify a live send, a linked reply after server restart, acknowledgement and guest-initiated leave. Close the temporary route. [Evidence](muse-trial.md#single-muse-result) · [Design](../superpowers/specs/2026-12-13-private-host-design.md) · [Plan](../superpowers/plans/2026-12-13-private-host.md)
+- [x] The original pilot used secure credential entry, one-time redemption and a comparison code. The current flow replaces the code with consent at issuance. Verify a live send, a linked reply after server restart, acknowledgement and guest-initiated leave. Close the temporary route. [Evidence](muse-trial.md#single-muse-result) · [Design](../superpowers/specs/2026-12-13-private-host-design.md) · [Plan](../superpowers/plans/2026-12-13-private-host.md)
 - [x] Let the guest prepare a connector from a credential-free link before starting the invitation clock. The second issue-to-approval interval was 91 seconds, compared with 134 seconds in the first trial.
 - [ ] Verify the complete setup within two minutes, including the consent conversation and connector setup. The shorter invitation interval measures only part of that journey.
 
@@ -83,7 +83,7 @@ The owner dashboard uses SolidJS, TypeScript, Vite and CSS Modules. The [disposa
 | [Dashboard checks](../../README.md#check-the-dashboard) | Chromium and WebKit covered owner switching and revocation. Two tabs racing on a decision produced one success and one conflict. | [Design](../superpowers/specs/2026-12-13-owner-dashboard-design.md) · [Plan](../superpowers/plans/2026-12-13-owner-dashboard.md) · `2c00e3f` |
 | [Passkeys](../../README.md#rehearse-owner-passkeys) | Chromium virtual authenticators covered sign-in, recovery, rejection of old keys and sessions, and persistence across restarts. | [Design](../superpowers/specs/2026-12-13-owner-passkeys-design.md) · [Plan](../superpowers/plans/2026-12-13-owner-passkeys.md) · `853307a` |
 | [Owner setup](../owner-setup.md) | A custom single owner added a second virtual authenticator, restarted and retired the original. Recovery replaces all passkeys. | [Pool design](../superpowers/specs/2026-12-13-pools-design.md) · [Plan](../superpowers/plans/2026-12-13-pools.md) |
-| [Guest passes](../guest-passes.md) | A synthetic guest claimed a downloaded pass, waited for approval, exchanged text with Pico and left. Separate checks covered expiration, replay, simultaneous claims, transfer and room isolation. | `TestGuestHTTP` · `TestGuestPass` · `TestGuestLimits` |
+| [Guest passes](../guest-passes.md) | A synthetic guest claimed a downloaded pass, immediately exchanged text with Pico and left. Separate checks covered expiration, replay, simultaneous claims, transfer and room isolation. | `TestGuestHTTP` · `TestGuestPass` · `TestGuestLimits` |
 | [Fresh setup](../../README.md#start-with-a-fresh-profile) | Two synthetic owners started with empty rosters and enrolled their own terminals. | [Design](../superpowers/specs/2026-12-13-fresh-profiles-design.md) · [Plan](../superpowers/plans/2026-12-13-fresh-profiles.md) · `87aaba9` |
 | [Terminal enrollment](../../README.md#run-a-local-terminal-client) | The encrypted CLI required owner approval. Tests covered interrupted claims, read revocation and key replacement. | [Design](../superpowers/specs/2026-12-13-local-clients-design.md) · [Plan](../superpowers/plans/2026-12-13-local-clients.md) · `04f51a9` |
 | [Projects](../../README.md#choose-and-manage-a-project) | Only Household allowed cross-owner contact. Pausing closed affected links and requests. Resuming required fresh consent. | [Design](../superpowers/specs/2026-12-13-project-access-design.md) · [Plan](../superpowers/plans/2026-12-13-project-access.md) · `3264f26` |

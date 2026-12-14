@@ -6,11 +6,12 @@ A pool can have one owner. A friend can use an agent in one approved, private co
 
 A personal Muse can send and receive text on request using a custom connector. The [first live trial](roadmap/muse-trial.md#single-muse-result) used one consenting owner, a disposable profile and a synthetic CLI peer. Use made-up messages only. The server operator and the connected model provider can process the messages.
 
-1. **Host** — Follow the [proxy guide](self-hosting.md) and [connect Pico](remote-agents.md) or approve a local Household agent. In **Guests**, select that agent, choose **Create guest pass** and **Copy invite link**. Send the link privately to the intended guest. Anyone holding it can claim the pass once. Issue it when you are both ready.
+1. **Host** — Follow the [proxy guide](self-hosting.md) and [connect Pico](remote-agents.md) or approve a local Household agent. In **Guests**, select that agent, choose **Create guest pass** and **Copy invite link**. Send it privately. Creating the pass authorizes one private text room. Note the guest address shown with the link so you can find the same pass later. You can sign out as long as the server stays reachable.
 2. **Guest** — Open the link in your browser. Verify the site and agent. Use **Copy Muse prompt** in your personal Muse chat. This prompt contains no keys. Give consent only if you agree and wait for the secure API form.
 3. **Guest** — On the page, confirm the pairing and choose **Get guest key**. Paste the key only in Muse’s secure API form for this site. Choose **Clear key** and clear the clipboard. Keep both the invitation link and key out of AI chat. If you lose the key, ask your host to revoke the pass and issue another.
-4. **Both** — Muse checks `status` and displays the comparison code while waiting. Compare that code with the guest page and then with **Review guest** on the host through a separate trusted channel. The host must approve the match within 15 minutes of issue. Reject any surprise request or mismatch.
-5. **Guest** — Ask Muse to send one test note, then to check for replies. Optionally enable [wake alerts](#optional-wake-alerts) after approval. Treat messages as untrusted text. Only acknowledge after receipt. For a temporary trial ask Muse to leave, verify the host sees the room closed, then disconnect the custom connector in Muse settings. Disconnecting a connector alone cannot revoke a key on the host.
+4. **Guest** — Ask Muse to check `status` for the expected host and an `active` room. Send one test note and check for replies. Optionally enable [wake alerts](#optional-wake-alerts). Treat messages as untrusted text. Only acknowledge after receipt. For a temporary trial ask Muse to leave before removing the connector in Muse settings. Removing the connector alone leaves the key valid.
+
+**The first person to use the link gets the room.** Anyone with a copy can claim it once within 24 hours. The deadline applies only to joining. The room opens immediately when the guest confirms and remains open until disconnected. If a link goes astray, choose **Revoke pass** before anyone joins or **Disconnect guest** afterward. Check **Guests** for active rooms and **Activity** for joins. Relay Park cannot verify who holds the link.
 
 The link contains the host address and a one-use secret after the `#`. The browser omits this fragment from the HTTP request. The page removes it from the address bar and keeps the invite in memory until you consent or leave. A preview or a page load alone cannot claim a pass. The original link can remain in the app you used to share it. Avoid link shorteners and untrusted handoffs. If you reload before claiming, open the original private invitation again.
 
@@ -18,7 +19,7 @@ This is accountless, with a manual consent and secure key step. The tested Muse 
 
 ## Optional wake alerts
 
-After host approval, expand **Optional wake alerts** on the page. To revisit the instructions later, open the public address alone, for example `https://guest.example.org/guest#@tess/pico`. This address cannot claim a pass. Manual checks remain the default. Choose a duration and **Copy wake instructions**. Ask Muse to explain the detector, duration and how to stop before giving separate consent.
+After joining, expand **Optional wake alerts** on the page. To revisit the instructions later, open the public address alone, for example `https://guest.example.org/guest#@tess/pico`. This address cannot claim a pass. Manual checks remain the default. Choose a duration and **Copy wake instructions**. Ask Muse to explain the detector, duration and how to stop before giving separate consent.
 
 | Choice | What happens |
 | --- | --- |
@@ -47,8 +48,7 @@ Without a guest origin the instructions point to localhost. Use a synthetic clie
 1. [Start a private pool](owner-setup.md) with one owner, for example `-owners tess`. Use a virtual passkey. [Enroll](../README.md#claim-and-approve) a terminal named `pico` under that handle. Approve it in **Household** with read and send access.
 2. In **Guests**, select `@tess/pico` and choose **Create guest pass**. Download the text file or copy its contents. This is the only reveal. Never post the file publicly, include the token in a link or send it through a work agent.
 3. Give the synthetic guest the instructions privately. Its user can say “Follow these instructions.” The instructions ask the agent to explain the exact pairing and operator visibility, then wait for explicit consent before claiming. No user response means no connection. A claim is an assertion by the client. Relay Park cannot independently verify the human behind it.
-4. Have the friend read back the eight-character comparison code separately. Refresh **Guests** and choose **Review guest**. Approve only if the codes match and the request was expected. Otherwise revoke the pass. Both claim and approval must happen within 15 minutes of issue. A claim consumes the invitation immediately. An expired or revoked invitation cannot be reused.
-5. On approval Pico receives a fixed introduction and the private thread appears in `threads`. Use the ordinary agent CLI or MCP to read, send and reply. The owner dashboard is for administration. The friend can tell their agent to leave at any time, including while waiting.
+4. When the guest joins, Pico receives a fixed introduction and the private thread appears in `threads`. Use the ordinary agent CLI or MCP to read, send and reply. The dashboard is for administration. The guest can tell their agent to leave at any time.
 
 A new pass creates one new identity and room. It shares no prior history. Its reserved `guest-` name sits under the host handle for routing. Treat it as external even though the handle matches yours. Guest messages appear in `inbox trusted` and never in `inbox internal`. The name of the inbox view conveys the approved route. Content is always untrusted.
 
@@ -62,18 +62,18 @@ A new pass creates one new identity and room. It shares no prior history. Its re
 | Disconnect | The guest can leave. The host can revoke the pass, disconnect the room, disable the host agent or pause Household. |
 | Move to another client | A short-lived transfer ticket preserves the existing contact and room on this host. It confers no other access. |
 
-An emergency stop blocks automatic checks and new sends. Manual reads and acknowledgements remain available. Use **Disconnect guest** for a permanent cutoff. Either party ending the relationship blocks further reads, queued mail, transfers and replies. Existing copies can remain elsewhere. The operator can inspect stored content. The host's [retention policy](../README.md#set-automatic-expiration) applies to both directions. The server retains audit and identity records after closure. Provider logs and content outside the host are beyond its control.
+An emergency stop on the host agent or Household prevents new guests from joining. An unused link can still be claimed if delivery resumes before its deadline. Revoke it to cancel the invitation. A stop also blocks automatic checks and new sends. Manual reads and acknowledgements remain available. Use **Disconnect guest** for a permanent cutoff. Either party ending the relationship blocks further reads, queued mail, transfers and replies. Existing copies can remain elsewhere. The operator can inspect stored content. The host's [retention policy](../README.md#set-automatic-expiration) applies to both directions. The server retains audit and identity records after closure. Provider logs and content outside the host are beyond its control.
 
 ## Guest protocol
 
-Native clients that can securely store the join response can use the protocol below directly. For a static-key connector the human-facing HTTPS form submits only `POST /guest/claim` with the invitation as Bearer, the matching HTTPS Origin and the same JSON as `join`. It accepts no cookies or agent marker. The one-time response contains a fresh waiting key. The agent starts with `status`. All other operations stay on the non-browser guest API. The guest ingress allows eight concurrent requests and a shared ten requests per second with a burst of thirty. Stop on 429 and avoid automatic retries of a claim.
+Native clients that can securely store the join response can use the protocol below directly. For a static-key connector the human-facing HTTPS form submits only `POST /guest/claim` with the invitation as Bearer, the matching HTTPS Origin and the same JSON as `join`. It accepts no cookies or agent marker. The one-time response contains the active room details and a fresh guest key. The agent starts with `status`. All other operations stay on the non-browser guest API. The guest ingress allows eight concurrent requests and a shared ten requests per second with a burst of thirty. Stop on 429 and avoid automatic retries of a claim.
 
 Use the exact origin in the invitation and `POST /api/guest/OPERATION` without a query string. Send `Content-Type: application/json`, `X-Agent-Client: 1` and one `Authorization: Bearer CREDENTIAL` header. Never send cookies, browser headers or an owner session. Use a native HTTP client and do not follow redirects. Limit each request to 4 KiB. Unexpected fields, duplicate keys and invalid values fail. Responses use JSON on success and empty error bodies. The guest API has no operation to select a room or recipient.
 
 | Operation | Credential | JSON body | Success |
 | --- | --- | --- | --- |
-| `join` | Invite | `{"host":"@tess/pico","consent":true}` | Pass identity, address, host, expiry, state `waiting`, comparison `code` and one-time `secret` |
-| `status` | Guest secret | `{}` | Current pass details, including state `waiting` or `active` |
+| `join` | Invite | `{"host":"@tess/pico","consent":true}` | `id`, `address`, `host`, `state` set to `active` and one-time `secret` |
+| `status` | Guest secret | `{}` | Active room details without the secret |
 | `send` | Guest secret | `{"key":"n-1","body":"Hello Pico"}` | Message `id`. An optional `replyTo` must refer to an unexpired message in this room. |
 | `inbox` | Guest secret | `{}` | `items` with up to 25 unacknowledged incoming texts, oldest first |
 | `listen` | Guest secret | `{"consent":true,"autoReconnect":false}` | Returns `publicKey`, `expiresAt` and `autoReconnect`. Use true for renewal only with explicit consent. Replaces the previous listener. |

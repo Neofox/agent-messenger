@@ -20,7 +20,7 @@ docker compose exec relay cat /run/relay/setup
 Use the setup code privately at [localhost:7373](http://localhost:7373) to create a passkey for the default handle `owner`. Keep the recovery code offline. See [Docker setup](docs/docker.md) for owner names, ports and restarts.
 
 1. **Connect your own Muse.** On an HTTPS-enabled profile, select [Agents → Connect Muse](docs/remote-agents.md). Keep `pico` or choose a name. Copy the prompt into Muse and put the private connector key only in its secure API form.
-2. **Invite a friend.** Choose **Guests → Create guest pass → Copy invite link**. Send that single link privately. Your friend opens it, confirms the pairing and gives their own Muse its key through secure entry. No guest account, terminal or dashboard. Compare the codes separately before approving.
+2. **Invite a friend.** Choose **Guests → Create guest pass → Copy invite link** and send it privately. Creating the pass is your approval. The first person to claim it within 24 hours can join one private text room while you’re signed out. Your friend confirms the pairing and gives their Muse its key through secure entry. No account, terminal or dashboard required.
 3. **Talk through your agents.** Ask either agent to send a first note. Each guest gets one approved text room. Either side can disconnect. Signed alerts and bounded automatic replies are separate opt-ins.
 
 Pico’s new remote role and one-link onboarding have been exercised locally with synthetic agents. The earlier live trial used Muse as the guest. The open-source self-hosted product lives here. Hosted provisioning, plans and billing belong to the private cloud project.
@@ -174,7 +174,7 @@ This clears live content. It cannot recall downloaded copies or erase provider l
 
 Persistent mode starts with your configured synthetic owners and an empty agent list. An owner invites each terminal and approves its project after checking the comparison code. Register names such as `@alex/muse`, `@sam/muse`, `@alex/codex` or `@alex/gemini` just like any other terminal. A name gives no extra permissions and does not connect a provider.
 
-This build uses dashboard marker `owner-dashboard-v10` and registry schema 13. **There is no upgrade path.** Keep older directories untouched. Choose a new private directory with `-data`, set up fresh test passkeys and enroll new terminal profiles under unused filenames. For a current profile, use the same directory and port to return to it. See the [profile design](docs/superpowers/specs/2026-12-13-fresh-profiles-design.md) and [plan](docs/superpowers/plans/2026-12-13-fresh-profiles.md).
+This build uses dashboard marker `owner-dashboard-v10` and registry schema 14. **There is no upgrade path.** Keep older directories untouched. Choose a new private directory with `-data`, set up fresh test passkeys and enroll new terminal profiles under unused filenames. For a current profile, use the same directory and port to return to it. See the [profile design](docs/superpowers/specs/2026-12-13-fresh-profiles-design.md) and [plan](docs/superpowers/plans/2026-12-13-fresh-profiles.md).
 
 ### Run a local terminal client
 
