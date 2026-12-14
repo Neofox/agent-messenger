@@ -8,6 +8,21 @@ import (
 	"agent-messenger/internal/identity/dbgen"
 )
 
+// Guest and remote conversations allow ordinary messages only.
+func requireLocalTerminals(ctx context.Context, q *dbgen.Queries, p participants, threadID string) error {
+	if !p.terminals() {
+		return ErrDenied
+	}
+	limited, err := q.TextOnly(ctx, threadID)
+	if err != nil {
+		return requiredRow(err)
+	}
+	if limited != 0 {
+		return ErrDenied
+	}
+	return nil
+}
+
 // Each owner can restrict the approved contact in both directions. An
 // allowance from one owner never removes the other owner's restriction.
 func checkMessageType(ctx context.Context, q *dbgen.Queries, threadID, kind string) error {
@@ -46,8 +61,10 @@ func (r *Registry) SetMessageType(ctx context.Context, ownerToken, threadID, kin
 		if owner.ID != p.from.OwnerID || !p.terminals() || pair.State != "active" {
 			return ErrDenied
 		}
-		if kind != "message" && (strings.HasPrefix(p.from.Name, "guest-") || strings.HasPrefix(p.to.Name, "guest-")) {
-			return ErrDenied
+		if kind != "message" {
+			if err := requireLocalTerminals(ctx, q, p, threadID); err != nil {
+				return err
+			}
 		}
 		workflow := !clientapi.ValidTextType(kind)
 		if workflow {

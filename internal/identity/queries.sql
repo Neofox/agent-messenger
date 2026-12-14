@@ -37,6 +37,92 @@ SELECT handle FROM owners WHERE id = ?;
 -- name: CreateAgent :exec
 INSERT INTO agents (id, owner_id, name, status) VALUES (?, ?, ?, 'pending');
 
+-- name: EnrollRemote :execrows
+INSERT INTO agents (id, owner_id, name, status)
+SELECT sqlc.arg(id), sqlc.arg(owner_id), sqlc.arg(name), 'active'
+FROM owner_accounts u WHERE u.owner_id = sqlc.arg(owner_id)
+AND NOT EXISTS (SELECT 1 FROM invitations i WHERE i.owner_id = u.owner_id
+    AND i.name = sqlc.arg(name) AND i.expires_ns > sqlc.arg(now_ns))
+ON CONFLICT (owner_id, name) DO NOTHING;
+
+-- name: CreateRemoteKey :exec
+INSERT INTO remote_agents (agent_id, key_digest) VALUES (?, ?);
+
+-- name: OwnerRemote :one
+SELECT name FROM active_remotes WHERE owner_id = ? AND agent_id = ?;
+
+-- name: RotateRemoteKey :exec
+UPDATE remote_agents SET key_digest = ?, auto_reply = 0 WHERE agent_id = ?;
+
+-- name: SetRemoteReplies :execrows
+UPDATE remote_agents SET auto_reply = sqlc.arg(auto_reply)
+WHERE agent_id = sqlc.arg(agent_id) AND auto_reply <> sqlc.arg(auto_reply);
+
+-- name: RemoteByKey :one
+SELECT agent_id, address, auto_reply FROM active_remotes WHERE key_digest = ?;
+
+-- name: RemoteAnchor :one
+-- Acknowledging a page preserves its anchor. Losing access invalidates it.
+SELECT sequence FROM remote_incoming
+WHERE agent_id = ? AND id = ? AND (running OR NOT CAST(sqlc.arg(automated) AS INTEGER));
+
+-- name: RemoteIncoming :many
+SELECT thread_id, id, at_ns, body, reply_to, sender FROM remote_incoming
+WHERE agent_id = ? AND pending AND sequence > sqlc.arg(after_sequence)
+    AND (running OR NOT CAST(sqlc.arg(automated) AS INTEGER))
+ORDER BY sequence LIMIT 25;
+
+-- name: RemoteListenerTarget :one
+SELECT agent_id FROM remote_listener_targets WHERE key_digest = ?;
+
+-- name: EnrollRemoteListener :execrows
+INSERT INTO remote_listeners(agent_id, key_digest, seed, first_expiry, auto_reconnect)
+SELECT sqlc.arg(agent_id), sqlc.arg(key_digest), sqlc.arg(seed), sqlc.arg(first_expiry), sqlc.arg(auto_reconnect)
+WHERE (SELECT count(*) FROM remote_listeners w WHERE w.agent_id <> sqlc.arg(agent_id))
+    + (SELECT count(*) FROM guest_listeners) < CAST(sqlc.arg(capacity) AS INTEGER)
+ON CONFLICT(agent_id) DO UPDATE SET key_digest = excluded.key_digest, seed = excluded.seed,
+    first_expiry = excluded.first_expiry, auto_reconnect = excluded.auto_reconnect;
+
+-- name: RemoteEnrollment :one
+SELECT * FROM live_remote_listeners WHERE key_digest = ?;
+
+-- name: RemoveRemoteListener :exec
+DELETE FROM remote_listeners WHERE agent_id = ?;
+
+-- name: ExpireRemoteListeners :execrows
+DELETE FROM remote_listeners WHERE NOT auto_reconnect AND first_expiry <= ?;
+
+-- name: InvalidRemotes :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM remote_agents r
+    JOIN pair_endpoints a ON a.id = r.agent_id
+    LEFT JOIN terminal_projects t ON t.agent_id = a.id
+    WHERE NOT a.terminal OR a.name GLOB 'guest-*' OR a.status = 'pending'
+        OR t.project IS NOT 'household' OR (a.status = 'disabled' AND r.auto_reply)
+        OR (a.status = 'disabled') <> EXISTS (
+            SELECT 1 FROM audit_events e WHERE e.kind = 'disabled' AND e.agent_id = a.id AND e.owner_id = a.owner_id
+        )
+        OR NOT EXISTS (SELECT 1 FROM owner_accounts o WHERE o.owner_id = a.owner_id)
+        OR EXISTS (SELECT 1 FROM credentials c WHERE c.agent_id = a.id)
+        OR EXISTS (SELECT 1 FROM non_remote_digests d WHERE d.digest = r.key_digest)
+        OR r.auto_reply IS NOT (
+            SELECT e.kind = 'remote_replies_enabled' FROM audit_events e
+            WHERE e.agent_id = a.id AND e.owner_id = a.owner_id AND e.name = a.name
+                AND e.kind IN ('remote_created','remote_rotated','remote_replies_enabled','remote_replies_disabled','disabled')
+            ORDER BY e.sequence DESC LIMIT 1
+        )
+        OR NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.kind = 'remote_created'
+            AND e.agent_id = a.id AND e.owner_id = a.owner_id AND e.name = a.name)
+) OR EXISTS (
+    SELECT 1 FROM audit_events e WHERE e.kind = 'remote_created' AND NOT EXISTS (
+        SELECT 1 FROM remote_agents r WHERE r.agent_id = e.agent_id
+    )
+) OR EXISTS (
+    SELECT 1 FROM remote_listeners w WHERE NOT EXISTS (
+        SELECT 1 FROM live_remote_listeners l WHERE l.agent_id = w.agent_id
+    ) OR EXISTS (SELECT 1 FROM guest_listeners g WHERE g.seed = w.seed)
+) AS INTEGER) AS invalid;
+
 -- name: GuestHost :one
 SELECT CAST('@' || o.handle || '/' || a.name AS TEXT) AS address
 FROM agents a JOIN owners o ON a.owner_id = o.id
@@ -44,7 +130,8 @@ JOIN owner_accounts u ON u.owner_id = a.owner_id
 JOIN terminal_projects t ON t.agent_id = a.id AND t.project = 'household'
 JOIN projects p ON p.owner_id = a.owner_id AND p.name = t.project AND NOT p.paused
 WHERE a.owner_id = ? AND a.id = ? AND a.status = 'active' AND a.name NOT GLOB 'guest-*'
-AND (SELECT count(*) FROM credentials WHERE credentials.agent_id = a.id AND scope IN ('read','send')) = 2;
+AND (EXISTS (SELECT 1 FROM active_remotes r WHERE r.agent_id = a.id)
+    OR (SELECT count(*) FROM credentials WHERE credentials.agent_id = a.id AND scope IN ('read','send')) = 2);
 
 -- name: CreateGuest :exec
 INSERT INTO guest_passes (id, owner_id, host_id, agent_id, expires_ns, invite_digest)
@@ -103,7 +190,8 @@ ORDER BY d.sequence LIMIT 25;
 INSERT INTO guest_listeners(pass_id, thread_id, key_digest, seed, first_expiry, auto_reconnect)
 SELECT sqlc.arg(pass_id), sqlc.arg(thread_id), sqlc.arg(key_digest), sqlc.arg(seed),
        sqlc.arg(first_expiry), sqlc.arg(auto_reconnect)
-WHERE (SELECT count(*) FROM guest_listeners w WHERE w.pass_id <> sqlc.arg(pass_id)) < CAST(sqlc.arg(capacity) AS INTEGER)
+WHERE (SELECT count(*) FROM guest_listeners w WHERE w.pass_id <> sqlc.arg(pass_id))
+    + (SELECT count(*) FROM remote_listeners) < CAST(sqlc.arg(capacity) AS INTEGER)
 ON CONFLICT(pass_id) DO UPDATE SET thread_id = excluded.thread_id, key_digest = excluded.key_digest,
     seed = excluded.seed, first_expiry = excluded.first_expiry, auto_reconnect = excluded.auto_reconnect;
 
@@ -116,13 +204,18 @@ DELETE FROM guest_listeners WHERE pass_id = ?;
 -- name: ExpireGuestListeners :execrows
 DELETE FROM guest_listeners WHERE NOT auto_reconnect AND first_expiry <= ?;
 
--- name: ListeningGuests :many
+-- name: ListeningEndpoints :many
 SELECT w.seed, w.first_expiry, w.auto_reconnect, CAST(EXISTS (
     SELECT 1 FROM direct_messages d
     WHERE d.thread_id = w.thread_id AND d.sender_id = w.host_id AND d.body <> ''
         AND NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = w.agent_id)
 ) AS INTEGER) AS pending
-FROM live_guest_listeners w;
+FROM live_guest_listeners w
+UNION ALL
+SELECT w.seed, w.first_expiry, w.auto_reconnect, CAST(EXISTS (
+    SELECT 1 FROM remote_incoming d WHERE d.agent_id = w.agent_id AND d.pending AND d.running
+) AS INTEGER) AS pending
+FROM live_remote_listeners w;
 
 -- name: InvalidAutomation :one
 SELECT CAST(EXISTS (
@@ -151,7 +244,8 @@ SELECT CAST(EXISTS (
     SELECT 1 FROM guest_listeners w WHERE NOT EXISTS (
         SELECT 1 FROM live_guest_listeners l WHERE l.pass_id = w.pass_id
     )
-) OR (SELECT count(*) FROM guest_listeners) > CAST(sqlc.arg(capacity) AS INTEGER) AS INTEGER) AS invalid;
+) OR (SELECT count(*) FROM guest_listeners) + (SELECT count(*) FROM remote_listeners)
+    > CAST(sqlc.arg(capacity) AS INTEGER) AS INTEGER) AS invalid;
 
 -- name: CreateCredential :exec
 INSERT INTO credentials (agent_id, scope, token_digest) VALUES (?, ?, ?);
@@ -192,10 +286,12 @@ SELECT agents.id, agents.owner_id, agents.name, owners.handle
 FROM credentials
 JOIN agents ON agents.id = credentials.agent_id
 JOIN owners ON owners.id = agents.owner_id
-WHERE credentials.token_digest = ? AND credentials.scope = ? AND agents.status = 'active';
+WHERE credentials.token_digest = ? AND credentials.scope = ? AND agents.status = 'active'
+    AND NOT EXISTS (SELECT 1 FROM remote_agents r WHERE r.agent_id = agents.id OR r.key_digest = credentials.token_digest);
 
 -- name: ActiveAgentName :one
-SELECT name FROM agents WHERE owner_id = ? AND id = ? AND status = 'active' AND name NOT GLOB 'guest-*';
+SELECT name FROM agents WHERE owner_id = ? AND id = ? AND status = 'active' AND name NOT GLOB 'guest-*'
+    AND NOT EXISTS (SELECT 1 FROM remote_agents WHERE agent_id = agents.id);
 
 -- name: RotateCredential :exec
 INSERT INTO credentials (agent_id, scope, token_digest) VALUES (?, ?, ?)
@@ -213,6 +309,8 @@ RETURNING name;
 SELECT a.id, a.name, a.status,
        CAST(coalesce(p.name, '') AS TEXT) AS project,
        CAST(coalesce(p.paused, 0) AS INTEGER) AS project_paused,
+       CAST(r.agent_id IS NOT NULL AS INTEGER) AS remote,
+       CAST(coalesce(r.auto_reply, 0) AS INTEGER) AS auto_reply,
        COUNT(CASE WHEN c.scope = 'read' THEN 1 END) AS read_grant,
        COUNT(CASE WHEN c.scope = 'send' THEN 1 END) AS send_grant,
        COUNT(CASE WHEN c.scope = 'listen' THEN 1 END) AS listen_grant
@@ -220,6 +318,7 @@ FROM agents AS a
 LEFT JOIN terminal_projects t ON t.agent_id = a.id AND t.owner_id = a.owner_id
 LEFT JOIN projects p ON p.owner_id = a.owner_id AND p.name = t.project
 LEFT JOIN credentials AS c ON c.agent_id = a.id AND a.status = 'active'
+LEFT JOIN remote_agents r ON r.agent_id = a.id
 WHERE a.owner_id = ?
 GROUP BY a.id
 ORDER BY a.name;
@@ -272,6 +371,9 @@ SELECT * FROM typed_direct_messages WHERE thread_id = ? ORDER BY sequence;
 
 -- name: DirectReplyTarget :one
 SELECT id FROM direct_messages WHERE thread_id = ? AND id = ? AND body <> '';
+
+-- name: TextOnly :one
+SELECT text_only FROM conversation_access WHERE id = ?;
 
 -- name: BlockedMessageTypes :many
 SELECT kind FROM blocked_message_types WHERE thread_id = ? AND owner_id = ? ORDER BY kind;
@@ -584,13 +686,8 @@ WHERE s.token_digest = sqlc.arg(token_digest) AND s.expires_ns > sqlc.arg(now_ns
 DELETE FROM owner_sessions WHERE token_digest = ?;
 
 -- name: ReservedDigest :one
-SELECT CAST(EXISTS (SELECT 1 FROM credentials WHERE credentials.token_digest = sqlc.arg(digest))
-    OR EXISTS (SELECT 1 FROM guest_passes WHERE invite_digest = sqlc.arg(digest)
-        OR key_digest = sqlc.arg(digest) OR ticket_digest = sqlc.arg(digest))
-    OR EXISTS (SELECT 1 FROM owners WHERE owners.token_digest = sqlc.arg(digest))
-    OR EXISTS (SELECT 1 FROM invitations WHERE invitations.token_digest = sqlc.arg(digest))
-    OR EXISTS (SELECT 1 FROM owner_sessions WHERE owner_sessions.token_digest = sqlc.arg(digest))
-    OR EXISTS (SELECT 1 FROM owner_accounts WHERE recovery_digest = sqlc.arg(digest))
+SELECT CAST(EXISTS (SELECT 1 FROM remote_agents WHERE key_digest = sqlc.arg(digest))
+    OR EXISTS (SELECT 1 FROM non_remote_digests WHERE digest = sqlc.arg(digest))
     AS INTEGER) AS reserved;
 
 -- name: ActiveByAddress :one
@@ -638,8 +735,9 @@ SELECT CAST(EXISTS (
 -- name: OpenClientPairs :many
 SELECT p.id, p.initiator_id, p.recipient_id, p.state,
        a.owner_id AS sender_owner, a.name AS sender_name, ao.handle AS sender_handle,
-       b.owner_id AS receiver_owner, b.name AS receiver_name, bo.handle AS receiver_handle
+       b.owner_id AS receiver_owner, b.name AS receiver_name, bo.handle AS receiver_handle, c.text_only
 FROM live_pairs p
+JOIN conversation_access c ON c.id = p.id
 JOIN pair_endpoints a ON a.id = p.initiator_id AND a.status = 'active'
 JOIN pair_endpoints b ON b.id = p.recipient_id AND b.status = 'active'
 JOIN owners ao ON ao.id = a.owner_id
@@ -727,20 +825,21 @@ ORDER BY d.sequence;
 
 -- name: RunnerGrants :one
 -- The caller has already authenticated one grant and checked the live pair.
--- Require all three scopes on that same terminal, with no guest at either end.
+-- Both endpoints must be local, with all three scopes on the caller.
 SELECT r.token_digest AS read_digest, l.token_digest AS listen_digest
 FROM credentials r
 JOIN credentials l ON l.agent_id = r.agent_id AND l.scope = 'listen'
 JOIN credentials s ON s.agent_id = r.agent_id AND s.scope = 'send'
 WHERE r.agent_id = sqlc.arg(client_id) AND r.scope = 'read'
-    AND NOT EXISTS (SELECT 1 FROM guest_passes g WHERE g.agent_id IN (sqlc.arg(client_id),sqlc.arg(peer_id)));
+    AND NOT EXISTS (SELECT 1 FROM guest_passes g WHERE g.agent_id IN (sqlc.arg(client_id),sqlc.arg(peer_id)))
+    AND NOT EXISTS (SELECT 1 FROM remote_agents a WHERE a.agent_id IN (sqlc.arg(client_id),sqlc.arg(peer_id)));
 
 -- name: RunnerText :one
 -- Only ordinary text retains its original kind in typed_direct_messages.
 -- Manual keys cannot contain a colon. Automatic keys survive expiry of
 -- the reply and its ancestors, even when reply_to is cleared.
 WITH pending AS (
-    SELECT d.id, d.body, d.kind, d.sequence,
+    SELECT d.id, d.body, d.kind, d.sequence, d.reply_to, d.first_note,
         CAST(CASE WHEN d.request_key GLOB 'auto:*' THEN substr(d.request_key,6,1) ELSE 0 END AS INTEGER) AS depth
     FROM typed_direct_messages d
     WHERE d.thread_id = sqlc.arg(thread_id) AND d.sender_id = sqlc.arg(peer_id)
@@ -754,7 +853,7 @@ WITH pending AS (
     SELECT p.*, CAST('auto:' || (p.depth+1) || ':' || p.id AS TEXT) AS reply_key
     FROM pending p
 )
-SELECT p.id, p.body, p.reply_key FROM candidates p
+SELECT p.id, p.body, p.reply_key, p.reply_to, p.first_note FROM candidates p
 WHERE CAST(sqlc.arg(max_depth) AS INTEGER) = 0 OR (
     p.kind IN ('message','question') AND p.depth < sqlc.arg(max_depth)
     AND p.id NOT IN (

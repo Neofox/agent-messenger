@@ -130,12 +130,12 @@ func (r *Registry) UnlistenGuest(ctx context.Context, key, publicKey string) err
 }
 
 // GuestProofs checks retention, consent, room authorization and unread mail
-// against the same snapshot and clock as the signed board.
+// for both guest and remote listeners at the board's snapshot time.
 func (r *Registry) GuestProofs(ctx context.Context, now time.Time) ([]GuestProof, error) {
 	ctx = context.WithValue(ctx, retentionTimeKey{}, now)
 	var proofs []GuestProof
 	err := r.write(ctx, func(q *dbgen.Queries) error {
-		rows, err := q.ListeningGuests(ctx)
+		rows, err := q.ListeningEndpoints(ctx)
 		if err != nil {
 			return err
 		}

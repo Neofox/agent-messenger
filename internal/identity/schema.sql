@@ -17,6 +17,7 @@ CREATE TABLE audit_events (
 CREATE INDEX audit_owner_sequence ON audit_events(owner_id, sequence);
 CREATE UNIQUE INDEX action_decision ON audit_events(scope, kind)
     WHERE kind IN ('action_approved', 'action_refused', 'action_withdrawn');
+CREATE INDEX terminal_disablement ON audit_events(agent_id, owner_id) WHERE kind = 'disabled';
 CREATE INDEX terminal_approval ON audit_events(agent_id, owner_id, scope) WHERE kind = 'approved';
 
 CREATE TABLE invitations (
@@ -196,6 +197,24 @@ WHERE a.terminal AND (a.status = 'active' OR (a.status = 'disabled' AND EXISTS (
     WHERE e.owner_id = a.owner_id AND e.agent_id = a.id AND e.kind = 'approved'
 )));
 
+-- A remote endpoint owns one bearer. It never has local client grants.
+CREATE TABLE remote_agents (
+    agent_id TEXT PRIMARY KEY NOT NULL REFERENCES agents(id),
+    key_digest BLOB NOT NULL UNIQUE CHECK (length(key_digest) = 32),
+    auto_reply INTEGER NOT NULL DEFAULT 0 CHECK (auto_reply IN (0,1))
+) STRICT;
+
+CREATE VIEW active_remotes AS
+SELECT r.*, a.name, a.owner_id, CAST('@' || o.handle || '/' || a.name AS TEXT) AS address
+FROM remote_agents r
+JOIN pair_endpoints a ON a.id = r.agent_id AND a.terminal AND a.status = 'active'
+JOIN owner_accounts o ON o.owner_id = a.owner_id
+JOIN terminal_projects t ON t.agent_id = a.id AND t.project = 'household'
+WHERE a.name NOT GLOB 'guest-*'
+    AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.kind = 'disabled'
+        AND e.agent_id = a.id AND e.owner_id = a.owner_id)
+    AND NOT EXISTS (SELECT 1 FROM credentials c WHERE c.agent_id = a.id);
+
 -- A pass reserves an agent ID before creating its credential-free endpoint.
 -- The invite, spending key and optional handoff ticket have disjoint uses.
 CREATE TABLE guest_passes (
@@ -223,6 +242,26 @@ CREATE TABLE guest_passes (
 ) STRICT;
 
 CREATE INDEX guest_owner ON guest_passes(owner_id, state);
+
+-- A remote key must never double as a local grant, guest pass or
+-- management secret, including after reopening a persisted profile.
+CREATE VIEW non_remote_digests AS
+SELECT token_digest AS digest FROM credentials
+UNION ALL SELECT invite_digest FROM guest_passes WHERE invite_digest IS NOT NULL
+UNION ALL SELECT key_digest FROM guest_passes WHERE key_digest IS NOT NULL
+UNION ALL SELECT ticket_digest FROM guest_passes WHERE ticket_digest IS NOT NULL
+UNION ALL SELECT token_digest FROM owners
+UNION ALL SELECT token_digest FROM invitations
+UNION ALL SELECT token_digest FROM owner_sessions
+UNION ALL SELECT recovery_digest FROM owner_accounts WHERE recovery_digest IS NOT NULL;
+
+CREATE VIEW conversation_access AS
+SELECT p.id, CAST(EXISTS (
+    SELECT 1 FROM remote_agents r WHERE r.agent_id IN (p.initiator_id,p.recipient_id)
+) OR EXISTS (
+    SELECT 1 FROM guest_passes g WHERE g.agent_id IN (p.initiator_id,p.recipient_id)
+) AS INTEGER) AS text_only
+FROM pairs p;
 
 -- Only terminals in a shared, unpaused project can contact each other.
 -- A disposable demo can also connect its two simulated agents.
@@ -594,6 +633,22 @@ FROM live_pairs p JOIN agents a ON a.id = p.initiator_id JOIN agents b ON b.id =
 JOIN owners x ON x.id = a.owner_id JOIN owners y ON y.id = b.owner_id
 JOIN owners o ON o.id = a.owner_id OR (o.id = b.owner_id AND p.state <> 'proposed');
 
+-- Both the board and the bounded remote inbox use this incoming queue.
+-- An agent can always inspect mail manually after an automation stop.
+CREATE VIEW remote_incoming AS
+SELECT r.agent_id, d.sequence, d.thread_id, d.id, d.at_ns, d.body, d.reply_to,
+    CAST('@' || o.handle || '/' || peer.name AS TEXT) AS sender,
+    CAST(NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = r.agent_id) AS INTEGER) AS pending,
+    CAST(NOT EXISTS (SELECT 1 FROM stopped_rooms s WHERE s.scope = 'thread' AND s.room = p.id) AS INTEGER) AS running
+FROM remote_agents r
+JOIN live_pairs p ON r.agent_id IN (p.initiator_id,p.recipient_id) AND p.state = 'active'
+JOIN client_links l ON l.thread_id = p.id
+JOIN agents peer ON peer.id = CASE WHEN p.initiator_id = r.agent_id THEN p.recipient_id ELSE p.initiator_id END
+JOIN owners o ON o.id = peer.owner_id
+-- Resolve authorized rooms first. A quiet board should not scan every retained post.
+CROSS JOIN typed_direct_messages d ON d.thread_id = p.id AND d.sender_id = peer.id
+WHERE d.body <> '' AND d.attachment = '' AND d.message_type = 'message';
+
 -- The private signing seed belongs to one credential in one room. Store
 -- the first whole-second deadline so reconnects never drift with poll time.
 CREATE TABLE guest_listeners (
@@ -626,4 +681,44 @@ CREATE TRIGGER stop_guest_listeners AFTER INSERT ON automation_stops WHEN NEW.sc
     );
 END;
 
-PRAGMA user_version = 12;
+-- Remote consent covers one endpoint across all approved contacts. A
+-- thread or peer stop suppresses only that room in remote_incoming.
+CREATE TABLE remote_listeners (
+    agent_id TEXT PRIMARY KEY NOT NULL REFERENCES remote_agents(agent_id),
+    key_digest BLOB NOT NULL CHECK (length(key_digest) = 32),
+    seed BLOB NOT NULL UNIQUE CHECK (length(seed) = 32),
+    first_expiry INTEGER NOT NULL CHECK (first_expiry > 0),
+    auto_reconnect INTEGER NOT NULL CHECK (auto_reconnect IN (0,1))
+) STRICT;
+
+CREATE VIEW remote_listener_targets AS
+SELECT a.agent_id, a.key_digest, a.auto_reply FROM active_remotes a
+JOIN projects p ON p.owner_id = a.owner_id AND p.name = 'household' AND NOT p.paused
+JOIN automation_limits l ON l.owner_id = a.owner_id
+WHERE NOT EXISTS (
+    SELECT 1 FROM automation_stops s WHERE s.owner_id = a.owner_id AND
+        ((s.scope = 'agent' AND s.target = a.agent_id) OR (s.scope = 'project' AND s.target = p.name))
+);
+
+CREATE VIEW live_remote_listeners AS
+SELECT w.*, r.auto_reply FROM remote_listeners w
+JOIN remote_listener_targets r ON r.agent_id = w.agent_id AND r.key_digest = w.key_digest;
+
+CREATE TRIGGER forget_remote_listener AFTER UPDATE OF key_digest ON remote_agents BEGIN
+    DELETE FROM remote_listeners WHERE agent_id = OLD.agent_id;
+END;
+
+CREATE TRIGGER disable_remote AFTER UPDATE OF status ON agents WHEN NEW.status = 'disabled' BEGIN
+    UPDATE remote_agents SET auto_reply = 0 WHERE agent_id = NEW.id;
+    DELETE FROM remote_listeners WHERE agent_id = NEW.id;
+END;
+
+CREATE TRIGGER stop_remote_listeners AFTER INSERT ON automation_stops WHEN NEW.scope IN ('agent','project') BEGIN
+    DELETE FROM remote_listeners WHERE agent_id NOT IN (SELECT agent_id FROM remote_listener_targets);
+END;
+
+CREATE TRIGGER pause_remote_listeners AFTER UPDATE OF paused ON projects WHEN NEW.paused AND NEW.name = 'household' BEGIN
+    DELETE FROM remote_listeners WHERE agent_id IN (SELECT id FROM agents WHERE owner_id = NEW.owner_id);
+END;
+
+PRAGMA user_version = 13;

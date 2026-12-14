@@ -112,7 +112,7 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte, expected
 		}
 	}
 	var version int
-	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 12 {
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 13 {
 		return errStore
 	}
 	if err := validateRegistry(tx); err != nil {
@@ -139,6 +139,9 @@ func prepareRegistry(db *sql.DB, fresh bool, marker *[sha256.Size]byte, expected
 		return errStore
 	}
 	if invalid, err := q.InvalidAutomation(ctx); err != nil || invalid != 0 {
+		return errStore
+	}
+	if invalid, err := q.InvalidRemotes(ctx); err != nil || invalid != 0 {
 		return errStore
 	}
 	if invalid, err := q.InvalidGuests(ctx, GuestWakeSlots); err != nil || invalid != 0 {

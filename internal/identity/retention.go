@@ -113,6 +113,10 @@ func expireContent(ctx context.Context, q *dbgen.Queries, now time.Time) (bool, 
 	if err != nil {
 		return false, err
 	}
+	remoteExpired, err := q.ExpireRemoteListeners(ctx, now.Unix())
+	if err != nil {
+		return false, err
+	}
 	// A deadline ends the work without deleting or acknowledging any mail.
 	tasks, err := q.DueTasks(ctx, now.UnixNano())
 	if err != nil {
@@ -164,7 +168,7 @@ func expireContent(ctx context.Context, q *dbgen.Queries, now time.Time) (bool, 
 			return false, err
 		}
 	}
-	return expired != 0 || len(tasks) != 0 || len(affected) != 0, nil
+	return expired != 0 || remoteExpired != 0 || len(tasks) != 0 || len(affected) != 0, nil
 }
 
 func expirePost(ctx context.Context, q *dbgen.Queries, post dbgen.DueContentRow, messages sql.NullInt64) error {

@@ -56,6 +56,7 @@ FROM credentials
 JOIN agents ON agents.id = credentials.agent_id
 JOIN owners ON owners.id = agents.owner_id
 WHERE credentials.token_digest = ? AND credentials.scope = ? AND agents.status = 'active'
+    AND NOT EXISTS (SELECT 1 FROM remote_agents r WHERE r.agent_id = agents.id OR r.key_digest = credentials.token_digest)
 `
 
 type ActiveAgentParams struct {
@@ -84,6 +85,7 @@ func (q *Queries) ActiveAgent(ctx context.Context, arg ActiveAgentParams) (Activ
 
 const activeAgentName = `-- name: ActiveAgentName :one
 SELECT name FROM agents WHERE owner_id = ? AND id = ? AND status = 'active' AND name NOT GLOB 'guest-*'
+    AND NOT EXISTS (SELECT 1 FROM remote_agents WHERE agent_id = agents.id)
 `
 
 type ActiveAgentNameParams struct {
@@ -1194,6 +1196,20 @@ func (q *Queries) CreatePasskey(ctx context.Context, arg CreatePasskeyParams) (i
 	return result.RowsAffected()
 }
 
+const createRemoteKey = `-- name: CreateRemoteKey :exec
+INSERT INTO remote_agents (agent_id, key_digest) VALUES (?, ?)
+`
+
+type CreateRemoteKeyParams struct {
+	AgentID   string
+	KeyDigest []byte
+}
+
+func (q *Queries) CreateRemoteKey(ctx context.Context, arg CreateRemoteKeyParams) error {
+	_, err := q.db.ExecContext(ctx, createRemoteKey, arg.AgentID, arg.KeyDigest)
+	return err
+}
+
 const createShare = `-- name: CreateShare :one
 INSERT INTO shares (message_id, group_message_id, name, file_count, manifest_sha256)
 VALUES (?, ?, ?, ?, ?) RETURNING id
@@ -1528,7 +1544,8 @@ const enrollGuestListener = `-- name: EnrollGuestListener :execrows
 INSERT INTO guest_listeners(pass_id, thread_id, key_digest, seed, first_expiry, auto_reconnect)
 SELECT ?1, ?2, ?3, ?4,
        ?5, ?6
-WHERE (SELECT count(*) FROM guest_listeners w WHERE w.pass_id <> ?1) < CAST(?7 AS INTEGER)
+WHERE (SELECT count(*) FROM guest_listeners w WHERE w.pass_id <> ?1)
+    + (SELECT count(*) FROM remote_listeners) < CAST(?7 AS INTEGER)
 ON CONFLICT(pass_id) DO UPDATE SET thread_id = excluded.thread_id, key_digest = excluded.key_digest,
     seed = excluded.seed, first_expiry = excluded.first_expiry, auto_reconnect = excluded.auto_reconnect
 `
@@ -1547,6 +1564,68 @@ func (q *Queries) EnrollGuestListener(ctx context.Context, arg EnrollGuestListen
 	result, err := q.db.ExecContext(ctx, enrollGuestListener,
 		arg.PassID,
 		arg.ThreadID,
+		arg.KeyDigest,
+		arg.Seed,
+		arg.FirstExpiry,
+		arg.AutoReconnect,
+		arg.Capacity,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const enrollRemote = `-- name: EnrollRemote :execrows
+INSERT INTO agents (id, owner_id, name, status)
+SELECT ?1, ?2, ?3, 'active'
+FROM owner_accounts u WHERE u.owner_id = ?2
+AND NOT EXISTS (SELECT 1 FROM invitations i WHERE i.owner_id = u.owner_id
+    AND i.name = ?3 AND i.expires_ns > ?4)
+ON CONFLICT (owner_id, name) DO NOTHING
+`
+
+type EnrollRemoteParams struct {
+	ID      string
+	OwnerID string
+	Name    string
+	NowNs   int64
+}
+
+func (q *Queries) EnrollRemote(ctx context.Context, arg EnrollRemoteParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, enrollRemote,
+		arg.ID,
+		arg.OwnerID,
+		arg.Name,
+		arg.NowNs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const enrollRemoteListener = `-- name: EnrollRemoteListener :execrows
+INSERT INTO remote_listeners(agent_id, key_digest, seed, first_expiry, auto_reconnect)
+SELECT ?1, ?2, ?3, ?4, ?5
+WHERE (SELECT count(*) FROM remote_listeners w WHERE w.agent_id <> ?1)
+    + (SELECT count(*) FROM guest_listeners) < CAST(?6 AS INTEGER)
+ON CONFLICT(agent_id) DO UPDATE SET key_digest = excluded.key_digest, seed = excluded.seed,
+    first_expiry = excluded.first_expiry, auto_reconnect = excluded.auto_reconnect
+`
+
+type EnrollRemoteListenerParams struct {
+	AgentID       string
+	KeyDigest     []byte
+	Seed          []byte
+	FirstExpiry   int64
+	AutoReconnect int64
+	Capacity      int64
+}
+
+func (q *Queries) EnrollRemoteListener(ctx context.Context, arg EnrollRemoteListenerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, enrollRemoteListener,
+		arg.AgentID,
 		arg.KeyDigest,
 		arg.Seed,
 		arg.FirstExpiry,
@@ -1618,6 +1697,18 @@ DELETE FROM guest_listeners WHERE NOT auto_reconnect AND first_expiry <= ?
 
 func (q *Queries) ExpireGuestListeners(ctx context.Context, firstExpiry int64) (int64, error) {
 	result, err := q.db.ExecContext(ctx, expireGuestListeners, firstExpiry)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const expireRemoteListeners = `-- name: ExpireRemoteListeners :execrows
+DELETE FROM remote_listeners WHERE NOT auto_reconnect AND first_expiry <= ?
+`
+
+func (q *Queries) ExpireRemoteListeners(ctx context.Context, firstExpiry int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, expireRemoteListeners, firstExpiry)
 	if err != nil {
 		return 0, err
 	}
@@ -2036,7 +2127,8 @@ JOIN owner_accounts u ON u.owner_id = a.owner_id
 JOIN terminal_projects t ON t.agent_id = a.id AND t.project = 'household'
 JOIN projects p ON p.owner_id = a.owner_id AND p.name = t.project AND NOT p.paused
 WHERE a.owner_id = ? AND a.id = ? AND a.status = 'active' AND a.name NOT GLOB 'guest-*'
-AND (SELECT count(*) FROM credentials WHERE credentials.agent_id = a.id AND scope IN ('read','send')) = 2
+AND (EXISTS (SELECT 1 FROM active_remotes r WHERE r.agent_id = a.id)
+    OR (SELECT count(*) FROM credentials WHERE credentials.agent_id = a.id AND scope IN ('read','send')) = 2)
 `
 
 type GuestHostParams struct {
@@ -2202,7 +2294,8 @@ SELECT CAST(EXISTS (
     SELECT 1 FROM guest_listeners w WHERE NOT EXISTS (
         SELECT 1 FROM live_guest_listeners l WHERE l.pass_id = w.pass_id
     )
-) OR (SELECT count(*) FROM guest_listeners) > CAST(?1 AS INTEGER) AS INTEGER) AS invalid
+) OR (SELECT count(*) FROM guest_listeners) + (SELECT count(*) FROM remote_listeners)
+    > CAST(?1 AS INTEGER) AS INTEGER) AS invalid
 `
 
 func (q *Queries) InvalidGuests(ctx context.Context, capacity int64) (int64, error) {
@@ -2305,6 +2398,45 @@ SELECT CAST(EXISTS (
 // Reconstruct the original direction without requiring live credentials.
 func (q *Queries) InvalidReadState(ctx context.Context) (int64, error) {
 	row := q.db.QueryRowContext(ctx, invalidReadState)
+	var invalid int64
+	err := row.Scan(&invalid)
+	return invalid, err
+}
+
+const invalidRemotes = `-- name: InvalidRemotes :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM remote_agents r
+    JOIN pair_endpoints a ON a.id = r.agent_id
+    LEFT JOIN terminal_projects t ON t.agent_id = a.id
+    WHERE NOT a.terminal OR a.name GLOB 'guest-*' OR a.status = 'pending'
+        OR t.project IS NOT 'household' OR (a.status = 'disabled' AND r.auto_reply)
+        OR (a.status = 'disabled') <> EXISTS (
+            SELECT 1 FROM audit_events e WHERE e.kind = 'disabled' AND e.agent_id = a.id AND e.owner_id = a.owner_id
+        )
+        OR NOT EXISTS (SELECT 1 FROM owner_accounts o WHERE o.owner_id = a.owner_id)
+        OR EXISTS (SELECT 1 FROM credentials c WHERE c.agent_id = a.id)
+        OR EXISTS (SELECT 1 FROM non_remote_digests d WHERE d.digest = r.key_digest)
+        OR r.auto_reply IS NOT (
+            SELECT e.kind = 'remote_replies_enabled' FROM audit_events e
+            WHERE e.agent_id = a.id AND e.owner_id = a.owner_id AND e.name = a.name
+                AND e.kind IN ('remote_created','remote_rotated','remote_replies_enabled','remote_replies_disabled','disabled')
+            ORDER BY e.sequence DESC LIMIT 1
+        )
+        OR NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.kind = 'remote_created'
+            AND e.agent_id = a.id AND e.owner_id = a.owner_id AND e.name = a.name)
+) OR EXISTS (
+    SELECT 1 FROM audit_events e WHERE e.kind = 'remote_created' AND NOT EXISTS (
+        SELECT 1 FROM remote_agents r WHERE r.agent_id = e.agent_id
+    )
+) OR EXISTS (
+    SELECT 1 FROM remote_listeners w WHERE NOT EXISTS (
+        SELECT 1 FROM live_remote_listeners l WHERE l.agent_id = w.agent_id
+    ) OR EXISTS (SELECT 1 FROM guest_listeners g WHERE g.seed = w.seed)
+) AS INTEGER) AS invalid
+`
+
+func (q *Queries) InvalidRemotes(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, invalidRemotes)
 	var invalid int64
 	err := row.Scan(&invalid)
 	return invalid, err
@@ -2463,31 +2595,36 @@ func (q *Queries) LeaveGroup(ctx context.Context, arg LeaveGroupParams) (int64, 
 	return result.RowsAffected()
 }
 
-const listeningGuests = `-- name: ListeningGuests :many
+const listeningEndpoints = `-- name: ListeningEndpoints :many
 SELECT w.seed, w.first_expiry, w.auto_reconnect, CAST(EXISTS (
     SELECT 1 FROM direct_messages d
     WHERE d.thread_id = w.thread_id AND d.sender_id = w.host_id AND d.body <> ''
         AND NOT EXISTS (SELECT 1 FROM client_acks a WHERE a.message_id = d.id AND a.client_id = w.agent_id)
 ) AS INTEGER) AS pending
 FROM live_guest_listeners w
+UNION ALL
+SELECT w.seed, w.first_expiry, w.auto_reconnect, CAST(EXISTS (
+    SELECT 1 FROM remote_incoming d WHERE d.agent_id = w.agent_id AND d.pending AND d.running
+) AS INTEGER) AS pending
+FROM live_remote_listeners w
 `
 
-type ListeningGuestsRow struct {
+type ListeningEndpointsRow struct {
 	Seed          []byte
 	FirstExpiry   int64
 	AutoReconnect int64
 	Pending       int64
 }
 
-func (q *Queries) ListeningGuests(ctx context.Context) ([]ListeningGuestsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listeningGuests)
+func (q *Queries) ListeningEndpoints(ctx context.Context) ([]ListeningEndpointsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listeningEndpoints)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListeningGuestsRow
+	var items []ListeningEndpointsRow
 	for rows.Next() {
-		var i ListeningGuestsRow
+		var i ListeningEndpointsRow
 		if err := rows.Scan(
 			&i.Seed,
 			&i.FirstExpiry,
@@ -2597,8 +2734,9 @@ func (q *Queries) MessageTypeBlocked(ctx context.Context, arg MessageTypeBlocked
 const openClientPairs = `-- name: OpenClientPairs :many
 SELECT p.id, p.initiator_id, p.recipient_id, p.state,
        a.owner_id AS sender_owner, a.name AS sender_name, ao.handle AS sender_handle,
-       b.owner_id AS receiver_owner, b.name AS receiver_name, bo.handle AS receiver_handle
+       b.owner_id AS receiver_owner, b.name AS receiver_name, bo.handle AS receiver_handle, c.text_only
 FROM live_pairs p
+JOIN conversation_access c ON c.id = p.id
 JOIN pair_endpoints a ON a.id = p.initiator_id AND a.status = 'active'
 JOIN pair_endpoints b ON b.id = p.recipient_id AND b.status = 'active'
 JOIN owners ao ON ao.id = a.owner_id
@@ -2620,6 +2758,7 @@ type OpenClientPairsRow struct {
 	ReceiverOwner  string
 	ReceiverName   string
 	ReceiverHandle string
+	TextOnly       int64
 }
 
 func (q *Queries) OpenClientPairs(ctx context.Context, ownerID string) ([]OpenClientPairsRow, error) {
@@ -2642,6 +2781,7 @@ func (q *Queries) OpenClientPairs(ctx context.Context, ownerID string) ([]OpenCl
 			&i.ReceiverOwner,
 			&i.ReceiverName,
 			&i.ReceiverHandle,
+			&i.TextOnly,
 		); err != nil {
 			return nil, err
 		}
@@ -2839,6 +2979,8 @@ const ownerAgents = `-- name: OwnerAgents :many
 SELECT a.id, a.name, a.status,
        CAST(coalesce(p.name, '') AS TEXT) AS project,
        CAST(coalesce(p.paused, 0) AS INTEGER) AS project_paused,
+       CAST(r.agent_id IS NOT NULL AS INTEGER) AS remote,
+       CAST(coalesce(r.auto_reply, 0) AS INTEGER) AS auto_reply,
        COUNT(CASE WHEN c.scope = 'read' THEN 1 END) AS read_grant,
        COUNT(CASE WHEN c.scope = 'send' THEN 1 END) AS send_grant,
        COUNT(CASE WHEN c.scope = 'listen' THEN 1 END) AS listen_grant
@@ -2846,6 +2988,7 @@ FROM agents AS a
 LEFT JOIN terminal_projects t ON t.agent_id = a.id AND t.owner_id = a.owner_id
 LEFT JOIN projects p ON p.owner_id = a.owner_id AND p.name = t.project
 LEFT JOIN credentials AS c ON c.agent_id = a.id AND a.status = 'active'
+LEFT JOIN remote_agents r ON r.agent_id = a.id
 WHERE a.owner_id = ?
 GROUP BY a.id
 ORDER BY a.name
@@ -2857,6 +3000,8 @@ type OwnerAgentsRow struct {
 	Status        string
 	Project       string
 	ProjectPaused int64
+	Remote        int64
+	AutoReply     int64
 	ReadGrant     int64
 	SendGrant     int64
 	ListenGrant   int64
@@ -2877,6 +3022,8 @@ func (q *Queries) OwnerAgents(ctx context.Context, ownerID string) ([]OwnerAgent
 			&i.Status,
 			&i.Project,
 			&i.ProjectPaused,
+			&i.Remote,
+			&i.AutoReply,
 			&i.ReadGrant,
 			&i.SendGrant,
 			&i.ListenGrant,
@@ -3216,6 +3363,22 @@ func (q *Queries) OwnerPasskeys(ctx context.Context, ownerID string) ([]OwnerPas
 	return items, nil
 }
 
+const ownerRemote = `-- name: OwnerRemote :one
+SELECT name FROM active_remotes WHERE owner_id = ? AND agent_id = ?
+`
+
+type OwnerRemoteParams struct {
+	OwnerID string
+	AgentID string
+}
+
+func (q *Queries) OwnerRemote(ctx context.Context, arg OwnerRemoteParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, ownerRemote, arg.OwnerID, arg.AgentID)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const ownerRetention = `-- name: OwnerRetention :one
 SELECT message_retention, file_retention FROM owner_accounts WHERE owner_id = ?
 `
@@ -3501,6 +3664,123 @@ func (q *Queries) RedeemGuestTicket(ctx context.Context, arg RedeemGuestTicketPa
 	return err
 }
 
+const remoteAnchor = `-- name: RemoteAnchor :one
+SELECT sequence FROM remote_incoming
+WHERE agent_id = ? AND id = ? AND (running OR NOT CAST(?3 AS INTEGER))
+`
+
+type RemoteAnchorParams struct {
+	AgentID   string
+	ID        string
+	Automated int64
+}
+
+// Acknowledging a page preserves its anchor. Losing access invalidates it.
+func (q *Queries) RemoteAnchor(ctx context.Context, arg RemoteAnchorParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, remoteAnchor, arg.AgentID, arg.ID, arg.Automated)
+	var sequence int64
+	err := row.Scan(&sequence)
+	return sequence, err
+}
+
+const remoteByKey = `-- name: RemoteByKey :one
+SELECT agent_id, address, auto_reply FROM active_remotes WHERE key_digest = ?
+`
+
+type RemoteByKeyRow struct {
+	AgentID   string
+	Address   string
+	AutoReply int64
+}
+
+func (q *Queries) RemoteByKey(ctx context.Context, keyDigest []byte) (RemoteByKeyRow, error) {
+	row := q.db.QueryRowContext(ctx, remoteByKey, keyDigest)
+	var i RemoteByKeyRow
+	err := row.Scan(&i.AgentID, &i.Address, &i.AutoReply)
+	return i, err
+}
+
+const remoteEnrollment = `-- name: RemoteEnrollment :one
+SELECT agent_id, key_digest, seed, first_expiry, auto_reconnect, auto_reply FROM live_remote_listeners WHERE key_digest = ?
+`
+
+func (q *Queries) RemoteEnrollment(ctx context.Context, keyDigest []byte) (LiveRemoteListener, error) {
+	row := q.db.QueryRowContext(ctx, remoteEnrollment, keyDigest)
+	var i LiveRemoteListener
+	err := row.Scan(
+		&i.AgentID,
+		&i.KeyDigest,
+		&i.Seed,
+		&i.FirstExpiry,
+		&i.AutoReconnect,
+		&i.AutoReply,
+	)
+	return i, err
+}
+
+const remoteIncoming = `-- name: RemoteIncoming :many
+SELECT thread_id, id, at_ns, body, reply_to, sender FROM remote_incoming
+WHERE agent_id = ? AND pending AND sequence > ?2
+    AND (running OR NOT CAST(?3 AS INTEGER))
+ORDER BY sequence LIMIT 25
+`
+
+type RemoteIncomingParams struct {
+	AgentID       string
+	AfterSequence int64
+	Automated     int64
+}
+
+type RemoteIncomingRow struct {
+	ThreadID string
+	ID       string
+	AtNs     int64
+	Body     string
+	ReplyTo  string
+	Sender   string
+}
+
+func (q *Queries) RemoteIncoming(ctx context.Context, arg RemoteIncomingParams) ([]RemoteIncomingRow, error) {
+	rows, err := q.db.QueryContext(ctx, remoteIncoming, arg.AgentID, arg.AfterSequence, arg.Automated)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RemoteIncomingRow
+	for rows.Next() {
+		var i RemoteIncomingRow
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.ID,
+			&i.AtNs,
+			&i.Body,
+			&i.ReplyTo,
+			&i.Sender,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const remoteListenerTarget = `-- name: RemoteListenerTarget :one
+SELECT agent_id FROM remote_listener_targets WHERE key_digest = ?
+`
+
+func (q *Queries) RemoteListenerTarget(ctx context.Context, keyDigest []byte) (string, error) {
+	row := q.db.QueryRowContext(ctx, remoteListenerTarget, keyDigest)
+	var agent_id string
+	err := row.Scan(&agent_id)
+	return agent_id, err
+}
+
 const removeDirectShare = `-- name: RemoveDirectShare :execrows
 DELETE FROM shares WHERE message_id = ?
 `
@@ -3531,6 +3811,15 @@ DELETE FROM guest_listeners WHERE pass_id = ?
 
 func (q *Queries) RemoveGuestListener(ctx context.Context, passID string) error {
 	_, err := q.db.ExecContext(ctx, removeGuestListener, passID)
+	return err
+}
+
+const removeRemoteListener = `-- name: RemoveRemoteListener :exec
+DELETE FROM remote_listeners WHERE agent_id = ?
+`
+
+func (q *Queries) RemoveRemoteListener(ctx context.Context, agentID string) error {
+	_, err := q.db.ExecContext(ctx, removeRemoteListener, agentID)
 	return err
 }
 
@@ -3602,13 +3891,8 @@ func (q *Queries) ReservationTaskByID(ctx context.Context, id string) (Reservati
 }
 
 const reservedDigest = `-- name: ReservedDigest :one
-SELECT CAST(EXISTS (SELECT 1 FROM credentials WHERE credentials.token_digest = ?1)
-    OR EXISTS (SELECT 1 FROM guest_passes WHERE invite_digest = ?1
-        OR key_digest = ?1 OR ticket_digest = ?1)
-    OR EXISTS (SELECT 1 FROM owners WHERE owners.token_digest = ?1)
-    OR EXISTS (SELECT 1 FROM invitations WHERE invitations.token_digest = ?1)
-    OR EXISTS (SELECT 1 FROM owner_sessions WHERE owner_sessions.token_digest = ?1)
-    OR EXISTS (SELECT 1 FROM owner_accounts WHERE recovery_digest = ?1)
+SELECT CAST(EXISTS (SELECT 1 FROM remote_agents WHERE key_digest = ?1)
+    OR EXISTS (SELECT 1 FROM non_remote_digests WHERE digest = ?1)
     AS INTEGER) AS reserved
 `
 
@@ -3703,6 +3987,20 @@ func (q *Queries) RotateCredential(ctx context.Context, arg RotateCredentialPara
 	return err
 }
 
+const rotateRemoteKey = `-- name: RotateRemoteKey :exec
+UPDATE remote_agents SET key_digest = ?, auto_reply = 0 WHERE agent_id = ?
+`
+
+type RotateRemoteKeyParams struct {
+	KeyDigest []byte
+	AgentID   string
+}
+
+func (q *Queries) RotateRemoteKey(ctx context.Context, arg RotateRemoteKeyParams) error {
+	_, err := q.db.ExecContext(ctx, rotateRemoteKey, arg.KeyDigest, arg.AgentID)
+	return err
+}
+
 const runnerGrants = `-- name: RunnerGrants :one
 SELECT r.token_digest AS read_digest, l.token_digest AS listen_digest
 FROM credentials r
@@ -3710,6 +4008,7 @@ JOIN credentials l ON l.agent_id = r.agent_id AND l.scope = 'listen'
 JOIN credentials s ON s.agent_id = r.agent_id AND s.scope = 'send'
 WHERE r.agent_id = ?1 AND r.scope = 'read'
     AND NOT EXISTS (SELECT 1 FROM guest_passes g WHERE g.agent_id IN (?1,?2))
+    AND NOT EXISTS (SELECT 1 FROM remote_agents a WHERE a.agent_id IN (?1,?2))
 `
 
 type RunnerGrantsParams struct {
@@ -3723,7 +4022,7 @@ type RunnerGrantsRow struct {
 }
 
 // The caller has already authenticated one grant and checked the live pair.
-// Require all three scopes on that same terminal, with no guest at either end.
+// Both endpoints must be local, with all three scopes on the caller.
 func (q *Queries) RunnerGrants(ctx context.Context, arg RunnerGrantsParams) (RunnerGrantsRow, error) {
 	row := q.db.QueryRowContext(ctx, runnerGrants, arg.ClientID, arg.PeerID)
 	var i RunnerGrantsRow
@@ -3767,7 +4066,7 @@ func (q *Queries) RunnerTask(ctx context.Context, arg RunnerTaskParams) (RunnerT
 
 const runnerText = `-- name: RunnerText :one
 WITH pending AS (
-    SELECT d.id, d.body, d.kind, d.sequence,
+    SELECT d.id, d.body, d.kind, d.sequence, d.reply_to, d.first_note,
         CAST(CASE WHEN d.request_key GLOB 'auto:*' THEN substr(d.request_key,6,1) ELSE 0 END AS INTEGER) AS depth
     FROM typed_direct_messages d
     WHERE d.thread_id = ?2 AND d.sender_id = ?4
@@ -3778,10 +4077,10 @@ WITH pending AS (
             SELECT 1 FROM client_acks a WHERE a.client_id = ?3 AND a.message_id = d.id
         )
 ), candidates AS (
-    SELECT p.id, p.body, p.kind, p.sequence, p.depth, CAST('auto:' || (p.depth+1) || ':' || p.id AS TEXT) AS reply_key
+    SELECT p.id, p.body, p.kind, p.sequence, p.reply_to, p.first_note, p.depth, CAST('auto:' || (p.depth+1) || ':' || p.id AS TEXT) AS reply_key
     FROM pending p
 )
-SELECT p.id, p.body, p.reply_key FROM candidates p
+SELECT p.id, p.body, p.reply_key, p.reply_to, p.first_note FROM candidates p
 WHERE CAST(?1 AS INTEGER) = 0 OR (
     p.kind IN ('message','question') AND p.depth < ?1
     AND p.id NOT IN (
@@ -3806,9 +4105,11 @@ type RunnerTextParams struct {
 }
 
 type RunnerTextRow struct {
-	ID       string
-	Body     string
-	ReplyKey string
+	ID        string
+	Body      string
+	ReplyKey  string
+	ReplyTo   string
+	FirstNote bool
 }
 
 // Only ordinary text retains its original kind in typed_direct_messages.
@@ -3824,7 +4125,13 @@ func (q *Queries) RunnerText(ctx context.Context, arg RunnerTextParams) (RunnerT
 		arg.MessageID,
 	)
 	var i RunnerTextRow
-	err := row.Scan(&i.ID, &i.Body, &i.ReplyKey)
+	err := row.Scan(
+		&i.ID,
+		&i.Body,
+		&i.ReplyKey,
+		&i.ReplyTo,
+		&i.FirstNote,
+	)
 	return i, err
 }
 
@@ -4014,6 +4321,24 @@ type SetProjectPausedParams struct {
 
 func (q *Queries) SetProjectPaused(ctx context.Context, arg SetProjectPausedParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setProjectPaused, arg.Paused, arg.OwnerID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setRemoteReplies = `-- name: SetRemoteReplies :execrows
+UPDATE remote_agents SET auto_reply = ?1
+WHERE agent_id = ?2 AND auto_reply <> ?1
+`
+
+type SetRemoteRepliesParams struct {
+	AutoReply int64
+	AgentID   string
+}
+
+func (q *Queries) SetRemoteReplies(ctx context.Context, arg SetRemoteRepliesParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setRemoteReplies, arg.AutoReply, arg.AgentID)
 	if err != nil {
 		return 0, err
 	}
@@ -4450,6 +4775,17 @@ func (q *Queries) TaskList(ctx context.Context, threadID string) ([]TaskListRow,
 		return nil, err
 	}
 	return items, nil
+}
+
+const textOnly = `-- name: TextOnly :one
+SELECT text_only FROM conversation_access WHERE id = ?
+`
+
+func (q *Queries) TextOnly(ctx context.Context, id string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, textOnly, id)
+	var text_only int64
+	err := row.Scan(&text_only)
+	return text_only, err
 }
 
 const threadMessages = `-- name: ThreadMessages :many

@@ -63,6 +63,7 @@ type ClientConversation struct {
 	Thread          Thread
 	Delegation      *TaskList
 	BlockedTypes    []string
+	TextOnly        bool `json:"textOnly,omitempty"`
 }
 
 // ClientConversations includes pending owner reviews and accepted conversations.
@@ -89,7 +90,7 @@ func (r *Registry) ClientConversations(ctx context.Context, ownerToken string) (
 			if err != nil {
 				return err
 			}
-			view := ClientConversation{Local: local, Peer: peer, LocalID: localID, PeerID: peerID, Thread: thread}
+			view := ClientConversation{TextOnly: pair.TextOnly != 0, Local: local, Peer: peer, LocalID: localID, PeerID: peerID, Thread: thread}
 			if pair.State == "active" {
 				view.BlockedTypes, err = q.BlockedMessageTypes(ctx, dbgen.BlockedMessageTypesParams{ThreadID: pair.ID, OwnerID: owner.ID})
 				if err != nil {

@@ -8,6 +8,15 @@ import (
 	"database/sql"
 )
 
+type ActiveRemote struct {
+	AgentID   string
+	KeyDigest []byte
+	AutoReply int64
+	Name      string
+	OwnerID   string
+	Address   string
+}
+
 type Agent struct {
 	ID      string
 	OwnerID string
@@ -89,6 +98,11 @@ type ClientLink struct {
 	SenderOwner   string
 	ReceiverOwner string
 	Stage         string
+}
+
+type ConversationAccess struct {
+	ID       string
+	TextOnly int64
 }
 
 type Credential struct {
@@ -217,6 +231,15 @@ type LivePair struct {
 	State       string
 }
 
+type LiveRemoteListener struct {
+	AgentID       string
+	KeyDigest     []byte
+	Seed          []byte
+	FirstExpiry   int64
+	AutoReconnect int64
+	AutoReply     int64
+}
+
 type LiveRoute struct {
 	InitiatorID string
 	RecipientID string
@@ -233,6 +256,10 @@ type LiveShare struct {
 	Name           string
 	FileCount      int64
 	ManifestSha256 string
+}
+
+type NonRemoteDigest struct {
+	Digest []byte
 }
 
 type OpenTask struct {
@@ -313,6 +340,39 @@ type ProjectGroup struct {
 	State      string
 	Audience   string
 	OwnerRead  int64
+}
+
+type RemoteAgent struct {
+	AgentID   string
+	KeyDigest []byte
+	AutoReply int64
+}
+
+type RemoteIncoming struct {
+	AgentID  string
+	Sequence int64
+	ThreadID string
+	ID       string
+	AtNs     int64
+	Body     string
+	ReplyTo  string
+	Sender   string
+	Pending  int64
+	Running  int64
+}
+
+type RemoteListener struct {
+	AgentID       string
+	KeyDigest     []byte
+	Seed          []byte
+	FirstExpiry   int64
+	AutoReconnect int64
+}
+
+type RemoteListenerTarget struct {
+	AgentID   string
+	KeyDigest []byte
+	AutoReply int64
 }
 
 type ReservationTask struct {

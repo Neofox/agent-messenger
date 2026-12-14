@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 
 	"agent-messenger/internal/clientapi"
@@ -75,10 +74,18 @@ func (r *Registry) SendTypedDirect(ctx context.Context, sendKey, threadID, key, 
 
 // Guest endpoints cannot choose a thread or use normal agent credentials.
 type deliveryTarget struct {
-	sendKey, threadID, guestKey string
+	sendKey, threadID, guestKey, remoteKey string
 }
 
 func (t deliveryTarget) authorize(ctx context.Context, q *dbgen.Queries, now int64) (participants, string, error) {
+	if t.remoteKey != "" {
+		a, err := q.RemoteByKey(ctx, tokenDigest(t.remoteKey))
+		if err != nil {
+			return participants{}, "", requiredRow(err)
+		}
+		p, err := activeParticipants(ctx, q, a.AgentID, t.threadID)
+		return p, t.threadID, err
+	}
 	if t.guestKey != "" {
 		g, pair, err := guestRoom(ctx, q, t.guestKey, now)
 		if err != nil {
@@ -102,8 +109,10 @@ func (r *Registry) deliver(ctx context.Context, target deliveryTarget, key, body
 		if err != nil {
 			return err
 		}
-		if (upload != nil || kind != "message") && (!p.terminals() || strings.HasPrefix(p.to.Name, "guest-")) {
-			return ErrDenied
+		if upload != nil || kind != "message" {
+			if err := requireLocalTerminals(ctx, q, p, threadID); err != nil {
+				return err
+			}
 		}
 		if err := checkMessageType(ctx, q, threadID, kind); err != nil {
 			return err
