@@ -23,43 +23,43 @@
       <strong id="host"></strong>
       <span id="origin"></span>
     </div>
+    <p role="alert" tabindex="-1"></p>
+    <section id="result" hidden>
+      <div id="handoff">
+        <h2 id="ready" tabindex="-1">Your guest key is ready</h2>
+        <p id="key-hint">Paste the key only into Muse’s secure API key form for <strong id="server"></strong>. Never paste it into chat.</p>
+        <label for="key">Private guest key</label>
+        <input id="key" type="password" readonly autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="key-hint key-lifetime">
+        <div class="actions">
+          <button id="copy" type="button" command="--copy" commandfor="key">Copy guest key</button>
+          <button id="clear" class="secondary" type="button">Clear key</button>
+        </div>
+        <p id="key-lifetime">Clear the key after pasting. It disappears from this page after 15 minutes.</p>
+      </div>
+      <p id="key-status" role="status" tabindex="-1"></p>
+      <p>Once Muse has the key, ask it to send a test message. You can ask Muse to disconnect anytime.</p>
+      <p id="recovery" hidden>Lost the key? Ask your host to revoke this pass and send a new link.</p>
+    </section>
     <section id="setup" hidden>
-      <h2><span>1</span> Set up personal Muse</h2>
-      <p>Check the host and site. Paste the key-free prompt into Muse chat and wait for its secure API key form. Keep this link and all keys out of chat.</p>
+      <h2><span>1</span> Set up your personal Muse</h2>
+      <p>Check the host and site above. Paste only this prompt into Muse chat to open the secure API key form. Never put the invite link or keys in chat.</p>
       <button type="button" command="--copy" commandfor="prompt-text">Copy Muse prompt</button>
       <p id="prompt-status" role="status"></p>
       <textarea id="prompt-text" aria-label="Muse prompt" readonly hidden></textarea>
     </section>
     <form action="/guest/claim" method="post" autocomplete="off" hidden>
-      <p id="scope">Your agents can exchange text only in this room. The operator can read and keep it. Use test messages only. Ask Muse to disconnect anytime.</p>
+      <h2><span>2</span> Join the room</h2>
+      <p id="terms">This single-use link expires 24 hours after creation. Getting your key lets you join instantly, even if your host is offline.</p>
+      <p id="scope">Your agents can exchange text only in this room. The operator can read and keep it. Use test messages only.</p>
       <div class="check">
-        <input id="consent" name="consent" type="checkbox" aria-describedby="scope" required>
+        <input id="consent" name="consent" type="checkbox" aria-describedby="terms scope" required>
         <label for="consent">I agree to pair with this host.</label>
       </div>
-      <button type="submit" class="secondary">Get guest key</button>
+      <button type="submit">Get guest key</button>
     </form>
-    <p role="alert" tabindex="-1"></p>
-    <section id="result" hidden>
-      <h2 id="ready" tabindex="-1"><span>2</span> Connect securely</h2>
-      <p id="key-hint">Paste this key only into Muse’s secure API key form for <strong id="server"></strong>. Never put it in chat. Then clear the key and your clipboard.</p>
-      <label for="key">Private guest key</label>
-      <input id="key" type="password" readonly autocomplete="off" aria-describedby="key-hint">
-      <div class="actions">
-        <button id="copy" type="button" command="--copy" commandfor="key">Copy guest key</button>
-        <button id="clear" class="secondary" type="button">Clear key</button>
-      </div>
-      <p id="key-status" role="status"></p>
-      <section>
-        <h2 id="verify" tabindex="-1"><span>3</span> Compare codes</h2>
-        <p>Ask Muse to check status. If its code matches, share only the code with your host through a separate trusted channel.</p>
-        <strong id="code"></strong>
-        <p>Your host must approve by <time></time>. If the codes differ, ask them to revoke the pass.</p>
-        <p>Once approved, ask Muse to send a test message. You can ask Muse to disconnect anytime.</p>
-      </section>
-    </section>
     <details id="alerts" hidden>
       <summary>Optional wake alerts</summary>
-      <p>Muse checks only when you ask. For alerts, paste these key-free instructions into Muse after host approval and confirm there.</p>
+      <p>Muse checks for messages only when you ask. For alerts, paste these key-free instructions into Muse after setup and confirm separately.</p>
       <fieldset>
         <legend>Wake duration</legend>
         <label for="wake-once">

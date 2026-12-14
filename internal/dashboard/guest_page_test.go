@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"agent-messenger/internal/identity"
+	"agent-messenger/internal/clientapi"
 )
 
 func TestGuestPage(t *testing.T) {
@@ -61,15 +61,18 @@ func TestGuestPage(t *testing.T) {
 	dup.Header.Add("Origin", dup.Header.Get("Origin"))
 	check(dup, 403)
 	check(claim(false), 400)
-	var waiting identity.GuestPass
-	if err := json.Unmarshal([]byte(check(claim(true), 200)), &waiting); err != nil || waiting.State != "waiting" || waiting.Secret == "" || waiting.Code == "" {
-		t.Fatal("missing private guest handoff")
+	var pass map[string]string
+	if err := json.Unmarshal([]byte(check(claim(true), 200)), &pass); err != nil || len(pass) != 5 ||
+		pass["id"] != issued.Handoff.PassID || pass["host"] != "@alex/iris" || pass["state"] != "active" ||
+		!clientapi.ValidAddress(pass["address"]) || !clientapi.ValidToken(pass["secret"]) {
+		t.Fatal("claim must return the active room and a fresh guest key")
 	}
 	check(claim(true), 403)
-	check(guestRequest("inbox", waiting.Secret, "{}"), 403)
-	if strings.Contains(check(guestRequest("status", waiting.Secret, "{}"), 200), waiting.Secret) {
+	secret := pass["secret"]
+	check(guestRequest("inbox", secret, "{}"), 200)
+	if strings.Contains(check(guestRequest("status", secret, "{}"), 200), secret) {
 		t.Fatal("secret repeated")
 	}
-	check(guestRequest("leave", waiting.Secret, "{}"), 200)
-	check(guestRequest("status", waiting.Secret, "{}"), 403)
+	check(guestRequest("leave", secret, "{}"), 200)
+	check(guestRequest("status", secret, "{}"), 403)
 }
