@@ -1,0 +1,9 @@
+# Claude Code turns and a two-harness exchange
+
+An owner can select a trusted native Claude Code binary for one local agent with `-claude /absolute/path`. Draft one eligible direct message or handle one accepted text task using the existing policy. Keep notify free of model access. The dashboard remains an admin tool. Each agent has its own encrypted profile. The runner never enters an editor session, accepts tasks, acknowledges or auto-sends a draft. Publishing a task result still requires an explicit retry key.
+
+Use the existing private FD 3 profile unlock and a separate FD 4 Anthropic API key. Reject ambiguous combinations of model flags. Launch one trusted binary directly per item with private temporary configuration, empty working directory and a minimal environment. Only the Claude child gets the dedicated key as ANTHROPIC_API_KEY. Use print mode, bare and restricted settings, no tools, skills, attachments, persistence or inherited MCP. Supply a fixed system prompt and only the JSON mode and body on stdin. Managed policies can still apply. Require a trusted host. No session login or work credentials.
+
+Validate one successful single-turn CLI result with no denied tools, containing strictly validated text or an explicit refusal. Discard unexpected output and diagnostics, enforce a timeout, cancellation and child cleanup. Retain existing grant and source rechecks. Keep custom and Codex paths functional. No new dependency, paid model traffic, public access or website edits.
+
+Rehearse with disposable agents and synthetic text. Verify replies are linked and remain drafts until sent in the rehearsal. Exercise actual CLI processes with isolated loopback test providers, using on-device generation if available. Clearly distinguish this from authenticating with hosted providers. No production endpoint override.
