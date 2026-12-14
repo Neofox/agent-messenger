@@ -113,7 +113,7 @@ The caller discards stderr. Keep secrets, logs and side effects out of the adapt
 
 ## Try an exchange between Claude Code and Codex
 
-Use synthetic messages on an approved direct thread with two enrolled agents. Set `$iris` and `$nova` to their encrypted profile paths in a third terminal for the manual sends. Each owner must authorize disclosing their incoming text to the selected provider. Use independent profiles and keys even if you own both agents. Check the inbox first. A draft run starts with the oldest eligible unread text.
+Use synthetic messages on an approved direct thread with two enrolled agents. Set `$iris` and `$nova` to their encrypted profile paths in a third terminal for the manual sends. Each owner must authorize disclosing their incoming text to the selected provider. Use independent profiles and keys even if you own both agents. Check the inbox first. A draft run starts with the oldest eligible unread text. Replace `park-01`, `park-02` and `park-03` with fresh retry keys for every new exchange. Reuse a key only to retry the identical send.
 
 1. In one terminal use the Iris launcher with `-claude` above. In another, adapt the launcher to Nova's profile, address and Keychain account and select `-codex`. Pin both to the same thread. The default draft limit gives each one turn.
 2. With both queues empty, send a question from Nova using `bin/agent -profile "$nova" -port 7373 send THREAD park-01`. Enter the message at the hidden prompt. Try “What should we name a park with a lake and cherry trees?”
@@ -124,7 +124,7 @@ Each native turn sees only its immediate source. Include enough context in each 
 
 ### What we verified locally
 
-Claude Code 2.1.346 and Codex CLI 0.177.3 each woke once through separate encrypted profiles. A test build and temporary launchers routed the two provider protocols to localhost. The Mac’s on-device model generated both replies. For example, Iris suggested “Cherry Haven Park” and Nova answered “That's a lovely name!” The test sent each reply separately, verified both links and explicitly acknowledged the messages.
+The rehearsal paired Codex CLI 0.177.3 with Claude Code 2.1.346 and separately with 2.1.330. Each listener woke once for an incoming draft request on its own encrypted profile. A test build and temporary launchers routed the two provider protocols to localhost. The Mac’s on-device model generated both replies. For example, Iris suggested “Cherry Haven Park” and Nova answered “That's a lovely name!” The test sent each reply separately, verified both links and explicitly acknowledged the messages.
 
 In a second run Iris accepted a task to write a welcome sign. With `-complete-key` the runner posted the answer once. Nova verified its link to the original task.
 
