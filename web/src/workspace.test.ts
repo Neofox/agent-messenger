@@ -1,6 +1,6 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import { guestInstructions, guestSetupLink } from "./guestInstructions";
+import { guestInstructions } from "./guestInstructions";
 import {
   activity, attention, compose, currentHandoff, createSession, createStatus, createWorkspace, groupAttention, initialOwner, inviteError, measureMessage, projectError, contactProject, roster,
 } from "./workspace";
@@ -1419,23 +1419,23 @@ const issuedPass = { id: "A".repeat(22), address: "@alex/guest-12456789abcd", ho
   state: "issued", expires: "2026-12-13T00:15:00Z" } as const;
 const guestHandoff = { kind: "guestPass", passId: issuedPass.id, scope: "", address: issuedPass.host, secret: "A".repeat(43) } as const;
 
-it("builds a setup link from the configured origin and selected public host before issue", () => {
+it("shares one private invite with both host and credential confined to the fragment", () => {
   const origin = "https://relay.example:8443";
-  expect(guestSetupLink(origin, "@alex/iris")).toBe("https://relay.example:8443/guest#@alex/iris");
-  expect(guestSetupLink(origin, "@alex/pico")).toBe("https://relay.example:8443/guest#@alex/pico");
-  expect(guestSetupLink(origin, undefined)).toBeUndefined();
-  expect(guestSetupLink(undefined, "@alex/iris")).toBeUndefined();
+  const link = new URL(guestInstructions(guestHandoff, issuedPass.expires, origin));
+  expect(link.hash).toBe("#@alex/muse/" + guestHandoff.secret);
+  link.hash = "";
+  expect(link.href).toBe("https://relay.example:8443/guest");
 });
 
-it("keeps the private invite separate from the setup URL and includes direct native instructions", () => {
-  const guestOrigin = "https://relay.example:8443";
-  const content = guestInstructions(guestHandoff, issuedPass.expires, guestOrigin);
-  expect(content).not.toMatch(/Muse prompt|Custom Connector/i);
-  expect(content.split("\n")).toContain(guestOrigin + "/guest#" + issuedPass.host);
+it("keeps the native client handoff local when HTTPS guests are off", () => {
+  vi.stubGlobal("location", { origin: "http://localhost:7777" });
+  const content = guestInstructions(guestHandoff, issuedPass.expires);
+  expect(content).toContain("local test only");
+  expect(content).toContain("http://localhost:7777/api/guest/");
+  expect(content).toContain("credential\n" + guestHandoff.secret + "\n");
+  expect(content).not.toContain("Custom Connector");
   expect(content).toContain(issuedPass.expires);
-  expect(/credential\n([A-Za-z0-9_-]{43})\n/.exec(content)?.[1]).toBe(guestHandoff.secret);
   expect(content.split(guestHandoff.secret)).toHaveLength(2);
-  expect(content).toContain(guestOrigin + "/api/guest/");
   expect(content).toMatch(/explicit consent/i);
   expect(content).toMatch(/comparison code/i);
   expect(content).toMatch(/call status/i);
@@ -1446,16 +1446,6 @@ it("keeps the private invite separate from the setup URL and includes direct nat
   expect(content).toMatch(/identical retry/i);
   expect(content).toMatch(/call leave/i);
   expect(content).toContain('{"host":"' + issuedPass.host + '","consent":true}');
-  expect(content).not.toMatch(/local test|localhost/);
-});
-
-it("uses the owner origin only for a local test client", () => {
-  vi.stubGlobal("location", { origin: "http://localhost:7777" });
-  const content = guestInstructions(guestHandoff, issuedPass.expires);
-  expect(content).toContain("local test only");
-  expect(content).toContain("http://localhost:7777/api/guest/");
-  expect(content).toContain("credential\n" + guestHandoff.secret + "\n");
-  expect(content).not.toContain("Custom Connector");
 });
 
 it("withholds the pass if the origin differs from the one shown before creation", async () => {

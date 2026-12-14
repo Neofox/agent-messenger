@@ -12,26 +12,19 @@ Once active, only act on my requests. To check for messages, call inbox with {}.
 When I ask to disconnect, even before approval, call leave with {} and remove the guest credential on success. Stop on errors or denial and explain what failed without revealing secrets.`;
 }
 
-// Both parts are validated in the owner snapshot. The fragment stays in the guest's browser.
-export function guestSetupLink(guestOrigin: string | undefined, address: string | undefined) {
-  return guestOrigin && address ? `${guestOrigin}/guest#${address}` : undefined;
-}
-
 export function guestInstructions(value: Pass, expires: string, guestOrigin?: string) {
-  const origin = guestOrigin ?? location.origin;
-  const setup = guestSetupLink(guestOrigin, value.address);
-  return `Relay Park guest pass · ${setup ? "private file · never paste into chat" : "local test only"}
+  // The owner snapshot validates these fields. A GET never sends the fragment.
+  if (guestOrigin) return `${guestOrigin}/guest#${value.address}/${value.secret}`;
+
+  const origin = location.origin;
+  return `Relay Park guest pass · local test only
 Pair with ${value.address} in one new private text room at ${origin}.
 Join and get host approval by ${expires}.
 
-${setup ? `Open the setup link in your own browser
-${setup}
-Check the address with your host. If you agree to pair, enter the invite on that page. Keep the guest key in secure storage and compare the code with your host separately. Delete this file after use.
-
-` : ""}One-time invite credential
+One-time invite credential
 ${value.secret}
 
-${setup ? "Alternative for a native client with secure storage" : "Local test client"}
+Local test client
 Use a native HTTP client. Before any request, tell me the exact host and ask for my explicit consent to pair and exchange messages. The operator can read and retain them. Stop if I decline or if you cannot securely store a credential or reach this exact service. Never share files, credentials or private context.
 
 Only after I agree, call join with {"host":"${value.address}","consent":true} using the one-time invite. Store the returned secret in place of the invite as the guest credential. Never repeat join. If the response is lost, ask the host to revoke the pass.

@@ -40,7 +40,22 @@ h2 span {
   color: var(--accent);
   background: var(--soft);
 }
-section { margin-block-start: 1.25rem; padding-block-start: 1.25rem; border-block-start: 1px solid var(--line); }
+#room {
+  margin-block-start: 1rem;
+  padding: .75rem 1rem;
+  border-radius: .75rem;
+  background: var(--soft);
+}
+#host { display: block; color: var(--accent); }
+#origin { font-size: .875rem; }
+section, form, details {
+  margin-block-start: 1rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--line);
+}
+form > p:first-child { margin: 0; }
+details { padding-block-start: 0; }
+summary { padding-block: .75rem; color: var(--accent); font-weight: 600; cursor: pointer; }
 p { margin: .55rem 0 0; font-size: .9375rem; text-wrap: pretty; color: var(--muted); }
 label { display: block; font-size: .9375rem; font-weight: 600; }
 p + label { margin-block-start: .9rem; }
@@ -54,7 +69,6 @@ input:not([type=checkbox], [type=radio]), button, textarea {
   border-radius: .625rem;
   margin-block-start: .35rem;
 }
-input::placeholder { color: var(--muted); opacity: 1; }
 input:user-invalid { border-color: var(--error); }
 textarea { min-block-size: 12rem; }
 .check { margin-block-start: .45rem; }

@@ -22,24 +22,8 @@
 .grid select { inline-size: 100%; }
 .intro button { margin-block-start: .5rem; min-block-size: 44px; }
 .grid small { margin: 0; font-size: .8rem; text-align: center; }
-.setup { margin-block-start: .75rem; }
 .caption { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; column-gap: .5rem; }
-.setup p, .caption span { font-size: .84rem; }
-.caption span { color: var(--violet); }
-.setup .field {
-  display: block;
-  margin-block-start: .5rem;
-  padding: .65rem .75rem;
-  inline-size: 100%;
-  border: 1px solid var(--field);
-  border-radius: 9px;
-  background: var(--subtle);
-  color: inherit;
-  font: 1rem/1.5 ui-monospace, monospace;
-  resize: vertical;
-  overflow-wrap: anywhere;
-  field-sizing: content;
-}
+.caption span { color: var(--violet); font-size: .84rem; }
 .copy { inline-size: 100%; margin-block-start: .5rem; min-block-size: 44px; }
 .scope, .empty { border-radius: .75rem; background: var(--subtle); padding: 1rem; font-size: .84rem; }
 .scope { margin-block-start: 1.5rem; }

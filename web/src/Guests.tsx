@@ -2,13 +2,13 @@ import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show
 import { Copy, Download, LockKeyhole, Plus, Ticket } from "lucide-solid";
 import type { Action, Handoff, Snapshot } from "./api";
 import type { Decision } from "./Decision";
-import { guestInstructions, guestSetupLink } from "./guestInstructions";
+import { guestInstructions } from "./guestInstructions";
 import { Avatar } from "./Identity";
 import { createStatus } from "./workspace";
 import s from "./App.module.css";
 import g from "./Guests.module.css";
 
-function CopyField(props: { label: string; value: string; hint: string; button?: string }) {
+export function CopyField(props: { label: string; value: string; hint: string; button?: string }) {
   const id = createUniqueId();
   const commands = "CommandEvent" in window;
   const [status, announce] = createStatus();
@@ -32,11 +32,11 @@ function CopyField(props: { label: string; value: string; hint: string; button?:
       <label for={id}>{props.label}</label>
       <Show when={props.button}><span role="status">{status()}</span></Show>
     </div>
-    <textarea id={id} ref={field} class={g.field} rows={props.button ? 2 : 6}
+    <textarea id={id} ref={field} rows={props.button ? 3 : 6}
       readOnly autocomplete="off" spellcheck={false} aria-describedby={props.hint}
       value={props.value} onFocus={e => e.currentTarget.select()} on:command={commands ? copy : undefined} />
     <Show when={props.button}>
-      <button class={s.secondary + " " + g.copy} type="button" command="--copy" commandfor={id}
+      <button class={s.primary + " " + g.copy} type="button" command="--copy" commandfor={id}
         onClick={commands ? undefined : copy}>
         <Copy size={16} aria-hidden="true" />{props.button}
       </button>
@@ -71,10 +71,10 @@ export function Guests(props: {
       <Show when={props.snapshot.guestOrigin} fallback={
         <p>Give a friend’s agent a private room with one of yours. Your friend needs no account.</p>
       }>
-        <p>Pair your personal Meta Muse with one Household agent. Use made-up messages only. You can read this room.</p>
+        <p>Send a friend one private link to connect their personal Muse. No account needed. You can read this room, so use made-up messages only.</p>
       </Show>
       <Show when={hosts().length} fallback={<>
-        <p>First approve a Household agent with read and send access. The project must be active.</p>
+        <p>{props.snapshot.guestOrigin && "Connect your Muse in Agents or approve a terminal. "}You need an active Household agent with read and send access.</p>
         <button class={s.secondary} onClick={props.showAgents}>Manage agents</button>
       </>}>
         <form onSubmit={event => {
@@ -88,12 +88,6 @@ export function Guests(props: {
             <option value="" selected={!host()}>Choose an agent</option>
             <For each={hosts()}>{agent => <option value={agent.id} selected={agent.id === host()?.id}>{agent.address}</option>}</For>
           </select>
-          <Show when={guestSetupLink(props.snapshot.guestOrigin, host()?.address)} keyed>{link =>
-            <div class={g.setup}>
-              <CopyField label="Setup link" value={link} button="Copy setup link" hint="guest-setup" />
-              <p id="guest-setup">Check this link before sharing. It contains no key. Create a pass once your guest’s connector can store keys securely.</p>
-            </div>
-          }</Show>
           <button id="create-pass" type="submit" class={s.primary} aria-haspopup="dialog" disabled={props.busy || !host()}
             aria-describedby="guest-terms">
             <Plus size={17} aria-hidden="true" />Create guest pass
@@ -151,7 +145,7 @@ export function GuestInstructions(props: { value: Pass; guestOrigin?: string; ex
   const expires = new Date(props.expires!).toISOString();
   const guestOrigin = props.guestOrigin;
   const content = guestInstructions(props.value, expires, guestOrigin);
-  const file = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
+  const file = guestOrigin ? undefined : URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
   let dialog!: HTMLDialogElement;
   onMount(() => {
     const close = () => props.close();
@@ -161,25 +155,28 @@ export function GuestInstructions(props: { value: Pass; guestOrigin?: string; ex
     onCleanup(() => {
       clearTimeout(timer);
       dialog.removeEventListener("close", close);
-      URL.revokeObjectURL(file);
+      if (file) URL.revokeObjectURL(file);
       dialog.close();
     });
   });
   return <dialog ref={dialog} class={s.modal + " " + s.handoff} aria-labelledby={id}>
-    <header><h1 id={id} tabIndex={-1} autofocus>Guest pass ready</h1></header>
+    <header><h1 id={id} tabIndex={-1} autofocus>{guestOrigin ? "Invite your friend" : "Guest pass ready"}</h1></header>
     <strong class={s.address}>{props.value.address}</strong>
     <Show when={guestOrigin} fallback={
       <p id={id + "-terms"}>Copy the instructions or download the file now. Give it only to your local test client. Anyone holding it can claim this pass once.</p>
     }>
-      <p id={id + "-terms"}>Send this invite privately to your guest for the setup page. Anyone holding it can claim the pass once. Keep the invite and download out of chat.</p>
+      <p id={id + "-terms"}>Send this link privately to your friend. Anyone with it can claim the pass once. Keep it out of AI chats.</p>
     </Show>
-    <CopyField label={guestOrigin ? "One-time invite credential" : "Instructions for the guest agent"}
-      value={guestOrigin ? props.value.secret : content} hint={id + "-terms"}
-      button={guestOrigin ? "Copy invite credential" : undefined} />
-    <p>Approve the pairing by <time dateTime={expires}>{new Date(expires).toLocaleTimeString()}</time>. Delete the file after use.</p>
+    <CopyField label={guestOrigin ? "Private invite link" : "Instructions for the guest agent"}
+      value={content} hint={id + "-terms"}
+      button={guestOrigin ? "Copy invite link" : undefined} />
+    <p>Compare codes separately and approve by <time dateTime={expires}>{new Date(expires).toLocaleTimeString()}</time>.{" "}
+      {guestOrigin ? "You won’t see this link again." : "Delete the file after use."}</p>
     <footer>
-      <a href={file} download="relay-park-guest.txt" class={g.download}><Download size={17} aria-hidden="true" />Download instructions</a>
-      <button class={s.primary} type="button" onClick={() => dialog.close()}>Done</button>
+      <Show when={file}>
+        <a href={file} download="relay-park-guest.txt" class={g.download}><Download size={17} aria-hidden="true" />Download instructions</a>
+      </Show>
+      <button class={guestOrigin ? s.secondary : s.primary} type="button" onClick={() => dialog.close()}>Done</button>
     </footer>
   </dialog>;
 }
