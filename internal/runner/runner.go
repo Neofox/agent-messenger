@@ -1,0 +1,284 @@
+//go:build (linux && !android) || (darwin && !ios)
+
+// Package runner watches one terminal's inbox under an explicit, per-run policy.
+package runner
+
+import (
+	"context"
+	"errors"
+	"io"
+	"time"
+
+	"agent-messenger/internal/agentclient"
+	"agent-messenger/internal/clientapi"
+)
+
+// Config pins the scope and budget of one foreground run. Only notify can
+// run without a limit. Only an explicit completion key permits a write.
+type Config struct {
+	Mode, ThreadID, TaskID, CompleteKey string
+	Limit                               int
+}
+
+func (c Config) Valid() bool {
+	switch c.Mode {
+	case "notify":
+		return c.ThreadID == "" && c.TaskID == "" && c.CompleteKey == "" && c.Limit >= 0 && c.Limit <= 100
+	case "draft":
+		return clientapi.ValidID(c.ThreadID) && c.TaskID == "" && c.CompleteKey == "" && c.Limit > 0 && c.Limit <= 100
+	case "task":
+		return clientapi.ValidID(c.ThreadID) && clientapi.ValidID(c.TaskID) && c.Limit == 1 &&
+			(c.CompleteKey == "" || clientapi.ValidRetryKey(c.CompleteKey))
+	}
+	return false
+}
+
+// Client exposes only the grants used by the runner, with no acknowledgement
+// or general message-send operation.
+type Client interface {
+	Wait(context.Context, string) (agentclient.Signal, error)
+	Counts(context.Context) (agentclient.Counts, error)
+	RunnerItem(context.Context, clientapi.RunnerRequest) (clientapi.RunnerItem, error)
+	CheckSend(context.Context) error
+	Complete(ctx context.Context, threadID, taskID, retryKey, text string) (string, error)
+}
+
+// Turn receives untrusted text, never the cursor, source IDs or credentials.
+// An empty result without an error signals refusal. It must honor cancellation.
+type Turn func(ctx context.Context, mode, body string) (text string, err error)
+
+var (
+	errPolicy    = errors.New("invalid runner configuration")
+	errAccess    = errors.New("runner access unavailable")
+	errTurn      = errors.New("model failed")
+	errOutput    = errors.New("output failed")
+	errUnknown   = errors.New("completion status unknown")
+	errPublished = errors.New("task completed but output failed")
+)
+
+// Run writes one terminal-safe JSON line per notification or model turn.
+// Only fixed public errors may cross the CLI boundary.
+func Run(ctx context.Context, cfg Config, client Client, turn Turn, out io.Writer) error {
+	if !cfg.Valid() || client == nil || out == nil || cfg.Mode != "notify" && turn == nil {
+		return errPolicy
+	}
+	var cursor, after string
+	seen := map[string]bool{}
+	var last agentclient.Counts
+	for n := 0; cfg.Limit == 0 || n < cfg.Limit; {
+		snap, err := next(ctx, cfg, client, cursor, after)
+		if err != nil {
+			return err
+		}
+		if cfg.Mode == "notify" {
+			// Reconcile on idle timeouts too. Totals can move independently
+			// of the cursor and replacements can leave totals unchanged.
+			changed := snap.counts != last || cursor != "" && cursor != snap.cursor
+			cursor, last = snap.cursor, snap.counts
+			if !changed || last == (agentclient.Counts{}) {
+				continue
+			}
+			if err := writeLine(ctx, out, snap.counts); err != nil {
+				return err
+			}
+		} else {
+			item := snap.item
+			if cfg.Mode == "draft" && item == (clientapi.RunnerItem{}) {
+				cursor = snap.cursor
+				continue
+			}
+			if seen[item.ID] {
+				return errAccess
+			}
+			if err := process(ctx, cfg, client, item, turn, out); err != nil {
+				return err
+			}
+			// Drain the next committed item immediately, even when no
+			// cursor change occurred during the preceding turn.
+			seen[item.ID] = true
+			after, cursor = item.ID, ""
+		}
+		n++
+	}
+	return nil
+}
+
+type snapshot struct {
+	cursor string
+	counts agentclient.Counts
+	item   clientapi.RunnerItem
+}
+
+// Only retry an idle transport outage. The server bounds the wait when the
+// cursor is unchanged. Never retry a denial or a malformed reply.
+func next(ctx context.Context, cfg Config, client Client, cursor, after string) (snapshot, error) {
+	for delay := time.Second; ctx.Err() == nil; delay = min(2*delay, 30*time.Second) {
+		sig, err := client.Wait(ctx, cursor)
+		snap := snapshot{cursor: sig.Cursor}
+		if err == nil {
+			if !clientapi.ValidToken(sig.Cursor) {
+				return snapshot{}, errAccess
+			}
+			if cfg.Mode == "notify" {
+				snap.counts, err = client.Counts(ctx)
+				if snap.counts.Direct < 0 || snap.counts.Group < 0 {
+					return snapshot{}, errAccess
+				}
+			} else {
+				snap.item, err = client.RunnerItem(ctx, clientapi.RunnerRequest{ThreadID: cfg.ThreadID, Mode: cfg.Mode, ID: cfg.TaskID, After: after})
+			}
+		}
+		if err == nil {
+			return snap, ctx.Err()
+		}
+		if cfg.Mode == "task" || !agentclient.IsTransient(err) {
+			return snapshot{}, errAccess
+		}
+		select {
+		case <-ctx.Done():
+			return snapshot{}, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+	return snapshot{}, ctx.Err()
+}
+
+type result struct {
+	Mode      string `json:"mode"`
+	ThreadID  string `json:"threadId"`
+	ID        string `json:"id"`
+	Text      string `json:"text,omitempty"`
+	Refused   bool   `json:"refused,omitzero"`
+	ReceiptID string `json:"receiptId,omitempty"`
+}
+
+func process(ctx context.Context, cfg Config, client Client, item clientapi.RunnerItem, turn Turn, out io.Writer) error {
+	if item.ThreadID != cfg.ThreadID || !clientapi.ValidID(item.ID) || !clientapi.ValidText(item.Body) {
+		return errAccess
+	}
+	if cfg.Mode == "task" {
+		deadline, err := time.Parse(time.RFC3339, item.Deadline)
+		if item.ID != cfg.TaskID || err != nil || deadline.UTC().Format(time.RFC3339) != item.Deadline || !time.Now().Before(deadline) {
+			return errAccess
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	} else if item.Deadline != "" {
+		return errAccess
+	}
+	if cfg.CompleteKey != "" && client.CheckSend(ctx) != nil {
+		return errAccess
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	text, err := monitoredTurn(ctx, cfg, client, item, turn)
+	if err != nil {
+		return err
+	}
+	if text != "" && !clientapi.ValidText(text) {
+		return errTurn
+	}
+	if err := recheck(ctx, cfg, client, item); err != nil {
+		return err
+	}
+	r := result{Mode: cfg.Mode, ThreadID: item.ThreadID, ID: item.ID, Text: text, Refused: text == ""}
+	if cfg.CompleteKey != "" && !r.Refused {
+		r.ReceiptID, err = client.Complete(ctx, cfg.ThreadID, cfg.TaskID, cfg.CompleteKey, text)
+		if err != nil || !clientapi.ValidID(r.ReceiptID) || r.ReceiptID == item.ID {
+			return errUnknown
+		}
+	}
+	if err := writeLine(ctx, out, r); err != nil {
+		if r.ReceiptID != "" {
+			return errPublished
+		}
+		return err
+	}
+	return nil
+}
+
+// Repeat the exact authorization check at the same interval as an idle
+// dashboard wait. Keep all client calls serialized, cancel a stale model
+// immediately on detection, and join it before returning to the caller.
+func monitoredTurn(ctx context.Context, cfg Config, client Client, item clientapi.RunnerItem, turn Turn) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	check := time.NewTicker(3 * time.Second)
+	defer check.Stop()
+	done := make(chan struct{})
+	var text string
+	var err error
+	go func() {
+		defer close(done)
+		if ctx.Err() == nil {
+			text, err = turn(ctx, cfg.Mode, item.Body)
+		}
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			<-done
+			return "", ctx.Err()
+		case <-check.C:
+			if e := recheck(ctx, cfg, client, item); e != nil {
+				cancel()
+				<-done
+				return "", e
+			}
+		case <-done:
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if err != nil {
+				return "", errTurn
+			}
+			return text, nil
+		}
+	}
+}
+
+// Reauthorize the exact source. A different pending message, changed text
+// or an earlier deadline invalidates the entire turn.
+func recheck(ctx context.Context, cfg Config, client Client, item clientapi.RunnerItem) error {
+	sig, err := client.Wait(ctx, "")
+	if err != nil || !clientapi.ValidToken(sig.Cursor) {
+		return errAccess
+	}
+	if cfg.CompleteKey != "" && client.CheckSend(ctx) != nil {
+		return errAccess
+	}
+	current, err := client.RunnerItem(ctx, clientapi.RunnerRequest{ThreadID: cfg.ThreadID, Mode: cfg.Mode, ID: item.ID})
+	if err != nil || current != item {
+		return errAccess
+	}
+	return ctx.Err()
+}
+
+func writeLine(ctx context.Context, out io.Writer, v any) error {
+	line, err := agentclient.JSONLine(v)
+	if err != nil {
+		return errOutput
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Inherited stdout may not support deadlines. A timed-out write is
+	// terminal. The CLI exits without reusing a potentially blocked writer.
+	done := make(chan bool, 1)
+	go func() {
+		n, err := out.Write(line)
+		done <- err == nil && n == len(line)
+	}()
+	select {
+	case ok := <-done:
+		if ok {
+			return nil
+		}
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(5 * time.Second):
+	}
+	return errOutput
+}
